@@ -3,7 +3,7 @@
   // Authentication). In the list (`page` off), a row with when it last called; on its page, that and the weather it last
   // told, and its keys (lib/settings/KeyGroup): each acting for its owner, only reading or also in control. Acts at once,
   // not with the Save bar.
-  import { getHomeAssistant, getUsers, setHomeAssistantOn, type ApiKey, type KeyScope, type Weather } from '../api';
+  import { getHomeAssistant, getUsers, setHomeAssistantOn, type ApiKey, type Weather } from '../api';
   import { openThing } from '../panel.svelte';
   import Group from './Group.svelte';
   import Item from './Item.svelte';
@@ -14,7 +14,7 @@
 
   const MORE =
     "The cratarr-ha integration: Home Assistant plays on Cratarr's players, reads what plays, and tells Cratarr the weather for Home. It signs in with a key made here, given once in the integration's setup.";
-  const SCOPES: { value: KeyScope; label: string }[] = [
+  const SCOPES: { value: ApiKey['scope']; label: string }[] = [
     { value: 'control', label: 'Control' },
     { value: 'read', label: 'Read only' },
   ];

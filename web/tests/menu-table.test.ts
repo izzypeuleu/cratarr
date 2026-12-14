@@ -5,9 +5,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 
-const { ACTIONS_NEED_SERVER, ENTRY_NAME, ENTRY_WORDS, GROUP_ORDER, ICON_OF, MENUS, OWN_CARD, RETIRED_NAMES, WORKS_AWAY, actionAway, goToName, inOrder, offeredAway, viewName } = await import(
+const { ACTIONS_NEED_SERVER, DEVICE_AWAY, DEVICE_OWN, ENTRY_NAME, ENTRY_WORDS, GROUP_ORDER, ICON_OF, MENUS, OWN_CARD, RETIRED_NAMES, actionAway, goToName, inOrder, offeredAway, viewName } = await import(
   '../src/lib/menuTable.ts'
 );
+const { SERVER_NAMES } = await import('../src/lib/subjectSheet.ts');
 type Kind = keyof typeof MENUS;
 
 const LIB = new URL('../src/lib/', import.meta.url);
@@ -17,8 +18,10 @@ const FILES: Record<string, Kind[]> = {
   'TrackMenu.svelte': ['track'],
   'AlbumMenu.svelte': ['album'],
   'ArtistMenu.svelte': ['artist'],
+  'LabelMenu.svelte': ['label'],
   'PlaylistMenu.svelte': ['playlist'],
-  'CrateMenu.svelte': ['crate', 'genre'],
+  // A genre's crate is a crate (SCENARIOS-DC1b CT1): no kind of its own.
+  'CrateMenu.svelte': ['crate'],
   'QueueMenu.svelte': ['queue'],
   'SelectionMenu.svelte': ['selection'],
   'BandcampAlbumMenu.svelte': ['bandcamp'],
@@ -26,6 +29,32 @@ const FILES: Record<string, Kind[]> = {
 
 test('every kind has its menu', () => {
   assert.deepEqual(Object.values(FILES).flat().sort(), (Object.keys(MENUS) as Kind[]).sort());
+});
+
+// SCENARIOS-DC3 LBL.2 (OQ-DC3-2 (b)), DC3b.2: the label's sheet is the artist sheet's rows (no new pattern), each drawn only where the
+// server's answer offers it (`actions` from decide(), `links`): Play, Shuffle, Add to queue, Start radio; Go to label, Favourite, Out
+// everywhere or Take back, Add to playlist, Share, Web search. Never a right the page decides.
+test("the label's sheet: the artist sheet's rows, each the server's", () => {
+  assert.ok(MENUS.label, 'a label kind');
+  assert.deepEqual(MENUS.label.actions, ['Play', 'Shuffle', 'Add to queue', 'Start radio']);
+  assert.deepEqual(
+    MENUS.label.cards.map((c) => [c.group, [...c.entries]]),
+    [
+      ['go', ['goLabel']],
+      ['feel', ['favourite', 'excludeLabel']],
+      ['collect', ['addToPlaylist']],
+      ['take', ['share']],
+      ['know', ['webSearch']],
+    ],
+  );
+  const artist = new Set(MENUS.artist.cards.flatMap((c) => c.entries));
+  for (const e of MENUS.label.cards.flatMap((c) => c.entries)) {
+    if (e !== 'goLabel' && e !== 'excludeLabel') assert.ok(artist.has(e), `${e}: an artist sheet's row`);
+  }
+  const src = read('LabelMenu.svelte');
+  assert.match(src, /<MenuTable kind="label"/, 'drawn from the table');
+  assert.match(src, /offers\(/, "each row where the server's answer offers it");
+  assert.doesNotMatch(src, /isAdmin|role ===|\.admin\b/, 'no right the page decides');
 });
 
 test("each kind's cards in the groups' order, each entry once, Discover's and the extra on cards of their own", () => {
@@ -42,7 +71,7 @@ test("each kind's cards in the groups' order, each entry once, Discover's and th
 });
 
 test('0058: Play next and Add to queue are not a playlist\'s, a crate\'s or a genre\'s; Delete is last', () => {
-  for (const kind of ['playlist', 'crate', 'genre'] as Kind[]) {
+  for (const kind of ['playlist', 'crate'] as Kind[]) {
     assert.ok(!MENUS[kind].actions.includes('Play next') && !MENUS[kind].actions.includes('Add to queue'), kind);
   }
   for (const [kind, m] of Object.entries(MENUS)) {
@@ -74,7 +103,10 @@ test('the names are the same everywhere (Info, View, Sync to this device, Downlo
     const src = read(file);
     for (const e of new Set(kinds.flatMap((k) => MENUS[k].cards.flatMap((c) => c.entries)))) {
       const name = ENTRY_NAME[e];
-      if (name) assert.ok(src.includes(`label="${name}"`), `${file}: ${e} not named "${name}"`);
+      // A sheet drawn from its entity says the server's words (SCENARIOS-DC1b TK2, CT1): its title, today's name only as the fallback
+      // until it is read (CrateMenu's titleOf).
+      const servers = file === 'TrackMenu.svelte' && e in SERVER_NAMES;
+      if (name && !servers) assert.ok(src.includes(`label="${name}"`) || src.includes(`titleOf(e, '${name}')`), `${file}: ${e} not named "${name}"`);
     }
   }
   for (const f of readdirSync(LIB).filter((f) => f.endsWith('.svelte'))) {
@@ -151,7 +183,6 @@ test('one map of a destination\'s icon (F32), every Go to taking its kind\'s', (
     }
     assert.ok(!/icon="squareArrowOutUpRight"[^>]*label="Go to/.test(src), f);
   }
-  assert.match(read('PlaylistView.svelte'), /<Icon name=\{ICON_OF\.album\} size=\{14\} \/>/, "the In your library line's icon");
   assert.match(read('WorkMenu.svelte'), /icon=\{ICON_OF\.work\}\r?\n\s+label="Go to the work"/);
 });
 
@@ -166,9 +197,17 @@ test("the large actions in the table's order, equals as given, one it does not n
 });
 
 // Out of reach (decision 0085; the owner, 2026-10-30): what works without Cratarr shows, what needs it is left out.
+// A sheet the device draws itself (DOMAIN-CORE §14, and those not drawn from an entity yet) by DEVICE_AWAY; one drawn from its entity by
+// the server's `away` marks (SCENARIOS-DC1b TK12), the device's own entries beside them.
 test('out of reach: what works offline shows, what needs Cratarr is left out, and in reach everything shows', () => {
   const used = new Set(Object.values(MENUS).flatMap((k) => k.cards.flatMap((c) => c.entries)));
-  for (const e of WORKS_AWAY) assert.ok(used.has(e), `${e} is in no menu`);
+  for (const e of DEVICE_AWAY) assert.ok(used.has(e), `${e} is in no menu`);
+  // TK12: the server's marks, and the device's own beside them; nothing the server did not mark.
+  const marks = (e: string) => e === 'download';
+  assert.equal(offeredAway('download', true, marks as never), true, 'marked away by the server');
+  assert.equal(offeredAway('favourite', true, marks as never), false, 'not marked: not offered, whatever the page knew');
+  for (const e of DEVICE_OWN) assert.equal(offeredAway(e, true, marks as never), true, `${e}: the device's own`);
+  assert.equal(offeredAway('favourite', false, marks as never), true, 'in reach everything shows');
   for (const e of used) assert.equal(offeredAway(e, false), true, `${e} in reach`);
   // Kept on the device and sent later, the device's own, or another site's.
   for (const e of ['favourite', 'rating', 'excludeEverywhere', 'excludeArtist', 'notInCrate', 'addToPlaylist', 'rename', 'removeFromDevice', 'queues', 'clearQueue', 'webSearch'] as const)

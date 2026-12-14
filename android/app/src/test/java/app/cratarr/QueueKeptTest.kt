@@ -85,8 +85,8 @@ class QueueKeptTest {
         val snapshot = source.substringAfter("private fun snapshot(): JSONObject").substringBefore("/** A queue put by")
         assertTrue(snapshot, snapshot.contains(".put(\"tracks\", queueOf(player))"))
         assertTrue(snapshot, snapshot.contains("QueueKept.AHEAD"))
-        val track = JSONObject().put("entry", "e").put("source", "cratarr").put("id", "tr-1").put("from", "cratarr//in")
-        assertEquals("cratarr//in", copyNamed(JSONObject(track.toString())))
+        val track = JSONObject().put("entry", "e").put("source", "cratarr").put("id", "tr-1").put("from", "3")
+        assertEquals("3", copyNamed(JSONObject(track.toString()), RulesStandIn))
     }
 
     @Test

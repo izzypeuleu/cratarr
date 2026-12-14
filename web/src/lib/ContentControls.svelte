@@ -21,7 +21,7 @@
   import { pageView, searchFor } from './pageView.svelte';
   import { pageCovered, panelBeside } from './panel.svelte';
   import { askHidden, type Hidden } from './pageView.svelte';
-  import { globalAsked, globalGroups, globalSearch, pageKinds } from './globalSearch.svelte';
+  import { chooseScope, globalAsked, globalGroups, globalSearch } from './globalSearch.svelte';
   import type { PanelKind } from './prefs.svelte';
   import type { Snippet } from 'svelte';
   import ViewSheet, { type ListOrder } from './ViewSheet.svelte';
@@ -42,6 +42,7 @@
     onview = null,
     filterLit = null,
     extra = null,
+    mode = undefined,
     action = undefined,
   }: {
     /** The page it is on (its search, its own filters and View), or null in the panel. */
@@ -69,9 +70,15 @@
     onview?: (() => void) | null;
     filterLit?: boolean | null;
     /** Buttons of the list's own on the pill's glass, after its tools (a panel's heart and menu once its action row has
-     *  scrolled away, the owner 2026-11-02). */
+     *  scrolled away, the owner 2026-11-02; a panel's own buttons, Select and Reset among them: the top bar's glass, one
+     *  rule on every page, plans.md 0.19). */
     extra?: Snippet | null;
+    /** A panel's mode in the pill's mode slot, after its own buttons and before its action (Settings' Basic or Advanced);
+     *  absent, the page's (pageView.mode). */
+    mode?: import('./pageView.svelte').PageMode | null;
   } = $props();
+  /** The mode in the mode slot: the panel's where it hands one, else the page's. */
+  const modeNow = $derived(mode !== undefined ? mode : page ? pageView.mode : null);
   /** The page's own button: App's say, else the page that set it last. */
   const pageAction = $derived(action !== undefined ? action : pageView.action);
   let filterOpen = $state(false);
@@ -187,7 +194,7 @@
 
   // The globe (the owner, 2026-10-25): while a search is on, left of the magnifier on the pill's glass (2026-11-02),
   // how many everywhere finds on its badge; a tap shows everywhere's results in the page's or the panel's place, lit,
-  // another its own again. Home searches everywhere as it is, Find more music is MusicBrainz's: no globe there.
+  // another its own again. Home searches everywhere as it is: no globe there.
   // Not on a panel that is a search's result, carrying the page's words (the owner, 2026-10-25); a search typed in
   // the panel's own field is its own, and has it.
   const pillOf = $derived(`${page ?? ''}|${search ?? ''}`);
@@ -229,8 +236,8 @@
     void layered;
     follow();
   });
-  const globe = $derived(!!words && pageView.query.trim() !== '' && (page ? page !== 'home' && page !== 'find' : typedHere));
-  const found = $derived(globe ? globalGroups(page ? pageKinds(page) : []).reduce((n, g) => n + g.total, 0) : 0);
+  const globe = $derived(!!words && pageView.query.trim() !== '' && (page ? page !== 'home' : typedHere));
+  const found = $derived(globe ? globalGroups().reduce((n, g) => n + g.total, 0) : 0);
   const globeOn = $derived(globalSearch.scope === 'everywhere');
   // While the new words are asked, the count the last ones had (the owner, 2026-10-25: the badge went while typing).
   let lastFound = $state<number | null>(null);
@@ -241,8 +248,9 @@
   const badge = $derived(globalAsked() ? found : lastFound);
   // Only with something found (the owner, 2026-10-25): none, no globe; once gone, back only with an answer that finds
   // something, so no empty glass comes and goes while typing. An answer comes 300 ms after the last key at the
-  // earliest (lib/globalSearch), past the owner's 100 ms. Gone while lit: the page's own results again.
-  const globeShown = $derived(globe && (badge ?? 0) > 0);
+  // earliest (lib/globalSearch), past the owner's 100 ms. While global it stays, whatever it finds (search's two scopes,
+  // plans.md 0.19: global until it is left on purpose; its results' place says when it found nothing).
+  const globeShown = $derived(globe && ((badge ?? 0) > 0 || globeOn));
 
   // The page's own search finding none (0.13; the owner, 2026-10-31: A2): said under the pill, its tip on the
   // magnifier (lit, folded, after another page; or the field open), the words a chip whose ✕ clears; everywhere's
@@ -296,8 +304,9 @@
   });
   const closing = (h: Hidden) => h.chips.map((c) => (c.onclear ? { ...c, onclear: () => (c.onclear?.(), (hidden = null)) } : c));
   let funnelEl = $state<HTMLElement>();
+  // Left on purpose only: the globe tapped, or no search here any more (the words cleared, another page, one with no globe).
   $effect(() => {
-    if (!globeShown && untrack(() => globalSearch.scope) === 'everywhere') globalSearch.scope = 'page';
+    if (!globe && untrack(() => globalSearch.scope) === 'everywhere') globalSearch.scope = 'page';
   });
 </script>
 
@@ -315,7 +324,7 @@
         aria-label={globeOn ? "Back to this page's results" : `Everywhere, ${badge} found`}
         title="Everywhere"
         onmousedown={(e) => e.preventDefault()}
-        onclick={() => (globalSearch.scope = globeOn ? 'page' : 'everywhere')}
+        onclick={() => chooseScope(globeOn ? 'page' : 'everywhere')}
         ><Icon name="globe" size={22} />{#if badge !== null}<span class="badge">{badge > 99 ? '99+' : badge}</span>{/if}</button
       >
     {/if}
@@ -381,16 +390,16 @@
     {#if view && (page || order?.columns?.shown.length || order?.view || onview) && !searching && !(showing && page && pageAction)}<button aria-label="View" title="View" aria-haspopup="dialog" onclick={() => (onview ? onview() : (viewOpen = true))}><Icon name="sliders" size={22} /></button>{/if}
     <!-- Where it plays gives way to the open field too, as the rest (the owner, 2026-10-26). -->
     {#if extra && !searching}{@render extra()}{/if}
-    <!-- The page's mode (Playlists' Quick add), lit while on. -->
-    {#if page && pageView.mode && !searching && !(showing && pageAction)}
-      {@const m = pageView.mode}
+    <!-- The mode (Playlists' Quick add, Settings' Basic or Advanced), lit while on. -->
+    {#if modeNow && !searching && !(showing && pageAction)}
+      {@const m = modeNow}
       <button class:lit={m.on} aria-pressed={m.on} aria-label={m.label} title={m.label} onclick={m.toggle}><Icon name={m.icon} size={22} /></button>
     {/if}
     <!-- A page's own button; a panel's where it hands one (the Map's Full screen, lib/InsightsPanel). -->
     {#if (page || action) && pageAction && !searching}
       {@const a = pageAction}
       <button class="action" aria-label={a.label} title={a.label} onclick={() => act(a)} use:longpress={() => hold(a)}
-        ><Icon name={a.icon} size={22} />{#if a.progress != null}<ProgressRing progress={a.progress} size={38} />{/if}</button
+        ><Icon name={a.icon} size={22} />{#if a.progress != null}<ProgressRing progress={a.progress} size={38} />{/if}{#if a.dot}<span class="badge dot" aria-hidden="true"></span>{/if}</button
       >
     {/if}
   </div>
@@ -507,6 +516,16 @@
     font-weight: 700;
     line-height: 16px;
     text-align: center;
+  }
+
+  /* Something new behind a page's own button (UC03): the badge as a dot, no count. */
+  .badge.dot {
+    top: 6px;
+    right: 6px;
+    min-width: 0;
+    width: 10px;
+    height: 10px;
+    padding: 0;
   }
 
   /* The search open: its field and ✕ inside the pill, right of the magnifier, as wide as a phone's row allows. */

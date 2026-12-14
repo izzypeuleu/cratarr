@@ -97,6 +97,13 @@ class Prefs(context: Context) {
         p.edit().putString(PAGE_PREFS + who, value).apply()
     }
 
+    /** The engine's index version at which LI10's one step ([LibraryKeys.takeUp]) was last done for an account; 0: never. */
+    fun libraryKeysAt(who: String): Int = p.getInt(LIBRARY_KEYS_AT + who, 0)
+
+    fun keepLibraryKeysAt(who: String, version: Int) {
+        p.edit().putInt(LIBRARY_KEYS_AT + who, version).apply()
+    }
+
     /** The origins of the two addresses: the pages that stay in the app and may talk to it. One kept from before Settings
      *  refused it has none ([origin]): it is left out, and shown in the field to be typed again. */
     fun origins(): Set<String> = listOfNotNull(localAddress, publicAddress).mapNotNull(::originOf).toSet()
@@ -646,6 +653,7 @@ class Prefs(context: Context) {
         const val IN_USE = "address_in_use"
         const val INSTANCE = "instance"
         const val PAGE_PREFS = "page_prefs"
+        const val LIBRARY_KEYS_AT = "library_keys_at"
         const val PLAYER_NAME = "player_name"
         const val STAY_READY = "stay_ready"
         const val EXITS_SEEN = "exits_seen"

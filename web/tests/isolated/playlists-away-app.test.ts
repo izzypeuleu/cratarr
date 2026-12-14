@@ -49,7 +49,8 @@ test('out of reach, the playlists are the device’s, asked of nobody else', asy
 });
 
 test('a playlist’s rows are the tracks the device holds of it', async () => {
-  assert.deepEqual(await playlistRows('pl-1'), ROWS);
+  // Drawn as the server's answer says it: no library left out (PlaylistRowsAnswer's `without`).
+  assert.deepEqual(await playlistRows('pl-1'), { ...ROWS, without: [] });
   assert.ok(asked.some((a) => a.includes(encodeURIComponent('"playlist_rows"'))));
 });
 

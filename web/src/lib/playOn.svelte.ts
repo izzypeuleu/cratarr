@@ -129,7 +129,7 @@ let shownVersion = -1;
 let measured: Measured | null = null;
 /** What a player's report may say beyond the view's fields where the server passes it on: its speed and how fast that
  *  changes (0075, as the app says them), and its hold's landing; a server that does not, leaves them out. */
-type Moving = { speed_x?: number; accel_x?: number; landing?: { index: number; position_ms: number; top_x?: number } | null };
+type Moving = { speed_x?: number; accel_x?: number; landing?: { index: number; position_ms: number; top_x?: number } | null; notice?: unknown };
 
 function take(players: PlayOnPlayer[]) {
   playOn.players = players;
@@ -138,7 +138,7 @@ function take(players: PlayOnPlayer[]) {
   const name = shownName();
   const p = name ? players.find((x) => x.name === name) : undefined;
   if (!p) return;
-  const sleep = p.sleep ? { atMs: p.sleep.at_ms, endOfTrack: p.sleep.end_of_track } : null;
+  const sleep = p.sleep ?? null;
   const m = p as PlayOnPlayer & Moving;
   // Counted on from when its place was so, at its speed (the owner, 2026-10-30: through a wind the tablet glided to each
   // report and stood, while the laptop wound on): as it says it, else measured between its reports.
@@ -150,6 +150,8 @@ function take(players: PlayOnPlayer[]) {
     ...(speedX === undefined ? {} : { speedX, accelX: typeof m.accel_x === 'number' ? m.accel_x : 0, deckAtMs: measured.seen.at }),
     // Its hold's landing, where the server passes it on: the look-ahead and the hold's zoom as the player has them.
     ...(l === undefined ? {} : { landing: l ? { index: l.index, positionMs: l.position_ms, topX: l.top_x } : null }),
+    // Its notice (RD1.4): Radio or Autoplay found nothing for its playing track; localPlayer says it once.
+    notice: m.notice,
     index: p.index,
     positionMs: p.position_ms,
     durationMs: p.duration_ms ?? -1,

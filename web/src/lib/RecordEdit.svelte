@@ -27,7 +27,9 @@
     wordsOfView,
     isSecondary,
     shownOf,
+    titleOf,
     toSend,
+    yearChoices,
     yearOf,
     type ClassicalChoice,
     type OverrideSet,
@@ -40,7 +42,18 @@
   import Item from './settings/Item.svelte';
   import { toast } from './toast.svelte';
 
-  let { source, albums, onclose }: { source: string; albums: ListedAlbum[]; onclose: () => void } = $props();
+  let {
+    source,
+    albums,
+    yearVersions = [],
+    onclose,
+  }: {
+    source: string;
+    albums: ListedAlbum[];
+    /** The year's versions while none is chosen (VR39): offered as choices in Year. */
+    yearVersions?: readonly { value: number | null; by: readonly string[] }[];
+    onclose: () => void;
+  } = $props();
 
   // One record's words read as the sheet opens (the list does not carry them); several's are not asked for: their rows
   // leave each its own until changed.
@@ -68,7 +81,7 @@
   const send = $derived(toSend(records, draft));
   const changed = $derived(Object.keys(send).length > 0);
 
-  let step = $state<'rows' | 'type' | 'year' | 'secondary' | WordField>('rows');
+  let step = $state<'rows' | 'type' | 'title' | 'year' | 'secondary' | WordField>('rows');
 
   const SET = 'Set by hand';
   const FOUND = 'As Cratarr finds it';
@@ -79,6 +92,18 @@
   const typeLabel = (v: string | null) => (v && v in TYPE_LABEL ? TYPE_LABEL[v as RecordType] : '–');
   const TYPE_CHOICES: { value: RecordType | 'auto'; label: string }[] = [{ value: 'auto', label: FOUND }, ...RECORD_TYPES.map((t) => ({ value: t, label: TYPE_LABEL[t] }))];
   const typeChoice = $derived<RecordType | 'auto' | ''>(type.reset ? 'auto' : type.mixed ? '' : type.set ? ((type.value as RecordType | null) ?? 'auto') : 'auto');
+
+  // Title (COU.13 (d)): one record's, by hand, with Reset.
+  const titleShown = $derived(shownOf(records, draft, 'title'));
+  let titleTyped = $state('');
+  function openTitle() {
+    titleTyped = titleShown.value ?? '';
+    step = 'title';
+  }
+  const titleSet = () => {
+    draft.title = titleOf(titleTyped);
+    step = 'rows';
+  };
 
   // Year.
   const year = $derived(shownOf(records, draft, 'year'));
@@ -158,6 +183,7 @@
         <Asking />
       {:else}
         <Group>
+          {#if albums.length === 1}<Item name="Title" line={lineOf(titleShown)} value={titleShown.reset ? null : titleShown.value} onclick={openTitle} />{/if}
           <Item name="Type" line={lineOf(type)} value={type.mixed || type.reset ? null : typeLabel(type.value as string | null)} onclick={() => (step = 'type')} />
           <Item name="Year" line={lineOf(year)} value={year.mixed || year.reset || year.value === null ? null : String(year.value)} onclick={openYear} />
           <Item name="Secondary types" line={lineOf(secondary)} value={secondary.mixed || secondary.reset ? null : listed(secondaryNow, secondaryLabel)} onclick={() => (step = 'secondary')} />
@@ -183,7 +209,16 @@
         }}
       />
     </div>
+  {:else if step === 'title'}
+    <div class="step field">
+      <input type="text" placeholder="Title" aria-label="Title" bind:value={titleTyped} onkeydown={(e) => e.key === 'Enter' && titleOf(titleTyped) && titleSet()} />
+    </div>
+    <MenuEntry icon="check" label="Done" disabled={!titleOf(titleTyped)} onclick={titleSet} />
+    {#if anySet('title')}<MenuEntry icon="reset" label={FOUND} onclick={() => reset('title')} />{/if}
   {:else if step === 'year'}
+    {#if yearChoices(yearVersions).length}
+      <div class="step"><ChoiceList label="Year" options={yearChoices(yearVersions)} value="" onchange={(v) => ((draft.year = Number(v)), (step = 'rows'))} /></div>
+    {/if}
     <div class="step field">
       <input type="number" inputmode="numeric" placeholder="Year" aria-label="Year" bind:value={yearTyped} onkeydown={(e) => e.key === 'Enter' && yearOk && ((draft.year = yearOf(yearTyped)), (step = 'rows'))} />
     </div>

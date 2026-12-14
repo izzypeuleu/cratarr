@@ -4,19 +4,22 @@
 //! them over its own index, so those two are what the page's and the app's builds answer to (0101's point 27).
 //!
 //! Written again from the cases below with `CRATARR_RULES_WRITE=1 cargo test -p cratarr-rules -- --ignored write`: only
-//! when a rule changes on purpose (then every other build must change with it).
+//! when a rule changes on purpose (then every other build must change with it). The pairing's and the holding's cases
+//! (`assign.json`, `holding.json`) are the scenarios' rows, each answer its Then, written by hand and never by `write`.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
+use cratarr_assign::{Fit, Side, assign, fit};
 use cratarr_rules::crates::{self, Alike, Avoid, Condition, Facts, Favourites, LikeMode, Target, Trait, Use, Value, View, World, credited_names};
 use cratarr_rules::excluded_artists;
+use cratarr_rules::holding::{CopyFacts, Holding, Kept as Lists, On, holding, holding_of};
 use cratarr_rules::ids::song;
 use cratarr_rules::index::own::{Kept, List, Own};
 use cratarr_rules::index::{self, Artist, Library, Rows};
 use cratarr_rules::radio::{Ask, Index, Mode, RadioBy, Song, choose};
 use cratarr_rules::similarity::{MOODS, Signal, Track, Weights, mean_sound};
-use cratarr_rules::{ByHand, How, Lane, Picked, Rng, add_place, pick, restore_order, shuffle_order};
+use cratarr_rules::{ByHand, How, Lane, Picked, PlayNow, Rng, add_place, jump_place, pick, play_now, restore_order, shuffle_order};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -54,6 +57,26 @@ struct AddCase {
     lanes: Vec<Lane>,
     current: Option<usize>,
     by: ByHand,
+    expected: usize,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct PlayCase {
+    name: String,
+    lanes: Vec<Lane>,
+    current: Option<usize>,
+    added: usize,
+    start: usize,
+    most: usize,
+    expected: PlayNow,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct JumpCase {
+    name: String,
+    current: Option<usize>,
+    target: usize,
+    len: usize,
     expected: usize,
 }
 
@@ -100,6 +123,16 @@ fn add_case(name: &str, l: &str, current: Option<usize>, by: ByHand) -> AddCase 
     let lanes = lanes(l);
     let expected = add_place(&lanes, current, by);
     AddCase { name: name.into(), lanes, current, by, expected }
+}
+
+fn play_case(name: &str, l: &str, current: Option<usize>, added: usize, start: usize, most: usize) -> PlayCase {
+    let lanes = lanes(l);
+    let expected = play_now(&lanes, current, added, start, most);
+    PlayCase { name: name.into(), lanes, current, added, start, most, expected }
+}
+
+fn jump_case(name: &str, current: Option<usize>, target: usize, len: usize) -> JumpCase {
+    JumpCase { name: name.into(), current, target, len, expected: jump_place(current, target, len) }
 }
 
 fn restore_case(name: &str, queue: &[&str], current: Option<usize>, before: &[&str]) -> RestoreCase {
@@ -187,29 +220,30 @@ impl File {
             lines: Vec::new(),
             folders: vec![self.folder],
             born: Some(self.born),
-            genres: self.genres.clone(),
+            genres: cratarr_rules::crates::word_list(&self.genres),
             year: self.year,
             bpm: self.bpm,
             four: self.four.map(|x| x as f32),
             meter: self.meter.clone(),
             energy: self.energy,
             danceability: self.danceability,
-            moods: self.moods.clone(),
-            styles: self.styles.clone(),
-            tags: self.tags.clone(),
+            moods: cratarr_rules::crates::word_list(&self.moods),
+            styles: cratarr_rules::crates::word_list(&self.styles),
+            tags: cratarr_rules::crates::word_list(&self.tags),
             track: Some(self.track),
             sound: self.sound.as_ref().map(|s| s.iter().map(|x| *x as f32).collect()),
-            artists: self.artists.clone(),
-            credits: self.credits.clone(),
-            credit_names: self.credit_names.clone(),
+            artists: cratarr_rules::crates::word_list(&self.artists),
+            credits: cratarr_rules::crates::word_list(&self.credits),
+            credit_names: cratarr_rules::crates::word_list(&self.credit_names),
             clap_moods: self.clap_moods.map(|m| m.map(|x| x as f32)),
             length: self.length,
             quality: self.quality.clone(),
             key: self.key.clone(),
-            release_types: self.release_types.clone(),
+            release_types: cratarr_rules::crates::word_list(&self.release_types),
             album: Some(Arc::from(self.album.as_str())),
-            labels: self.labels.clone(),
-            file_words: None,
+            labels: cratarr_rules::crates::word_list(&self.labels),
+            label_ids: Vec::new(),
+            read_words: None,
         }
     }
 }
@@ -266,6 +300,9 @@ struct CrateCase {
     not_known: bool,
     /// The catalogue folders switched off.
     off: Vec<i64>,
+    /// The catalogue folders the crate leaves out (its own rows, `CrateDef.off`; CU19): none, every library.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    crate_off: Vec<i64>,
     /// What switching every library on would show.
     every: bool,
     /// "Similar by": what makes music alike, the first counting most; none, all alike.
@@ -298,8 +335,8 @@ fn crate_answer(lib: &Shared, files: &[Facts], alike: &Alike, c: &CrateCase) -> 
     let uses: HashMap<String, Use> = lib.listener.uses.iter().map(|(line, u)| (line.clone(), Use { plays: u.plays, last: u.last, rating: u.rating, skips: u.skips })).collect();
     let known = !c.not_known;
     let world = World { membership: &membership, favourites: known.then_some(&favourites), favourite_albums: known.then_some(&albums), uses: known.then_some(&uses), now: lib.now, fits: known.then_some(&fits) };
-    let (off, by): (HashSet<i64>, Weights) = (c.off.iter().copied().collect(), Weights::ranked(&c.by));
-    View { files, switched_off: &off, world, by: &by, alike: || alike }.select(&c.conditions, c.every)
+    let (off, rows, by): (HashSet<i64>, HashSet<i64>, Weights) = (c.off.iter().copied().collect(), c.crate_off.iter().copied().collect(), Weights::ranked(&c.by));
+    View { files, switched_off: &off, crate_off: &rows, world, by: &by, alike: || alike }.select(&c.conditions, c.every)
 }
 
 fn radio_answer(index: &Index, c: &RadioCase) -> Vec<String> {
@@ -352,6 +389,19 @@ const ASKS: [(Mode, RadioBy); 11] = [
     (Mode::Radio, RadioBy::Era),
 ];
 
+/// A credit line's credited artists as the shared library was written (`library.json`'s `credits` and `credit_names`): each artist
+/// by its name's key, the cases' stand-in for the catalogue's ids. Data, as written; since 3a-3 no rule cuts a credit's text, so the
+/// lines that name several say who here.
+fn credited_as_written(line: &str) -> (Vec<String>, Vec<String>) {
+    let parts: Vec<&str> = match line {
+        "Lamp Theory feat. Vale Sisters" => vec!["Lamp Theory", "Vale Sisters"],
+        "Dusk Harbour & Night Ferry" => vec!["Dusk Harbour & Night Ferry", "Dusk Harbour", "Night Ferry"],
+        "Kiln & Ash" => vec!["Kiln & Ash", "Kiln", "Ash"],
+        one => vec![one],
+    };
+    parts.into_iter().map(|p| (excluded_artists::key(p), p.to_string())).unzip()
+}
+
 /// The library the cases read. A record's tracks sit near one sound, so a Sounds like has something to find; every fifth
 /// track was not heard, so what is not known has to count for nothing; numbers are rounded, to read as written everywhere.
 fn shared_library() -> Shared {
@@ -366,7 +416,7 @@ fn shared_library() -> Shared {
             let rel = format!("{}/{t:02}.flac", album.trim_start_matches("al-"));
             let heard = n % 5 != 0;
             let artists = vec![if artist.is_empty() { GUESTS[t % GUESTS.len()] } else { artist }.to_string()];
-            let (credits, credit_names) = excluded_artists::credited(&artists);
+            let (credits, credit_names) = credited_as_written(&artists[0]);
             let sound = heard.then(|| {
                 let raw: Vec<f64> = centre.iter().map(|c| c + 0.3 * (r.unit() - 0.5)).collect();
                 let length = raw.iter().map(|x| x * x).sum::<f64>().sqrt();
@@ -439,7 +489,7 @@ struct Also {
 }
 
 fn like(of: &[String], count: usize, a: Also) -> Value {
-    Value::Like { of: of.to_vec(), count, min: a.min, own: a.own, mode: a.mode, fresh: a.fresh, weights: a.weights, unlisted: a.unlisted, avoid: a.avoid }
+    Value::Like { of: of.to_vec(), count, min: a.min, own: a.own, mode: a.mode, fresh: a.fresh, weights: a.weights, unlisted: a.unlisted, records: false, avoid: a.avoid }
 }
 
 /// Every axis, what the crate's own conditions add unseen, every crate made when asked for, and the ways a Sounds like reads
@@ -522,6 +572,11 @@ fn crate_cases(lib: &Shared) -> Vec<CrateCase> {
         CrateCase { off: vec![1, 2], ..case("two libraries switched off", vec![is("genre", any(&["Ambient"]))]) },
         CrateCase { off: vec![1, 2], every: true, ..case("what switching them on would show", vec![is("genre", any(&["Ambient"]))]) },
         CrateCase { off: vec![0], ..case("a Sounds like over what is switched on", vec![is("like", like(one, 5, Also::default()))]) },
+        CrateCase { crate_off: vec![0], ..case("a crate leaving out a library", vec![is("genre", any(&["Ambient"]))]) },
+        CrateCase { crate_off: vec![0], off: vec![2], ..case("a crate's own libraries, then the switch: nothing left on", vec![is("genre", any(&["Ambient"]))]) },
+        CrateCase { crate_off: vec![0], off: vec![2], every: true, ..case("every library switched on keeps the crate's own", vec![is("genre", any(&["Ambient"]))]) },
+        CrateCase { crate_off: vec![0, 1, 2], ..case("a crate leaving out every library holds nothing", vec![is("genre", any(&["Ambient"]))]) },
+        CrateCase { crate_off: vec![1, 2], ..case("a Sounds like over the crate's own libraries", vec![is("like", like(one, 5, Also::default()))]) },
         CrateCase { not_known: true, ..case("favourites not known: nothing is one", vec![is("favourite", Value::Yes)]) },
         CrateCase { not_known: true, ..case("favourites not known, negated: everything", vec![not("favourite", Value::Yes)]) },
     ];
@@ -536,6 +591,8 @@ fn crate_cases(lib: &Shared) -> Vec<CrateCase> {
     let target = Target { energy: 30.0, mood: Some([0.2, 0.5, 0.7]) };
     for def in [
         crates::like_crate("like:one", "Like one track", one.to_vec(), 10),
+        // SL1: a record's Sounds like, its seeds its songs as the server and the device make it: none of the record's own.
+        crates::like_crate("like:al-harbour", "Like a record", lib.album("al-harbour"), 10),
         crates::playlist_crate("like:list:Mix", "Mix", mix, 10),
         crates::week_crate(crates::HOME_WEEK, week, 10),
         crates::moment_crate("like:now", "A rainy evening", target, 10),
@@ -646,6 +703,8 @@ const RNG: &str = include_str!("vectors/rng.json");
 const PICK: &str = include_str!("vectors/pick.json");
 const SHUFFLE: &str = include_str!("vectors/shuffle_order.json");
 const ADD: &str = include_str!("vectors/add_place.json");
+const PLAY: &str = include_str!("vectors/play_now.json");
+const JUMP: &str = include_str!("vectors/jump_place.json");
 const RESTORE: &str = include_str!("vectors/restore_order.json");
 const LIBRARY: &str = include_str!("vectors/library.json");
 const CRATES: &str = include_str!("vectors/crates.json");
@@ -685,6 +744,24 @@ fn adding_by_hand_answers_as_written() {
     assert!(!cases.is_empty());
     for c in cases {
         assert_eq!(add_place(&c.lanes, c.current, c.by), c.expected, "{}", c.name);
+    }
+}
+
+#[test]
+fn playing_now_answers_as_written() {
+    let cases: Vec<PlayCase> = serde_json::from_str(PLAY).unwrap();
+    assert!(!cases.is_empty());
+    for c in cases {
+        assert_eq!(play_now(&c.lanes, c.current, c.added, c.start, c.most), c.expected, "{}", c.name);
+    }
+}
+
+#[test]
+fn jumping_answers_as_written() {
+    let cases: Vec<JumpCase> = serde_json::from_str(JUMP).unwrap();
+    assert!(cases.len() >= 7);
+    for c in cases {
+        assert_eq!(jump_place(c.current, c.target, c.len), c.expected, "{}", c.name);
     }
 }
 
@@ -828,7 +905,7 @@ fn held(lib: &Shared) -> (index::Index, HashMap<String, String>) {
         moved.insert(id.clone(), format!("ar-{number}"));
         match rows.artists.iter_mut().find(|a| a.id == number) {
             Some(a) => a.spelled.push(name.clone()),
-            None => rows.artists.push(Artist { id: number, name: name.clone(), sort: name.to_lowercase(), spelled: Vec::new() }),
+            None => rows.artists.push(Artist { id: number, name: name.clone(), sort: name.to_lowercase(), spelled: Vec::new(), picture: None }),
         }
     }
     for f in &lib.files {
@@ -928,7 +1005,7 @@ fn device_library() -> Device {
         colour: Some(colour.into()),
         owner: owner.map(str::to_string),
     };
-    let artist = |id: i64, name: &str, sort: &str| Artist { id, name: name.into(), sort: sort.into(), spelled: Vec::new() };
+    let artist = |id: i64, name: &str, sort: &str| Artist { id, name: name.into(), sort: sort.into(), spelled: Vec::new(), picture: None };
     let copy = |library: i64, dir: &str, format: &str, min_kbps: u32, bits: Option<u32>, size: u64, tracks: u32| index::RecordCopy {
         library,
         dir: dir.into(),
@@ -968,6 +1045,8 @@ fn device_library() -> Device {
         secondary: vec!["live".into()],
         genres: vec!["Jazz".into(), "Soul".into()],
         copies: vec![copy(1, "Ana Bell/First Light", "FLAC", 900, Some(16), 5_000, 2), copy(2, "First Light", "MP3", 320, None, 2_000, 2)],
+        // Tied to two labels (LBL.7, UPG.10): its tracks say them by id.
+        label_ids: vec![301, 304],
         ..index::Record::default()
     };
     let second_wind = index::Record {
@@ -1011,7 +1090,9 @@ fn device_library() -> Device {
     let calm = track(103, 11, 2, "Calm", &[1, 2], "Ana Bell/Second Wind/02.flac", &[1], None);
     let mine = track(104, 12, 1, "Mine", &[3], "../own/Mo/Own Thing/01.opus", &[3], Some(60.0));
     let fresh = track(105, 13, 1, "Fresh", &[4], "Vera/New Day/01.flac", &[1], Some(30.0));
-    let artists = vec![artist(1, "Ana Bell", "bell, ana"), artist(2, "The Quiet", "quiet, the"), artist(3, "Mo", "mo")];
+    // Ana Bell with a photo, her picture field's versioned address (PIC.2, PIC.5); the others the stand-in.
+    let ana = Artist { picture: Some("/api/artists/ar-1/photo?v=5c0ffee5c0ffee50".into()), ..artist(1, "Ana Bell", "bell, ana") };
+    let artists = vec![ana, artist(2, "The Quiet", "quiet, the"), artist(3, "Mo", "mo")];
     let vera = artist(4, "Vera", "vera");
     let before = Rows {
         libraries: libraries.clone(),
@@ -1033,7 +1114,16 @@ fn device_library() -> Device {
         (index::Sounds::build(5, &[(100, sound(0.25)), (101, sound(0.5)), (103, sound(0.75))]), index::Sounds::build(9, &[(100, sound(0.25)), (101, sound(0.625)), (105, sound(0.125))]));
     let sound_changes = sounds_after.changes(5, &[101, 103, 105]);
     let hearted = Kept { id: "hearted".into(), name: "Hearted".into(), conditions: vec![Condition::new("favourite", false, Value::Yes)], listed: true, ..Kept::default() };
-    let own = Own { favourites: vec![101, 102], crates: vec![hearted.clone()], lists: vec![List { id: "pl-1".into(), name: "Mix".into(), tracks: vec![100] }], ..Own::default() };
+    let own = Own {
+        favourites: vec![101, 102],
+        crates: vec![hearted.clone()],
+        lists: vec![List { id: "pl-1".into(), name: "Mix".into(), tracks: vec![100] }],
+        // A label put out that no record here is tied to (LBL.7): carried in the account's part, leaving none of these tracks out, as
+        // the page's tests of this account's crates, rows and picks read First Light's (LBL.7's leaving out is the rules' own test,
+        // `labels_out_leave_out_their_records`).
+        labels_out: vec!["la-302".into()],
+        ..Own::default()
+    };
     let marks = [index::Mark { track: 102, fit: Some(0.9), ..index::Mark::default() }, index::Mark { track: 101, fit: Some(0.25), plays: 2, last: Some(1_700_000_000), ..index::Mark::default() }];
     let own = index::Marks::build(1_800_000_000, &marks).with_own(serde_json::to_string(&own).unwrap());
     // The same crate saved by another account, who hearted another track and played it.
@@ -1116,11 +1206,11 @@ fn write() {
         serde_json::to_value([
             pick_case("play: the first ones, in order", 20, How::Play, None, 8, 1),
             pick_case("play from a track far from the end", 20, How::Play, Some(5), 8, 1),
-            pick_case("play from a track near the end: those before fill up", 20, How::Play, Some(17), 8, 1),
+            pick_case("play from a track near the end: it and what follows only", 20, How::Play, Some(17), 8, 1),
             pick_case("play from a track not in it: from the start", 5, How::Play, Some(9), 8, 1),
             pick_case("play next takes them in order", 20, How::Next, None, 8, 1),
             pick_case("add to queue takes them in order", 20, How::Last, Some(3), 8, 1),
-            pick_case("play over the cap: the first 500", 600, How::Play, Some(450), 500, 1),
+            pick_case("play over the cap: from the track on, at most 500", 600, How::Play, Some(450), 500, 1),
             pick_case("shuffle draws from all of it", 20, How::Shuffle, None, 8, 7),
             pick_case("shuffle from a track: it first", 20, How::Shuffle, Some(13), 8, 7),
             pick_case("a small collection shuffles whole", 6, How::Shuffle, None, 500, 3),
@@ -1143,9 +1233,44 @@ fn write() {
         "add_place.json",
         serde_json::to_value([
             add_case("play next: right after the playing one", "wwnnwa", Some(1), ByHand::Next),
-            add_case("add to queue: after those added by hand", "wwnnwa", Some(1), ByHand::Last),
-            add_case("add to queue with none added", "wwwa", Some(0), ByHand::Last),
+            add_case("add to queue: after the queue's own, past those played next", "wwnnwa", Some(1), ByHand::Last),
+            add_case("add to queue with none added: after the album, ahead of Autoplay's tail", "wwwwa", Some(0), ByHand::Last),
+            add_case("add to queue with nothing after the album: at its end", "wwwa", Some(0), ByHand::Last),
+            add_case("added to queue before: after them, in the order added", "wwnwn", Some(0), ByHand::Last),
+            add_case("Radio's inserts still to come: after them", "wrrraa", Some(0), ByHand::Last),
+            add_case("a lane the rules do not know: after it", "wwxwa", Some(0), ByHand::Last),
+            add_case("only Autoplay's tail to come: right after the playing one", "wwaa", Some(1), ByHand::Last),
+            add_case("Autoplay's track plays: right after it, ahead of the rest of its tail", "wwaaa", Some(3), ByHand::Last),
             add_case("nothing plays: at the end", "www", None, ByHand::Next),
+            add_case("nothing plays, add to queue: at the end", "www", None, ByHand::Last),
+        ])
+        .unwrap(),
+    );
+    save(
+        "play_now.json",
+        serde_json::to_value([
+            play_case("an album's Play: in right after the playing track, all that was to come after it", "wnwwwn", Some(0), 3, 0, 500),
+            play_case("Autoplay's tail goes: it chooses again from the new album", "wwaa", Some(0), 2, 0, 500),
+            play_case("Radio's inserts still to come keep their lane, after the album", "wrrw", Some(0), 1, 0, 500),
+            play_case("from its track 3: the tracks before it left out, it starts", "ww", Some(0), 3, 2, 500),
+            play_case("nothing plays: the album alone, from its track", "ww", None, 2, 1, 500),
+            play_case("what was played stays, before the album", "www", Some(2), 1, 0, 500),
+            play_case("over the cap: the oldest played go first", "wwww", Some(2), 2, 0, 5),
+            play_case("a lane not known keeps its own", "wx", Some(0), 1, 0, 500),
+            play_case("Autoplay's track plays: it stays as played, the rest of its tail goes", "waa", Some(1), 1, 0, 500),
+        ])
+        .unwrap(),
+    );
+    save(
+        "jump_place.json",
+        serde_json::to_value([
+            jump_case("a later track: moved right after the playing one", Some(0), 3, 5),
+            jump_case("the last one, two along", Some(1), 4, 5),
+            jump_case("the next one: where it is", Some(0), 1, 5),
+            jump_case("the playing one: where it is", Some(2), 2, 5),
+            jump_case("a played one (Back): where it is", Some(3), 1, 5),
+            jump_case("nothing plays: to the front", None, 3, 5),
+            jump_case("the queue ended: every track played, where it is", Some(5), 2, 5),
         ])
         .unwrap(),
     );
@@ -1158,4 +1283,77 @@ fn write() {
         ])
         .unwrap(),
     );
+}
+
+// --- The pairing (SCENARIOS-PAIR01 PAIR01.8): one function, the same pairs from the server's build and the device's ---
+
+const ASSIGN: &str = include_str!("vectors/assign.json");
+
+/// A track or a file as the cases write it. The caller's verdict is the cases' own stand-in for the title rule (identity's,
+/// C4): two titles written the same, then `fit`'s length rule.
+#[derive(Debug, Deserialize)]
+struct PairSide {
+    title: String,
+    #[serde(default)]
+    key: String,
+    disc: Option<u32>,
+    number: Option<u32>,
+    length_ms: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AssignCase {
+    about: String,
+    tracks: Vec<PairSide>,
+    files: Vec<PairSide>,
+    pairs: Vec<(usize, usize)>,
+}
+
+fn side(s: &PairSide) -> Side<'_> {
+    Side { disc: s.disc, number: s.number, key: &s.key, length_ms: s.length_ms }
+}
+
+#[test]
+fn the_device_pairs_as_the_server() {
+    let cases: Vec<AssignCase> = serde_json::from_str(ASSIGN).unwrap();
+    assert!(cases.len() >= 20, "PAIR01's rows");
+    for c in &cases {
+        let tracks: Vec<Side> = c.tracks.iter().map(side).collect();
+        let files: Vec<Side> = c.files.iter().map(side).collect();
+        let verdict = |t: usize, f: usize| if c.tracks[t].title == c.files[f].title { fit(c.tracks[t].length_ms, c.files[f].length_ms) } else { Fit::No };
+        assert_eq!(assign(&tracks, &files, verdict), c.pairs, "{}", c.about);
+    }
+}
+
+// --- The holding (SCENARIOS-DC1 HD1, HD12): the one had rule, the same answer from the server's build and the device's ---
+
+const HOLDING: &str = include_str!("vectors/holding.json");
+
+#[derive(Debug, Deserialize)]
+struct HoldingCase {
+    about: String,
+    copies: Vec<CopyFacts>,
+    shortest: Option<u16>,
+    /// VR12 rule 6: the only lists kept are guesses' (none judges).
+    #[serde(default)]
+    guessed: bool,
+    viewer: String,
+    without: Vec<i64>,
+    holding: Holding,
+}
+
+/// HD12's rules half: the device's index is built from `holding()` and the device answers by the same rules, so every row of
+/// the vectors says one holding on both (the app's half, `the_index_is_built_from_holding_and_resolve`, comes with the wiring).
+#[test]
+fn the_device_and_the_server_say_one_holding() {
+    let cases: Vec<HoldingCase> = serde_json::from_str(HOLDING).unwrap();
+    assert!(cases.len() >= 10, "HD1's ten rows at least");
+    for c in &cases {
+        let kept = if c.guessed { Lists::OnlyGuesses } else { Lists::of(c.shortest) };
+        assert_eq!(holding_of(&c.copies, kept, &c.viewer, &On::without(&c.without)), c.holding, "{}", c.about);
+        if !c.guessed {
+            assert_eq!(holding(&c.copies, c.shortest, &c.viewer, &On::without(&c.without)), c.holding, "{}", c.about);
+        }
+    }
+    assert!(cases.iter().any(|c| c.guessed && c.holding == Holding::Unknown), "rule 6's rows (M5)");
 }

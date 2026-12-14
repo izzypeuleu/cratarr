@@ -6,6 +6,7 @@
 // again waits longer, never for good. And what failed while the live channel was down, or in the moments before it was seen
 // to drop, is forgotten when it comes back.
 import { stream } from './events.svelte';
+import { isArtistPicture } from './artistPicture';
 
 /** How long before the channel is seen to drop a failure may still be the network's: a request in flight fails first. */
 export const GRACE_MS = 30_000;
@@ -47,7 +48,8 @@ export function failures(): Failures {
   return {
     failed,
     note(src: string, status = answered(src)) {
-      if (status === NO_COVER) {
+      // An artist's picture is never "no cover" (PIC.5): its address is the field's, versioned; one failing is asked again.
+      if (status === NO_COVER && !isArtistPicture(src)) {
         clearTimeout(again.get(src));
         again.delete(src);
         none.add(src);

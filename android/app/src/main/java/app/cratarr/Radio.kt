@@ -43,8 +43,8 @@ private object Scorer {
     val asks = Executors.newSingleThreadExecutor()
     val main = Handler(Looper.getMainLooper())
 
-    /** Cratarr's choice; null without an answer (offline). */
-    fun ask(context: Context, server: String, body: JSONObject): JSONArray? = try {
+    /** Cratarr's choice, with why where it found nothing; null without an answer (offline). */
+    fun ask(context: Context, server: String, body: JSONObject): Answer? = try {
         val c = Net.open(context, "${server.trimEnd('/')}/api/radio/next")
         c.requestMethod = "POST"
         c.connectTimeout = 5_000
@@ -55,7 +55,7 @@ private object Scorer {
         val ok = Net.code(context, c) in 200..299
         val text = if (ok) c.inputStream.bufferedReader().use { it.readText() } else null
         c.disconnect()
-        text?.let { JSONObject(it).optJSONArray("tracks") }
+        Answer.of(text, "cratarr")
     } catch (e: Exception) {
         Log.w(TAG, "radio: ${e.message}")
         null
@@ -67,21 +67,21 @@ private object Scorer {
     private fun keyOf(track: JSONObject) = "${track.optString("source")}/${track.optString("id")}"
 
     /** Without a connection: what this device answers for `ask` among what plays here; with nothing kept to answer from, of the downloads
-     *  not in the queue, `artists` first (`any`: in any order), at most `count`, in `lane`. No rules library: nothing. */
-    fun offline(context: Context, ask: JSONObject, queue: List<JSONObject>, artists: Set<String>, any: Boolean, count: Int, lane: String): JSONArray {
+     *  not in the queue, `artists` first (`any`: in any order), at most `count`, in `lane`. No rules library: it cannot choose. */
+    fun offline(context: Context, ask: JSONObject, queue: List<JSONObject>, artists: Set<String>, any: Boolean, count: Int, lane: String): Answer {
         val downloaded = Downloads.list(context).optJSONArray("tracks") ?: JSONArray()
         val kept = (0 until downloaded.length())
             .mapNotNull { downloaded.optJSONObject(it) }
             .filter { it.optJSONObject("download")?.optString("state") == "done" }
         return try {
             val here = kept.filter { it.optString("source") == CRATARR }.map { it.optString("id") }
-            DeviceAnswers.pick(context, ask, here) ?: run {
+            Answer.of(DeviceAnswers.pick(context, ask, here), "offline") ?: run {
                 val picks = picksFromKept(kept.map { KeptPick(keyOf(it), it.optString("artist").ifEmpty { null }) }, queue.map(::keyOf), artists.toList(), any, count.toUInt(), Random.nextLong(Long.MAX_VALUE shr 11).toULong())
-                JSONArray(picks.map { JSONObject(kept[it.toInt()].toString()).apply { remove("download"); remove("added"); remove("entry"); remove("n"); remove("asked_by"); put("lane", lane) } })
+                Answer.of(JSONArray(picks.map { JSONObject(kept[it.toInt()].toString()).apply { remove("download"); remove("added"); remove("entry"); remove("n"); remove("asked_by"); put("lane", lane) } }), "offline")
             }
         } catch (e: LinkageError) {
             Log.w(TAG, "radio: no rules library: $e")
-            JSONArray()
+            Answer.noRules()
         }
     }
 
@@ -121,8 +121,8 @@ object Radio {
     /** What its tracks are like: the track (the first, the default), its artist, its era. */
     val BYS = listOf("track", "artist", "era")
 
-    /** The playing track's entry asked for, while it is being asked: one ask per track. */
-    @Volatile private var asking: String? = null
+    /** The playing track's turn: asked once, an empty answer said once and kept while it plays (SCENARIOS-RD1 RD1.3). */
+    internal val turn = Turn(LANE)
 
     fun on(context: Context): Boolean = Prefs(context).radioOn
 
@@ -135,15 +135,14 @@ object Radio {
         count?.let { prefs.radioCount = it }
         prefs.radioOn = on
         val other = (was.second to was.third) != (prefs.radioBy to prefs.radioCount)
-        if (!on || (was.first && other)) {
-            Scorer.dropAhead(player, LANE)
-            asking = null
-        }
+        if (!on || (was.first && other)) Scorer.dropAhead(player, LANE)
+        // A setting's change takes the mark off, as the page's `setRadio` does: the playing track is asked once anew.
+        if (was != Triple(prefs.radioOn, prefs.radioBy, prefs.radioCount)) turn.forget()
     }
 
     /** The playing track asked for no more: it gets its inserts anew. */
     fun forget() {
-        asking = null
+        turn.forget()
     }
 
     /** As reports and the page say it. */
@@ -182,7 +181,7 @@ object Radio {
         if (c < 0 || c >= count) return
         val playing = trackOf(player.getMediaItemAt(c)) ?: return
         val key = playing.optString("entry").ifEmpty { "$c" }
-        if (asking == key || placeFor(player) == null) return
+        if (placeFor(player) == null || !turn.asks(key)) return
         val queue = Scorer.tracksOf(player)
         val (by, n) = by(context) to count(context)
         val skip = SkipFavourites.on(context)
@@ -195,22 +194,28 @@ object Radio {
             .put("last", playing.optString("id"))
             .put("count", n)
         val app = context.applicationContext
-        asking = key
+        val track = trackKey(playing) ?: key
         Scorer.asks.execute {
             val artists = setOfNotNull(playing.optString("artist").takeIf { it.isNotEmpty() })
             val got = if (mix != null) {
-                Servers.mix(app, mix, playing.optString("id"), n, queue.map { it.optString("id") }.toSet(), LANE)
+                Answer.of(Servers.mix(app, mix, playing.optString("id"), n, queue.map { it.optString("id") }.toSet(), LANE), "mix")
             } else {
                 server?.let { Scorer.ask(app, it, ask) } ?: Scorer.offline(app, ask, queue, artists, false, n, LANE)
             }
             Scorer.main.post {
-                if (asking == key) asking = null
-                // Still on as asked, still that track, still without its inserts.
-                if (!on(app) || by(app) != by || count(app) != n || SkipFavourites.on(app) != skip || got.length() == 0) return@post
+                // Still on as asked, still that track: else it says nothing (RD1.2's late answer).
                 val now = player.currentMediaItem?.let(::trackOf)?.optString("entry")?.ifEmpty { null } ?: "${player.currentMediaItemIndex}"
-                if (now != key) return@post
+                val current = on(app) && by(app) == by && count(app) == n && SkipFavourites.on(app) == skip && now == key
+                // Being prepared: asked again quietly on the backoff, while it is still that track (no notice, no line).
+                if (got.preparing) {
+                    turn.notYet(key)
+                    if (current) Scorer.main.postDelayed({ insert(app, player, server, locate) }, Answer.PREPARING_MS)
+                    return@post
+                }
+                if (turn.answered(key, current, got, track)) Said.line(app, "radio", got, "track" to track, "by" to by, "count" to n)
+                if (!current || got.tracks.length() == 0) return@post
                 val at = placeFor(player) ?: return@post
-                player.addMediaItems(at, mediaItems(got).map(locate))
+                player.addMediaItems(at, mediaItems(got.tracks).map(locate))
             }
         }
     }
@@ -233,11 +238,15 @@ object Autoplay {
 
     @Volatile private var filling = false
 
+    /** The turn of the playing track, the queue and Autoplay as they stand: an empty answer is not asked again while they do (RD1). */
+    internal val turn = Turn(LANE)
+
     fun get(context: Context): State? = Prefs(context).autoplay
 
     /** On, as `state`, or off (null: its tracks to come go). On turns repeat all off. */
     fun set(context: Context, player: Player, state: State?) {
         Prefs(context).autoplay = state
+        turn.forget()
         if (state == null) {
             Scorer.dropAhead(player, LANE)
             return
@@ -312,6 +321,9 @@ object Autoplay {
             .put("exclude", JSONArray(queue.map { it.optString("id") }))
             .put("last", playing?.optString("id") ?: JSONObject.NULL)
             .put("count", batch)
+        val key = Turn.autoplayKey(playing?.optString("entry")?.ifEmpty { null } ?: "$c", queue.map { it.optString("id") }, ask.toString(), skip)
+        if (!turn.asks(key)) return
+        val track = trackKey(playing) ?: key
         val app = context.applicationContext
         val who = Who.current(app)
         filling = true
@@ -322,21 +334,126 @@ object Autoplay {
             }
             val got = if (mix != null) {
                 val from = playing?.optString("id")?.ifEmpty { null } ?: own.lastOrNull()?.optString("id")
-                from?.let { Servers.mix(app, mix, it, batch, queue.map { t -> t.optString("id") }.toSet(), LANE) } ?: JSONArray()
+                Answer.of(from?.let { Servers.mix(app, mix, it, batch, queue.map { t -> t.optString("id") }.toSet(), LANE) } ?: JSONArray(), "mix")
             } else {
                 server?.let { Scorer.ask(app, it, ask) } ?: Scorer.offline(app, ask, queue, artists, a.mode == "random", batch, LANE)
             }
             Scorer.main.post {
                 filling = false
-                // Asked for another's queue: its own account's asks for itself.
+                // Asked for another's queue: its own account's asks for itself (another queue: another turn).
                 if (Who.current(app) != who) return@post
+                val current = get(app) == a && SkipFavourites.on(app) == skip
+                // Being prepared: asked again quietly on the backoff (no notice, no line).
+                if (got.preparing) {
+                    turn.notYet(key)
+                    if (current) Scorer.main.postDelayed({ fill(app, player, server, locate) }, Answer.PREPARING_MS)
+                    return@post
+                }
+                if (turn.answered(key, current, got, track)) Said.line(app, "autoplay", got, "track" to track, "mode" to a.mode, "count" to batch)
                 // Off meanwhile, or asked before favourites were ignored (or no longer): what came is not wanted.
-                if (get(app) == null || SkipFavourites.on(app) != skip || got.length() == 0) {
+                if (get(app) == null || SkipFavourites.on(app) != skip || got.tracks.length() == 0) {
                     if (SkipFavourites.on(app) != skip) fill(app, player, server, locate)
                     return@post
                 }
-                player.addMediaItems(mediaItems(got).map(locate))
+                player.addMediaItems(mediaItems(got.tracks).map(locate))
             }
+        }
+    }
+}
+
+/** What Cratarr, a server's mix or this device answered for a lane: its tracks, why where there are none (SCENARIOS-RD1: the rules'
+ *  word, `rules::radio::nothing_why`, never worked out here), and where it came from (`cratarr`, `mix`, `offline`). */
+internal class Answer(val tracks: JSONArray, val why: String?, val from: String, val preparing: Boolean = false) {
+    companion object {
+        /** How long a "being prepared" answer waits before it is asked again (SCENARIOS-S3.1), as the page's look-again backoff. */
+        const val PREPARING_MS = 4_000L
+
+        /** No rule says why (a server's mix, the downloads): the listener still learns nothing came (Q-RD1-2's ruling). */
+        const val UNKNOWN = "unknown"
+
+        /** This device has no rules library, so it cannot choose offline (Q-RD1-4): a notice of its own, not a rules reason. */
+        const val NO_RULES = "no_rules"
+
+        /** An answer's JSON as Cratarr and this device's rules give it (`{tracks, why?}`); null for none. */
+        fun of(text: String?, from: String): Answer? = text?.let { JSONObject(it) }?.let { o ->
+            // Being prepared (SCENARIOS-S3.1, a fresh server): not yet, never "nothing found"; asked again on the backoff.
+            if (o.optBoolean("preparing") && !o.has("tracks")) return@let Answer(JSONArray(), null, from, preparing = true)
+            val tracks = o.optJSONArray("tracks") ?: JSONArray()
+            Answer(tracks, if (tracks.length() == 0) (o.opt("why") as? String)?.ifEmpty { null } ?: UNKNOWN else null, from)
+        }
+
+        /** A source's tracks with no rule of its own (a server's mix, the downloads). */
+        fun of(tracks: JSONArray, from: String) = Answer(tracks, if (tracks.length() == 0) UNKNOWN else null, from)
+
+        /** This device with no rules library. */
+        fun noRules() = Answer(JSONArray(), NO_RULES, "offline")
+    }
+}
+
+/**
+ * One lane's asks for the playing track's turn (SCENARIOS-RD1 RD1.3), as the page keeps its marks: asked once; an empty answer keeps
+ * its mark, so nothing asks again while that turn stands (Radio.kt:207 cleared it, and every queue change asked again), and stands in
+ * the reports as its `notice` while its track plays. An answer with tracks, or one that comes late, lets the mark go. A setting's
+ * change forgets both.
+ */
+internal class Turn(private val what: String) {
+    class Notice(val what: String, val why: String, val track: String)
+
+    @Volatile private var mark: String? = null
+    @Volatile private var notice: Notice? = null
+
+    /** Whether to ask for `key`'s turn: once, marked as asked. Another turn's word no longer stands. */
+    @Synchronized fun asks(key: String): Boolean {
+        if (mark == key) return false
+        mark = key
+        notice = null
+        return true
+    }
+
+    /** `key`'s answer, `current` while it is still that turn as asked. True where it found nothing: said once, the caller's line. */
+    @Synchronized fun answered(key: String, current: Boolean, answer: Answer, track: String): Boolean {
+        if (!current || answer.tracks.length() > 0) {
+            if (mark == key) mark = null
+            return false
+        }
+        notice = Notice(what, answer.why ?: Answer.UNKNOWN, track)
+        return true
+    }
+
+    @Synchronized fun forget() {
+        mark = null
+        notice = null
+    }
+
+    /** `key`'s answer was "being prepared" (SCENARIOS-S3.1): not an answer; its mark goes, so it is asked again, and nothing is said. */
+    @Synchronized fun notYet(key: String) {
+        if (mark == key) mark = null
+    }
+
+    /** Its word for a report, while its track plays. */
+    fun notice(playing: String?): Notice? = notice?.takeIf { it.track == playing }
+
+    companion object {
+        /** Autoplay's turn: the playing entry, the queue, its setting and Ignore favourites (Q-RD1-3: not asked again while they stand). */
+        fun autoplayKey(entry: String, queue: List<String>, autoplay: String, skip: Boolean) = "$entry|${queue.joinToString(",")}|$autoplay|$skip"
+    }
+}
+
+/** A track's key as the page has it (`source/id/entry`): what a notice names. */
+internal fun trackKey(track: JSONObject?): String? = track?.let { "${it.optString("source")}/${it.optString("id")}/${it.optString("entry")}" }
+
+/** The reports' `notice` (RD1.4: `{what, why, track}` while it stands, else null): Radio's for the playing track, else Autoplay's. */
+internal object Said {
+    fun json(playing: String?): Any = (Radio.turn.notice(playing) ?: Autoplay.turn.notice(playing))
+        ?.let { JSONObject().put("what", it.what).put("why", it.why).put("track", it.track) } ?: JSONObject.NULL
+
+    /** The one line, in the device log to Cratarr (RD1.3): what found nothing, why, from where, with the lane's own fields. A device
+     *  that cannot choose is an error (Q-RD1-4). */
+    fun line(app: Context, what: String, answer: Answer, vararg fields: Pair<String, Any?>) {
+        if (answer.why == Answer.NO_RULES) {
+            LinkLog.add(app, "error", "playback", "$what cannot choose offline", "from" to answer.from, *fields)
+        } else {
+            LinkLog.add(app, "warn", "playback", "$what found nothing", "why" to answer.why, "from" to answer.from, *fields)
         }
     }
 }

@@ -13,12 +13,13 @@
   import { fromAction } from 'svelte/attachments';
   import { longpress } from './longpress';
   import { classical, loadComposers, openComposer } from './classical.svelte';
-  import { fit } from './columns.svelte';
+  import { columnOrder, fit } from './columns.svelte';
   import { headCells as headCellsOf, headSort, type Order } from './columnHead';
   import { plural } from './insights.svelte';
   import { libraryLayoutShown } from './layouts';
   import { ALBUM_WIDTHS, COMPOSER_ORDERS, howMany, matchesSearch, pageView, searchNone } from './pageView.svelte';
-  import { prefs, type ComposerOrder } from './prefs.svelte';
+  import { prefs } from './prefs.svelte';
+  import type { ArtistOrderKey } from './generated/ArtistOrderKey';
   import { composersInOrder } from './composers';
 
   $effect(() => loadComposers());
@@ -38,11 +39,10 @@
 
   // The table's columns as many as the width allows (decision 0042), its names ordering it.
   const tableCols = $derived(table ? fit('composers', width) : []);
-  const ORDER_OF: Partial<Record<string, ComposerOrder>> = { records: 'records' };
-  const now = $derived<Order<ComposerOrder>>({ key: prefs.composerOrder, down: prefs.composerDown });
-  const setOrder = (o: Order<ComposerOrder>) => ((prefs.composerOrder = o.key), (prefs.composerDown = o.down));
-  const headCells = $derived<Cell[]>(headCellsOf(tableCols, (id) => ORDER_OF[id], now, COMPOSER_ORDERS, setOrder));
-  const headSorts = $derived({ title: headSort<ComposerOrder>('name', now, COMPOSER_ORDERS, setOrder) });
+  const now = $derived<Order<ArtistOrderKey>>({ key: prefs.composerOrder, down: prefs.composerDown });
+  const setOrder = (o: Order<ArtistOrderKey>) => ((prefs.composerOrder = o.key), (prefs.composerDown = o.down));
+  const headCells = $derived<Cell[]>(headCellsOf(tableCols, (id) => columnOrder<ArtistOrderKey>('composers', id), now, COMPOSER_ORDERS, setOrder));
+  const headSorts = $derived({ title: headSort<ArtistOrderKey>('name', now, COMPOSER_ORDERS, setOrder) });
   /** A long press on the column names: View, where the columns are chosen (as the albums' table). */
   let columnsOpen = $state(false);
   const headPress = fromAction(longpress, () => () => (columnsOpen = true));

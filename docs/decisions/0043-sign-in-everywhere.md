@@ -106,3 +106,14 @@ The audit, finding 3. With `sessions.sqlite` gone and the accounts still there, 
 before this decision, started with the requirement off, and made anyone who reached it the owner. Nothing from before it
 is left to keep working, so a missing record now means on, whatever else the data folder holds, and the log says so. Off
 is only ever what Authentication's switch says, with the password.
+
+## Amendment (2026-12-03): the signature in the path, and Kodi's playlist kept good
+
+0.18.7's log: 220,000 refusals of the bedroom's Kodi in a week, "not signed in", about one a second on the track Kodi
+held. Kodi's file checks (polled by an add-on) drop an address's query, and the signature was in it. A signed link now
+carries it at its path's head, `/s/<expires>/<signature>/<path>`, taken off before the routes are matched; what the query
+names stays in the query, unsigned, as before. The query form is no way in. Still a day, still that path only.
+
+Kodi's playlist is kept good (the owner chose renewal when Cratarr reconnects to Kodi): an address of the queue's with
+less than half a day left, or of the old form, is signed anew in place, the nearest to play first, a few at a time; never
+the one playing, never one of Kodi's own. So a restart, or a queue kept longer than a day, leaves no address run out.

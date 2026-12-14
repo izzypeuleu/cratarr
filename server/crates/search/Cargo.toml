@@ -1,0 +1,37 @@
+[package]
+name = "cratarr-search"
+description = "Cratarr's search over records, tracks, artists, crates and what is missing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[features]
+# Test helpers and hooks, for the tests of the crates above: only dev-dependencies turn it on (SPLIT-PLAN 5.4).
+test-utils = []
+
+[dependencies]
+cratarr-domain.workspace = true
+cratarr-rules.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+tracing.workspace = true
+# SE3: named directly, the re-export chain gone
+cratarr-base.workspace = true
+cratarr-core.workspace = true
+cratarr-crates.workspace = true
+cratarr-playlists.workspace = true
+cratarr-records.workspace = true
+cratarr-requests.workspace = true
+cratarr-served.workspace = true
+cratarr-store.workspace = true
+cratarr-library.workspace = true
+
+[dev-dependencies]
+cratarr-test-utils.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

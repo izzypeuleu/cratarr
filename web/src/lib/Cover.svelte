@@ -41,7 +41,9 @@
   // everywhere. It fills its box and takes the box's corners, so the place that draws it sizes and rounds the box. A
   // place on another ground (the visuals' sheets) sets --cover-tile and --cover-mark.
   import Mark from './Mark.svelte';
-  import { sizable, sizedCover } from './coverSize';
+  import Icon from './Icon.svelte';
+  import { ICON_OF } from './menuTable';
+  import { coverAsk, sizable } from './coverSize';
 
   /** `onready`: its picture in (or failed, its stand-in shown). `whole`: the whole picture, whatever its box: the player's and a
    *  panel's own (finding 86). */
@@ -51,13 +53,24 @@
     whole = false,
     onfail,
     onready,
-  }: { src: string | null | undefined; lazy?: boolean; whole?: boolean; onfail?: (src: string) => void; onready?: () => void } = $props();
+    artist = false,
+  }: {
+    src: string | null | undefined;
+    lazy?: boolean;
+    whole?: boolean;
+    onfail?: (src: string) => void;
+    onready?: () => void;
+    /** An artist's picture (PIC.2): its stand-in is the artist's mark, never a record's. */
+    artist?: boolean;
+  } = $props();
 
   // A list's cover is asked at about the size its box shows (lib/coverSize), so nothing is asked before the box is laid out. The
   // size only grows: a cover in is never asked again smaller.
   let box = $state(0);
   const sized = $derived(!!src && !whole && sizable(src));
-  const asked = $derived(!src ? null : !sized ? src : box ? sizedCover(src, box) : null);
+  // What it draws (lib/coverSize coverAsk): a list's cover at its size, asked even where its whole picture failed elsewhere.
+  const choice = $derived(coverAsk(src, whole, box, failed));
+  const asked = $derived('ask' in choice ? choice.ask : null);
   const measure = (node: HTMLElement) => watchBox(node, (px) => px > box && (box = px));
 
   function fail(e: Event) {
@@ -73,8 +86,10 @@
   }
 </script>
 
-{#if src && !failed[src] && asked && !failed[asked]}
-  <img
+{#if asked}
+  <!-- A new image for each address (0.18.4): a reused image element keeps its old picture until the new one loads, so one page showed the
+       last record's cover under the next one's title for as long as its own took (21 s, 2026-12-02). -->
+  {#key asked}<img
     class="cover"
     src={asked}
     alt=""
@@ -84,13 +99,13 @@
     onerror={fail}
     onload={() => onready?.()}
     {@attach sized ? measure : undefined}
-  />
-{:else if src && !failed[src] && sized}
+  />{/key}
+{:else if 'measure' in choice}
   <!-- Its box, measured before anything is asked. -->
   <span class="cover" aria-hidden="true" {@attach measure}></span>
 {:else}
   <!-- Its stand-in is ready at once: one known to fail, or none to load (a flow shows it then, the owner 2026-10-26). -->
-  <span class="cover standin" aria-hidden="true" {@attach () => onready?.()}><Mark fill="currentColor" /></span>
+  <span class="cover standin" aria-hidden="true" {@attach () => onready?.()}>{#if artist}<Icon name={ICON_OF.artist} />{:else}<Mark fill="currentColor" />{/if}</span>
 {/if}
 
 <style>

@@ -1,4 +1,4 @@
-// No page asks whether it is offline (the owner's North Star, 2026-11-07; docs/architecture.md's Reads door): reads go through
+// No page asks whether it is offline (the owner's North Star, 2026-11-07; docs/explanation/architecture.md's Reads door): reads go through
 // lib/api's `read`, and lib/deviceIndex alone says where they come from. So `reach.away` may tell a control or a word what to do,
 // and a poller when to ask, and may not choose what a page reads. Each use stands here with what it is for: a new one fails until
 // someone has said so, and what it chooses is then read in this list, not found by accident.
@@ -36,6 +36,7 @@ function uses(text: string) {
 /** What may read it, how often, and what for. Not one of these chooses what a page reads. */
 const ALLOWED: Record<string, [number, string]> = {
   'App.svelte': [2, 'which page the app opens on away from home; the quick crate card offered'],
+  'lib/GlobalResults.svelte': [1, "global search's Beyond out of reach: its one line (Find more music's, folded in 0.19) instead of Cratarr's nothing"],
   'Home.svelte': [4, 'Radio offered, and the moment offered with nothing of it here; a section the device cannot answer said in one line'],
   'Playlists.svelte': [1, 'New playlist offered'],
   'lib/Notice.svelte': [1, 'a failure out of reach said in its one line (lib/noticeAway), not with Try again'],
@@ -54,11 +55,14 @@ const ALLOWED: Record<string, [number, string]> = {
   'lib/momentHere.svelte.ts': [2, 'whether the weather may be asked of anyone: only with Cratarr away'],
   'lib/output.svelte.ts': [2, 'what plays: picked from what is on the device'],
   'lib/outputNow.svelte.ts': [1, 'where music plays: here while Cratarr is away with another player chosen (0.16.1, the owner: "Play here instead")'],
+  'lib/pageLog.ts': [1, "the page's errors into the server's log (LOG.2): sent now, or once Cratarr answers"],
   'lib/play.svelte.ts': [1, 'what plays: picked from what is on the device'],
   'lib/queueHistory.svelte.ts': [1, 'whose list a queue is in'],
   'lib/settings/LibrariesPart.svelte': [2, "the disk floor's row and its refusal: none out of reach (AL04.5)"],
   'lib/shelfStore.svelte.ts': [1, 'a poller: not asked while away'],
   'lib/snippetPlayer.svelte.ts': [1, 'Snippets offered'],
+  'lib/TrackMenu.svelte': [1, "which of a Cratarr track's sheets draws: its entity's, or away with none read today's away set (SCENARIOS-DC1b TK12, until the kept entities)"],
+  'lib/sheet/Record.svelte': [1, "which sheet a record opens on: out of reach the one it opens today, until the server marks what works away (RS8, RS17)"],
 };
 
 /** Where it is read to say what it is: the words themselves. */

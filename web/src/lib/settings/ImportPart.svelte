@@ -18,12 +18,14 @@
     previewLastFm,
     previewListenBrainz,
     undoFileImport,
+    type ImportedFrom,
     undoImport,
     undoLastFm,
     undoListenBrainz,
     undo as undoTokens,
     type FileBrought,
     type ImportTally,
+    type ListenBrainzBrought,
     type LastFmImported,
     type Task,
   } from '../api';
@@ -50,7 +52,7 @@
   const FILES = 'files';
   const FILES_MORE =
     "A listening history exported elsewhere goes into your history: ListenBrainz's export (its .zip), Spotify's (the JSON files of your extended streaming history, or of your account data; plays under 30 seconds left out) or Last.fm's as export tools write it (CSV: artist, album, track, date). A playlist becomes a new playlist of the tracks found: .m3u, .m3u8, .xspf, or Exportify's CSV of a Spotify playlist. Spotify's account data (its .zip) also brings your Spotify library, to see in the Library what of it is here.\n\nPreview first; nothing else of the file is kept.";
-  const FROM_NAMES = { listenbrainz: 'ListenBrainz', spotify: 'Spotify', lastfm: 'Last.fm' } as const;
+  const FROM_NAMES: Record<ImportedFrom, string> = { listenbrainz: 'ListenBrainz', spotify: 'Spotify', lastfm: 'Last.fm' };
   const FM_MORE =
     "Your Last.fm scrobbles into your listening history (for your taste and your week, not the play counts), and your loved tracks as favourites. A scrobble already in your history from elsewhere is not added twice; run again, it brings only what is new.\n\nLast.fm asks every app for an API key: make one at last.fm/api/account/create (any name will do) and give it here once. With Last.fm connected under Tracking, its sign-in is used instead, which also reads a history you keep private.\n\nIt runs on the server: leave the page, and its result waits here for an hour. An Import right after a Preview reads only what is new.";
   const SERVER = 'server:';
@@ -103,10 +105,16 @@
   );
   let naming = $state(false);
   let undoing = $state(false);
-  let lbOwn = $state<{ busy: 'undo' | null; removed: number | null; error: string | null; hide: number | null }>({ busy: null, removed: null, error: null, hide: null });
-  const lb = $derived(view<ImportTally>('import:listenbrainz', lbOwn.hide));
+  let lbOwn = $state<{ busy: 'undo' | null; removed: number | null; unstarred: number; error: string | null; hide: number | null }>({
+    busy: null,
+    removed: null,
+    unstarred: 0,
+    error: null,
+    hide: null,
+  });
+  const lb = $derived(view<ListenBrainzBrought>('import:listenbrainz', lbOwn.hide));
   async function runLb(what: 'preview' | 'import') {
-    lbOwn = { busy: null, removed: null, error: null, hide: null };
+    lbOwn = { busy: null, removed: null, unstarred: 0, error: null, hide: null };
     try {
       tasks.begun((what === 'preview' ? await previewListenBrainz(lbUser) : await importListenBrainz(lbUser)).task);
     } catch (e) {
@@ -116,7 +124,8 @@
   async function undoLb() {
     lbOwn = { ...lbOwn, busy: 'undo', error: null };
     try {
-      lbOwn = { busy: null, removed: (await undoListenBrainz()).removed, error: null, hide: tasks.of('import:listenbrainz')?.id ?? null };
+      const u = await undoListenBrainz();
+      lbOwn = { busy: null, removed: u.removed, unstarred: u.unstarred ?? 0, error: null, hide: tasks.of('import:listenbrainz')?.id ?? null };
     } catch (e) {
       lbOwn = { ...lbOwn, busy: null, error: said(e) };
     }
@@ -124,6 +133,9 @@
   const n = (x: number) => x.toLocaleString();
   const tallyLine = (t: ImportTally, previewed: boolean) =>
     `${n(t.found)} of ${n(t.items)} found · ${n(t.new)} ${previewed ? 'would be new' : 'new'}`;
+  // LF.8: the loves that came with the listens, where there were any.
+  const lbBroughtLine = (t: ListenBrainzBrought, previewed: boolean) =>
+    tallyLine(t, previewed) + (t.loved?.items ? ` · Loved: ${n(t.loved.found)} of ${n(t.loved.items)} found` : '');
   const lbError = $derived(lbOwn.error ?? lb.error);
   const lbLine = $derived(
     lb.progress
@@ -131,9 +143,9 @@
       : lbError
         ? lbError
         : lb.result
-          ? tallyLine(lb.result, lb.previewed)
+          ? lbBroughtLine(lb.result, lb.previewed)
           : lbOwn.removed !== null
-            ? `${n(lbOwn.removed)} listens taken out`
+            ? `${n(lbOwn.removed)} listens${lbOwn.unstarred ? ` and ${n(lbOwn.unstarred)} favourites` : ''} taken out`
             : null,
   );
 
@@ -145,7 +157,7 @@
   function addSubsonic() {
     const id = `${SUBSONIC}${addUrl.trim().replace(/\/+$/, '')}`;
     const user = addUser.trim();
-    if (!ed.imp.sources.some((s) => s.id === id)) ed.imp.sources = [...ed.imp.sources, { id, users: [{ id: user, name: user }], password: true }];
+    if (!ed.imp.sources.some((s) => s.id === id)) ed.imp.sources = [...ed.imp.sources, { id, users: [{ id: user, name: user }], password: true, user, account: null, what: { plays: true, favorites: true, ratings: true, added: true } }];
     ed.imp.choice[id] = {
       user,
       account: ed.imp.accounts.includes(me.name ?? '') ? (me.name ?? '') : (ed.imp.accounts[0] ?? ''),
@@ -260,8 +272,9 @@
   // a history's listens are taken back by their kind.
   let picker = $state<HTMLInputElement>();
   let files = $state<File[]>([]);
-  type FileRun = { file: string; done: FileBrought | null; error: string | null };
-  let fileRuns = $state<FileRun[]>([]);
+  /** One uploaded file's import: what it brought, or why it failed (its name apart from the server's file-change run). */
+  type UploadRun = { file: string; done: FileBrought | null; error: string | null };
+  let fileRuns = $state<UploadRun[]>([]);
   let filesBusy = $state<'preview' | 'import' | null>(null);
   let filesPreviewed = $state(false);
   let undoingFrom = $state<string | null>(null);
@@ -298,7 +311,7 @@
     filesBusy = null;
   }
   const fileProgress = $derived(filesBusy && tasks.running('import:file') ? progressOf(tasks.of('import:file')) : null);
-  const fileLine = (r: FileRun) => {
+  const fileLine = (r: UploadRun) => {
     if (r.error || !r.done) return r.error ?? '';
     const d = r.done;
     if (d.kind === 'spotify') {
@@ -314,7 +327,7 @@
   };
   /** A file's listens or playlist tracks counted (Spotify's account data: its listens, where it has them). */
   const tallyOf = (d: FileBrought | null) => (!d ? null : d.kind === 'spotify' ? d.history : d.tally);
-  async function undoPlaylist(r: FileRun) {
+  async function undoPlaylist(r: UploadRun) {
     if (r.done?.kind !== 'playlist' || !r.done.undo) return;
     try {
       await undoTokens([r.done.undo]);
@@ -324,10 +337,10 @@
       filesUndone = e instanceof Error ? e.message : String(e);
     }
   }
-  async function undoFrom(from: string) {
+  async function undoFrom(from: ImportedFrom) {
     try {
       const u = await undoFileImport(from);
-      filesUndone = `${n(u.removed)} listens from ${FROM_NAMES[from as keyof typeof FROM_NAMES] ?? from} files taken back`;
+      filesUndone = `${n(u.removed)} listens from ${FROM_NAMES[from]} files taken back`;
     } catch (e) {
       filesUndone = e instanceof Error ? e.message : String(e);
     }
@@ -546,10 +559,10 @@
   {#if undoingFrom}
     {@const from = undoingFrom}
     <ConfirmSheet
-      title={`Undo the ${FROM_NAMES[from as keyof typeof FROM_NAMES]} file imports?`}
+      title={`Undo the ${FROM_NAMES[from as ImportedFrom]} file imports?`}
       text="Every listen imported from such files leaves your history. Your play counts stay as they are."
       label="Undo"
-      onconfirm={() => undoFrom(from)}
+      onconfirm={() => undoFrom(from as ImportedFrom)}
       onclose={() => (undoingFrom = null)}
     />
   {/if}
@@ -557,7 +570,7 @@
   {@const src = server}
   {@const c = ed.imp.choice[src.id]}
   {@const job = ed.imp.job?.source === src.id ? ed.imp.job : null}
-  {#if src.error}
+  {#if 'error' in src}
     <Group><Item lead="bad" name={src.error} /></Group>
   {:else if !ed.sub.accounts?.length}
     <Group><Item name="Create an account under Users first" /></Group>
@@ -631,7 +644,8 @@
   <Group title="Imports" more="Another server's plays, favourites, ratings and added dates, into an account here: preview first, then import; run again, it brings only what is new.">
     {#each ed.imp.sources as src (src.id)}
       {@const s = serverLine(src.id)}
-      <Item lead={src.error ? 'bad' : s.lead} name={`From ${ed.serverName(src.id)}`} line={src.error ?? s.line} tone={src.error || s.lead === 'bad' ? 'bad' : null} onclick={() => openThing(SECTION, SERVER + src.id)} />
+      {@const unread = 'error' in src ? src.error : null}
+      <Item lead={unread ? 'bad' : s.lead} name={`From ${ed.serverName(src.id)}`} line={unread ?? s.line} tone={unread || s.lead === 'bad' ? 'bad' : null} onclick={() => openThing(SECTION, SERVER + src.id)} />
     {/each}
     <Item name="Add import" kind="add" onclick={() => (adding = true)} />
   </Group>

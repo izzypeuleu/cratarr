@@ -138,8 +138,18 @@ function begin(el: HTMLElement, frames: Keyframe[], timing: KeyframeAnimationOpt
   return a;
 }
 
+/** How far a glass's outline is moved by its layout along one axis, from (`at0`, `size0`) to (`at1`, `size1`): by its edge
+ *  that moved least. The glass's own change keeps one edge where it was (a pill growing leftwards keeps its right, a title
+ *  growing out of back its left, the bar along the bottom growing up its bottom); a place changed whole (the row placed
+ *  elsewhere: a panel opened beside the page) moves both alike. */
+export function layoutShift(at0: number, size0: number, at1: number, size1: number): number {
+  const near = at1 - at0;
+  const far = at1 + size1 - (at0 + size0);
+  return Math.abs(near) <= Math.abs(far) ? near : far;
+}
+
 function play(p: Part) {
-  const from = shownNow(p);
+  let from = shownNow(p);
   // Where each child that was there is seen now: its rest, moved by what it is still moving.
   const was = new Map<Element, Rect>();
   /** How far each one coming had faded in, where a move is taken over. */
@@ -157,6 +167,16 @@ function play(p: Part) {
   if (p.main) p.main.style.inset = '';
   const mainWas = p.mainIn;
   const after = measure(p);
+  // A move the layout makes is never the glass's (plans.md, 0.19's changes: the page's pill glided across a panel just
+  // opened beside the page): its outline and its children are taken where the layout put them, by the edge that moved
+  // least on each axis, and only what changed beyond that, its own size and its children in it, moves.
+  if (from) {
+    const [dx, dy] = [layoutShift(from.x, from.w, after.at.x, after.at.w), layoutShift(from.y, from.h, after.at.y, after.at.h)];
+    if (dx || dy) {
+      from = { ...from, x: from.x + dx, y: from.y + dy };
+      for (const [el, r] of was) was.set(el, { ...r, x: r.x + dx, y: r.y + dy });
+    }
+  }
   const win = windowNow();
   const resized = win !== p.window;
   p.window = win;

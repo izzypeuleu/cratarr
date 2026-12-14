@@ -118,9 +118,9 @@ export function factsOf(f: Details | null, info: TrackInfo | null): Partial<Reco
   const n = numberOf(trackTag);
   if (n) {
     const of = totalOf(trackTag, tagOf(f, 'totaltracks', 'tracktotal'));
-    const discTag = tagOf(f, 'discnumber', 'disc', 'tpos');
-    const disc = numberOf(discTag);
-    const discs = totalOf(discTag, tagOf(f, 'totaldiscs', 'disctotal'));
+    // Its disc as the record's places count it (0.19.1: the record's headings and the album's `discs`), never the file's tags.
+    const disc = f?.disc ?? null;
+    const discs = f?.discs ?? null;
     out.track = {
       full: [`Track ${n}${of ? ` of ${of}` : ''}`, disc && (discs ?? 0) > 1 ? `Disc ${disc} of ${discs}` : null].filter(Boolean).join(' · '),
       short: of ? `${n}/${of}` : `#${n}`,

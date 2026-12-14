@@ -1,14 +1,14 @@
 // Requests (decision 0070) as the page and its panel share them (the owner, 2026-10-24: the page an index, as
 // Downloads, Insights, Health and Settings; the lists in the panel): the account's requests and everyone's waiting ones,
 // what Lidarr is looking for, and the actions on them.
-import { cancelRequest, decideRequests, getRequests, getWatching, type AlbumRequest, type RequestMark, type RequestsView, type Watching } from './api';
+import { cancelRequest, getRequests, getWatching, type AlbumRequest, type RequestMark, type RequestsView, type Watching } from './api';
 import { toast } from './toast.svelte';
-import { markOfState } from './requestState';
+import { markOfState, type Asked } from './requestState';
 
 /** A request's mark on its album's cover (lib/CoverStatus), where the server's own is not there, from its state (W5,
  *  lib/requestState): wanted while open, downloading while it is fetched or arrived; none when answered no, taken back,
  *  rejected or in the library. */
-export const markOf = (r: AlbumRequest | null | undefined): RequestMark | null => markOfState(r);
+export const markOf = (r: Asked | null | undefined): RequestMark | null => markOfState(r);
 
 /** The page's lists, each opened in the panel (`requests:<id>`). */
 export { listsShown, REQUESTS_LISTS, type RequestsList } from './requestLists';
@@ -36,19 +36,6 @@ export const lookAtLidarr = () =>
 
 /** Those who answer requests. */
 export const answersRequests = () => !!requests.view?.may.manage_requests;
-
-/** Requests answered, one or many; only what went wrong is said (the rows show the rest). */
-export async function decide(ids: number[], approve: boolean, reason: string | null = null) {
-  try {
-    const out = await decideRequests(ids, approve, reason);
-    const wrong = out.filter((o) => o.said.startsWith('Not handed over') || o.said.startsWith('Already') || o.said.includes('gone'));
-    if (wrong.length) toast.show({ text: wrong.length > 1 ? `${wrong[0].said} (and ${wrong.length - 1} more)` : wrong[0].said, tone: 'error' });
-  } catch (e) {
-    toast.fail(e, approve ? 'Could not approve it' : 'Could not decline it');
-  }
-  loadRequests();
-  lookAtLidarr();
-}
 
 export async function takeBack(r: AlbumRequest) {
   try {

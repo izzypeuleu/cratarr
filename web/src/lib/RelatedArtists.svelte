@@ -6,11 +6,13 @@
   // their id where Cratarr has them, else opened by their MusicBrainz id, else by name; never a Bandcamp album or
   // MusicBrainz's page. The server's first look runs in the background: the section's loader naming what it reads while it
   // does, asked again until it has (F8); why there are none where a source was off or didn't answer, in F1's words.
-  import { artistPhotoUrl, discoverArtistPhotoUrl, getRelatedArtists, type ListRead, type RelatedArtist } from './api';
+  import { discoverArtistPhotoUrl, getRelatedArtists, type ListRead, type Related } from './api';
   import { openArtistPage } from './albums.svelte';
+  import { pictureOf } from './artistPicture';
+  import Cover from './Cover.svelte';
   import { artistLabel, artistOpen } from './artistIds';
   import PageLoading from './PageLoading.svelte';
-  import { lookAgainAfter, sectionPlace } from './recordNotHad';
+  import { lookAgainAfter, sectionPlace } from './recordPage';
   import SectionHead from './SectionHead.svelte';
   import { toast } from './toast.svelte';
 
@@ -18,7 +20,7 @@
   let { ask }: { ask: string } = $props();
 
   /** The server's answer: the artists, and while it looks what it reads, or why it found none. */
-  let answer = $state<({ artists: RelatedArtist[] } & ListRead) | null>(null);
+  let answer = $state<({ artists: Related[] } & ListRead) | null>(null);
   $effect(() => {
     const who = ask;
     let gone = false;
@@ -44,11 +46,12 @@
   /** What the section shows (F8): the artists; while read, the loader naming what it reads; once read, why there are none. */
   const place = $derived(answer && sectionPlace(answer, answer.artists.length));
 
-  const photo = (a: RelatedArtist) => (a.id ? artistPhotoUrl(a.id) : discoverArtistPhotoUrl(a.name));
+  // One the library has: their one picture, the server's field (PIC.2), never Discover's by name; one not here, Discover's.
+  const photo = (a: Related) => (a.id ? pictureOf(a.picture) : discoverArtistPhotoUrl(a.name));
   // No picture: the chip is its name alone.
   // No photo: the picture leaves, and its chip's room evens out (`bare`, below).
   let noPhoto = $state<Record<string, boolean>>({});
-  const open = (a: RelatedArtist) => openArtistPage(artistOpen(a)).catch((e) => toast.fail(e, "Their page couldn't be opened"));
+  const open = (a: Related) => openArtistPage(artistOpen(a)).catch((e) => toast.fail(e, "Their page couldn't be opened"));
 </script>
 
 {#if place}
@@ -58,7 +61,7 @@
     <div class="chips">
       {#each artists as a (a.mbid ?? a.name)}
         {@const key = a.mbid ?? a.name}
-        <button class="chip" class:bare={noPhoto[key]} onclick={() => open(a)}>{#if !noPhoto[key]}<img src={photo(a)} alt="" onerror={() => (noPhoto[key] = true)} />{/if}{artistLabel(a.name, a.number, artists.map((x) => x.name))}</button>
+        <button class="chip" class:bare={!a.id && noPhoto[key]} onclick={() => open(a)}>{#if a.id}<span class="pic"><Cover src={photo(a)} artist /></span>{:else if !noPhoto[key]}<img src={photo(a)} alt="" onerror={() => (noPhoto[key] = true)} />{/if}{artistLabel(a.name, a.number, artists.map((x) => x.name))}</button>
       {/each}
     </div>
     {:else if 'reading' in place}<PageLoading row><p class="opening">{place.reading}</p></PageLoading>{:else}<p class="empty">{place.line}</p>{/if}
@@ -111,6 +114,15 @@
   /* A chip without a photo: as much room before the name as after it, as tall as one with (the owner, 2026-11-19). */
   .chip.bare {
     padding-left: 12px;
+  }
+
+  /* One the library has: their picture, or the artist's stand-in (PIC.2). */
+  .chip .pic {
+    flex: none;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    overflow: hidden;
   }
 
   .chip img {

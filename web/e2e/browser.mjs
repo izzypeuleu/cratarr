@@ -1,6 +1,11 @@
 // What the browser end-to-end tests share (scripts/browser-e2e.sh starts what they need and names it): the page's
 // address (E2E_PAGE), the invented accounts' file (E2E_ACCOUNTS: `name password` a line, never printed), and a
 // Chromium already on the machine (CHROMIUM; playwright-core downloads none).
+//
+// Gotcha: while the visuals draw (lib/visuals, software rendering here), Playwright's own waits never answer, though the page
+// does: a locator's waitFor and click, and waitForFunction even polled on a timer, time out while page.evaluate answers at
+// once. A test with the visuals open waits by its own evaluate poll and clicks in the page (e2e/player-over-panel's `seen`).
+// They are heavy too: run such a test where the machine can take a minute of full load.
 import { readFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
 
@@ -18,6 +23,15 @@ const passwords = process.env.E2E_ACCOUNTS
  *  browser's own (sound without a press, say). */
 export async function device(args = []) {
   const browser = await chromium.launch({ args, ...(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {}) });
+  // Every file a page loads kept in its list, in every context this browser makes (a test's own too): the browser keeps 250, fewer
+  // than the page's modules, and `inModule` finds a module's own address there; past the 250 it would import a second copy, its
+  // state not the page's (0.18.11's gate).
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = async (options) => {
+    const context = await newContext(options);
+    await context.addInitScript(() => performance.setResourceTimingBufferSize(100_000));
+    return context;
+  };
   const page = await (await browser.newContext()).newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));

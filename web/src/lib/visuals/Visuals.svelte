@@ -40,6 +40,7 @@
   import { v2TypeRecord } from './v2-types';
   import { VisualsLoop } from './visuals-loop';
   import { emptyRack, visualsPatch } from './visuals-patch.svelte';
+  import { lockScroll } from '../scrollLock';
 
   // `docked`: beside the page, in the panel at the right (App.svelte), rather than over all of it.
   let { onclose, docked = false }: { onclose: () => void; docked?: boolean } = $props();
@@ -374,6 +375,10 @@
       if (!docked && document.fullscreenElement) document.exitFullscreen().catch(() => {});
       stopMusic();
     };
+  });
+  // Full screen, the page behind stays still (lib/scrollLock); docked beside it, it is not in front.
+  $effect(() => {
+    if (!docked) return lockScroll();
   });
 </script>
 

@@ -1,24 +1,53 @@
 [package]
 name = "cratarr-server"
-version = "0.17.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
 description = "Cratarr core: Jellyfin playlist index and API"
-license = "AGPL-3.0-or-later"
-repository = "https://github.com/ozdeboz/cratarr"
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
 
-# The rules for what plays and in what order (rules/), shared with players that play on their own.
+# The rules for what plays and in what order (rules/), shared with players that play on their own; the server's own crates
+# below this package, which holds the binary (crates/, SPLIT-PLAN.md).
 [workspace]
-members = [".", "rules"]
-# Spike B's UniFFI crate is its own workspace (scripts/rules-android.sh).
+members = [".", "rules", "rules/assign", "crates/*"]
+# Spike B's UniFFI crate is its own workspace (scripts/rules-android.sh). A vendored dependency lives outside this folder
+# (../vendor/*/VENDORED.md): a path dependency inside it is a member whatever `exclude` says.
 exclude = ["rules-ffi"]
 
-[dependencies]
+# One version for every package of the server (scripts/version.sh writes it).
+[workspace.package]
+version = "0.19.5"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/ozdeboz/cratarr"
+# Never published to a registry: its crates are the server's alone, so cargo-deny takes their path dependencies as such
+# (deny.toml).
+publish = false
+
+# Cargo's own lints, every package's (`[lints] workspace = true`): a dependency no target uses fails the build (0.19's
+# crates' dependency gate, docs/versions/0.19.md). Cargo checks [dependencies] and [build-dependencies]; it cannot check
+# [dev-dependencies], as no one build selects every target that uses them.
+[workspace.lints.cargo]
+unused_dependencies = "deny"
+
+# Every dependency's one spec: each package names what its files use (`x.workspace = true`), so a dependency has the
+# same features whichever package is built.
+[workspace.dependencies]
 anyhow = "1"
+# The server's allocator, on trial (S4.0 measured by phase, 2026-11-29): whether musl's keeps what a crate facts build lets go.
+mimalloc = { version = "0.1", default-features = false }
 cratarr-rules = { path = "rules" }
+# A record's tracklist paired with a copy's files (PAIR01's solver, K3): beside the rules, not under them (the crate graph).
+cratarr-assign = { path = "rules/assign" }
+# The pure domain (DOMAIN-CORE §14): above the rules, below the store.
+cratarr-domain = { path = "crates/domain" }
+# What only tests use (dev-dependencies alone): Cratarr's own code read as text, its production code (`code`).
+cratarr-test-utils = { path = "crates/test-utils" }
 axum = "0.8"
 ipnet = "2"
 # Hi-res to CD conversion (decision 0013). Exact pins, minimal features: lossless decoders only.
-flacenc = { version = "=0.5.1", default-features = false }
+flacenc = { version = "=0.5.1", path = "../vendor/flacenc", default-features = false }
 lofty = "0.25.4"
 # Smaller copies for the app's downloads (decision 0033, step 4): libopus, the reference encoder, built from its
 # bundled source (needs cmake at build time).
@@ -34,10 +63,10 @@ libc = "0.2"
 # A directory asked first at sign-in (decision 0040); TLS through rustls as reqwest has it.
 ldap3 = { version = "=0.12.1", default-features = false, features = ["tls-rustls-ring"] }
 argon2 = { version = "=0.5.3", default-features = false, features = ["alloc", "password-hash"] }
-sha2 = "0.10"
+sha2 = "0.11"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 # functions (0.12): `cratarr_letters`, the library's trigram tables' folding (serve::library), no further crates.
-rusqlite = { version = "0.40.2", features = ["bundled", "functions"] }
+rusqlite = { version = "0.41.0", features = ["bundled", "functions"] }
 rubato = { version = "=5.0.0", default-features = false, features = ["fft_resampler"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -52,7 +81,7 @@ taktus = "=0.1.0"
 # Decision 0046, amended: the visuals' signals, a short-time Fourier transform (already in the tree, through rubato).
 realfft = "3.5"
 # Decision 0049, amended: Beat this!'s small model on the NAS, pure Rust (the image is a static binary).
-tract-onnx = "=0.21.19"
+tract-onnx = "=0.23.11"
 # Decision 0046: a track's beats in an analysis' JSON line (already in the tree, through reqwest).
 base64 = "0.22"
 thiserror = "2"
@@ -63,6 +92,8 @@ rusty-chromaprint = "=0.3.0"
 # encoder ported to Rust, Apache-2.0 OR MIT) and MP3 (LAME, LGPL-3.0, built from its bundled source).
 alac-encoder = "=0.3.0"
 mp3lame-encoder = "=0.2.5"
+# SCENARIOS-0181: identical asks in flight worked out once (single-flight; MIT OR Apache-2.0).
+async_singleflight = "0.6"
 tokio = { version = "1", features = ["fs", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 # The page's live channel: an mpsc receiver as the SSE body.
 tokio-stream = "0.1"
@@ -70,19 +101,120 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # Reads a ListenBrainz export's zip (decision 0067; the exports' tests read back theirs, decision 0007): without its
 # own compression features, so a deflated file comes raw and flate2 inflates it.
-zip = { version = "2", default-features = false }
+zip = { version = "9.0.5", default-features = false }
 flate2 = "1"
+# The tests' (dev-dependencies below).
+cratarr-core = { path = "crates/core" }
+cratarr-media = { path = "crates/media" }
+# The catalogue's own tables (SE2), below the store.
+cratarr-catalogue = { path = "crates/catalogue" }
+cratarr-library = { path = "crates/library" }
+cratarr-discography = { path = "crates/discography" }
+cratarr-store = { path = "crates/store" }
+cratarr-runner = { path = "crates/runner" }
+cratarr-outside = { path = "crates/outside" }
+cratarr-fetchers = { path = "crates/fetchers" }
+cratarr-sources = { path = "crates/sources" }
+cratarr-gate = { path = "crates/gate" }
+cratarr-served = { path = "crates/served" }
+cratarr-base = { path = "crates/base" }
+cratarr-listening = { path = "crates/listening" }
+cratarr-records = { path = "crates/records" }
+cratarr-requests = { path = "crates/requests" }
+cratarr-playlists = { path = "crates/playlists" }
+cratarr-crates = { path = "crates/crates" }
+cratarr-playing = { path = "crates/playing" }
+cratarr-incoming = { path = "crates/incoming" }
+cratarr-health = { path = "crates/health" }
+cratarr-search = { path = "crates/search" }
+cratarr-app = { path = "crates/app" }
+cratarr-api = { path = "crates/api" }
+# Its serde attributes it cannot read (`deserialize_with`, which changes no type) it ignores, without a warning each (zero warnings).
+ts-rs = { version = "12.0.1", features = ["no-serde-warnings"] }
+tower = { version = "0.5", default-features = false, features = ["util"] }
+# Answers compressed (SCENARIOS-S4 S4.8): gzip and Brotli only.
+tower-http = { version = "0.6", default-features = false, features = ["compression-gzip", "compression-br"] }
+
+[dependencies]
+cratarr-api.workspace = true
+mimalloc.workspace = true
+# No transparent huge pages for the process (speed-12: `prctl(PR_SET_THP_DISABLE)` at the start).
+libc.workspace = true
+# `--sizes` (src/sizes.rs): the facts' why, and the router asked in-process.
+cratarr-domain.workspace = true
+# `--sizes --resolved <file>`: the crate facts' worked-out values written to a SQLite file (the early SQL measurement).
+rusqlite.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+# A big answer gzipped on the blocking pool (SCENARIOS-S4 S4.20), not on an async worker.
+flate2.workspace = true
+anyhow.workspace = true
+axum.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+# SE3: named directly, the re-export chain gone
+cratarr-app.workspace = true
+cratarr-base.workspace = true
+cratarr-outside.workspace = true
+cratarr-core.workspace = true
+cratarr-crates.workspace = true
+cratarr-incoming.workspace = true
+cratarr-listening.workspace = true
+cratarr-media.workspace = true
+cratarr-playing.workspace = true
+cratarr-playlists.workspace = true
+cratarr-records.workspace = true
+cratarr-requests.workspace = true
+cratarr-rules.workspace = true
+cratarr-runner.workspace = true
+cratarr-search.workspace = true
+cratarr-served.workspace = true
+cratarr-store.workspace = true
+cratarr-library.workspace = true
 
 [dev-dependencies]
+cratarr-test-utils.workspace = true
+# Every crate's test helpers and hooks (`test-utils`): one feature set for the unit tests, `all` and e2e (SPLIT-PLAN 5.4).
+cratarr-api = { workspace = true, features = ["test-utils"] }
+cratarr-app = { workspace = true, features = ["test-utils"] }
+cratarr-served = { workspace = true, features = ["test-utils"] }
+cratarr-base = { workspace = true, features = ["test-utils"] }
+cratarr-listening = { workspace = true, features = ["test-utils"] }
+cratarr-records = { workspace = true, features = ["test-utils"] }
+cratarr-requests = { workspace = true, features = ["test-utils"] }
+cratarr-playlists = { workspace = true, features = ["test-utils"] }
+cratarr-crates = { workspace = true, features = ["test-utils"] }
+cratarr-playing = { workspace = true, features = ["test-utils"] }
+cratarr-incoming = { workspace = true, features = ["test-utils"] }
+cratarr-health = { workspace = true, features = ["test-utils"] }
+cratarr-search = { workspace = true, features = ["test-utils"] }
+cratarr-gate = { workspace = true, features = ["test-utils"] }
+cratarr-outside = { workspace = true, features = ["test-utils"] }
+cratarr-sources = { workspace = true, features = ["test-utils"] }
+cratarr-fetchers = { workspace = true, features = ["test-utils"] }
+cratarr-store = { workspace = true, features = ["test-utils"] }
+cratarr-runner = { workspace = true, features = ["test-utils"] }
+cratarr-media = { workspace = true, features = ["test-utils"] }
+cratarr-core = { workspace = true, features = ["test-utils"] }
 # The page's types from the server's (generated, web/src/lib/generated): written by the tests, so a release build
 # compiles none of it (0.14, faster previews: the dependency check's one lever).
-ts-rs = "12.0.1"
+ts-rs.workspace = true
 # Radio's modes are among those types, and live in the rules.
-cratarr-rules = { path = "rules", features = ["ts", "made-up", "device"] }
+cratarr-rules = { workspace = true, features = ["ts", "made-up", "device"] }
 # Calls the routers as a client would, in tests (decision 0030).
-tower = { version = "0.5", default-features = false, features = ["util"] }
+# Reads a stream as a client would (the players' events, a player's commands), in tests.
+tokio-stream.workspace = true
+# What the end-to-end suite (tests/e2e.rs) reads and writes beside the server it starts.
+flate2.workspace = true
+image.workspace = true
+lofty.workspace = true
+reqwest.workspace = true
+rusqlite.workspace = true
+sha2.workspace = true
 # A paused clock for what waits its turn (MusicBrainz's, S10): its seconds pass at once, and exactly.
-tokio = { version = "1", features = ["test-util"] }
+tokio = { workspace = true, features = ["test-util"] }
 
 # The page's rules.wasm (scripts/rules-wasm.sh, 0.12): as small as it gets, the page loads it with its first view.
 [profile.wasm]
@@ -122,3 +254,64 @@ opt-level = 3
 opt-level = 3
 [profile.release.package.realfft]
 opt-level = 3
+
+# The tests' arithmetic at full speed (TS01, the slow tests): the decoders, the encoder, the transforms, Beat this!'s model, the
+# loudness, the pictures and SQLite, built optimised in the dev profile the tests run in; Cratarr's own crates stay as they are
+# (unoptimised, with every check), and so does what these do. Built once, kept with the rest of the dependencies.
+[profile.dev.package.tract-core]
+opt-level = 3
+[profile.dev.package.tract-linalg]
+opt-level = 3
+[profile.dev.package.tract-data]
+opt-level = 3
+[profile.dev.package.tract-hir]
+opt-level = 3
+[profile.dev.package.tract-onnx]
+opt-level = 3
+[profile.dev.package.tract-onnx-opl]
+opt-level = 3
+[profile.dev.package.tract-nnef]
+opt-level = 3
+[profile.dev.package.ndarray]
+opt-level = 3
+[profile.dev.package.rustfft]
+opt-level = 3
+[profile.dev.package.realfft]
+opt-level = 3
+[profile.dev.package.rubato]
+opt-level = 3
+[profile.dev.package.flacenc]
+opt-level = 3
+[profile.dev.package.symphonia-core]
+opt-level = 3
+[profile.dev.package.symphonia-bundle-flac]
+opt-level = 3
+[profile.dev.package.symphonia-bundle-mp3]
+opt-level = 3
+[profile.dev.package.symphonia-codec-aac]
+opt-level = 3
+[profile.dev.package.symphonia-codec-alac]
+opt-level = 3
+[profile.dev.package.symphonia-codec-pcm]
+opt-level = 3
+[profile.dev.package.symphonia-codec-vorbis]
+opt-level = 3
+[profile.dev.package.symphonia-format-isomp4]
+opt-level = 3
+[profile.dev.package.symphonia-format-ogg]
+opt-level = 3
+[profile.dev.package.symphonia-format-riff]
+opt-level = 3
+[profile.dev.package.ebur128]
+opt-level = 3
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3
+
+[lints]
+workspace = true

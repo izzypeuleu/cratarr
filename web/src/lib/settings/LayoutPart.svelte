@@ -14,9 +14,9 @@
     { value: 'bottom', label: 'Bottom' },
   ];
 
-  // From 1024 px the pages are in the sidebar on the left (App: one glass only below it): where the bar, the mini-player
-  // and the controls sit along an edge does not apply, so those rows are dimmed, each its (i) saying why (the owner,
-  // 2026-10-25). The sticky action bar applies at any width.
+  // From 1024 px the pages are in the sidebar on the left (App: one glass only below it): the bar's own rows (its edge, when it
+  // slides away) do not apply, so they are dimmed, each its (i) saying why (the owner, 2026-10-25). The mini-player's and the
+  // controls' edges apply at any width, beside the sidebar too (0.19.1, the owner, 2026-12-08).
   const side = $derived(!glass.one);
   const WHY = 'With a window this wide the pages are in the sidebar on the left, so this applies only to a narrower window (under 1024 px), where the bar of pages runs along the top or the bottom.';
   const why = $derived(side ? WHY : null);
@@ -53,7 +53,7 @@
     disabled={side || prefs.navAt === 'bottom'}
     toggle={{ checked: prefs.navHides && prefs.navAt !== 'bottom', onchange: (on) => (prefs.navHides = on) }}
   />
-  <ChoiceRow name="Mini player" more={why} disabled={side} options={EDGES} value={prefs.miniAt} onchange={(v) => (prefs.miniAt = v)} />
-  <ChoiceRow name="Navigation controls" line="Back, Home and the title" more={why} disabled={side} options={EDGES} value={prefs.navControlsAt} onchange={(v) => (prefs.navControlsAt = v)} />
-  <ChoiceRow name="Content controls" line="The search, the filter and View" more={why} disabled={side} options={EDGES} value={prefs.contentControlsAt} onchange={(v) => (prefs.contentControlsAt = v)} />
+  <ChoiceRow name="Mini player" options={EDGES} value={prefs.miniAt} onchange={(v) => (prefs.miniAt = v)} />
+  <ChoiceRow name="Navigation controls" line="Back, Home and the title" options={EDGES} value={prefs.navControlsAt} onchange={(v) => (prefs.navControlsAt = v)} />
+  <ChoiceRow name="Content controls" line="The search, the filter and View" options={EDGES} value={prefs.contentControlsAt} onchange={(v) => (prefs.contentControlsAt = v)} />
 </Group>

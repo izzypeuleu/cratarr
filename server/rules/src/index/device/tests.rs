@@ -14,20 +14,20 @@ const OTHER: &str = "/other";
 
 fn track(id: i64, record: i64, title: &str, artist: i64, library: i64, f: Facts) -> Track {
     let line = format!("{}/{title}.flac", if library == 0 { "A" } else { "../other/B" });
-    let facts = Facts { rel: line, folders: vec![library], track: Some(id), artists: vec![format!("artist {artist}")], credits: vec![format!("artist{artist}")], credit_names: vec![format!("artist {artist}")], born: Some(NOW - 86_400 * id), ..f };
+    let facts = Facts { rel: line, folders: vec![library], track: Some(id), artists: vec![format!("artist {artist}").into()], credits: vec![format!("artist{artist}").into()], credit_names: vec![format!("artist {artist}").into()], born: Some(NOW - 86_400 * id), ..f };
     Track { id, record, disc: Some(1), number: Some(id as u32), title: title.to_string(), artist: Some(format!("artist {artist}")), artist_ids: vec![artist], facts }
 }
 
 /// Six tracks on three records, of two artists, in two libraries: `one`..`four` in Music, `five` and `six` in the other.
 fn rows() -> Rows {
-    let genre = |g: &str, bpm: f64, length: f64| Facts { genres: vec![g.to_string()], bpm: Some(bpm), length: Some(length), year: Some(2000.0), ..Facts::default() };
+    let genre = |g: &str, bpm: f64, length: f64| Facts { genres: vec![g.into()], bpm: Some(bpm), length: Some(length), year: Some(2000.0), ..Facts::default() };
     let record = |id: i64, title: &str, artist: i64, library: i64| Record { id, title: title.into(), sort: title.into(), artist: format!("artist {artist}"), artist_ids: vec![artist], copies: vec![RecordCopy { library, dir: title.into(), tracks: 2, ..RecordCopy::default() }], ..Record::default() };
     Rows {
         libraries: vec![
             Library { id: 0, key: MUSIC.into(), name: "Music".into(), kind: Kind::Main, order: 0, ..Library::default() },
             Library { id: 1, key: OTHER.into(), name: "Other".into(), kind: Kind::Own, order: 1, ..Library::default() },
         ],
-        artists: vec![Artist { id: 1, name: "artist 1".into(), sort: "artist 1".into(), spelled: vec![] }, Artist { id: 2, name: "artist 2".into(), sort: "artist 2".into(), spelled: vec![] }],
+        artists: vec![Artist { id: 1, name: "artist 1".into(), sort: "artist 1".into(), spelled: vec![], picture: None }, Artist { id: 2, name: "artist 2".into(), sort: "artist 2".into(), spelled: vec![], picture: None }],
         records: vec![record(1, "First", 1, 0), record(2, "Second", 2, 0), record(3, "Third", 2, 1)],
         tracks: vec![
             track(1, 1, "one", 1, 0, genre("Dub", 100.0, 60.0)),
@@ -240,7 +240,6 @@ fn home_s_shelves_show_their_last_copy_of_every_library() {
     let shelf = Kept { shelf: Some(vec![5, 1]), permanent: true, ..crate_of("home:new", Vec::new()) };
     let mut d = device_of(Own { crates: vec![shelf], ..Own::default() }, &[]);
     assert_eq!(tracks(&mut d, "home:new", own_order()), [5, 1], "as Home showed them");
-    assert_eq!(tracks(&mut d, "home:new", json!({ "order": "own", "without": ["cratarr//other"] })), [5, 1], "whatever is switched off");
     let def = ask(&mut d, json!({ "ask": "crate", "id": "home:new" }));
     assert_eq!(def["conditions"], json!([]), "a list of lines, not conditions anyone sets");
 }
@@ -256,11 +255,11 @@ fn a_shelf_holds_to_what_was_added_to_it() {
 fn a_sounds_like_is_made_on_the_device_and_is_the_true_list() {
     let mut d = device();
     let like = tracks(&mut d, "like:tr-1@10", own_order());
-    assert_eq!(like.len(), 6, "every track, here or not: a list leaves nothing out");
-    assert_eq!(like[0], 1, "closest first");
+    assert_eq!(like.len(), 4, "every other record's track, here or not: a list leaves nothing else out");
+    assert!(!like.contains(&1) && !like.contains(&2), "its own record left out (SL1): {like:?}");
     assert_eq!(ask(&mut d, json!({ "ask": "crate", "id": "like:tr-1" }))["name"], "Sounds like one");
     let record = tracks(&mut d, "like:al-1@10", own_order());
-    assert!(record.len() >= 2 && record[..2].contains(&1) && record[..2].contains(&2), "{record:?}");
+    assert!(record.len() == 4 && !record.contains(&1) && !record.contains(&2), "only other records' (SL1): {record:?}");
     let of_record = ask(&mut d, json!({ "ask": "crate", "id": "like:al-1" }));
     assert_eq!(of_record["name"], "Sounds like First");
     assert_eq!(of_record["conditions"][0]["value"]["of"], json!(["tr-1", "tr-2"]), "all of it");
@@ -272,11 +271,12 @@ fn a_sounds_like_is_made_on_the_device_and_is_the_true_list() {
 #[test]
 fn a_sounds_like_kept_with_what_it_learned_goes_by_it_at_any_size() {
     let of = vec!["tr-1".to_string()];
-    let kept = Kept { left_out: vec![2], ..crate_of("like:tr-1", like_crate("like:tr-1", "Sounds like one", of, 3).conditions) };
+    // Turned down: another record's track (SL1: its own record's are left out anyway).
+    let kept = Kept { left_out: vec![3], ..crate_of("like:tr-1", like_crate("like:tr-1", "Sounds like one", of, 3).conditions) };
     let mut d = device_of(Own { crates: vec![kept], ..Own::default() }, &[]);
     let like = tracks(&mut d, "like:tr-1@5", own_order());
-    assert_eq!(like.len(), 5);
-    assert!(!like.contains(&2), "turned down for it: {like:?}");
+    assert_eq!(like.len(), 3, "the other records' four, less the one turned down: {like:?}");
+    assert!(!like.contains(&3), "turned down for it: {like:?}");
 }
 
 #[test]
@@ -406,6 +406,27 @@ fn a_pick_holds_only_what_plays_here() {
     assert!(pick(&mut d, json!({ "mode": "similar", "last": "tr-1", "count": 5, "here": [] })).is_empty(), "nothing here: nothing, and no word");
 }
 
+/// SCENARIOS-RD1 RD1.1, the device's own choice: an empty pick says why, as Cratarr's answer does (`nothing_why_among`, what plays
+/// here its bound); a pick with tracks says none.
+#[test]
+fn an_empty_pick_says_why_as_cratarrs_answer_does() {
+    let mut d = device();
+    let all = ["tr-1", "tr-2", "tr-3", "tr-4", "tr-5", "tr-6"];
+    let radio = |exclude: &[&str], here: Option<&[&str]>| {
+        let mut a = json!({ "ask": "pick", "mode": "radio", "by": "artist", "draw": 7, "seed": ["tr-1"], "last": "tr-1", "count": 5, "now": NOW, "exclude": exclude });
+        if let Some(h) = here {
+            a["here"] = json!(h);
+        }
+        a
+    };
+    let some = ask(&mut d, radio(&["tr-1"], None));
+    assert!(some["tracks"].as_array().is_some_and(|t| !t.is_empty()) && some.get("why").is_none(), "tracks, no why: {some}");
+    let queued = ask(&mut d, radio(&all, None));
+    assert_eq!((queued["tracks"].as_array().map(Vec::len), queued["why"].as_str()), (Some(0), Some("all_queued")), "{queued}");
+    let none_here = ask(&mut d, radio(&["tr-1"], Some(&["tr-1"])));
+    assert_eq!((none_here["tracks"].as_array().map(Vec::len), none_here["why"].as_str()), (Some(0), Some("none_here")), "{none_here}");
+}
+
 #[test]
 fn a_pick_leaves_out_what_is_excluded_by_track_and_by_artist() {
     let mut d = device_of(Own { excluded: vec![2], artists_out: vec!["artist2".into()], ..Own::default() }, &[]);
@@ -478,6 +499,22 @@ fn a_pick_stays_inside_what_it_was_told_to() {
     assert_eq!(only(&mut d, json!({ "kind": "album", "source": "cratarr", "id": "al-3" })), ["tr-5", "tr-6"]);
     assert_eq!(only(&mut d, json!({ "kind": "artist", "source": "cratarr", "name": "artist 1" })), ["tr-1", "tr-2"]);
     assert_eq!(only(&mut d, json!({ "kind": "tracks", "source": "cratarr", "ids": ["tr-4"] })), ["tr-4"]);
+}
+
+/// UPG.7 (T-DC3-22), the device's half: Autoplay within an artist keeps the artist's id, the server's state's, and stays inside the
+/// tracks crediting that id; its name only shows it, so a namesake's or a renamed artist's tracks are never what it stays inside.
+/// One kept by a name alone (a name no artist here has) reads by the one name. Red first: the device read the name alone.
+#[test]
+fn autoplay_within_an_artist_reads_its_id() {
+    let mut d = device_of(Own::default(), &[]);
+    let only = |d: &mut Device, within: Json| -> Vec<String> {
+        let mut all: Vec<String> = (0..20).flat_map(|seed| pick(d, json!({ "mode": "random", "count": 2, "draw": seed, "within": within }))).collect();
+        all.sort();
+        all.dedup();
+        all
+    };
+    assert_eq!(only(&mut d, json!({ "kind": "artist", "source": "cratarr", "name": "artist 2", "id": "artist1" })), ["tr-1", "tr-2"], "the id decides");
+    assert_eq!(only(&mut d, json!({ "kind": "artist", "source": "cratarr", "name": "artist 2" })), ["tr-3", "tr-4", "tr-5", "tr-6"], "a name alone: by the one name");
 }
 
 #[test]
@@ -635,4 +672,214 @@ fn measured_device_answers_at_34_000_tracks() {
     for mode in ["similar", "radio", "random"] {
         timed(&format!("Pick: {mode}, among 2,000 here"), json!({ "ask": "pick", "mode": mode, "draw": 7, "seed": [seeds[1]], "exclude": [seeds[1]], "last": seeds[1], "count": 5, "here": here, "now": NOW }));
     }
+}
+
+/// CU17's LI10, the rules' half: a page's `cratarr/<n>` is the library whose catalogue folder is n (its id for life), whatever key the
+/// index gives it; and an index of 0.17's path keys (version 1) is refused, so a device fetches it whole.
+#[test]
+fn the_device_matches_a_switch_by_folder_id() {
+    let mut d = device();
+    assert_eq!(tracks(&mut d, "dub", json!({ "order": "own", "without": ["cratarr/1"] })), [1, 2, 3], "folder 1 off, by its id");
+    assert_eq!(tracks(&mut d, "dub", json!({ "order": "own", "without": ["cratarr/0"] })), [6], "folder 0 off");
+    assert!(crate::index::VERSION >= 2, "an index of path keys is refused");
+}
+
+/// The crates' cards as the device counts them: (id, all).
+fn cards(d: &mut Device, without: Json) -> Vec<(String, Option<u64>)> {
+    let answer = ask(d, json!({ "ask": "crates", "without": without, "now": NOW }));
+    answer.as_array().unwrap().iter().map(|c| (c["id"].as_str().unwrap().to_string(), c["counts"]["all"].as_u64())).collect()
+}
+
+/// CU19's CR7 (CU20.2's device half): the device answers a crate as the server does, its own rows first, then the switch. Night
+/// leaves out the other library, Dub has no rows of its own: Night holds Music's dub alone, nothing with Music off; Dub the other's
+/// with Music off. The cards count the same. Its rows come in the marks' own (`Kept.off`), whose version is 3, so a device holding
+/// version 2 fetches them whole.
+#[test]
+fn device_crates_draw_from_their_rows_then_the_switch() {
+    let night = Kept { off: vec!["cratarr//other".into()], ..crate_of("night", dub()) };
+    let own = Own { crates: vec![night, crate_of("dub", dub())], ..Own::default() };
+    assert!(serde_json::to_string(&own).unwrap().contains(r#""off":["cratarr//other"]"#), "its rows in the marks' own");
+    let mut d = device_of(own, &[]);
+    assert_eq!(tracks(&mut d, "night", own_order()), [1, 2, 3], "Night: Music's alone");
+    assert_eq!(tracks(&mut d, "dub", own_order()), [1, 2, 3, 6]);
+    let music_off = json!({ "order": "own", "without": ["cratarr//music"] });
+    assert_eq!(tracks(&mut d, "night", music_off.clone()), Vec::<i64>::new(), "Music off: Night holds nothing");
+    assert_eq!(tracks(&mut d, "dub", music_off), [6], "Dub the other's");
+    assert_eq!(cards(&mut d, json!([])), [("night".to_string(), Some(3)), ("dub".to_string(), Some(4))]);
+    assert_eq!(cards(&mut d, json!(["cratarr//music"])), [("night".to_string(), Some(0)), ("dub".to_string(), Some(1))]);
+    assert!(crate::index::MARKS_VERSION > 2, "a device holding version 2 fetches the marks whole");
+    assert_eq!(crate::index::MARKS_VERSION, 4, "4 since the labels out everywhere came with them (LBL.7; changed by design)");
+}
+
+/// CU19's CR3, the device's half (CU20.3's name): Home's crates are narrowed by the switch as every crate is; their shelf stays
+/// what Home showed (its tracks as last worked out), and only the libraries switched off leave it.
+#[test]
+fn home_crates_are_narrowed_by_the_switch() {
+    let shelf = Kept { shelf: Some(vec![5, 1]), permanent: true, ..crate_of("home:new", Vec::new()) };
+    let mut d = device_of(Own { crates: vec![shelf], ..Own::default() }, &[]);
+    assert_eq!(tracks(&mut d, "home:new", own_order()), [5, 1], "as Home showed them");
+    assert_eq!(tracks(&mut d, "home:new", json!({ "order": "own", "without": ["cratarr//other"] })), [1], "the other library off: its track leaves");
+}
+
+/// CU19's CR5, the rules' half: a crate's rows naming a library gone are ignored without an error, and a library its rows do not
+/// name is in it (one added later is on, R8). Night leaves out Music and a library gone: it holds the other's dub.
+#[test]
+fn a_crates_off_list_meets_a_library_added_or_gone() {
+    let night = Kept { off: vec!["cratarr//music".into(), "cratarr//gone".into()], ..crate_of("night", dub()) };
+    let mut d = device_of(Own { crates: vec![night], ..Own::default() }, &[]);
+    assert_eq!(tracks(&mut d, "night", own_order()), [6], "Music left out, the gone one ignored, the other in");
+}
+
+/// SCENARIOS-DC3 LBL.7's rules twin (T-DC3-23; decision 0083's way): a label put out everywhere leaves out every track of a record tied
+/// to it, by any of its labels, in every crate and every pick, on a device as on the server: the index's records carry their label ids,
+/// the account's `Own` its `labels_out` beside `artists_out`, and one rule (`crates::credits_out`) reads both. A record not tied to it
+/// stays; never a label's name, nor a crate's label word, matched for it. And UPG.10's device half: a crate's "Label is" kept by id
+/// matches the records tied to that label, by name where no label of the name exists.
+#[test]
+fn labels_out_leave_out_their_records() {
+    // First (tracks 1, 2) tied to Leaving Records (`la-304`) alone, its files' label word "Warp"; Second (3, 4) tied to Warp (`la-301`);
+    // Third (5, 6) tied to both.
+    let mut rows = rows();
+    rows.records[0].label_ids = vec![304];
+    rows.records[1].label_ids = vec![301];
+    rows.records[2].label_ids = vec![304, 301];
+    for t in rows.tracks.iter_mut().filter(|t| t.record == 1) {
+        t.facts.labels = vec!["Warp".into()];
+    }
+    let index = Index::load(&Index::build(1, &rows).unwrap().save()).unwrap();
+    let facts = index.facts(None);
+    let tied = |track: i64| facts.iter().find(|f| f.track == Some(track)).map(|f| f.label_ids.clone()).unwrap_or_default();
+    assert_eq!((tied(1), tied(3), tied(6)), (crate::crates::word_list(["la-304"]), crate::crates::word_list(["la-301"]), crate::crates::word_list(["la-304", "la-301"])), "each track says its record's labels by id, in their order");
+    // The server's rule over the same facts.
+    let warp: HashSet<String> = HashSet::from(["la-301".to_string()]);
+    let out = |keys: &HashSet<String>| facts.iter().filter(|f| crates::credits_out(f, keys)).filter_map(|f| f.track).collect::<Vec<i64>>();
+    assert_eq!(out(&warp), [3, 4, 5, 6], "every record tied to Warp, by any of its labels");
+    assert!(out(&HashSet::from(["Warp".to_string(), "warp".to_string()])).is_empty(), "never by a label's name or its word");
+    // The device's, from its own: its crates and its picks leave out the same tracks.
+    let own = Own { crates: vec![crate_of("dub", dub())], labels_out: vec!["la-301".into()], ..Own::default() };
+    let sounds = Sounds::build(1, &(1..=6).map(|t| (t, vec![t as f32, 7.0 - t as f32, 1.0])).collect::<Vec<_>>());
+    let bytes = Marks::build(NOW - 3600, &[]).with_own(serde_json::to_string(&own).unwrap()).save();
+    let mut d = Device::new(index, Some(&sounds), &Marks::load(&bytes).unwrap());
+    assert_eq!(tracks(&mut d, "dub", own_order()), [1, 2], "the crate leaves out Second's and Third's tracks");
+    for seed in 0..10 {
+        let mut picks = pick(&mut d, json!({ "mode": "random", "count": 6, "draw": seed }));
+        picks.sort();
+        assert_eq!(picks, ["tr-1", "tr-2"], "a pick leaves out the same tracks");
+    }
+    // UPG.10: "Label is" by id matches the records tied to it; a name no label here has, by the files' word.
+    let label_is = |value: &str| Kept { id: "own".into(), name: "own".into(), conditions: vec![Condition::new("label", false, Value::AnyOf { values: vec![value.to_string()] })], listed: true, ..Kept::default() };
+    let own = Own { crates: vec![label_is("la-304")], ..Own::default() };
+    let bytes = Marks::build(NOW - 3600, &[]).with_own(serde_json::to_string(&own).unwrap()).save();
+    let mut d = Device::new(Index::build(1, &rows).unwrap(), None, &Marks::load(&bytes).unwrap());
+    assert_eq!(tracks(&mut d, "own", own_order()), [1, 2, 5, 6], "Label is la-304: its records, by id");
+    let own = Own { crates: vec![label_is("Warp")], ..Own::default() };
+    let bytes = Marks::build(NOW - 3600, &[]).with_own(serde_json::to_string(&own).unwrap()).save();
+    let mut d = Device::new(Index::build(1, &rows).unwrap(), None, &Marks::load(&bytes).unwrap());
+    assert_eq!(tracks(&mut d, "own", own_order()), [1, 2], "Label is Warp by name: the files' word, never the ties");
+}
+
+/// SCENARIOS-DC3 LBL.2 (L6), DC3b.2: Start radio and Autoplay from a label stay inside the label's records, by the index's records'
+/// label ids (`Within::Label`), on the device as on the server: every record tied to it, by any of its labels; none it isn't tied to,
+/// and never by a label's name.
+#[test]
+fn a_label_radio_stays_within_its_records() {
+    // First (tracks 1, 2) tied to Leaving Records (`la-304`), its files' label word "Warp"; Second (3, 4) to Warp (`la-301`); Third
+    // (5, 6) to both.
+    let mut rows = rows();
+    rows.records[0].label_ids = vec![304];
+    rows.records[1].label_ids = vec![301];
+    rows.records[2].label_ids = vec![304, 301];
+    for t in rows.tracks.iter_mut().filter(|t| t.record == 1) {
+        t.facts.labels = vec!["Warp".into()];
+    }
+    let bytes = Marks::build(NOW - 3600, &[]).with_own(serde_json::to_string(&Own::default()).unwrap()).save();
+    let mut d = Device::new(Index::build(1, &rows).unwrap(), None, &Marks::load(&bytes).unwrap());
+    let drawn = |d: &mut Device, within: Json| {
+        let mut all: Vec<String> = (0..20).flat_map(|seed| pick(d, json!({ "mode": "random", "count": 2, "draw": seed, "within": within }))).collect();
+        all.sort();
+        all.dedup();
+        all
+    };
+    assert_eq!(drawn(&mut d, json!({ "kind": "label", "id": "la-301" })), ["tr-3", "tr-4", "tr-5", "tr-6"], "Warp's records, by any of their labels");
+    assert_eq!(drawn(&mut d, json!({ "kind": "label", "id": "la-304" })), ["tr-1", "tr-2", "tr-5", "tr-6"], "Leaving Records' records");
+    assert!(drawn(&mut d, json!({ "kind": "label", "id": "Warp" })).is_empty(), "never by a label's name or its files' word");
+}
+
+/// LC11's device half (SCENARIOS-DC1b): a playlist follows the switch on the device as on the server. Its rows, its count on the
+/// Playlists page and what Play and a pick within it draw leave out a track whose every copy lies in a library switched off (by the
+/// page's `without`, as a crate's are), the playlist's lines staying as they are: with the library on again, the track is back where
+/// it was. A track with a copy in a library switched on stays. Red first: the device read a playlist whole (no `without`).
+#[test]
+fn a_playlist_follows_the_switch_on_the_device() {
+    // Tracks 5 and 6 lie only in the other library (folder 1); 1 and 3 in Music.
+    let list = List { id: "pl-1".into(), name: "Late".into(), tracks: vec![5, 1, 6, 3] };
+    let mut d = device_of(Own { crates: vec![crate_of("dub", dub())], lists: vec![list], ..Own::default() }, &[]);
+    let off = json!(["cratarr/1"]);
+    let rows = |d: &mut Device, without: Json| -> Vec<String> {
+        ask(d, json!({ "ask": "playlist_rows", "id": "pl-1", "without": without }))["rows"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap().to_string()).collect()
+    };
+    assert_eq!(rows(&mut d, off.clone()), ["tr-1", "tr-3"], "(a) the other library off: its tracks left out, the rest in its order");
+    assert_eq!(ask(&mut d, json!({ "ask": "playlists", "without": off }))[0]["count"], 2, "(a) the count promises what Play gives");
+    let drawn: Vec<String> = {
+        let mut all: Vec<String> = (0..20).flat_map(|seed| pick(&mut d, json!({ "mode": "random", "count": 2, "draw": seed, "within": { "kind": "playlist", "id": "pl-1", "without": off } }))).collect();
+        all.sort();
+        all.dedup();
+        all
+    };
+    assert_eq!(drawn, ["tr-1", "tr-3"], "(a) a pick within it draws what shows");
+    assert_eq!(rows(&mut d, json!([])), ["tr-5", "tr-1", "tr-6", "tr-3"], "(d) on again: every line where it was");
+    assert_eq!(ask(&mut d, json!({ "ask": "playlists" }))[0]["count"], 4);
+}
+
+/// The Library's filter as a page asks it of the device: conditions, the switches on, the libraries off and the records held here.
+fn library(d: &mut Device, switches: Json, without: Json, held: Json) -> Json {
+    let asked = json!({ "ask": "library", "conditions": dub(), "switches": switches, "without": without, "held": held, "now": NOW });
+    let answer = d.ask(&asked.to_string()).unwrap_or_else(|| panic!("the device answers the Library's filter itself, Cratarr away: {asked}"));
+    serde_json::from_str(&answer).unwrap()
+}
+
+/// LK8. Red first: the device answers lists but not filters ("Left to the last copy a page holds…", device.rs:14), so a filtered
+/// Library is left loading, or shows its last server answer, while Cratarr is away.
+#[test]
+fn the_device_answers_a_filtered_list() {
+    // First's "one" played; a genre condition (Dub) and Unplayed only on, as alice's Library has them.
+    let marks = [Mark { track: 1, plays: 3, last: Some(NOW - 600), ..Mark::default() }];
+    let mut d = device_of(Own { favourite_albums: vec![2], ..Own::default() }, &marks);
+    let a = library(&mut d, json!(["unplayed"]), json!([]), Json::Null);
+    assert_eq!(a["keys"], json!(["al-2", "al-3"]), "Dub and Unplayed only: First has a track played");
+    assert_eq!((a["passed"].as_u64(), a["total"].as_u64()), (Some(2), Some(3)));
+    assert_eq!(a["device"], json!(true), "the list says it is the device's answer");
+    assert_eq!(a["unanswered"], json!([]));
+    // The libraries switched off, as a page's own keys: Third's only copy is in the other library.
+    let a = library(&mut d, json!(["unplayed"]), json!(["cratarr/1"]), Json::Null);
+    assert_eq!((a["keys"].clone(), a["total"].as_u64()), (json!(["al-2"]), Some(2)), "a record of a library switched off is not listed");
+    // Favourites only, the record hearted; Available offline, the device's own word: the records it holds.
+    assert_eq!(library(&mut d, json!(["favourites"]), json!([]), Json::Null)["keys"], json!(["al-2"]));
+    assert_eq!(library(&mut d, json!(["here"]), json!([]), json!(["al-3", "al-1"]))["keys"], json!(["al-1", "al-3"]), "held here, Dub in each");
+    // 4 stars and up reads a record's own stars, which no device holds: said, nothing left out by it, never a list left loading.
+    let a = library(&mut d, json!(["unplayed", "topRated"]), json!([]), Json::Null);
+    assert_eq!((a["keys"].clone(), a["unanswered"].clone()), (json!(["al-2", "al-3"]), json!(["topRated"])));
+    // No switch, no condition but Dub: every record with a Dub track.
+    assert_eq!(library(&mut d, json!([]), json!([]), Json::Null)["keys"], json!(["al-1", "al-2", "al-3"]));
+    // A switch the Library has not is refused, as the server refuses it: no answer, the asker says so.
+    assert!(d.ask(&json!({ "ask": "library", "conditions": [], "switches": ["mine"], "without": [], "now": NOW }).to_string()).is_none(), "a playlist's switch on the Library");
+}
+
+/// 0.18.5, as the server's (`crate_records`): a crate asked as records pages by record, each page every track of its records, and
+/// says how many it holds. Dub by title is one, six, two 9, two 10: First's two tracks apart, Third and Second between.
+#[test]
+fn a_crate_as_records_pages_by_record_every_track_of_each() {
+    let mut d = device();
+    assert_eq!(tracks(&mut d, "dub", json!({ "order": "title" })), [1, 6, 3, 2]);
+    let page = |d: &mut Device, offset: usize, limit: usize, down: bool| ask(d, json!({ "ask": "rows", "id": "dub", "order": "title", "records": "crate", "down": down, "offset": offset, "limit": limit, "now": NOW }));
+    let ids = |p: &Json| p["rows"].as_array().unwrap().iter().map(|r| ids::track_of(r["id"].as_str().unwrap()).unwrap()).collect::<Vec<_>>();
+    let first = page(&mut d, 0, 1, false);
+    assert_eq!((first["total"].as_u64(), first["records"].as_u64()), (Some(4), Some(3)), "four tracks, three records");
+    assert_eq!(ids(&first), [1, 2], "First, both its tracks");
+    assert_eq!(first["record_sizes"], json!([2]), "how many rows each record holds");
+    let next = page(&mut d, 1, 2, false);
+    assert_eq!((ids(&next), next["record_sizes"].clone()), (vec![6, 3], json!([1, 1])), "Third, then Second");
+    assert_eq!(ids(&page(&mut d, 0, 10, true)), [3, 6, 1, 2], "turned round: the records, each's tracks as they come");
+    assert_eq!(ids(&ask(&mut d, json!({ "ask": "rows", "id": "dub", "order": "own", "records": "tracks", "down": true, "offset": 0, "limit": 10, "now": NOW }))), [1, 2, 3, 6], "most tracks first");
+    assert!(ask(&mut d, json!({ "ask": "rows", "id": "dub", "order": "own", "offset": 0, "limit": 1, "now": NOW })).get("records").is_none(), "as tracks: none said");
 }

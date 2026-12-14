@@ -16,7 +16,7 @@ Since 0.13.0; release/0.13's fixes after it are in it too. 0.14 is what preview.
 ## One way to change files
 
 - **Every writer on one path** ([0092](decisions/0092-one-way-to-change-files.md),
-  [the map](writers-onto-0092.md)): Health's fixes, the intake, Renumber, the tempo, the covers, the length fixes and
+  [the map](explanation/writers-onto-0092.md)): Health's fixes, the intake, Renumber, the tempo, the covers, the length fixes and
   a single track added are each a plan to review, then a run in Changes to files with one Undo. Each field says how
   sure it is; a genre with several answers offers them.
 - **A FLAC's broken seek table** is a file problem, and its fix rewrites the table as padding.

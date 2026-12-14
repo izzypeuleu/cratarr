@@ -9,6 +9,7 @@
   import { mount, setContext, tick, unmount, untrack, type Snippet } from 'svelte';
   import { HOLD, type HoldPlace } from './holdPlace.svelte';
   import { LOADER_AFTER_MS, loaderSizeIn } from './loader';
+  import { signBox } from './holdSign';
   import Asking from './Asking.svelte';
 
   // `seeThrough`: opening, the place is not there at all until its content is ready (the phone's panel over the page):
@@ -53,7 +54,8 @@
   };
   setContext(HOLD, place);
 
-  /** The loading sign after LOADER_AFTER_MS, in the middle of what can be seen of the place (once per hold). */
+  /** The loading sign after LOADER_AFTER_MS, in the middle of what can be seen of the place, below a held backdrop
+   *  (lib/holdSign: where the next step's content comes, never over the held layer), once per hold. */
   function showSign() {
     if (signAt || signTimer || !box) return;
     signTimer = setTimeout(() => {
@@ -61,19 +63,105 @@
       const frame = box?.parentElement;
       const r = frame?.getBoundingClientRect();
       if (!holding || !frame || !r?.width || !r.height) return;
-      const top = Math.max(r.top, 0);
+      const b = signBox(r, held ? heldBottom : null, innerHeight);
+      if (!b) return;
       const at = document.createElement('div');
       at.className = 'hold-sign';
       at.setAttribute('aria-hidden', 'true');
-      Object.assign(at.style, { left: `${r.left}px`, width: `${r.width}px`, top: `${top}px`, height: `${Math.max(0, Math.min(r.bottom, innerHeight) - top)}px` });
+      Object.assign(at.style, { left: `${b.left}px`, width: `${b.width}px`, top: `${b.top}px`, height: `${b.height}px` });
       // On the place's own layer (a page is lifted above what is behind it).
       const z = getComputedStyle(frame).zIndex;
       if (z !== 'auto') at.style.zIndex = z;
-      frame.after(at);
+      // After a held backdrop in the place's layer (above), beside it rather than over it.
+      (held ?? frame).after(at);
       signAt = at;
       // The one loader, which says what it waits for (lib/waiting): a busy Cratarr, the library on this device opening.
       sign = mount(Asking, { target: at, props: { size: loaderSizeIn(frame), now: true, room: 'given' } });
     }, LOADER_AFTER_MS);
+  }
+
+  /** How long a held backdrop takes to give way to the next step's. */
+  const CROSS_MS = 200;
+  /** The old step's backdrop, kept in its place while the next gets ready (0.19, the owner: a photo behind a header is
+   *  not content; it stays until the next step shows, then crosses over to it). Content marks it `data-held-backdrop`:
+   *  what it draws behind itself, copied as it was seen, where it was, cut to the place: its background and what its
+   *  ::before and ::after draw over it (the hero's fade into the panel, 0.19.1: without it a straight foot showed). */
+  let held: HTMLElement | null = null;
+  /** The held layer's foot as seen (cut to the place and the window): the sign goes below it. */
+  let heldBottom = 0;
+  /** What a pseudo-element draws (`content` not none, a picture or a colour), as a child of the held layer, where it stood. */
+  function pseudoLayer(el: HTMLElement, which: '::before' | '::after'): HTMLElement | null {
+    const p = getComputedStyle(el, which);
+    if (p.content === 'none' || p.display === 'none') return null;
+    if (p.backgroundImage === 'none' && (p.backgroundColor === 'transparent' || p.backgroundColor === 'rgba(0, 0, 0, 0)')) return null;
+    const c = document.createElement('div');
+    c.className = 'hold-backdrop-part';
+    // Laid out as it was: its resolved place within the element (position absolute in the hero, as the hold layer's child).
+    Object.assign(c.style, {
+      position: 'absolute',
+      top: p.top,
+      right: p.right,
+      bottom: p.bottom,
+      left: p.left,
+      width: p.width,
+      height: p.height,
+      backgroundColor: p.backgroundColor,
+      backgroundImage: p.backgroundImage,
+      backgroundPosition: p.backgroundPosition,
+      backgroundSize: p.backgroundSize,
+      backgroundRepeat: p.backgroundRepeat,
+      opacity: p.opacity,
+    });
+    return c;
+  }
+  function holdBackdrop() {
+    dropBackdrop(true);
+    const frame = box?.parentElement;
+    const f = frame?.getBoundingClientRect();
+    const el = box?.querySelector<HTMLElement>('[data-held-backdrop]');
+    if (!frame || !f || !el) return;
+    const cs = getComputedStyle(el);
+    if (cs.visibility !== 'visible' || !cs.backgroundImage.includes('url(')) return;
+    const r = el.getBoundingClientRect();
+    const top = Math.max(r.top, f.top, 0);
+    const bottom = Math.min(r.bottom, f.bottom, innerHeight);
+    const left = Math.max(r.left, f.left);
+    const right = Math.min(r.right, f.right);
+    if (bottom <= top || right <= left) return;
+    const at = document.createElement('div');
+    at.className = 'hold-backdrop';
+    at.setAttribute('aria-hidden', 'true');
+    Object.assign(at.style, {
+      left: `${r.left}px`,
+      top: `${r.top}px`,
+      width: `${r.width}px`,
+      height: `${r.height}px`,
+      clipPath: `inset(${top - r.top}px ${r.right - right}px ${r.bottom - bottom}px ${left - r.left}px)`,
+      backgroundColor: cs.backgroundColor,
+      backgroundImage: cs.backgroundImage,
+      backgroundPosition: cs.backgroundPosition,
+      backgroundSize: cs.backgroundSize,
+      backgroundRepeat: cs.backgroundRepeat,
+      transition: `opacity ${CROSS_MS}ms ease`,
+    });
+    for (const which of ['::before', '::after'] as const) {
+      const part = pseudoLayer(el, which);
+      if (part) at.append(part);
+    }
+    const z = getComputedStyle(frame).zIndex;
+    if (z !== 'auto') at.style.zIndex = z;
+    frame.after(at);
+    held = at;
+    heldBottom = bottom;
+  }
+  /** The held backdrop let go: crossing over to what shows now, or at once (another hold, the place gone). */
+  function dropBackdrop(now = false) {
+    const at = held;
+    held = null;
+    if (!at) return;
+    if (now) return at.remove();
+    at.style.opacity = '0';
+    setTimeout(() => at.remove(), CROSS_MS + 50);
   }
 
   /** A see-through opening's place, hidden until then. */
@@ -112,6 +200,7 @@
     holding = false;
     shown = key;
     dropSign();
+    dropBackdrop();
     // Once the frame that shows it is drawn: what it took over from goes in the next (never a frame between).
     if (onshown) requestAnimationFrame(() => requestAnimationFrame(() => r === round && onshown?.()));
   }
@@ -119,6 +208,7 @@
   /** A hold begins: the place empty but for its background, the sign on it, until ready. */
   function begin(opening = false) {
     const r = ++round;
+    if (!opening) holdBackdrop();
     holding = true;
     if (opening && seeThrough && box?.parentElement) {
       away = box.parentElement;
@@ -158,6 +248,7 @@
     clearTimeout(maxTimer);
     clearTimeout(giveUpTimer);
     dropSign();
+    dropBackdrop(true);
   });
 </script>
 
@@ -173,6 +264,13 @@
     visibility: hidden;
   }
 
+  :global(.hold-backdrop) {
+    position: fixed;
+    pointer-events: none;
+  }
+  :global(.hold-backdrop-part) {
+    pointer-events: none;
+  }
   :global(.hold-sign) {
     position: fixed;
     display: grid;

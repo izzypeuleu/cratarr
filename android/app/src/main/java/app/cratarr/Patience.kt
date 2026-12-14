@@ -18,6 +18,10 @@ import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.UnknownHostException
 
+/** Whether a track's answer of [code] (with its [headers]) refuses the session, so every track would be refused alike. */
+internal fun streamRefused(code: Int, headers: Map<String, List<String>>): Boolean =
+    refusalHolds(code, headers.entries.firstOrNull { (k, _) -> k.equals("Content-Type", ignoreCase = true) }?.value?.firstOrNull())
+
 @OptIn(UnstableApi::class)
 class Patience : DefaultLoadErrorHandlingPolicy() {
     override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
@@ -37,8 +41,8 @@ class Patience : DefaultLoadErrorHandlingPolicy() {
         private const val TRIES = 14
         private const val QUICK_TRIES = 3
 
-        /** Cratarr's refusal of the session (sign in again): every track would be refused alike. */
-        fun refused(e: Throwable?): Boolean = e is HttpDataSource.InvalidResponseCodeException && (e.responseCode == 401 || e.responseCode == 403)
+        /** Cratarr's refusal of the session (sign in again): every track would be refused alike. Its own 403 refuses that one track. */
+        fun refused(e: Throwable?): Boolean = e is HttpDataSource.InvalidResponseCodeException && streamRefused(e.responseCode, e.headerFields)
 
         /** No network under the device to ask on, or none that leads there. */
         fun noWay(e: Throwable?): Boolean = e is UnknownHostException || e is NoRouteToHostException || e is ConnectException

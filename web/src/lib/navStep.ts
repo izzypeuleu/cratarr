@@ -21,7 +21,7 @@ export type Leave = {
 export type Where = { page: string; viewed: string | null; hash?: string };
 /** A step on its way: what it leaves, where it was asked from, where it goes (once it moved), since when; `until`: the
  *  address it is on its way to, when that takes more than one move (a panel closed, then the page changed). */
-export type Pending = { leave: Leave; from: Where | null; to: Where | null; at: number; until?: string };
+export type Pending = { leave: Leave; from: Where | null; to: Where | null; at: number; until?: string; goes?: string };
 
 /** How long a step waits for anything to move before it lets go of nothing (a tap that opened a menu instead). */
 export const MOVE_MS = 20_000;
@@ -41,18 +41,23 @@ export function merge(a: Leave, b: Leave): Leave {
   return out;
 }
 
-/** A step begun `here` (`moved`: the move is done already, a page changed or back taken), with one on its way merged. */
-export function arm(p: Pending | null, leave: Leave, here: Where, now: number, moved = false, until?: string): Pending {
+/** A step begun `here` (`moved`: the move is done already, a page changed or back taken), with one on its way merged;
+ *  `goes`: the panel it opens, where it says (a search's result: one showing already lets go at once). */
+export function arm(p: Pending | null, leave: Leave, here: Where, now: number, moved = false, until?: string, goes?: string): Pending {
   const out: Pending = !p
     ? { leave, from: moved ? null : here, to: moved ? here : null, at: now }
     : { leave: merge(p.leave, leave), from: p.from, to: moved ? here : p.to, at: p.to || moved ? p.at : now, ...(p.until ? { until: p.until } : {}) };
   if (until) out.until = until;
+  if (goes !== undefined) out.goes = goes;
   return out;
 }
 
 /** Where a step stands with the page asked and shown: let go (`apply`) once all that is asked shows; dropped (both
  *  null) when it went back to where it began before showing, or nothing moved in MOVE_MS; else still on its way. */
 export function step(p: Pending, asked: Where, shown: Where, now: number): { pending: Pending | null; apply: Leave | null } {
+  // Where it goes shows already, as asked and as shown (a result whose panel is open under the search): nothing will move,
+  // so it lets go now (search's two scopes, plans.md 0.19), as the player's step does.
+  if (p.goes !== undefined && !p.to && asked.viewed === p.goes && same(asked, shown)) return { pending: null, apply: p.leave };
   let to = p.to;
   if (!same(asked, p.from) && !same(asked, to)) to = asked;
   else if (to && same(asked, p.from)) return { pending: null, apply: null };

@@ -1,7 +1,8 @@
 // The Library's composers (0.10, lib/classical), pure so the tests take them as they are.
+import type { ArtistPicture } from './generated/ArtistPicture';
 
 /** A composer as Cratarr lists them (GET /api/classical/composers). */
-export type Composer = { key: string; name: string; sort_name?: string | null; records: number; photo?: string | null };
+export type Composer = { key: string; name: string; sort_name?: string | null; records: number; photo?: string | null; /** An album artist here: their one picture (PIC.2); `photo` its address. */ picture?: ArtistPicture };
 
 /** By their sort name (Bach, Johann Sebastian), accents and case aside, as a library's index reads. */
 export const byComposer = (a: Composer, b: Composer) =>

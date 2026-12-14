@@ -1,0 +1,75 @@
+# The server's dependencies, checked by `cargo deny --locked check` (0.19, the gaps modern practice names; the Dockerfile's test
+# and deny stages): advisories, licences, duplicate versions, sources. Nothing is allowed or skipped without its reason beside it.
+
+[graph]
+# What the image builds: the server, on musl. The rules crate's WebAssembly build uses a part of the same crates.
+targets = ["x86_64-unknown-linux-musl"]
+
+[advisories]
+version = 2
+# Every advisory fails, a dependency's dependency's too: an unmaintained or unsound crate anywhere in the server is ours to
+# move off. One that must stay is ignored by its id, with its reason.
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+ignore = [
+    # Left after the compatible update of 2026-12-07 (batch 4): each needs a major version or another crate, 0.19.1's first
+    # item (docs/plans.md). Every one goes with its fix.
+    { id = "RUSTSEC-2024-0436", reason = "paste, unmaintained, a proc macro lofty (tags) uses at build time. Until lofty moves off it" },
+]
+
+[licenses]
+version = 2
+# Those an AGPL-3.0-or-later whole may carry. MPL-2.0 is copyleft file by file, its files kept as they are.
+allow = [
+    "AGPL-3.0-or-later",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "ISC",
+    "MIT",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.9
+exceptions = [
+    # LAME, the MP3 encoder the downloads use: LGPL-3.0 (the deprecated name, as the crates write it), which a GPL-3.0-family
+    # whole may carry.
+    { crate = "mp3lame-encoder", allow = ["LGPL-3.0"] },
+    { crate = "mp3lame-sys", allow = ["LGPL-3.0"] },
+    # Mozilla's root certificates, as data: a permissive data licence.
+    { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
+]
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+# The server's own crates name each other by path, never published (publish = false): no version to ask for.
+allow-wildcard-paths = true
+# Each older version still here, and who holds it to it. One goes when its holder moves; cargo-deny warns of a skip no longer
+# needed.
+skip = [
+    { crate = "base64@0.22.1", reason = "reqwest is on 0.22, and the server's own crates with it; hyper-util and rmcp on 0.23" },
+    { crate = "block-buffer@0.10.4", reason = "digest 0.10's, through argon2's blake2; sha2 0.11 (ours and rmcp's) on block-buffer 0.12" },
+    { crate = "crypto-common@0.1.7", reason = "digest 0.10's, through argon2's blake2; sha2 0.11 (ours and rmcp's) on crypto-common 0.2" },
+    { crate = "digest@0.10.7", reason = "argon2's blake2 and flacenc's md-5 are on 0.10; sha2 0.11 (ours and rmcp's) on 0.11" },
+    { crate = "bitflags@1.3.2", reason = "ebur128 (loudness) is on 1.x" },
+    { crate = "cpufeatures@0.2.17", reason = "argon2 is on 0.2; sha2 0.11 and chacha20 (rand 0.10's) on 0.3" },
+    { crate = "getrandom@0.2.17", reason = "ring and rand_core 0.6 are on 0.2" },
+    { crate = "getrandom@0.3.4", reason = "the server's own crates are on 0.3, rand 0.10 and uuid on 0.4: ours to move to 0.4" },
+    { crate = "hashbrown@0.16.1", reason = "string-interner and rsqlite-vfs are on 0.16; indexmap and hashlink on 0.17" },
+    { crate = "itertools@0.13.0", reason = "prost-derive is on 0.13; tract-data on 0.15" },
+    { crate = "miniz_oxide@0.8.9", reason = "png is on 0.8; flate2 on 0.9" },
+    { crate = "rand_core@0.6.4", reason = "password-hash is on 0.6; rand 0.10 on 0.10" },
+    { crate = "rubato@0.16.2", reason = "rusty-chromaprint is on 0.16; the server's own resampling on 5" },
+    { crate = "nom@7.1.3", reason = "asn1-rs, der-parser, ldap3 and rusticata-macros are on 7; tract on 8" },
+    { crate = "syn@2.0.119", reason = "tracing-attributes, ts-rs-macros, asn1-rs-derive and others are on 2.x; most on 3" },
+    { crate = "synstructure@0.13.2", reason = "asn1-rs-derive is on 0.13" },
+]
+
+[sources]
+# crates.io alone: no other registry, no git.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

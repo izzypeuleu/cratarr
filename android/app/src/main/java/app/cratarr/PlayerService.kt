@@ -44,6 +44,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
+import app.cratarr.rules.jumpPlace
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import org.json.JSONException
@@ -227,11 +228,21 @@ class PlayerService : MediaSessionService() {
             override fun seekTo(positionMs: Long) = startStop.seekTo(positionMs) { super.seekTo(positionMs) }
 
             // Within the playing track (as a controller may send a seek), winding as the other; another track jumps,
-            // from its start the way the knob is set (at L backwards from its end; 0.12.4: pure directions).
-            override fun seekTo(mediaItemIndex: Int, positionMs: Long) =
-                if (mediaItemIndex == player.currentMediaItemIndex) startStop.seekTo(positionMs) { super.seekTo(mediaItemIndex, positionMs) }
-                else if (positionMs == 0L) startStop.jump { super.seekTo(mediaItemIndex, positionMs) }
-                else startStop.seek { super.seekTo(mediaItemIndex, positionMs) }
+            // from its start the way the knob is set (at L backwards from its end; 0.12.4: pure directions). A track past
+            // the next is moved to right after the playing one first, where the rules play it, so the tracks it passes stay
+            // to come (SCENARIOS-HP HP2): a car's, a controller's and the page's jumps all come through here.
+            override fun seekTo(mediaItemIndex: Int, positionMs: Long) {
+                val count = super.getMediaItemCount()
+                val index = if (mediaItemIndex in 0 until count) {
+                    jumpPlace(super.getCurrentMediaItemIndex(), mediaItemIndex.toUInt(), count.toUInt()).toInt()
+                } else {
+                    mediaItemIndex
+                }
+                if (index != mediaItemIndex) super.moveMediaItem(mediaItemIndex, index)
+                if (index == player.currentMediaItemIndex) startStop.seekTo(positionMs) { super.seekTo(index, positionMs) }
+                else if (positionMs == 0L) startStop.jump { super.seekTo(index, positionMs) }
+                else startStop.seek { super.seekTo(index, positionMs) }
+            }
 
             // Next winds on to the track's end first where winding is on (0.9.14, the mirror of Previous's rewind).
             override fun seekToNext() {
@@ -737,6 +748,8 @@ class PlayerService : MediaSessionService() {
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_READY) holding.ended()
+            // A play that sounds (PF4: a hold's line goes); ready but paused is not yet.
+            if (playbackState == Player.STATE_READY && player.playWhenReady) NotStarted.started()
             if (playbackState == Player.STATE_ENDED && Sleep.get(this@PlayerService)?.endOfTrack == true) Sleep.clear(this@PlayerService)
         }
 
@@ -759,6 +772,12 @@ class PlayerService : MediaSessionService() {
                 this@PlayerService, "warn", "playon", "track failed",
                 "track" to player.currentMediaItem?.mediaId, "error" to error.errorCodeName, "status" to status, "action" to action,
             )
+            // The play's first track (none sounded yet): a play that did not start, said to the page (PF7, PF4).
+            if (NotStarted.pending) {
+                firstFailed(action, error.errorCodeName)?.let { (reason, why) ->
+                    NotStarted.say(reason, why, player.currentMediaItem?.mediaId?.substringAfter('/')?.let(Uri::decode))
+                }
+            }
             if (action != "hold") holding.ended()
             when (action) {
                 "hold" -> holding.begin()
@@ -879,6 +898,23 @@ class PlayerService : MediaSessionService() {
             controller: MediaSession.ControllerInfo,
             mediaItems: MutableList<MediaItem>,
         ): ListenableFuture<MutableList<MediaItem>> = Futures.immediateFuture(mediaItems.map(::located).toMutableList())
+
+        // A play from Android with a start (a car's or the lock screen's play from a track): from that track on, the ones
+        // before it left out, as they did not play (SCENARIOS-HP HP1). With no start, as Android gives it.
+        override fun onSetMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: MutableList<MediaItem>,
+            startIndex: Int,
+            startPositionMs: Long,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            if (startIndex == C.INDEX_UNSET || mediaItems.isEmpty()) {
+                return Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(mediaItems.map(::located), C.INDEX_UNSET, startPositionMs))
+            }
+            val start = startIndex.coerceIn(0, mediaItems.size - 1)
+            val from = mediaItems.subList(start, mediaItems.size).map(::located)
+            return Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(from, 0, startPositionMs))
+        }
     }
 
     /** A command from the page's own player (PagePlayer, [COMMAND_RUN]): Cratarr's shape, run as Play On's are. */

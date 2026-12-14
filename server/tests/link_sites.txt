@@ -1,0 +1,35 @@
+# SRC-5's guard, the server's half: every use of a function in production code that makes or shows an outside page (called, handed on, re-exported), by file and name, with its
+# count and why it may be: it reads a record's own references or makes one (references:), it is a source's answer about no record:
+# an artist, a Discover card, a Bandcamp album's own view (answer:), BC-7's rule or a page's normal form (rule:), a page a person
+# pasted (hand:), or the Bandcamp client and its ids themselves (client:). Read by cratarr-domain's tests/link_sites.rs
+# (`every_outside_link_site_is_listed_with_why`). A new site fails, and a site gone fails until its line is lowered or taken off.
+# The page's half: web/tests/record-links.test.ts (no page-side map from a release group or a name to an outside page).
+# FILE | NAME | COUNT | WHY (references: / answer: / rule: / hand: / client:)
+crates/api/src/api/incoming.rs | album_page | 1 | hand: an arrival's Bandcamp page pasted by an administrator, refused where it is no album's page
+crates/api/src/api/incoming.rs | bandcamp::shown_each | 1 | references: an arrival's page as a record holding its release group holds it (bandcamp_page_held)
+crates/api/src/api/incoming.rs | bandcamp_page_held | 1 | references: the page a record holding the release group holds as a link
+crates/api/src/api/records.rs | album_page | 1 | references: an open's card page (SRC-5), made plain and left out where Discover's search guessed it (LK.P3)
+crates/api/src/api/records.rs | bandcamp::shown_each | 2 | answer: Beyond's cards and an artist's related artists, their Bandcamp preview left out while Bandcamp is off (G1) or read with nothing to hear (CN4); no record
+crates/base/src/app/words.rs | album_page | 1 | rule: a page's normal form, the key Bandcamp's tags are kept by (GEN.60)
+crates/outside/src/bandcamp.rs | album_page | 5 | client: Bandcamp's client reads album pages alone (and re-exports the normal form)
+crates/domain/src/editions.rs | edition_page | 1 | rule: BC-7, a release group's page belongs to one edition
+crates/playing/src/app/playing.rs | album_page | 1 | references: a record's own references made addresses (url_of), a Bandcamp one checked to be an album's
+crates/playing/src/app/playing.rs | bandcamp::shown | 1 | references: a record not had's page (C54), the page its references hold
+crates/playing/src/app/playing.rs | url_of | 1 | references: a record's own references made addresses
+crates/records/src/app/discover.rs | album_page | 3 | rule: Discover's card's page by BC-7 (mb_urls), an edition's page never linked as its group's; and a page's normal form joining the cards of one album (joined: one key per album, no fetch)
+crates/records/src/app/discover.rs | bandcamp::shown_all | 1 | answer: Discover's kept look, its cards' pages as Discover, search and the radio show them (G1, CN4); no record
+crates/records/src/app/discover.rs | bandcamp::shown_each | 1 | references: Not in your library's rows, a record's references (Missing::of) and a row's own (Missing::of_row: what the record it opens as will hold), the list at once
+crates/records/src/app/discover.rs | bandcamp_page_held | 1 | references: its definition, reading references_of
+crates/records/src/app/discover.rs | bandcamp_page_of | 2 | answer: an artist's own Bandcamp page by MusicBrainz's link (BC-2); an artist, no record
+crates/records/src/app/discover.rs | edition_page | 1 | rule: BC-7 on Discover's card
+crates/records/src/app/bandcamp_credit.rs | album_page | 3 | rule: a Bandcamp record's page made plain before MusicBrainz is asked who links it (BCA.1, BCA.2), and as the key its kept credit is read by (credit_of) and its one job a page is begun by (begin, BCA.6); a normal form, no fetch; no record
+crates/records/src/app/discover.rs | listen_links | 2 | answer: Discover's card's links, a release group's answer (no record; its Bandcamp page by BC-7, opened along with it)
+crates/records/src/app/discover.rs | own_bandcamp | 5 | answer: an artist's own Bandcamp page from MusicBrainz's artist links; an artist, no record
+crates/records/src/app/labels.rs | album_page | 1 | references: an open's card page made the opened record's reference, as a link (SRC-5)
+crates/records/src/app/references.rs | album_page | 3 | references: a pasted link and a release's answer made the record's references (the one place they are made)
+crates/records/src/app/references.rs | edition_page | 1 | rule: BC-7 on a release group's read
+crates/records/src/app/references.rs | url_of | 2 | references: a reference's address, its definition and its References sheet
+crates/requests/src/app/requests.rs | album_page | 1 | references: a Want's card page made its record's reference, never one Discover's search guessed (LK.P3)
+crates/requests/src/app/step_017.rs | album_page | 1 | references: 0.17's step, a Want's kept page made its record's reference
+crates/store/src/bandcamp_ids.rs | album_page | 2 | client: a page's normal form, its definition
+crates/store/src/catalogue/bandcamp_pages.rs | album_page | 1 | rule: a page's normal form, the key its count is kept by (CN4)

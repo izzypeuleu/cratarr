@@ -1,0 +1,15 @@
+{
+  "about": "SCENARIOS-DC3 MATCH.6 and MATCH.10: today's label joins asked beside identity's. L5: whether a label asked by a name may be made by the reference a kept fact names under another spelling (the right's name check); L11: whether two of a copy's label values are one label. Identity's key for a label is `bare_key` (labels' one key, L1-L4). Where today and identity differ the row is named (`named`), and nowhere else.",
+  "today": [
+    { "join": "L5", "case": "the fact's spelling", "kept": "Warp Records", "asked": "Warp Records", "today": true, "identity": true },
+    { "join": "L5", "case": "case alone", "kept": "Warp Records", "asked": "warp records", "today": true, "identity": true },
+    { "join": "L5", "case": "a company's ending (M9)", "kept": "Warp Records", "asked": "WARP RECORDS LTD", "today": false, "identity": true, "named": true },
+    { "join": "L5", "case": "the bare name", "kept": "Warp Records", "asked": "Warp", "today": false, "identity": true, "named": true },
+    { "join": "L5", "case": "another label", "kept": "Warp Records", "asked": "Warp Films", "today": false, "identity": false },
+    { "join": "L5", "case": "a Discogs-marked name is another label", "kept": "Ninja Tune", "asked": "Ninja Tune (2)", "today": false, "identity": false },
+    { "join": "L11", "case": "case alone", "kept": "Warp", "asked": "WARP", "today": true, "identity": true },
+    { "join": "L11", "case": "a company's ending", "kept": "Warp", "asked": "warp records", "today": false, "identity": true, "named": true },
+    { "join": "L11", "case": "another label", "kept": "Warp", "asked": "Warp Films", "today": false, "identity": false },
+    { "join": "L11", "case": "a Discogs-marked name", "kept": "Ninja Tune", "asked": "Ninja Tune (2)", "today": false, "identity": false }
+  ]
+}

@@ -11,6 +11,9 @@
 //!   Radio and Autoplay must play it, with no notice (the owner, 2026-11-06).
 //! - **Libraries off count as on the server:** by `without`, a page's own keys.
 //!
+//! - **The Library's filter is answered here too** (SCENARIOS-DC1b LK8): its conditions and switches by the one engine (`lists::judge`,
+//!   `crates::passes`), on the facts this device holds, Cratarr away included; the answer says it is the device's.
+//!
 //! Left to the last copy a page holds, as nothing here can say them: a moment's crate, a filter's axes, a list of what keeps what out.
 
 use std::collections::{HashMap, HashSet};
@@ -24,6 +27,7 @@ use serde_json::{Value as Json, json};
 use super::own::{Kept, List, Own};
 use super::{Index, Marks, Sounds};
 use crate::crates::{self, Alike, Condition, Facts, Favourites, Use, View, World};
+use crate::lists::TrackOrderKey;
 use crate::names::{name_key, natural_keys};
 use crate::radio::{self, Ask};
 use crate::similarity::Weights;
@@ -53,26 +57,6 @@ pub struct Unsent {
     counts: Option<bool>,
 }
 
-/// The orders a crate's list takes, as the page names them (the server's `CrateOrder`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Order {
-    Own,
-    Title,
-    Artist,
-    AlbumArtist,
-    Album,
-    Year,
-    Track,
-    Length,
-    Tempo,
-    Plays,
-    LastPlayed,
-    Added,
-    #[default]
-    BestMatch,
-}
-
 /// How a crate is looked at, as the server's `CrateLook`.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Look {
@@ -84,10 +68,14 @@ pub struct Look {
     pub without: Vec<String>,
     #[serde(default)]
     pub filter: Vec<Condition>,
-    #[serde(default)]
-    pub order: Order,
+    #[serde(default = "TrackOrderKey::opened")]
+    pub order: TrackOrderKey,
     #[serde(default)]
     pub down: bool,
+    /// Its records asked, in this order (0.18.5, `crate_records`): `offset` and `limit` count records, `down` turns the records
+    /// round and the tracks come in `order` as it is.
+    #[serde(default)]
+    pub records: Option<crate::crate_records::RecordOrder>,
 }
 
 /// What Radio and Autoplay stay inside, as the page's collection says it.
@@ -99,17 +87,28 @@ pub enum Within {
         #[serde(default)]
         without: Vec<String>,
     },
+    /// A playlist, its tracks as the libraries switched off (`without`, the page's keys) leave them (LC11).
     Playlist {
         id: String,
+        #[serde(default)]
+        without: Vec<String>,
     },
     Album {
         id: String,
     },
+    /// `id`: the artist's (`ar-<n>`, as its tracks' credits name it), what decides (UPG.7); `name` only shows it.
     Artist {
         name: String,
+        #[serde(default)]
+        id: Option<String>,
     },
     Tracks {
         ids: Vec<String>,
+    },
+    /// A label's records (`la-<n>`, SCENARIOS-DC3 LBL.2, L6): Start radio and Autoplay from a label stay inside the records tied to it,
+    /// by the index's records' label ids.
+    Label {
+        id: String,
     },
 }
 
@@ -157,10 +156,33 @@ pub enum Asked {
     /// What the first ask of each kind would make, made now (0.17): the similarity and Radio's index, half a second on a tablet. The
     /// app and the page ask it as the device opens, so the first Sounds like or pick after it is answered at once.
     Warm,
-    /// The account's playlists, as `/api/state` lists them (0.17: the Playlists page with Cratarr out of reach).
-    Playlists,
-    /// A playlist's rows, as `/api/playlists/{id}/rows` gives them: its tracks this device holds, in its order.
-    PlaylistRows { id: String },
+    /// The account's playlists, as `/api/state` lists them (0.17: the Playlists page with Cratarr out of reach), each counted as its
+    /// rows show with the libraries `without` names switched off (LC11).
+    Playlists {
+        #[serde(default)]
+        without: Vec<String>,
+    },
+    /// A playlist's rows, as `/api/playlists/{id}/rows` gives them: its tracks this device holds, in its order, but those whose every
+    /// copy lies in a library `without` names (LC11: the switch narrows what shows, never the playlist's lines).
+    PlaylistRows {
+        id: String,
+        #[serde(default)]
+        without: Vec<String>,
+    },
+    /// The Library's records a filter keeps (LK8), as `/api/filter`'s answer for the Library: its conditions, its switches on (the
+    /// record kind's in the one table, the device's own Available offline among them), the libraries `without` names switched off,
+    /// and the records this device holds (`held`, by their ids: what Available offline reads).
+    Library {
+        #[serde(default)]
+        conditions: Vec<Condition>,
+        #[serde(default)]
+        switches: Vec<String>,
+        #[serde(default)]
+        without: Vec<String>,
+        #[serde(default)]
+        held: Option<Vec<String>>,
+        now: i64,
+    },
 }
 
 /// A crate's row, in the names a page's lists give it (the server's `PlaylistRow`).
@@ -196,6 +218,21 @@ struct Row {
     missing: bool,
 }
 
+impl Row {
+    /// What its record is known by (`crate_records`).
+    fn as_track(&self) -> crate::crate_records::Track<'_> {
+        crate::crate_records::Track {
+            album_id: self.album_id.as_deref(),
+            album: self.album.as_deref(),
+            album_artist: self.album_artist.as_deref(),
+            artist: self.artist.as_deref(),
+            year: self.year.map(i64::from),
+            added: self.added,
+            secs: self.duration_secs,
+        }
+    }
+}
+
 /// A crate as worked out for a look.
 struct Def {
     name: String,
@@ -203,6 +240,8 @@ struct Def {
     favourites: Favourites,
     albums: Favourites,
     left: Vec<String>,
+    /// The libraries it leaves out, by their keys (`Kept.off`; CU19, CR7): none, every library.
+    off: Vec<String>,
 }
 
 /// The library as a device answers from it. See the module's notes.
@@ -325,8 +364,9 @@ impl Device {
                 Some(json!({}))
             }
             // Nothing of the account held, as for its crates: no list is a wrong answer then.
-            Asked::Playlists => (!self.own.crates.is_empty()).then(|| self.playlists()),
-            Asked::PlaylistRows { id } => self.playlist_rows(&id),
+            Asked::Playlists { without } => (!self.own.crates.is_empty()).then(|| self.playlists(&without)),
+            Asked::PlaylistRows { id, without } => self.playlist_rows(&id, &without),
+            Asked::Library { conditions, switches, without, held, now } => self.library(&conditions, &switches, &without, held.as_deref(), now),
         };
         answer.map(|a| a.to_string())
     }
@@ -362,17 +402,26 @@ impl Device {
         })
     }
 
-    /// What every pick leaves out: what was excluded, and every track crediting an artist that was.
+    /// The account's everywhere list as every pick reads it: its artists' entries and its labels' ids together, an id saying what it
+    /// is (decision 0083; LBL.7), as the server reads its own.
+    fn out_everywhere(&self) -> HashSet<String> {
+        self.own.artists_out.iter().chain(&self.own.labels_out).cloned().collect()
+    }
+
+    /// What every pick leaves out: what was excluded, every track crediting an artist that was, and every track of a record tied to a
+    /// label that was.
     fn excluded(&self) -> HashSet<i64> {
-        let keys: HashSet<String> = self.own.artists_out.iter().cloned().collect();
+        let keys = self.out_everywhere();
         let crediting = self.facts.iter().filter(|f| crates::credits_out(f, &keys)).filter_map(|f| f.track);
         self.own.excluded.iter().copied().chain(crediting).collect()
     }
 
-    /// The folders of the libraries a page's `without` names.
+    /// The folders of the libraries a page's `without` names: Cratarr's own by their folder (`cratarr/<n>`, CU17's LI10), another
+    /// server's by its key.
     fn off(&self, without: &[String]) -> HashSet<i64> {
+        let folders: HashSet<i64> = without.iter().filter_map(|w| crates::own_folder(w)).collect();
         let named = |key: &str| without.iter().any(|w| w.strip_prefix(SOURCE).and_then(|w| w.strip_prefix('/')) == Some(key));
-        self.index.libraries().into_iter().filter(|l| named(&l.key)).map(|l| l.id).collect()
+        self.index.libraries().into_iter().filter(|l| folders.contains(&l.id) || named(&l.key)).map(|l| l.id).collect()
     }
 
     /// The lines that fit the taste (Fits your taste): `crates::FITS_SHARE` of what is on and has a fit, the best fitting. None while
@@ -452,23 +501,18 @@ impl Device {
                 (None, Some((_, count))) if k.id != id => Self::sized(&k.conditions, count),
                 _ => k.conditions.clone(),
             };
-            return Some(Def { name: k.name.clone(), conditions, favourites: k.favourites, albums: k.favourite_albums, left });
+            return Some(Def { name: k.name.clone(), conditions, favourites: k.favourites, albums: k.favourite_albums, left, off: k.off.clone() });
         }
         let made = crates::genre_crate(id).or_else(|| liked.and_then(|(item, count)| self.like(id, item, count)))?;
-        Some(Def { name: made.name, conditions: made.conditions, favourites: Favourites::All, albums: Favourites::All, left: Vec::new() })
+        Some(Def { name: made.name, conditions: made.conditions, favourites: Favourites::All, albums: Favourites::All, left: Vec::new(), off: Vec::new() })
     }
 
     /// A crate's conditions as they show for this look, and which of them each cause added: as the server's `crate_causes`.
     fn shown(&self, id: &str, def: &Def, look: &Look) -> (Vec<Condition>, Vec<crates::Cause>) {
         let (tracks, albums) = if crates::is_fixed(id) { (look.favourites.unwrap_or(def.favourites), look.favourite_albums.unwrap_or(def.albums)) } else { (Favourites::All, Favourites::All) };
         let excluded: Vec<String> = self.own.excluded.iter().map(|t| ids::song(*t)).collect();
-        let artists: HashSet<String> = self.own.artists_out.iter().cloned().collect();
+        let artists = self.out_everywhere();
         crates::shown_saying(&def.conditions, &def.left, tracks, albums, &excluded, &artists, &look.filter)
-    }
-
-    /// Home's crates are of every library, whatever is switched off (the owner, 2026-11-02).
-    fn switched_off(&self, id: &str, without: &[String]) -> HashSet<i64> {
-        if crates::home_crate(id) { HashSet::new() } else { self.off(without) }
     }
 
     /// What a crate's list orders by, of a line.
@@ -510,17 +554,27 @@ impl Device {
         })
     }
 
+    /// A crate's lines as records (0.18.5, the server's `crate_records`): its tracks in `order` as it is, grouped, the records in
+    /// `by`'s order turned round with `down`. Every line's row, and the records by their places in it.
+    fn as_records(&self, lines: Vec<String>, look: &Look, resolved: &[Condition], by: crate::crate_records::RecordOrder) -> (Vec<Row>, Vec<crate::crate_records::Record>) {
+        let lines = self.ordered(lines, &Look { down: false, ..look.clone() }, resolved);
+        let all: Vec<Row> = lines.iter().map(|l| self.row(l)).collect();
+        let tracks: Vec<crate::crate_records::Track> = all.iter().map(Row::as_track).collect();
+        let records = crate::crate_records::records(&tracks, by, look.down);
+        (all, records)
+    }
+
     /// A crate's lines in the order its list shows, the server's `crate_in_order`. `resolved`: its conditions worked out, as Best
     /// match reads a Sounds like's closeness (`crates::most_alike`).
     fn ordered(&self, mut lines: Vec<String>, look: &Look, resolved: &[Condition]) -> Vec<String> {
         match look.order {
-            Order::Own => {
+            TrackOrderKey::Own => {
                 if look.down {
                     lines.reverse();
                 }
                 lines
             }
-            Order::BestMatch => {
+            TrackOrderKey::BestMatch => {
                 let fit = |l: &str| self.fits.get(&self.facts[*self.lines.get(l)?].track?).copied();
                 crates::most_alike(lines, resolved, fit, look.down)
             }
@@ -534,33 +588,43 @@ impl Device {
     fn rows(&self, id: &str, look: &Look, offset: usize, limit: usize, now: i64) -> Option<Json> {
         let def = self.def(id)?;
         let (shown, causes) = self.shown(id, &def, look);
-        let without = if crates::home_crate(id) { &[][..] } else { &look.without[..] };
-        let off = self.switched_off(id, &look.without);
+        // Home's too, as every crate (CU19, CR3: their every-library exception went).
+        let without = &look.without[..];
+        let (off, rows) = (self.off(&look.without), self.off(&def.off));
         let fits = if crates::needs_fits(&shown) { Some(self.fitting(&off)?) } else { None };
         let by = self.by();
-        let view = View { files: &self.facts, switched_off: &off, world: self.world(fits.as_ref(), now), by: &by, alike: || self.alike() };
+        let view = View { files: &self.facts, switched_off: &off, crate_off: &rows, world: self.world(fits.as_ref(), now), by: &by, alike: || self.alike() };
         let mine: Vec<String> = without.iter().filter(|k| k.starts_with(&format!("{SOURCE}/"))).cloned().collect();
         let resolved = view.resolved(&shown, false);
         let (lines, reasons, all_back, _) = view.select_saying_in(&resolved, &shown, &causes, &mine, false);
-        let genres = if offset == 0 {
+        // The first page's genres and styles, as the server's (0.18.5: a crate's header shows both).
+        let (genres, styles) = if offset == 0 {
             let chosen: FxHashSet<&str> = lines.iter().map(String::as_str).collect();
-            crates::top_genres(self.facts.iter().filter(|f| crates::on_for(&f.folders, &off) && chosen.contains(f.rel.as_str())).map(|f| f.genres.as_slice()), GENRES_SHOWN)
+            let of = || self.facts.iter().filter(|f| chosen.contains(f.rel.as_str()));
+            (crates::top_words(of().map(|f| f.genres.as_slice()), GENRES_SHOWN), crates::top_words(of().map(|f| f.styles.as_slice()), GENRES_SHOWN))
         } else {
-            Vec::new()
+            (Vec::new(), Vec::new())
         };
         let total = lines.len();
+        if let Some(by) = look.records {
+            // As records, the server's: every track of the page's records, and how many records it holds.
+            let (all, records) = self.as_records(lines, look, &resolved, by);
+            let rows: Vec<&Row> = crate::crate_records::page(&records, offset, limit).into_iter().map(|i| &all[i]).collect();
+            let sizes: Vec<usize> = records.iter().skip(offset).take(limit).map(|r| r.at.len()).collect();
+            return Some(json!({ "source": SOURCE, "total": total, "records": records.len(), "record_sizes": sizes, "limit": limit, "rows": rows, "genres": genres, "styles": styles, "reasons": reasons, "all_back": all_back }));
+        }
         let lines = self.ordered(lines, look, &resolved);
         let rows: Vec<Row> = lines.iter().skip(offset).take(limit).map(|l| self.row(l)).collect();
-        Some(json!({ "source": SOURCE, "total": total, "limit": limit, "rows": rows, "genres": genres, "reasons": reasons, "all_back": all_back }))
+        Some(json!({ "source": SOURCE, "total": total, "limit": limit, "rows": rows, "genres": genres, "styles": styles, "reasons": reasons, "all_back": all_back }))
     }
 
     fn tempo(&self, id: &str, look: &Look, now: i64) -> Option<Json> {
         let def = self.def(id)?;
         let (shown, _) = self.shown(id, &def, look);
-        let off = self.switched_off(id, &look.without);
+        let (off, rows) = (self.off(&look.without), self.off(&def.off));
         let fits = if crates::needs_fits(&shown) { Some(self.fitting(&off)?) } else { None };
         let by = self.by();
-        let view = View { files: &self.facts, switched_off: &off, world: self.world(fits.as_ref(), now), by: &by, alike: || self.alike() };
+        let view = View { files: &self.facts, switched_off: &off, crate_off: &rows, world: self.world(fits.as_ref(), now), by: &by, alike: || self.alike() };
         let lines = view.select(&shown, false);
         let chosen: FxHashSet<&str> = lines.iter().map(String::as_str).collect();
         let bands = crates::tempo_bands(self.facts.iter().filter(|f| chosen.contains(f.rel.as_str())).map(|f| f.bpm));
@@ -603,7 +667,7 @@ impl Device {
         let mut genre_at: FxHashMap<String, usize> = FxHashMap::default();
         for g in known.iter().flat_map(|f| &f.genres) {
             let at = *genre_at.entry(g.to_ascii_lowercase()).or_insert_with(|| {
-                genres.push((g.clone(), 0));
+                genres.push((g.to_string(), 0));
                 genres.len() - 1
             });
             genres[at].1 += 1;
@@ -639,29 +703,31 @@ impl Device {
     /// the toggle are left unknown; the list says so as it does of favourites not read.
     /// The account's playlists in the shape `/api/state` gives them: each its own, its count the tracks this device holds of it (one
     /// it does not hold, of a library it cannot see, it cannot say is missing, so none is said to be).
-    fn playlists(&self) -> Json {
+    fn playlists(&self, without: &[String]) -> Json {
+        let off = self.off(without);
         let lists: Vec<Json> = self
             .own
             .lists
             .iter()
             .map(|l| {
-                let count = l.tracks.iter().filter(|t| self.place.contains_key(t)).count();
+                let count = l.tracks.iter().filter(|t| self.place.get(t).is_some_and(|&at| crates::on_for(&self.facts[at].folders, &off))).count();
                 json!({ "id": l.id, "name": l.name, "member": false, "count": count, "dead": 0, "links": [], "spoken": [], "mine": true })
             })
             .collect();
         Json::Array(lists)
     }
 
-    /// A playlist's rows as `/api/playlists/{id}/rows` gives them, its tracks this device holds in its order; none for one it does not
-    /// hold.
-    fn playlist_rows(&self, id: &str) -> Option<Json> {
+    /// A playlist's rows as `/api/playlists/{id}/rows` gives them, its tracks this device holds in its order, those the switch hides
+    /// left out (LC11, `record_on` over the track's copies, as the server's rows); none for one it does not hold.
+    fn playlist_rows(&self, id: &str, without: &[String]) -> Option<Json> {
         let list = self.own.lists.iter().find(|l| l.id == id)?;
-        let rows: Vec<Row> = list.tracks.iter().filter_map(|t| self.place.get(t)).map(|&at| self.row(&self.facts[at].rel)).collect();
+        let off = self.off(without);
+        let rows: Vec<Row> = list.tracks.iter().filter_map(|t| self.place.get(t)).filter(|&&at| crates::on_for(&self.facts[at].folders, &off)).map(|&at| self.row(&self.facts[at].rel)).collect();
         Some(json!({ "source": SOURCE, "rows": rows }))
     }
 
     fn crates(&self, without: &[String], now: i64) -> Json {
-        let (by, artists) = (self.by(), self.own.artists_out.iter().cloned().collect::<HashSet<String>>());
+        let (by, artists) = (self.by(), self.out_everywhere());
         let excluded: Vec<String> = self.own.excluded.iter().map(|t| ids::song(*t)).collect();
         let mut out = Vec::new();
         for k in self.own.crates.iter().filter(|k| k.listed) {
@@ -670,9 +736,9 @@ impl Device {
             let (conditions, tracks, albums) = if fixed { (def.conditions.clone(), def.favourites, def.albums) } else { crates::toggles_apart(&def.conditions) };
             let gone: Vec<String> = def.left.iter().chain(&excluded).cloned().collect();
             let shown = |tracks: Favourites| crates::leaving_out_artists(&artists, &crates::leaving_out(&gone, &crates::shown(&conditions, tracks, albums)));
-            let off = self.switched_off(&k.id, without);
+            let (off, rows) = (self.off(without), self.off(&def.off));
             let fits = if crates::needs_fits(&conditions) { self.fitting(&off) } else { None };
-            let view = View { files: &self.facts, switched_off: &off, world: self.world(fits.as_ref(), now), by: &by, alike: || self.alike() };
+            let view = View { files: &self.facts, switched_off: &off, crate_off: &rows, world: self.world(fits.as_ref(), now), by: &by, alike: || self.alike() };
             let ranks = conditions.iter().any(|c| c.value.ranks());
             // Its sizes at the toggle's three settings from one selection: a setting is one condition more, so its tracks are the
             // favourites among them or the rest. A Sounds like picks its closest anew at each, and says only its own setting's.
@@ -709,16 +775,25 @@ impl Device {
     fn within(&self, what: &Within, now: i64) -> Vec<String> {
         match what {
             Within::Crate { id, without } => {
-                let look = Look { without: without.clone(), order: Order::Own, ..Look::default() };
+                let look = Look { without: without.clone(), order: TrackOrderKey::Own, ..Look::default() };
                 self.rows_all(id, &look, now)
             }
-            Within::Playlist { id } => self.own.lists.iter().find(|l| l.id == *id).map(|l| l.tracks.iter().map(|t| ids::song(*t)).collect()).unwrap_or_default(),
-            Within::Album { id } => id.strip_prefix(ids::ALBUM).and_then(|r| r.parse().ok()).map(|r| self.tracks_of(r).into_iter().map(ids::song).collect()).unwrap_or_default(),
-            Within::Artist { name } => {
-                let key = crate::excluded_artists::key(name);
-                self.facts.iter().filter(|f| f.credits.contains(&key)).filter_map(Facts::song).collect()
+            // Its tracks as its rows show them with the switch (LC11): one this device holds is judged by its copies; one it does not
+            // hold it cannot judge, and goes as before.
+            Within::Playlist { id, without } => {
+                let off = self.off(without);
+                let shows = |t: &i64| self.place.get(t).is_none_or(|&at| crates::on_for(&self.facts[at].folders, &off));
+                self.own.lists.iter().find(|l| l.id == *id).map(|l| l.tracks.iter().filter(|t| shows(t)).map(|t| ids::song(*t)).collect()).unwrap_or_default()
             }
+            Within::Album { id } => id.strip_prefix(ids::ALBUM).and_then(|r| r.parse().ok()).map(|r| self.tracks_of(r).into_iter().map(ids::song).collect()).unwrap_or_default(),
+            // By the artist's id (UPG.7, the server's state's), its name only showing it; one kept by a name alone (no artist here
+            // has it) by the one name (T-NAMES-8).
+            Within::Artist { id: Some(id), .. } => self.facts.iter().filter(|f| f.credits.iter().any(|c| **c == **id)).filter_map(Facts::song).collect(),
+            Within::Artist { name, id: None } => self.facts.iter().filter(|f| crate::excluded_artists::names_artist(&f.credit_names, name)).filter_map(Facts::song).collect(),
             Within::Tracks { ids } => ids.clone(),
+            // By the label's id (LBL.2, L6): every record tied to it, by any of its labels, as the index's records carry them; a name
+            // never stands for it (the facts hold ids alone).
+            Within::Label { id } => self.facts.iter().filter(|f| f.label_ids.iter().any(|l| **l == **id)).filter_map(Facts::song).collect(),
         }
     }
 
@@ -726,12 +801,19 @@ impl Device {
     fn rows_all(&self, id: &str, look: &Look, now: i64) -> Vec<String> {
         let Some(def) = self.def(id) else { return Vec::new() };
         let (shown, _) = self.shown(id, &def, look);
-        let off = self.switched_off(id, &look.without);
+        let (off, rows) = (self.off(&look.without), self.off(&def.off));
         let fits = if crates::needs_fits(&shown) { self.fitting(&off) } else { None };
         let by = self.by();
-        let view = View { files: &self.facts, switched_off: &off, world: self.world(fits.as_ref(), now), by: &by, alike: || self.alike() };
+        let view = View { files: &self.facts, switched_off: &off, crate_off: &rows, world: self.world(fits.as_ref(), now), by: &by, alike: || self.alike() };
         let resolved = view.resolved(&shown, false);
-        let lines = self.ordered(view.select_in(&resolved, false), look, &resolved);
+        let lines = match look.records {
+            // As records, as they are shown (0.18.5): record by record.
+            Some(by) => {
+                let (all, records) = self.as_records(view.select_in(&resolved, false), look, &resolved, by);
+                crate::crate_records::page(&records, 0, records.len()).into_iter().map(|i| all[i].entry.clone()).collect()
+            }
+            None => self.ordered(view.select_in(&resolved, false), look, &resolved),
+        };
         lines.iter().filter_map(|l| self.facts[*self.lines.get(l)?].song()).collect()
     }
 
@@ -744,6 +826,57 @@ impl Device {
         out
     }
 
+    /// The Library's filter, answered here (LK8): the records of the libraries switched on, each kept where the switches on keep it
+    /// (the one engine, `lists::judge`: Favourites only the record hearted, Unplayed only no track of it played, Available offline
+    /// held here) and its tracks pass the conditions (`crates::passes`, a condition's quantifier over the record's tracks, as the
+    /// server's). A switch this device cannot answer (4 stars and up: a record's own stars are the server's) leaves nothing out and is
+    /// said in `unanswered`. None where a switch is not the Library's: refused, as the server refuses it.
+    fn library(&self, conditions: &[Condition], switches: &[String], without: &[String], held: Option<&[String]>, now: i64) -> Option<Json> {
+        let kind = crate::lists::kind("record")?;
+        crate::lists::judge(kind, switches, |_| None).ok()?;
+        let off = self.off(without);
+        let asked: Vec<Condition> = conditions.iter().filter(|c| c.complete()).cloned().collect();
+        let fits = if crates::needs_fits(&asked) { Some(self.fitting(&off)?) } else { None };
+        let by = self.by();
+        let view = View { files: &self.facts, switched_off: &off, crate_off: crates::no_rows(), world: self.world(fits.as_ref(), now), by: &by, alike: || self.alike() };
+        let resolved = view.resolved(&asked, false);
+        let mut of_record: HashMap<&str, Vec<&Facts>> = HashMap::new();
+        for f in &self.facts {
+            if let Some(album) = f.album.as_deref() {
+                of_record.entry(album).or_default().push(f);
+            }
+        }
+        let hearted: HashSet<String> = self.own.favourite_albums.iter().map(|r| super::album_id(*r)).collect();
+        let held: Option<HashSet<&str>> = held.map(|h| h.iter().map(String::as_str).collect());
+        let records = &self.index.packed.records;
+        let (mut keys, mut unanswered, mut total) = (Vec::new(), Vec::<&str>::new(), 0usize);
+        for row in 0..records.id.len() {
+            let record = self.index.packed.record_at(row);
+            if !crate::lists::record_on(Some(&record.copies), |c| !off.contains(&c.library)) {
+                continue;
+            }
+            total += 1;
+            let id = super::album_id(record.id);
+            let tracks = of_record.get(id.as_str()).map(Vec::as_slice).unwrap_or_default();
+            let judged = crate::lists::judge(kind, switches, |k| match k {
+                "favourites" => Some(hearted.contains(&id)),
+                "unplayed" => Some(tracks.iter().all(|f| crates::never_played(f, Some(&self.uses)))),
+                crate::lists::HERE => held.as_ref().map(|h| h.contains(id.as_str())),
+                _ => None,
+            })
+            .ok()?;
+            for k in judged.unanswered {
+                if !unanswered.contains(&k) {
+                    unanswered.push(k);
+                }
+            }
+            if judged.out.is_empty() && crates::passes(tracks, &resolved, &view.world) {
+                keys.push(id);
+            }
+        }
+        Some(json!({ "source": SOURCE, "items": "albums", "keys": keys, "passed": keys.len(), "total": total, "unanswered": unanswered, "device": true }))
+    }
+
     /// What comes next, as `POST /api/radio/next` says it, among what plays here. Bandcamp's suggestions are the web's.
     fn pick(&self, mut ask: Ask, within: Option<&Within>, here: Option<&[String]>, draw: u64, now: i64) -> Json {
         let index = self.radio();
@@ -753,9 +886,14 @@ impl Device {
         ask.folders.clone_from(&self.own.libraries);
         let within: Option<Vec<usize>> = within.map(|w| index.find(&self.within(w, now)));
         let here: Option<HashSet<usize>> = here.map(|h| index.find(h).into_iter().collect());
-        let picks = radio::choose_among(index, &ask, &self.recent(now), within.as_deref(), here.as_ref(), &mut Rng::seeded(draw));
+        let recent = self.recent(now);
+        let picks = radio::choose_among(index, &ask, &recent, within.as_deref(), here.as_ref(), &mut Rng::seeded(draw));
         let lane = if ask.mode == radio::Mode::Radio { "radio" } else { "autoplay" };
         let tracks: Vec<Json> = picks.iter().map(|&i| &index.songs[i]).map(|s| json!({ "lane": lane, "source": SOURCE, "id": s.id, "name": s.title, "artist": s.artist, "album": s.album, "album_id": s.album_id, "duration_secs": s.duration_secs })).collect();
+        // SCENARIOS-RD1 RD1.1: nothing picked says why, as Cratarr's answer does, among what plays here.
+        if tracks.is_empty() {
+            return json!({ "tracks": tracks, "why": radio::nothing_why_among(index, &ask, &recent, within.as_deref(), here.as_ref()).word() });
+        }
         json!({ "tracks": tracks })
     }
 }
@@ -766,28 +904,28 @@ fn file_of(line: &str) -> String {
 
 /// Rows in an order of the page's list, as the server's `sort_rows`: names by their natural order; numbers with one a row does not have
 /// first (last, turned round); plays counting none as 0; equals keeping the crate's own order.
-fn sorted(mut rows: Vec<Row>, by: Order, down: bool) -> Vec<Row> {
+fn sorted(mut rows: Vec<Row>, by: TrackOrderKey, down: bool) -> Vec<Row> {
     let way = |o: std::cmp::Ordering| if down { o.reverse() } else { o };
     let text = |r: &Row| -> String {
         match by {
-            Order::Title => r.name.clone().unwrap_or_else(|| r.file.clone()),
-            Order::Artist => r.artist.clone().unwrap_or_default(),
-            Order::AlbumArtist => r.album_artist.clone().unwrap_or_default(),
+            TrackOrderKey::Title => r.name.clone().unwrap_or_else(|| r.file.clone()),
+            TrackOrderKey::Artist => r.artist.clone().unwrap_or_default(),
+            TrackOrderKey::AlbumArtist => r.album_artist.clone().unwrap_or_default(),
             _ => r.album.clone().unwrap_or_default(),
         }
     };
     let number = |r: &Row| -> Option<f64> {
         match by {
-            Order::Length => r.duration_secs,
-            Order::Tempo => r.bpm.map(f64::from),
-            Order::Year => r.year.map(f64::from),
-            Order::Track => r.track.map(|t| f64::from(r.disc.unwrap_or(1)) * 10_000.0 + f64::from(t)),
-            Order::Plays => Some(f64::from(r.play_count.unwrap_or(0))),
-            Order::LastPlayed => r.last_played.map(|t| t as f64),
+            TrackOrderKey::Length => r.duration_secs,
+            TrackOrderKey::Tempo => r.bpm.map(f64::from),
+            TrackOrderKey::Year => r.year.map(f64::from),
+            TrackOrderKey::Track => r.track.map(|t| f64::from(r.disc.unwrap_or(1)) * 10_000.0 + f64::from(t)),
+            TrackOrderKey::Plays => Some(f64::from(r.play_count.unwrap_or(0))),
+            TrackOrderKey::LastPlayed => r.last_played.map(|t| t as f64),
             _ => r.added.map(|t| t as f64),
         }
     };
-    if matches!(by, Order::Title | Order::Artist | Order::AlbumArtist | Order::Album) {
+    if matches!(by, TrackOrderKey::Title | TrackOrderKey::Artist | TrackOrderKey::AlbumArtist | TrackOrderKey::Album) {
         let mut keyed: Vec<(Vec<char>, Row)> = rows.into_iter().map(|r| (name_key(&text(&r)), r)).collect();
         keyed.sort_by(|a, b| way(natural_keys(&a.0, &b.0)));
         return keyed.into_iter().map(|(_, r)| r).collect();

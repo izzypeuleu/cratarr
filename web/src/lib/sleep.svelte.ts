@@ -24,7 +24,7 @@ export function sleep(): Sleep | null {
 const clock = $state({ now: Date.now() });
 $effect.root(() => {
   $effect(() => {
-    if (sleep()?.atMs == null) return;
+    if (sleep()?.at_ms == null) return;
     clock.now = Date.now();
     const id = setInterval(() => (clock.now = Date.now()), 1000);
     return () => clearInterval(id);
@@ -35,13 +35,13 @@ $effect.root(() => {
 export function sleepLeft(): string {
   const s = sleep();
   if (!s) return '';
-  if (s.endOfTrack) return 'End of track';
-  return `${Math.max(1, Math.ceil(((s.atMs ?? clock.now) - clock.now) / 60_000))} min`;
+  if (s.end_of_track) return 'End of track';
+  return `${Math.max(1, Math.ceil(((s.at_ms ?? clock.now) - clock.now) / 60_000))} min`;
 }
 
 /** Sets the timer (`minutes` from now, or the end of the playing track), or clears it (null). */
 export function setSleep(to: { minutes: number } | 'endOfTrack' | null) {
-  const s: Sleep | null = to === null ? null : to === 'endOfTrack' ? { atMs: null, endOfTrack: true } : { atMs: Date.now() + to.minutes * 60_000, endOfTrack: false };
+  const s: Sleep | null = to === null ? null : to === 'endOfTrack' ? { at_ms: null, end_of_track: true } : { at_ms: Date.now() + to.minutes * 60_000, end_of_track: false };
   if (handed()) {
     handSleep(s);
     return;
@@ -58,13 +58,13 @@ export function setOwnSleep(s: Sleep | null) {
 
 function arm() {
   clearTimeout(timer);
-  const at = own.sleep?.atMs;
+  const at = own.sleep?.at_ms;
   if (at != null) timer = setTimeout(check, Math.max(0, at - Date.now()));
 }
 
 /** Pauses this page's stream once the deadline has passed (a timer runs late, never early). */
 function check() {
-  const at = own.sleep?.atMs;
+  const at = own.sleep?.at_ms;
   if (at == null) return;
   if (Date.now() >= at) fire();
   else arm();
@@ -85,7 +85,7 @@ $effect.root(() => {
   let index = local.index;
   $effect(() => {
     const now = local.index;
-    if (own.sleep?.endOfTrack && !handed()) {
+    if (own.sleep?.end_of_track && !handed()) {
       const nearEnd = local.duration !== null && local.duration - local.position < 0.25;
       if (now !== index || nearEnd) fire();
     }

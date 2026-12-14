@@ -14,6 +14,7 @@
 // of Cratarr's players (Play On, `drive`): then every call below is handed to that player (app.svelte.ts, or the
 // server's /api/players), what it reports is shown in `local`, and the stream here is not used.
 
+import type { QueueLane } from './generated/QueueLane';
 import { untrack } from 'svelte';
 import { accountKey, perAccount, whenAccount } from './account';
 import { playback } from './deviceLog';
@@ -25,9 +26,9 @@ import { ask, heard as heardAsked, type Asked } from './player/asked';
 import { cue } from './queueCue.svelte';
 import { defaults, defaultsKnown, type Choices } from './mySettings.svelte';
 import { inApp, onApp, toApp } from './app.svelte';
-import { albumCoverUrl, getTrackGain, playerCommand, radioNext, UNREACHED, windMap, type Collection, type QueueItem, type TrackGain } from './api';
+import { albumCoverUrl, getTrackGain, playerCommand, radioNext, UNREACHED, windMap, type QueueItem, type TrackGain } from './api';
 import { collectionIn } from './within';
-import { commandOf } from './player/commands';
+import { commandOf, plainToggle } from './player/commands';
 import { prefs } from './prefs.svelte';
 import { aimPainted, holdNow, ramping, rampBegins, rampEnds, rewindNow, tapeDir, windAsked } from './ramping.svelte';
 import { easeInto, easing, readAt, shownAt, type Course, type Ease } from './deckCourse';
@@ -45,6 +46,7 @@ import { windBound } from './player/windBound';
 import { brakeGain, curveSpeed, letGoPlans, releaseOf, takeBack, type LetGo, type Place } from './player/letGo';
 import { afterLetGo, holdInReverse, knobFor, letGoTo, notSounding, skipWay } from './player/knob';
 import { resumePlace } from './player/resumePlace';
+import { metadataDue, metadataOf, type Shown } from './player/mediaSession';
 import { drivenHold, NO_DRIVEN_HOLD, NO_OWN_RAMP, NO_PENDING_NEXT, ownRamp, pendingNext, type DrivenHold, type OwnRamp, type PendingNext } from './player/tapeParts';
 import { due, entered, NO_DEADLINES, type Deadlines } from './player/graces';
 import { heldAt, holdAfterCut, type HeldFor } from './player/holdOn';
@@ -52,7 +54,10 @@ import { brakeLengthMs, brakeTravel, FLIGHT_TOP, RESTART_AFTER, HOLD_TOP, holdWi
 import { isPhone } from './device';
 import { heard as readClock, heardSpeed } from './player/heard';
 import { shuffled } from './shuffle';
+import { notStartedOf } from './didNotStart';
 import { toast } from './toast.svelte';
+import { albumWiseWith, levelRules, levelWith, type Level } from './wasm/level';
+import { addPlace, jumpPlace, playOrder } from './wasm/queuePlace';
 
 export type LocalTrack = {
   /** Its entry in a player's queue (decision 0033), once Cratarr or the app has given it one. */
@@ -60,7 +65,7 @@ export type LocalTrack = {
   /** `next`: added by hand (Play next, Add to queue), not part of the album or playlist that plays (decision 0033's
    *  two lanes). `radio`: Radio's inserts, right after the own track they are like (and its hand-added run);
    *  `autoplay`: Autoplay's, after everything (decision 0036, amended). */
-  lane?: 'next' | 'radio' | 'autoplay';
+  lane?: QueueLane;
   /** Its place in the album or playlist as it was played, before any shuffle: turning shuffle off orders by it. */
   n?: number;
   source: string;
@@ -83,15 +88,19 @@ export type LocalTrack = {
   from?: string;
 };
 
-export type Repeat = 'off' | 'one' | 'all';
-/** A sleep timer: pause at `atMs` (epoch ms), or when the playing track ends. */
-export type Sleep = { atMs: number | null; endOfTrack: boolean };
+import type { Repeat } from './generated/Repeat';
+export type { Repeat };
+/** The sleep timer, the server's Sleep, read in from the app and handed to it at its door alone (lib/player/sleepTimer). */
+import { sleepFromApp, sleepToApp, type Sleep } from './player/sleepTimer';
+export type { Sleep };
 /** Autoplay's modes (decision 0036, amended); off is null. */
 /** `taste`: Your taste, what fits the account's taste best (decision 0094; it says it follows the taste). */
-export type AutoplayMode = 'similar' | 'artist' | 'era' | 'random' | 'taste';
+import type { AutoMode as AutoplayMode } from './generated/AutoMode';
+export type { AutoplayMode };
 export const AUTOPLAY_MODES: readonly AutoplayMode[] = ['similar', 'artist', 'era', 'random', 'taste'];
 /** What Radio's inserts are like (decision 0036, amended): the track (its artist weighed double), its artist, its era. */
-export type RadioBy = 'track' | 'artist' | 'era';
+import type { RadioBy } from './generated/RadioBy';
+export type { RadioBy };
 export const RADIO_BYS: readonly RadioBy[] = ['track', 'artist', 'era'];
 /** How many Radio inserts after each own track: the choices offered, and the most the server keeps. */
 export const RADIO_COUNTS: readonly number[] = [3, 5, 10];
@@ -99,12 +108,14 @@ export const RADIO_MAX = 10;
 /** Autoplay while on: its mode; whole albums (`albums`); a playlist that ends starts again instead (`restart`); the
  *  tracks it stays close to when started from an item, else the queue's own (`seed`); the crate it plays inside
  *  ("Play as radio": only the crate's tracks), when it does. */
-export type Autoplay = { mode: AutoplayMode; albums: boolean; restart: boolean; seed: string[]; within: Collection | null };
+import type { Autoplay } from './generated/Autoplay';
+import type { Within } from './generated/Within';
+export type { Autoplay };
 
 /** One appended track: its queue index, where its sample 0 sits in the stream (s), its length (s; null while
  *  unknown), and the length the server read from the file (s), shown while the exact one is unknown. */
 /** `level`: the track's levelling, fixed once known (a queue change mid-track does not change it). */
-type Segment = { index: number; start: number; length: number | null; told: number | null; level?: number };
+type Segment = { index: number; start: number; length: number | null; told: number | null; level?: Level };
 
 export const local = $state({
   queue: [] as LocalTrack[],
@@ -530,6 +541,11 @@ function mp3Head(b: Uint8Array): Mp3Head | null | 'invalid' {
 
 // --- the stream ---
 
+/** What waits for the stream to hold more (whenThere: a handover's landing): told as each append lands, never polled, as
+ *  a hidden page's timers wake once a second (0.19.2). */
+const landing = new Set<() => void>();
+const landed = () => [...landing].forEach((f) => f());
+
 async function waitUpdate() {
   if (sb?.updating) await new Promise((r) => sb!.addEventListener('updateend', r, { once: true }));
 }
@@ -590,6 +606,7 @@ async function appendSlice(bytes: Uint8Array<ArrayBuffer>, gen: number, signal: 
     try {
       sb!.appendBuffer(bytes);
       await waitUpdate();
+      landed();
       return true;
     } catch (e) {
       if ((e as DOMException).name !== 'QuotaExceededError') throw e;
@@ -629,7 +646,7 @@ async function evict(keep = BEHIND) {
 async function appendTrack(index: number, from: number, gen: number, whole = false, again = false) {
   const t = local.queue[index];
   if (!t) return;
-  wantGain(index);
+  wantGain(index, true);
   appending = true;
   appendingIndex = index;
   const ctl = (fetching = new AbortController());
@@ -894,7 +911,7 @@ async function fresh(index: number, from = 0, play = true) {
   nextRound();
   local.position = from;
   local.error = null;
-  wantGain(index);
+  wantGain(index, true);
   wantGain(index + 1);
   ms = new Source!();
   const url = URL.createObjectURL(ms);
@@ -951,7 +968,7 @@ function where(t = audio?.currentTime ?? 0): { seg: Segment; offset: number } | 
 
 // The clock: the playing track and position, the next track fetched ahead, played audio dropped, the lock screen kept
 // up to date. Four times a second is plenty for the display; the audio itself runs on its own.
-let lastShown = -1;
+let shown: Shown = { index: -1, playing: false };
 function tick() {
   // Played elsewhere (another of Cratarr's players): this page's own, idle audio says nothing about it.
   if (!audio || local.index < 0 || handed()) return;
@@ -975,10 +992,10 @@ function tick() {
     local.duration = w.seg.length ?? w.seg.told;
   }
   if (local.error && local.index > errorIndex && !audio.paused) local.error = null;
-  if (local.index !== lastShown) {
-    lastShown = local.index;
-    showOnLockScreen();
-  }
+  // The media controls show the playing track whenever it becomes the one playing, started or resumed (lib/player/mediaSession).
+  const now = { index: local.index, playing: !local.paused };
+  if (metadataDue(shown, now)) showOnLockScreen();
+  shown = now;
   const gen = generation;
   if (hold) {
     if (Date.now() >= hold.askAt) askHeld();
@@ -1003,12 +1020,23 @@ function tick() {
 // once its audio context runs (a browser starts one only after a press): an element routed into a context that cannot
 // start plays silence. Not in Safari (the managed stream's browser): WebKit suspends an audio context when the page
 // goes to the background or the screen locks, which would silence the element routed into it; it plays unlevelled.
-const UNKNOWN_DB = -6;
-/** A track's level while its gain is asked for, or never measured: typical, or as it is (Level's sheet). */
-const unknownLevel = () => (prefs.levelUnknown === 'untouched' ? 1 : 10 ** (UNKNOWN_DB / 20));
+/** A track's level while its gain is asked for, or never measured: the one rule's (SCENARIOS-TP18) for nothing known, typical
+ *  or as it is (Level's sheet); as it is until the rule is ready (rules.wasm, made ready as the page starts). */
+/** A track whose gain is not known, as the server says it: nothing to turn it down by. */
+const NO_GAIN: TrackGain = { trackDown: null, albumDown: null };
+
+const unknownNow = (): Level => {
+  const r = levelRules();
+  return r ? levelWith(r, NO_GAIN, false, prefs.levelUnknown !== 'untouched') : { factor: 1, shownDb: 0, known: false };
+};
+const unknownLevel = () => unknownNow().factor;
 const canLevel = !!audio && !Managed && typeof AudioContext !== 'undefined';
 const gains = new Map<string, TrackGain | null>();
-let level: { ctx: AudioContext; gain: GainNode; source: MediaElementAudioSourceNode } | null = null;
+/** Tracks whose gain ask failed: asked again at their next start (LV5), never while they play. */
+const failedGains = new Set<string>();
+/** The route: the element, Start and stop's ramp (rampGainAhead: on the audio clock), the level's gain, an announcement's
+ *  duck (lib/announcer: the music's gain under its speech), out. */
+let level: { ctx: AudioContext; ramp: GainNode; gain: GainNode; source: MediaElementAudioSourceNode; duck: GainNode } | null = null;
 /** An audio context made, not yet running. */
 let starting: AudioContext | null = null;
 
@@ -1028,10 +1056,15 @@ function levelRoute(tap = false) {
       starting = null;
       if (level || ctx.state !== 'running' || !audio) return void ctx.close();
       try {
+        const ramp = ctx.createGain();
         const gain = ctx.createGain();
+        const duck = ctx.createGain();
         const source = ctx.createMediaElementSource(audio);
-        source.connect(gain).connect(ctx.destination);
-        level = { ctx, gain, source };
+        source.connect(ramp).connect(gain).connect(duck).connect(ctx.destination);
+        level = { ctx, ramp, gain, source, duck };
+        // The ramp moves from the element's volume to the route's own gain, where it stands.
+        ramp.gain.value = rampGain;
+        applyVolume();
       } catch {
         return void ctx.close();
       }
@@ -1059,37 +1092,57 @@ export function audioTap(): { context: AudioContext; node: AudioNode } | null {
   return level && level.ctx.state === 'running' ? { context: level.ctx, node: level.source } : null;
 }
 
-/** Asks for a queue place's gain, once per track. */
-function wantGain(index: number) {
+/** The route an announcement mixes into (lib/announcer): its context and the music's duck, made as the visuals' tap is
+ *  (levelling off: its gain stays 1) and once it runs; none where there is nothing to route (Safari's managed stream, the app's
+ *  or another player playing). */
+export async function announceRoute(): Promise<{ ctx: AudioContext; duck: GainNode } | null> {
+  if (!canLevel || handed()) return null;
+  if (!level) levelRoute(true);
+  for (let i = 0; i < 40 && !(level && level.ctx.state === 'running'); i++) await new Promise((go) => setTimeout(go, 25));
+  return level && level.ctx.state === 'running' ? { ctx: level.ctx, duck: level.duck } : null;
+}
+/** Whether this page's own music plays now (an announcement then mixes into it). */
+export const musicPlaysHere = () => !!audio && !handed() && local.index >= 0 && !local.paused;
+/** The music's duck under an announcement now (1: none). */
+export const duckLevel = () => level?.duck.gain.value ?? 1;
+/** An announcement's coarse duck, where the music has no route to follow its speech (Safari's managed stream): the page's. */
+export function announceDuck(on: boolean) {
+  pageVolume.ducked = on;
+  applyVolume();
+}
+
+/** Asks for a queue place's gain, once per track. `fresh`: the track starts, so a failed ask is asked again (SCENARIOS-TP18
+ *  LV5: never kept as an answer); until then it plays as nothing known. */
+function wantGain(index: number, fresh = false) {
   const t = local.queue[index];
   if (!t || !canLevel || !prefs.levelling) return;
   const key = `${t.source}/${t.id}`;
+  if (fresh && failedGains.delete(key)) gains.delete(key);
   if (gains.has(key)) return;
   gains.set(key, null);
   getTrackGain(t.source, t.id)
-    .then((g) => gains.set(key, g), () => gains.set(key, {}))
+    .then(
+      (g) => gains.set(key, g),
+      () => (gains.set(key, NO_GAIN), failedGains.add(key)),
+    )
     .finally(levelSchedule);
 }
 
-/** A queue place's level (0 to 1); null while its gain is being asked for. */
-function levelOf(index: number): number | null {
+/** A queue place's level, by the one rule (SCENARIOS-TP18: rules::level, as the app's); null while its gain is being asked for. Its
+ *  album in its own order: a neighbour of the same album no lane put there, unshuffled (the rule decides; the page compares ids). */
+function levelOf(index: number): Level | null {
   const t = local.queue[index];
-  if (!t) return 1;
+  if (!t) return { factor: 1, shownDb: 0, known: true };
   wantGain(index);
   const g = gains.get(`${t.source}/${t.id}`);
-  if (!g) return null;
-  const sameAlbum = (j: number) => !!t.album_id && local.queue[j]?.album_id === t.album_id && !local.queue[j]?.lane;
-  const albumWise = !local.shuffled && (sameAlbum(index - 1) || sameAlbum(index + 1));
-  // The server's own rule where it says it (0.9.8: one rule, here and in the app); not measured (null): as a
-  // typical track, or as it is (Level's sheet).
-  const down = albumWise && g.albumDown !== undefined ? g.albumDown : g.trackDown;
-  if (down !== undefined) return down === null ? unknownLevel() : Math.min(1, 10 ** (down / 20));
-  const gainDb = (albumWise ? g.albumGain : undefined) ?? g.trackGain ?? (prefs.levelUnknown === 'untouched' ? 0 : UNKNOWN_DB);
-  const peak = (albumWise ? g.albumPeak : undefined) ?? g.trackPeak ?? 1;
-  return Math.min(10 ** (gainDb / 20), peak > 0 ? 1 / peak : 1, 1);
+  const r = levelRules();
+  if (!g || !r) return null;
+  const of = (j: number) => !!t.album_id && local.queue[j]?.album_id === t.album_id && !local.queue[j]?.lane;
+  const albumWise = albumWiseWith(r, !!t.album_id, of(index - 1), of(index + 1), local.shuffled);
+  return levelWith(r, g, albumWise, prefs.levelUnknown !== 'untouched');
 }
 
-/** A segment's level: its track's, kept once known; the typical one until then. */
+/** A segment's level: its track's, decided once known and held to its end (the owner, 2026-11-26); the unknown one until then. */
 function segmentLevel(s: Segment): number {
   if (!prefs.levelling) return 1;
   if (s.level === undefined) {
@@ -1097,7 +1150,7 @@ function segmentLevel(s: Segment): number {
     if (l === null) return unknownLevel();
     s.level = l;
   }
-  return s.level;
+  return s.level.factor;
 }
 
 /** What the gain node was last told: the playing segment and its level, the next track's (null: none yet, or paused)
@@ -1108,7 +1161,7 @@ let told: { seg: Segment | undefined; level: number; next: number | null; at: nu
 const GLIDE = 0.05;
 /** Levelling switched on or off: the playing track turns to its new level over a second, never at once (the owner,
  *  2026-10-27: the switch's hard edges). */
-const SWITCH_S = 1;
+const switchS = () => (levelRules()?.level_switch_ms() ?? 0) / 1000;
 let switched = false;
 
 /** The playing track's level now, the next one's from where it starts in the stream. Only what changed is told
@@ -1121,7 +1174,8 @@ function levelSchedule() {
   const cur = [...segments].reverse().find((s) => s.start <= now);
   const next = segments.find((s) => s.start > now);
   const f = cur ? segmentLevel(cur) : prefs.levelling ? unknownLevel() : 1;
-  local.levelDb = f > 0 && f < 1 ? Math.round(20 * Math.log10(f) * 10) / 10 : 0;
+  // One shown number, the rule's (LV2: 1 decimal, from the dB).
+  local.levelDb = prefs.levelling ? (cur?.level ?? unknownNow()).shownDb : 0;
   local.levelKnown = !prefs.levelling || (!!cur && cur.level !== undefined);
   // Paused: the stream's clock stands still while the context's runs on, so no next step is set.
   const nf = next && !audio.paused ? segmentLevel(next) : null;
@@ -1140,7 +1194,7 @@ function levelSchedule() {
         p.setValueAtTime(p.value, t);
       }
       // The switch: even in decibels over a second (an exponential ramp), else the short glide of a late gain.
-      if (switched && p.value > 0 && f > 0) p.exponentialRampToValueAtTime(f, t + SWITCH_S);
+      if (switched && p.value > 0 && f > 0) p.exponentialRampToValueAtTime(f, t + switchS());
       else p.setTargetAtTime(f, t, GLIDE);
     } else {
       p.cancelScheduledValues(t);
@@ -1167,7 +1221,8 @@ export function setLevelling(on: boolean) {
 
 if (audio) {
   audio.addEventListener('play', () => {
-    levelRoute();
+    // Made where Start and stop ramps too, levelling off (its gain then stays 1): its ramps run on the route's clock.
+    levelRoute(ss().mode !== 'off');
     void level?.ctx.resume();
     levelSchedule();
   });
@@ -1240,7 +1295,7 @@ function showOnLockScreen() {
   const src = new URL(t.album_id ? albumCoverUrl(t.source, t.album_id) : `/api/cover/${encodeURIComponent(t.source)}/${encodeURIComponent(t.id)}`, location.href).href;
   const give = () => {
     if (local.queue[local.index] !== t) return;
-    navigator.mediaSession.metadata = new MediaMetadata({ title: t.name, artist: t.artist ?? '', album: t.album ?? '', artwork: [{ src }] });
+    navigator.mediaSession.metadata = new MediaMetadata(metadataOf(t, src));
   };
   give();
   const img = new Image();
@@ -1293,6 +1348,7 @@ export function drive(name: string | null) {
   landingEase = null;
   local.sleep = null;
   reported = { positionMs: 0, at: performance.now() };
+  noticeShown = null;
 }
 
 /** Here again after driving another player, which plays on: what `local` held was that player's, so it is let go
@@ -1400,7 +1456,7 @@ export function reportedBy(m: {
   paused?: unknown;
   error?: unknown;
   repeat?: unknown;
-  sleep?: unknown;
+  sleep?: Sleep | null;
   radio?: unknown;
   radioBy?: unknown;
   radioCount?: unknown;
@@ -1415,12 +1471,18 @@ export function reportedBy(m: {
   /** When the deck was read: ms of the app's elapsedRealtime (0.9.15-2); an app from before says nothing. */
   deckAtMs?: unknown;
   landing?: unknown;
+  /** RD1.4: Radio or Autoplay found nothing for its playing track, `{what, why, track}`, while it stands. */
+  notice?: unknown;
+  /** SCENARIOS-PF PF11: a play the app could not start, `{seq, reason, why, track}`, until one starts. */
+  notStarted?: unknown;
 }) {
+  // Said whatever the report's place: a play that did not start has none.
+  notStartedOf(m.notStarted);
   if (fromBefore(m)) return;
   const trackBefore = trackKey(local.queue[local.index]);
   if (m.repeat === 'off' || m.repeat === 'one' || m.repeat === 'all') local.repeat = m.repeat;
   // Left out: not said (a report of the queue alone); null: none.
-  if (m.sleep !== undefined) local.sleep = sleepOf(m.sleep);
+  if (m.sleep !== undefined) local.sleep = m.sleep;
   if (typeof m.radio === 'boolean') local.radio = m.radio;
   // An app from before the amendment reports its Autoplay as `radio`, an object.
   else if (m.radio && typeof m.radio === 'object') local.autoplay = autoplayOf(fromOld(m.radio as Record<string, unknown>));
@@ -1443,6 +1505,7 @@ export function reportedBy(m: {
   const sameTrack = trackKey(local.queue[local.index]) === trackBefore;
   local.duration = told ?? (sameTrack ? local.duration : null) ?? lengthOf(local.index);
   local.error = typeof m.error === 'string' ? m.error : null;
+  noticeOf(m.notice);
   // The app's own level (0.9.8): what it applies now; 0 when it levels nothing or says nothing.
   local.levelDb = typeof m.levelDb === 'number' && m.levelDb < 0 ? m.levelDb : 0;
   // Asked to play and not sounding yet (app, 2026-10-28); an app from before says nothing: not starting.
@@ -1535,13 +1598,6 @@ function appLanding(l: unknown) {
   holdNow.held = (deck?.a ?? 0) >= 0 && Math.abs(v) > 1;
 }
 
-function sleepOf(s: unknown): Sleep | null {
-  if (!s || typeof s !== 'object') return null;
-  const { atMs, endOfTrack } = s as Record<string, unknown>;
-  const timer = { atMs: typeof atMs === 'number' ? atMs : null, endOfTrack: endOfTrack === true };
-  return timer.atMs === null && !timer.endOfTrack ? null : timer;
-}
-
 /** A reported Autoplay (the app's whole setting, or a player view's mode and switches); null while off. */
 function autoplayOf(a: unknown): Autoplay | null {
   if (!a || typeof a !== 'object') return null;
@@ -1567,7 +1623,7 @@ function fromOld(r: Record<string, unknown>): Record<string, unknown> | null {
 export function handSleep(s: Sleep | null) {
   if (!handed()) return;
   local.sleep = s;
-  hand('sleep', { atMs: s?.atMs ?? null, endOfTrack: s?.endOfTrack ?? false });
+  hand('sleep', sleepToApp(s));
 }
 
 /** A call for the player that plays: the app's own (its op, which every app takes), or the one driven (the server's
@@ -1602,7 +1658,13 @@ function sinceReport(): number {
   return performance.now() - Math.max(reported.at, ramping.ended);
 }
 
-if (inApp) onApp('player', (m) => driven === null && reportedBy(m as Parameters<typeof reportedBy>[0]));
+/** The app's report as reportedBy reads it: its sleep timer read in at the door (lib/player/sleepTimer); left out, not said. */
+function appReport(m: unknown): Parameters<typeof reportedBy>[0] {
+  const { sleep, ...rest } = m as Omit<Parameters<typeof reportedBy>[0], 'sleep'> & { sleep?: unknown };
+  return sleep === undefined ? rest : { ...rest, sleep: sleepFromApp(sleep) };
+}
+
+if (inApp) onApp('player', (m) => driven === null && reportedBy(appReport(m)));
 if (typeof window !== 'undefined') {
   setInterval(() => {
     if (!handed() || local.index < 0) return;
@@ -1626,19 +1688,6 @@ export function addedAhead(queue: LocalTrack[], index: number): LocalTrack[] {
 /** The album's or playlist's own order kept on its tracks (`n`), for turning shuffle off later. */
 const numbered = (tracks: LocalTrack[]) => tracks.map((t, i) => (t.lane || t.n !== undefined ? t : { ...t, n: i }));
 
-/** What comes of the album or playlist in its own order again, from the playing track on; those from before it last,
- *  so nothing is lost. Tracks without a place keep theirs, at the end. */
-function inOrder(rest: LocalTrack[], from: number): LocalTrack[] {
-  const placed = rest.filter((t) => t.n !== undefined).sort((a, b) => a.n! - b.n!);
-  return [...placed.filter((t) => t.n! > from), ...placed.filter((t) => t.n! <= from), ...rest.filter((t) => t.n === undefined)];
-}
-
-/** The place in the album or playlist the queue has reached: the playing track's, else the last one's before it. */
-function reached(queue: LocalTrack[], index: number): number {
-  for (let i = index; i >= 0; i--) if (queue[i]?.n !== undefined) return queue[i].n!;
-  return -1;
-}
-
 /** Whether what comes of the album or playlist is out of its own order: more than the one turn back that starting
  *  partway in gives. */
 function looksShuffled(queue: LocalTrack[], index: number): boolean {
@@ -1648,29 +1697,9 @@ function looksShuffled(queue: LocalTrack[], index: number): boolean {
   return back > 1;
 }
 
-/** Shuffle on (what comes of the album or playlist, mixed) or off (back in its own order, from the playing track on).
- *  What was added by hand stays ahead, in its order (decision 0033). */
-export function setShuffle(on: boolean) {
-  local.shuffled = on;
-  if (local.index < 0) return;
-  // A player of Cratarr's: Cratarr orders its queue (it holds it, decision 0033), not this page from what it last saw.
-  if (driven !== null) return hand('shuffle', { on });
-  const ahead = addedAhead(local.queue, local.index);
-  const after = local.queue.slice(local.index + 1 + ahead.length);
-  // Only the queue's own tracks are mixed (decision 0036, amended): Radio's inserts for the playing track stay right
-  // after it, Autoplay's tail stays last, each in its order.
-  let run = 0;
-  while (run < after.length && after[run].lane === 'radio') run++;
-  const rest = after.slice(run);
-  const own = rest.filter((t) => !t.lane);
-  const others = rest.filter((t) => t.lane && t.lane !== 'autoplay');
-  const tail = rest.filter((t) => t.lane === 'autoplay');
-  replaceUpcoming([...ahead, ...after.slice(0, run), ...(on ? shuffled(own) : inOrder(own, reached(local.queue, local.index))), ...others, ...tail]);
-}
-
 /** Shuffle, once (the owner, 2026-10-23: a queue always has an order; shuffle is an action, not a state): what comes of
  *  the queue's own tracks mixed, the playing track kept; what was added by hand stays ahead, Radio's inserts right after
- *  the playing track and Autoplay's tail last, as setShuffle does. Returns the order before, for its Undo
+ *  the playing track and Autoplay's tail last. Returns the order before, for its Undo
  *  (`restoreUpcoming`); null with nothing to mix. */
 export function shuffleUpcoming(): LocalTrack[] | null {
   if (local.index < 0) return null;
@@ -1748,7 +1777,7 @@ export function sourcesChanged() {
 /** Autoplay in a mode, or 'stop' (decision 0036, amended): the player that plays appends its tracks when the queue runs
  *  out. What is not given stays as it was; another mode, albums or crate lets its earlier picks make way. On turns
  *  repeat all off. */
-export function setAutoplay(mode: AutoplayMode | 'stop', opts: { albums?: boolean; restart?: boolean; seed?: string[]; within?: Collection | null } = {}) {
+export function setAutoplay(mode: AutoplayMode | 'stop', opts: { albums?: boolean; restart?: boolean; seed?: string[]; within?: Within | null } = {}) {
   if (mode === 'stop') {
     local.autoplay = null;
     dropAhead('autoplay');
@@ -1817,7 +1846,7 @@ function dropAhead(lane: 'radio' | 'autoplay') {
 /** "Start radio" from an item (decision 0036; amended: it sets Autoplay): tracks like `seed` (its own left out) play,
  *  and Autoplay goes on with that seed. `within`: what it plays inside, only its tracks (decision 0094: a crate, a
  *  playlist, a record, an artist or tracks; "Play as radio"; its own then may play). `from`: its name, for the queue sheet. */
-export async function startRadio(seed: string[], from: string | null, within: Collection | null = null, how?: { mode: AutoplayMode; albums: boolean }) {
+export async function startRadio(seed: string[], from: string | null, within: Within | null = null, how?: { mode: AutoplayMode; albums: boolean }) {
   // As the radio sheet chose (lib/RadioSheet), else as Autoplay is.
   const mode = how?.mode ?? local.autoplay?.mode ?? 'similar';
   const albums = how?.albums ?? local.autoplay?.albums ?? false;
@@ -1835,6 +1864,38 @@ export async function startRadio(seed: string[], from: string | null, within: Co
 const BATCH = 5;
 const LOW = 3;
 let filling = false;
+/** The playing track and the Autoplay it was asked for, as an empty answer left them (RD1): not asked again for that one while it
+ *  plays, as Radio's mark keeps a track from being asked twice. */
+let autoplayEmpty: string | null = null;
+
+/** Radio's or Autoplay's answer was empty for what plays now (SCENARIOS-RD1 RD1.2): said once, in the owner's words, and in this
+ *  page's log with the server's why (rules::radio::nothing_why). */
+function saidNothing(what: 'radio' | 'autoplay', track: string, fields: Record<string, unknown>) {
+  toast.show({ text: NOTHING_FOUND[what], tone: 'warn' });
+  playback('warn', `${what} found nothing`, { track, ...fields });
+}
+/** The owner's words for an empty answer, this page's own (RD1.2) and a player's it shows (RD1.4). */
+const NOTHING_FOUND = { radio: 'Radio found nothing like this track', autoplay: 'Autoplay found nothing more like this' } as const;
+/** RD1.4: the notice of the player that plays elsewhere last said, by what and track; null: none stands. */
+let noticeShown: string | null = null;
+/** A player's notice (RD1.4), said once while it stands, in this page's words; the player that asked logged it (RD1.3), so
+ *  this page only shows it. A report without one, or of another shape, lets the last one go. */
+function noticeOf(n: unknown) {
+  const o = n !== null && typeof n === 'object' ? (n as Record<string, unknown>) : null;
+  const what = o?.what === 'radio' || o?.what === 'autoplay' ? o.what : null;
+  if (!o || !what || typeof o.why !== 'string' || typeof o.track !== 'string') {
+    noticeShown = null;
+    return;
+  }
+  const key = `${what}/${o.track}`;
+  if (key === noticeShown) return;
+  noticeShown = key;
+  // A player with no rules library can't choose offline (`no_rules`, a notice's own reason): red, its own words. Any other
+  // reason, `unknown` included, keeps the owner's words; the reason itself is the player's log line, never shown.
+  // The player logged it (its LinkLog's error line, shipped to Cratarr's log): shown here, not logged twice (RD1.4's Never).
+  if (o.why === 'no_rules') toast.show({ text: "Radio can't choose offline on this device", tone: 'error', logged: true });
+  else toast.show({ text: NOTHING_FOUND[what], tone: 'warn' });
+}
 /** Cratarr out of reach when Radio or Autoplay asked. */
 let picksOwed = false;
 /** The own tracks Radio has asked inserts for (by entry, or place and id): one ask per track. */
@@ -1866,10 +1927,14 @@ function insertRadio() {
   insertedFor.add(key);
   const { radioBy: by, radioCount: count, skipFavourites: skip_favourites } = local;
   radioNext({ mode: 'radio', by, seed: [cur.id], exclude: local.queue.map((t) => t.id), last: cur.id, count, within: null, skip_favourites })
-    .then(({ tracks }) => {
+    .then(({ tracks, why }) => {
       // Still on as asked, still that track, nothing inserted meanwhile: right after it and its hand-added run.
       if (!local.radio || local.radioBy !== by || local.radioCount !== count || local.skipFavourites !== skip_favourites) return;
-      if (handed() || !tracks.length || local.queue[local.index] !== cur) return;
+      if (handed()) return;
+      // Come after another track started (an answer late, Next pressed meanwhile): asked again when it plays again, nothing said.
+      if (local.queue[local.index] !== cur) return void insertedFor.delete(key);
+      // Nothing like it (RD1.2): said once; its mark stays, so it isn't asked again while it plays.
+      if (!tracks.length) return saidNothing('radio', cur.id, { by, count, why });
       const here = local.index + 1 + addedAhead(local.queue, local.index).length;
       if (local.queue[here]?.lane === 'radio') return;
       local.queue = [...local.queue.slice(0, here), ...(tracks as LocalTrack[]), ...local.queue.slice(here)];
@@ -1890,18 +1955,29 @@ function fillAutoplay() {
   const ask = {
     mode: auto.mode,
     albums: auto.albums,
-    seed: auto.seed.length ? auto.seed : local.queue.filter((t) => !t.lane).map((t) => t.id),
+    seed: auto.seed?.length ? auto.seed : local.queue.filter((t) => !t.lane).map((t) => t.id),
     exclude: local.queue.map((t) => t.id),
     last: local.queue[local.index]?.id ?? null,
     count: BATCH,
     within: auto.within,
     skip_favourites: local.skipFavourites,
   };
+  // An empty answer for this track, this queue and this Autoplay: not asked again while they stand (RD1). Autoplay's answer is the
+  // queue's (what it holds is left out), so a changed queue, a Clear or a track taken out, asks again.
+  const now = local.queue[local.index];
+  const asked = `${now ? (now.entry ?? `${local.index}:${now.id}`) : ''}|${auto.mode}|${auto.albums}|${local.skipFavourites}|${ask.exclude.join(',')}`;
+  if (autoplayEmpty === asked) return;
   filling = true;
   radioNext(ask)
-    .then(({ tracks }) => {
+    .then(({ tracks, why }) => {
       // Still on as asked, still here: appended after everything, so the stream goes on into them.
-      if (!local.autoplay || handed() || !tracks.length || local.skipFavourites !== ask.skip_favourites) return;
+      if (!local.autoplay || handed() || local.skipFavourites !== ask.skip_favourites) return;
+      if (!tracks.length) {
+        // Still the track it was asked for (else late: nothing said): said once, not asked again while it plays.
+        if (local.queue[local.index] !== now) return;
+        autoplayEmpty = asked;
+        return saidNothing('autoplay', now?.id ?? '', { mode: ask.mode, why });
+      }
       local.queue = [...local.queue, ...(tracks as LocalTrack[])];
       if (tape.nextWhenFilled) {
         nextKept = pendingNext.filled(nextKept);
@@ -1956,15 +2032,20 @@ export function clearUpcoming(): LocalTrack[] {
 /** Puts back what `clearUpcoming` took out (its Undo), in place of what came meanwhile (Autoplay's). */
 export const restoreUpcoming = (tracks: LocalTrack[]) => replaceUpcoming(tracks);
 
-/** Plays `tracks` from `index`, `position` seconds into it; `shuffle`: all of them mixed, from the first. Something new
- *  replaces the album or playlist that played, not what was added by hand: those come right after its first track, as
- *  before (decision 0033's two lanes). */
+/** Plays `tracks` from `index`, `position` seconds into it; `shuffle`: all of them mixed, from the first. Play is play now
+ *  (decision 0033, amended): with a queue playing, they go in right after its playing track and start, in the same queue,
+ *  as rules::play_now arranges it; what was to come stays after them. A queue moved here whole, or one played with nothing
+ *  queued, is a queue of its own. */
 export function playQueue(tracks: LocalTrack[], index = 0, from: string | null = null, position = 0, shuffle = false, moved = false) {
-  // Played here: the queue it leaves is kept as it stood (decision 0033, amended); a player that plays elsewhere keeps
-  // its own.
-  const left = handed() ? null : standing();
+  const into = !moved && local.index >= 0 && local.index < local.queue.length;
+  // Played here, another queue: the one it leaves is kept as it stood (decision 0033, amended); a player that plays
+  // elsewhere keeps its own.
+  const left = handed() || into ? null : standing();
   tracks = numbered(tracks);
   if (shuffle) [tracks, index, position] = [shuffled(tracks), 0, 0];
+  // Played from a later track, the ones before it are left out: the history holds only what played (decision 0033,
+  // amended). Into a queue that plays, the rules leave them out (play_now); a queue moved here keeps its history.
+  else if (!moved && !into && index > 0) [tracks, index] = [tracks.slice(index), 0];
   // A queue moved here whole keeps its shuffle.
   local.shuffled = shuffle || looksShuffled(tracks, index);
   // Something new turns repeat one off; repeat all stays (decision 0033, amended).
@@ -1977,24 +2058,36 @@ export function playQueue(tracks: LocalTrack[], index = 0, from: string | null =
     arm();
     if (local.autoplay) local.autoplay = { ...local.autoplay, seed: [], within: null };
   }
-  // Those the new queue holds already (a queue moved here whole) are not added twice.
-  const holds = (t: LocalTrack) => tracks.some((x) => x === t || (!!t.entry && x.entry === t.entry));
-  const ahead = local.index < 0 ? [] : addedAhead(local.queue, local.index).filter((t) => !holds(t));
-  if (ahead.length) tracks = [...tracks.slice(0, index + 1), ...ahead, ...tracks.slice(index + 1)];
+  // Cratarr's player is told what is played; Cratarr places it in its queue by the same rule.
+  const told = { tracks, index };
+  if (into) {
+    const made = playOrder(local.queue.map((t) => t.lane ?? 'own'), local.index, tracks.length, index);
+    const all = [...local.queue, ...tracks];
+    tracks = made.order.map(({ from, lane }) => (lane === 'next' && !all[from].lane ? { ...all[from], lane: 'next' as const } : all[from]));
+    index = made.at;
+  } else {
+    // Those the new queue holds already (a queue moved here whole) are not added twice.
+    const holds = (t: LocalTrack) => tracks.some((x) => x === t || (!!t.entry && x.entry === t.entry));
+    const ahead = local.index < 0 ? [] : addedAhead(local.queue, local.index).filter((t) => !holds(t));
+    if (ahead.length) tracks = [...tracks.slice(0, index + 1), ...ahead, ...tracks.slice(index + 1)];
+  }
   local.queue = tracks;
-  local.from = from;
+  // "Playing from" names what plays from now, unless the queue was renamed.
+  if (!(into && keptHere.renamed)) local.from = from;
   if (handed()) {
     Object.assign(local, { index, position, paused: false, error: null });
     reported = { positionMs: position * 1000, at: performance.now() };
     asking(index);
-    hand('queue', { tracks, index, positionMs: Math.round(position * 1000), play: true, shuffled: local.shuffled, name: from });
+    hand('queue', { tracks: told.tracks, index: told.index, positionMs: Math.round(position * 1000), play: true, shuffled: local.shuffled, name: from });
     if (anew) handArm();
     return;
   }
   tapeForwards();
   atOnce();
   resetTape();
-  keepLocal(left, newQueueId());
+  // The same queue going on keeps its id; Radio asks anew for what plays now.
+  if (into) insertedFor.clear();
+  else keepLocal(left, newQueueId());
   fresh(index, position);
   fill();
 }
@@ -2023,13 +2116,13 @@ export function playNow(tracks: LocalTrack[], from: string | null = null) {
   void skipRamped(() => jump(at));
 }
 
-/** Adds tracks by hand (decision 0033's two lanes): right after the playing one (`next`, so the newest come first), or
- *  after those added before (`last`), ahead of the rest of the album or playlist either way. */
+/** Adds tracks by hand where the one rule puts them (rules::add_place, decision 0033 amended): right after the playing one
+ *  (`next`, so the newest come first), or after everything to come but Autoplay's tail (`last`). */
 export function enqueue(tracks: LocalTrack[], how: 'next' | 'last') {
   cue(how);
   tracks = tracks.map((t) => ({ ...t, lane: 'next' as const }));
   if (local.index < 0) return playQueue(tracks);
-  const at = local.index + 1 + (how === 'next' ? 0 : addedAhead(local.queue, local.index).length);
+  const at = addPlace(local.queue.map((t) => t.lane ?? 'own'), local.index, how);
   const after = at === 0 ? '' : local.queue[at - 1].entry;
   local.queue = [...local.queue.slice(0, at), ...tracks, ...local.queue.slice(at)];
   if (handed()) return hand('add', { at, tracks, ...(after === undefined ? {} : { after }) });
@@ -2039,7 +2132,9 @@ export function enqueue(tracks: LocalTrack[], how: 'next' | 'last') {
 /** Moves upcoming track `from` to place `to` (queue indexes, both after the playing track): the queue sheet's drag. */
 export function move(from: number, to: number) {
   const n = local.queue.length;
-  if (from === to || from <= local.index || to <= local.index || from >= n || to >= n) return;
+  // A played track never moves; one moved into the history goes to the first place to come, next (SCENARIOS-HP HP4).
+  to = Math.max(to, local.index + 1);
+  if (from === to || from <= local.index || from >= n || to >= n) return;
   const q = [...local.queue];
   const [t] = q.splice(from, 1);
   q.splice(to, 0, t);
@@ -2145,7 +2240,7 @@ export function togglePlay(plain = false) {
     local.paused = !local.paused;
     return hand('toggle', plain ? { plain: true } : {});
   }
-  if (!audio) return;
+  if (!audio || local.index < 0) return;
   // The direction knob at L, or playing backwards: its way.
   if (tapePress()) return;
   // During a wind it shows playing: a toggle pauses it where the counter is (the owner, 2026-10-27).
@@ -2163,6 +2258,13 @@ export function togglePlay(plain = false) {
 
 /** To queue track `index`: within the stream when it is already appended (gapless), else a fresh stream. */
 export function jump(index: number) {
+  // A later track than the next plays from right after the playing one, the tracks it passes still to come (the history
+  // holds only what played: rules::jump_place, decision 0033 amended); the next, the playing and a played one where they are.
+  const to = index >= 0 && index < local.queue.length ? jumpPlace(local.index >= 0 ? local.index : null, index, local.queue.length) : index;
+  if (to !== index) {
+    move(index, to);
+    index = to;
+  }
   if (handed() && index >= 0 && index < local.queue.length) {
     const entry = local.queue[index].entry;
     Object.assign(local, { index, position: 0, paused: false });
@@ -2336,7 +2438,14 @@ function empty() {
   resetTape();
   fetching?.abort();
   audio?.pause();
-  if (audio) audio.removeAttribute('src');
+  // Its track let go: an address taken away alone leaves the element holding it, and a play after would play it (MDN,
+  // "Stopping the download of media"; the owner, 2026-12-11).
+  if (audio) {
+    audio.removeAttribute('src');
+    audio.load();
+  }
+  // Nor is it offered on the system's controls (a media key, the panel's play) as something to resume.
+  if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) navigator.mediaSession.metadata = null;
   local.queue = [];
   local.index = -1;
   local.paused = true;
@@ -2441,6 +2550,8 @@ function standing(): KeptQueue | null {
 /** `left` kept, first (in place of an earlier copy of it); the queue that plays now is `id` (none: nothing plays). At
  *  most QUEUES in all: the oldest not renamed goes first. */
 function keepLocal(left: KeptQueue | null, id: string) {
+  // Another queue plays: Radio asks for each of its tracks anew, the same album played again included.
+  insertedFor.clear();
   let list = keptHere.list.filter((k) => k.id !== id && k.id !== left?.id);
   if (left) list = [left, ...list];
   while (list.length >= QUEUES) {
@@ -2603,7 +2714,8 @@ export function setSnippetDuck(v: number) {
   applyVolume();
 }
 function applyVolume() {
-  if (audio) audio.volume = (pageVolume.level / 100) * (pageVolume.ducked ? DUCKED : 1) * snippetDuck * rampGain;
+  // The ramp on the route's own gain where there is one (rampGainAhead), else on the element's volume.
+  if (audio) audio.volume = (pageVolume.level / 100) * (pageVolume.ducked ? DUCKED : 1) * snippetDuck * (level ? 1 : rampGain);
   clipVolume();
   if (headWind) tapeHead.setGain(headGain(headWind.gainDb));
 }
@@ -2612,8 +2724,42 @@ function applyVolume() {
 // Vinyl: the speed ramps, the pitch following, as a turntable spins up and down; Fade: the volume. Over the device's
 // ramp, eased; a new one cuts one under way short. Natural track ends stay gapless (only play, pause and, where asked,
 // next and previous ramp). Stepped by time, not by frames, so a hidden page still gets there.
+// A hidden page's timers wake about once a second (0.19.2: the desktop app in the tray, a browser tab behind others), and
+// a silent page stays hidden: a start from rest stepped by them was held silent up to a second, then stepped up (a plop).
+// So a ramp's gain is told to the route's own gain ahead, whole, as it begins (rampGainAhead): it runs on the audio clock,
+// the steps keeping `rampGain` for what reads it. A vinyl's speed has no such clock: it steps, heard at once (its
+// declick on the clock), and a page that is heard is not held back. Without a route (Safari's managed stream), the
+// element's volume, stepped.
 let rampGain = 1;
 let rampToken = 0;
+/** How far apart the points of a ramp told ahead lie (ms): straight between them. */
+const RAMP_POINT_MS = 10;
+/** The ramp's gain now: at once, on the route's gain where there is one (anything told ahead dropped). */
+function setRampGain(v: number) {
+  rampGain = v;
+  if (level) {
+    const p = level.ramp.gain;
+    const t = level.ctx.currentTime;
+    p.cancelScheduledValues(t);
+    p.setValueAtTime(v, t);
+  }
+  applyVolume();
+}
+/** The ramp's gain over the next `ms`, told to the route's gain as it begins: from where it is, to `at(u)` a share `u` of
+ *  the way (0 to 1). Its steps by timers (rampGain) still run, for what reads them; the sound follows the audio clock. */
+function rampGainAhead(at: (u: number) => number, ms: number) {
+  if (!level) return;
+  const p = level.ramp.gain;
+  const t = level.ctx.currentTime;
+  if (typeof p.cancelAndHoldAtTime === 'function') p.cancelAndHoldAtTime(t);
+  else {
+    const v = p.value;
+    p.cancelScheduledValues(t);
+    p.setValueAtTime(v, t);
+  }
+  const n = Math.max(1, Math.ceil(ms / RAMP_POINT_MS));
+  for (let i = 1; i <= n; i++) p.linearRampToValueAtTime(at(i / n), t + (ms / 1000) * (i / n));
+}
 /** Runs `go` quietly (a ramp reads it as it begins). */
 function quietly<T>(go: () => T): T {
   own = ownRamp(true, own.turn);
@@ -2680,7 +2826,7 @@ function ramp(from: number, to: number, ms: number, set: (v: number) => void, ea
 /** Back to plain playing: full speed, its own pitch, full volume. */
 function unramp() {
   rampToken++;
-  rampGain = 1;
+  setRampGain(1);
   if (audio) {
     audio.playbackRate = 1;
     audio.preservesPitch = true;
@@ -2690,6 +2836,8 @@ function unramp() {
 /** A fade's loudness as heard: even in decibels (−60 dB at its quiet end, silence at 0), not in amplitude, which
  *  sounds loud and then drops at the end (the owner, 2026-10-26, of the app's first try). */
 const heard = (v: number) => (v <= 0 ? 0 : v >= 1 ? 1 : 10 ** (3 * (v - 1)));
+/** A fade's gain told ahead (rampGainAhead): as rampSet's steps set it over a ramp from `from` to `to` on `curve`. */
+const fadeAhead = (from: number, to: number, ms: number, curve: (t: number) => number) => rampGainAhead((u) => heard(from + (to - from) * curve(u)), ms);
 const rampSet = (mode: 'vinyl' | 'fade') => (v: number) => {
   tape.rampAt = mode === 'fade' ? v : (v - RAMP_LOW) / (1 - RAMP_LOW);
   if (mode === 'fade') {
@@ -2715,6 +2863,7 @@ async function rampOut(share = 1): Promise<void> {
   const ms = full * share;
   rampBegins('out', ms, full, !tape.quiet);
   const at = ramping.at;
+  if (mode === 'fade') fadeAhead(levelAt(mode, share), 0, ms, DOWN[mode]);
   try {
     await ramp(levelAt(mode, share), mode === 'fade' ? 0 : RAMP_LOW, ms, rampSet(mode), DOWN[mode]);
   } finally {
@@ -2725,7 +2874,8 @@ async function rampOut(share = 1): Promise<void> {
 /** Plays, winding up from still (or silence); not while a ramp is under way. `early`: a stream begun that much (`lead`
  *  s) before the point it winds up to, over `ms` (playInto). */
 function rampIn(early?: { ms: number; lead: number }) {
-  if (!audio) return;
+  // Nothing queued here: nothing to play (a resume, the media session's play after a stop).
+  if (!audio || local.index < 0) return;
   if (tape.committed === true) return turnUp();
   if (tape.committed !== null) return;
   const { mode } = ss();
@@ -2761,12 +2911,7 @@ function rampIn(early?: { ms: number; lead: number }) {
   set(mode === 'fade' ? 0 : RAMP_LOW);
   rampBegins('in', ms, full, !tape.quiet);
   if (tape.quiet) playback('info', 'tape on', { index: local.index, at: Math.round((where()?.offset ?? 0) * 1000) });
-  // A vinyl's start at its slowest, faded in over its first moment (no plop); a fade starts silent anyway.
-  if (mode === 'vinyl') {
-    rampGain = 0;
-    applyVolume();
-    void gainTo(1, DECLICK_MS);
-  }
+  startGain(mode, ms);
   void audio.play().catch(refused);
   const mine = ++run;
   void ramp(mode === 'fade' ? 0 : RAMP_LOW, 1, ms, set, UP[mode]).then(() => {
@@ -2776,6 +2921,13 @@ function rampIn(early?: { ms: number; lead: number }) {
     unramp();
     tape.committed = null;
   });
+}
+/** A start from rest's gain, from silence: a fade's on its own curve over `ms`; a vinyl's at its slowest, faded in over
+ *  its first moment (no plop). Both on the audio clock where there is a route (rampGainAhead). */
+function startGain(mode: 'vinyl' | 'fade', ms: number) {
+  setRampGain(0);
+  if (mode === 'fade') fadeAhead(0, 1, ms, UP[mode]);
+  else void gainTo(1, DECLICK_MS);
 }
 /** A wind-down turned round by play (the owner, 2026-10-27): back up from where it has got to, over what is left of the
  *  ramp, playing on from where it sounds (the counter goes with it from the press). */
@@ -2792,6 +2944,7 @@ function turnUp() {
   rampBegins('in', ms, ss().ms, !tape.quietPause);
   tape.quietPause = false;
   const mine = ++run;
+  if (mode === 'fade') fadeAhead(levelAt(mode, share), 1, ms, UP[mode]);
   void ramp(levelAt(mode, share), 1, ms, rampSet(mode), UP[mode]).then(() => {
     if (mine !== run) return;
     rampEnds();
@@ -2902,6 +3055,7 @@ async function overrideRamp(secs: number) {
   jumpTo(secs);
   const t0 = performance.now();
   const g0 = rampGain;
+  rampGainAhead((u) => g0 + (1 - g0) * u, SETTLE_MS);
   await new Promise<void>((done) => {
     const step = () => {
       const t = Math.min(1, (performance.now() - t0) / SETTLE_MS);
@@ -2923,6 +3077,7 @@ const DECLICK_MS = 15;
 function gainTo(to: number, ms: number): Promise<void> {
   const g0 = rampGain;
   const t0 = performance.now();
+  rampGainAhead((u) => g0 + (to - g0) * u, ms);
   return new Promise((done) => {
     const step = () => {
       const t = Math.min(1, (performance.now() - t0) / ms);
@@ -3286,20 +3441,12 @@ function whenThere(index: number, secs: number, go: () => void) {
   let gen = generation;
   const turn = tape.turnRamp;
   const still = tape.quiet;
-  const t0 = performance.now();
-  let again = false;
-  const poll = () => {
+  // Looked at as each append lands (`landing`), not polled: a hidden page's timers would hold it up to a second.
+  const check = () => {
     // Something else began meanwhile (a jump, a stop): it is no longer this handover's.
-    if (gen !== generation) return;
-    if (!ready()) {
-      if (!again && performance.now() - t0 > PREP_WAIT_MS) {
-        playback('warn', 'handover: its stream never came', { index, at: Math.round(secs * 1000) });
-        again = true;
-        void fresh(index, secs, false);
-        gen = generation;
-      }
-      return void setTimeout(poll, 25);
-    }
+    if (gen !== generation) return void landing.delete(check);
+    if (!ready()) return;
+    landing.delete(check);
     own = ownRamp(still, turn);
     try {
       go();
@@ -3307,7 +3454,14 @@ function whenThere(index: number, secs: number, go: () => void) {
       own = NO_OWN_RAMP;
     }
   };
-  setTimeout(poll, 25);
+  landing.add(check);
+  // Never come: asked for once more (only a word in the log if late).
+  setTimeout(() => {
+    if (!landing.has(check) || gen !== generation) return;
+    playback('warn', 'handover: its stream never came', { index, at: Math.round(secs * 1000) });
+    void fresh(index, secs, false);
+    gen = generation;
+  }, PREP_WAIT_MS);
 }
 /** Where a wind braking stands once its brake has run (its stream's time stepped on at the brake's rate). */
 function landingOf(w: Winding, now = performance.now()): { index: number; pos: number } {
@@ -3700,16 +3854,18 @@ function startWind(to: number | null, dir: 1 | -1, armed: Armed | null = null, r
       audio.playbackRate = speed;
       // The brake as loud as the wind until its end, on whichever head plays it (the owner, 2026-10-31: its end was as
       // loud as the music); then up to the music's over DECLICK_MS, as a wind's end is.
-      rampGain = brakeGain(w.wind.gainDb);
-      applyVolume();
+      setRampGain(brakeGain(w.wind.gainDb));
       void audio.play().catch(refused);
-      const back = () =>
-        void ramp(rampGain, 1, DECLICK_MS, (g) => ((rampGain = g), applyVolume()), (u) => u).then((done) => {
+      const back = () => {
+        const g0 = rampGain;
+        rampGainAhead((u) => g0 + (1 - g0) * u, DECLICK_MS);
+        void ramp(g0, 1, DECLICK_MS, (g) => ((rampGain = g), applyVolume()), (u) => u).then((done) => {
           if (!done) return;
           unramp();
           aim(null);
           playback('info', 'back at its own speed', { index: at.index, at: Math.round((where()?.offset ?? 0) * 1000), since_let_go: c ? Math.round(performance.now() - c.b0) : null });
         });
+      };
       // A hold let go: the brake that began on the wind goes on on the track, on its own curve, to its end.
       if (c) {
         const token = ++rampToken;
@@ -4629,11 +4785,13 @@ export function playOnCommand(m: Record<string, unknown>): boolean {
       else void pauseRamped();
       return false;
     case 'resume':
+      if (local.index < 0) return false;
       if (tape.rewinding) windTakeover('play');
       else rampIn();
       return true;
     case 'toggle':
-      togglePlay();
+      // `plain`: a page switching devices, at once (the app's player the same; SCENARIOS-PLAIN P3).
+      togglePlay(plainToggle(m));
       return !audio.paused;
     case 'stop':
       atOnce();

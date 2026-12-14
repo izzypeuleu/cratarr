@@ -2,8 +2,15 @@
 // stands, which can be ticked, how the list groups, and what Fetch sends. The server searches the requests approved in
 // Cratarr by their record's list, finds folders that hold every track, and fetches only what is ticked.
 
-export type SoulseekState = 'waiting' | 'searching' | 'found' | 'approved' | 'fetching' | 'checking' | 'placed' | 'stuck';
+import type { SoulseekState } from './generated/SoulseekState';
+export type { SoulseekState };
 export type SoulseekFolder = { user: string; dir: string; format: string; lossless: boolean; free_slot: boolean; queue: number; speed: number; extra: number; unchecked?: string | null };
+/** A track of the record's list, by its disc and place. */
+export type SoulseekTrack = { disc: number; position: number; title: string; length_ms?: number | null };
+/** A track's passing file held for the record (SKR2.2); taken by hand, who and when (SKR3.3). */
+export type SoulseekHeld = { disc: number; position: number; path: string; user: string; dir: string; note?: string | null; taken?: { by: string; at: number } | null };
+/** A track's copy a rule refused (SKR2.4), with why; `kept` where it waits for an administrator's word (SKR3.5). */
+export type SoulseekRefused = { disc: number; position: number; user: string; dir: string; file: string; why: string; kept?: string | null };
 export type SoulseekItem = {
   id: string;
   /** The catalogue's record it fetches (`record`: its number, 0 for an item 0.16 kept), named as the record is, and the approved
@@ -29,6 +36,10 @@ export type SoulseekItem = {
   batch?: string | null;
   /** Picked by Cratarr itself, its folder certain (round 1.3): it reads as any picked record. */
   auto?: boolean;
+  /** Its list's tracks, those whose files are held, and the copies refused (SKR2, SKR3). */
+  tracks?: SoulseekTrack[];
+  held?: SoulseekHeld[];
+  refused?: SoulseekRefused[];
 };
 export type SoulseekView = { items: SoulseekItem[]; library?: string | null };
 
@@ -41,11 +52,15 @@ export function folderLine(f: SoulseekFolder): string {
     .join(' · ');
 }
 
-/** When it is searched again, from `now` (epoch s): "again in 4 hours", "again tomorrow"; none when due. */
-export function againIn(due: number, now: number): string | null {
+/** When it is tried again, from `now` (epoch s): "again in 5 minutes", "again in 4 hours", "again tomorrow"; none when due. Under
+ *  an hour it counts minutes (the owner, 2026-12-06: a hold of five minutes read "within the hour"); Soulseek's list and Health's
+ *  missing tracks say it by this one rule. */
+export function againIn(due: number | undefined, now: number): string | null {
   if (!due || due <= now) return null;
+  const m = Math.round((due - now) / 60);
+  if (m <= 1) return 'again in a minute';
+  if (m < 60) return `again in ${m} minutes`;
   const h = Math.round((due - now) / 3600);
-  if (h < 1) return 'again within the hour';
   if (h < 20) return `again in ${h} hour${h === 1 ? '' : 's'}`;
   const d = Math.round(h / 24);
   return d <= 1 ? 'again tomorrow' : `again in ${d} days`;
@@ -65,6 +80,54 @@ function waitingFor(i: SoulseekItem, items: readonly SoulseekItem[]): string | n
   const user = i.folders[i.chosen ?? 0]?.user;
   const busy = (o: SoulseekItem) => o.id !== i.id && (o.state === 'fetching' || (o.state === 'approved' && !!o.batch)) && o.folders[o.chosen ?? 0]?.user === user;
   return user && !i.batch && items.some(busy) ? user : null;
+}
+
+/** A refusal's reason in one word (SKR3.2), as the item's line counts them: the server's words for each rule. */
+export function refusalWord(why: string): string {
+  if (why.startsWith('Not lossless')) return 'lossy';
+  if (why.startsWith('Re-encoded')) return 're-encoded';
+  if (why.startsWith('AcoustID knows')) return 'recording';
+  if (/ s (longer|shorter) than the recording/.test(why)) return 'length';
+  if (/not in Soulseek's folder/i.test(why)) return 'missing';
+  if (/would not decode/.test(why)) return 'damaged';
+  return 'refused';
+}
+
+const sameTrack = (a: { disc: number; position: number }, b: { disc: number; position: number }) => a.disc === b.disc && a.position === b.position;
+
+/** A track's standing (SKR3.2): its file held; taken by hand; a refused copy waiting for an administrator's word (`waits`); refused
+ *  and looked for again; or looked for. Each refused track with its own reason: the kept copy's, else its latest refusal's. */
+export type TrackLine = { disc: number; position: number; title: string; state: 'held' | 'taken' | 'waits' | 'refused' | 'missing'; line: string };
+
+/** Its tracks' lines (SKR3.2), in the list's order; none where nothing is held or refused (a whole folder fetches as one). */
+export function trackLines(i: SoulseekItem): TrackLine[] {
+  const held = i.held ?? [];
+  const refused = i.refused ?? [];
+  if (!held.length && !refused.length) return [];
+  return (i.tracks ?? []).map((t) => {
+    const base = { disc: t.disc, position: t.position, title: t.title };
+    const h = held.find((x) => sameTrack(x, t));
+    if (h?.taken) return { ...base, state: 'taken', line: `Taken by hand by ${h.taken.by}: ${h.note ?? 'refused'}` };
+    if (h) return { ...base, state: 'held', line: h.note ? `Held · ${h.note}` : 'Held' };
+    const mine = refused.filter((r) => sameTrack(r, t));
+    const kept = mine.find((r) => r.kept);
+    if (kept) return { ...base, state: 'waits', line: `${kept.why} · ${kept.user} · waits for your word, other copies still looked for` };
+    const last = mine[mine.length - 1];
+    return last ? { ...base, state: 'refused', line: `Looked for again · last refused: ${last.why}` } : { ...base, state: 'missing', line: 'Looked for' };
+  });
+}
+
+/** The item's word on its refused tracks (SKR3.2): how many, why in one word each, and whether one waits for a word. None when
+ *  no track is refused now. */
+export function refusedLine(i: SoulseekItem): string | null {
+  const held = i.held ?? [];
+  const open = (i.refused ?? []).filter((r) => !held.some((h) => sameTrack(h, r)));
+  const tracks = new Map<string, string>();
+  for (const r of open) tracks.set(`${r.disc}-${r.position}`, refusalWord(r.why));
+  if (!tracks.size) return null;
+  const words = [...new Set(tracks.values())].join(', ');
+  const waits = open.some((r) => r.kept);
+  return `${tracks.size} track${tracks.size === 1 ? '' : 's'} refused: ${words}${waits ? ' · waits for your word, still looking' : ''}`;
 }
 
 /** Its row's line: the artist and year, then where it stands; `items`, the list it is in. */
@@ -97,7 +160,7 @@ export function itemLine(i: SoulseekItem, now = Math.floor(Date.now() / 1000), i
     }
   })();
   const aside = i.set_aside.length ? `${i.set_aside.length} folder${i.set_aside.length === 1 ? '' : 's'} set aside` : null;
-  return [...head, ...where, aside].filter(Boolean).join(' · ');
+  return [...head, ...where, refusedLine(i), aside].filter(Boolean).join(' · ');
 }
 
 /** The record an item fetches, as lists serve it (`al-<n>`, W12): its row's cover and its page. None for an item 0.16 kept,
@@ -112,14 +175,25 @@ export const searchable = (i: SoulseekItem) => i.state === 'waiting' || i.state 
 export const itemTone = (i: SoulseekItem, now = Math.floor(Date.now() / 1000)): 'bad' | 'warn' | null =>
   i.state === 'stuck' ? 'bad' : (i.state === 'waiting' && i.misses) || held(i, now) ? 'warn' : null;
 
-/** The list's parts, in this order: found (to tick), on its way, not found yet, stuck, placed. */
-export const GROUPS: { title: string; states: SoulseekState[] }[] = [
+/** The list's groups (the owner, 2026-11-20), in this order: what is looked for, found (to tick), on its way (only what is really
+ *  coming), not found yet, stuck, and Done: placed, kept as history, folded at the end. */
+export const GROUPS: { title: string; states: SoulseekState[]; folded?: true }[] = [
+  { title: 'Looking for it', states: ['searching'] },
   { title: 'Found', states: ['found'] },
-  { title: 'On its way', states: ['approved', 'fetching', 'checking', 'searching'] },
+  { title: 'On its way', states: ['approved', 'fetching', 'checking'] },
   { title: 'Not found yet', states: ['waiting'] },
   { title: 'Stuck', states: ['stuck'] },
-  { title: 'In Incoming', states: ['placed'] },
+  { title: 'Done', states: ['placed'], folded: true },
 ];
+
+/** The list in its groups: each item in its state's group, an empty group left out. Within a group as the list holds them (as
+ *  asked); Done newest first. */
+export function grouped<T extends Pick<SoulseekItem, 'state'>>(items: readonly T[]): { title: string; folded: boolean; items: T[] }[] {
+  return GROUPS.map((g) => {
+    const these = items.filter((i) => g.states.includes(i.state));
+    return { title: g.title, folded: !!g.folded, items: g.folded ? these.reverse() : these };
+  }).filter((g) => g.items.length);
+}
 
 /** What Fetch sends: the ticked found records, each with the folder picked for it (else the server's best). */
 export function approvePayload(items: readonly SoulseekItem[], ticked: ReadonlySet<string>, picks: Readonly<Record<string, number>>): { id: string; folder?: number }[] {

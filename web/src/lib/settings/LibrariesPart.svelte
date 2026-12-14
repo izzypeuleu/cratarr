@@ -1,12 +1,14 @@
 <script lang="ts">
   // Libraries: each server library (Cratarr's own: each folder, decision 0044) a row with its use and where it is;
-  // its own page behind it (`thing`: `lib:<server>:<library>`) with its use and, for a used one, its quality limit
-  // and dot (decision 0034); Music's names, how long deleted records are kept, the disk floor (AL03), the catalogue and tag
-  // splitting (its own page, `tags`). Saved as they change (the owner, 2026-11-02: no Unsaved changes bar).
+  // its own page behind it (`thing`: `lib:<server>:<library>`) with its use and, for a used one, its quality limit, its
+  // tag splitting (OQ-GEN-22: its own, a page of its own, `tags:<server>:<library>`) and dot (decision 0034); Music's names,
+  // how long deleted records are kept, the disk floor (AL03), the catalogue and the tag splitting new libraries and own
+  // music start from (its own page, `tags`). Saved as they change (the owner, 2026-11-02: no Unsaved changes bar).
   import ChoiceRow from './ChoiceRow.svelte';
   import { loadRuntime, runtime, saveRuntime } from '../serverRuntime.svelte';
   import { KIND_NAMES, readWords, words } from '../words.svelte';
-  import { folderStatus, getCatalogue, getUsers, type Fetcher, type FolderStatus, type CatalogueKind, type ServerLibrary } from '../api';
+  import { folderStatus, getCatalogue, getUsers, type FolderStatus, type CatalogueKind, type LibrarySetting, type PlacedLibrary } from '../api';
+  type Fetcher = NonNullable<LibrarySetting['fetcher']>;
   import { floor, loadFloor, saveFloor } from '../floor.svelte';
   import { reach } from '../reach.svelte';
   import { floorRow } from '../room';
@@ -18,11 +20,14 @@
   import ConfirmSheet from './ConfirmSheet.svelte';
   import { count, ed, QUALITIES, USES, type Draft } from './editor.svelte';
   import FolderBrowser from './FolderBrowser.svelte';
+  import { folderMoved, libraryOf } from './libraryIds';
   import Group from './Group.svelte';
   import Item from './Item.svelte';
   import ValueSheet from './ValueSheet.svelte';
   import WordsPart from './WordsPart.svelte';
+  import { artistSeparatorsRefused, encodingOf, genreSeparatorsRefused, splittingLine, textOf, type SplitText } from './tagRules';
   import WrittenSheet from './WrittenSheet.svelte';
+  import { beatThisRow } from '../runtimeRows';
 
   let { thing = null }: { thing?: string | null } = $props();
 
@@ -57,7 +62,7 @@
     return on.length ? on.join(', ') : 'Nothing';
   });
   const USE_MORE =
-    "Main library: the household's music, every one equal; the first in this list is where music goes when nothing else is said. Incoming: new music waiting to be heard and added.";
+    "Main library: the music everyone here shares, every one equal; the first in this list is where music goes when nothing else is said. Incoming: new music waiting to be heard and added.";
   const QUALITY_MORE =
     "As albums move into this library or are added to it, only lossless files above the limit are converted, to FLAC at the limit; lossy files and those within it stay as they are. Sync and Export don't follow it.";
   const TAGS_MORE =
@@ -90,9 +95,19 @@
     if (!now.includes(path)) d.values.folders = [...now, path];
   }
 
-  function removeFolder(d: Draft, path: string) {
-    ed.setUse(d, path, 'unused');
-    d.values.folders = chosenOf(d).filter((p) => p !== path);
+  function removeFolder(l: Lib) {
+    ed.setUse(l.d, l.id, 'unused');
+    l.d.values.folders = chosenOf(l.d).filter((p) => p !== l.where);
+  }
+  // Change folder (CU18): the same library, its id, use, name, dot and switches kept, in another folder; the server reads a path
+  // changed on an id as a move (CU17), not as one library gone and another come.
+  let moving = $state<Lib | null>(null);
+  function moveFolder(l: Lib, to: string) {
+    moving = null;
+    const folders = folderMoved(chosenOf(l.d), l.where, to);
+    if (!folders) return;
+    l.d.values.folders = folders;
+    ed.setPath(l.d, l.id, to);
   }
 
   // Each chosen folder's state, asked for as the list shows.
@@ -123,19 +138,21 @@
     if (d.kind === 'cratarr')
       return chosenOf(d).map((path) => {
         const st = statuses[path];
-        const u = ed.useOf(d, path);
+        // By its library's id (CU18): the server's for the folder, its path until the server has read it.
+        const id = libraryOf(d.view?.server_libraries ?? [], path);
+        const u = ed.useOf(d, id);
         return {
           d,
-          id: path,
+          id,
           // Its own name where given (the owner, 2026-11-02), else its folder's.
-          name: ed.policyOf(d, path).name?.trim() || folderName(path),
+          name: ed.policyOf(d, id).name?.trim() || folderName(path),
           where: path,
           problem: st && !st.exists ? 'Not found. Mount it into Cratarr and restart it.' : st && !st.writable && u !== 'unused' ? 'Read only' : null,
           status: st && st.exists ? statusLine(st, u) : null,
           folder: true,
         };
       });
-    return (d.view?.server_libraries ?? []).map((l: ServerLibrary) => {
+    return (d.view?.server_libraries ?? []).map((l: PlacedLibrary) => {
       const u = ed.useOf(d, l.id);
       const problem = l.folders.length
         ? l.read_only && u !== 'unused'
@@ -149,18 +166,26 @@
   }
 
   const libThing = (l: Lib) => `lib:${l.d.id}:${l.id}`;
-  const open = $derived.by(() => {
-    if (!thing?.startsWith('lib:')) return null;
-    const rest = thing.slice(4);
+  const libTagsThing = (l: Lib) => `tags:${l.d.id}:${l.id}`;
+  /** The library `<server>:<library>` names, while it is there. */
+  function libNamed(rest: string): Lib | null {
     const at = rest.indexOf(':');
     const d = ed.drafts.find((x) => x.id === rest.slice(0, at));
     return d ? (libsOf(d).find((l) => l.id === rest.slice(at + 1)) ?? null) : null;
-  });
+  }
+  const open = $derived(thing?.startsWith('lib:') ? libNamed(thing.slice(4)) : null);
+  // A library's own tag splitting (OQ-GEN-22): its own page, a step below the library's.
+  const tagsOf = $derived(thing?.startsWith('tags:') ? libNamed(thing.slice(5)) : null);
+  /** A library's tag splitting as its editors show it: its own, else (not saved yet) the default it will start from. */
+  const libText = (l: Lib): SplitText => textOf(ed.policyOf(l.d, l.id).tag_rules ?? ed.rules);
+  const setLibText = (l: Lib, key: keyof SplitText, v: string) => ed.setPolicy(l.d, l.id, { tag_rules: encodingOf({ ...libText(l), [key]: v }) });
   const wordsThing = $derived(thing === 'words' || !!thing?.startsWith('words:'));
   nameThing(() =>
     thing === 'tags'
-      ? 'Tag splitting'
-      : thing === 'words'
+      ? 'For new libraries and own music'
+      : tagsOf
+        ? 'Tag splitting'
+        : thing === 'words'
         ? 'Sources and spellings'
         : thing?.startsWith('words:')
           ? (KIND_NAMES[thing.slice(6) as CatalogueKind] ?? null)
@@ -170,7 +195,7 @@
   );
   // A library gone (removed, or its server's): back to the list.
   $effect(() => {
-    if (thing && thing !== 'tags' && !wordsThing && !open) backFromThing('libraries');
+    if (thing && thing !== 'tags' && !wordsThing && !open && !tagsOf) backFromThing('libraries');
   });
 
   // The catalogue's progress, while this part shows.
@@ -192,9 +217,21 @@
     };
   });
 
-  // A value typed in its sheet: Names (measured as it is typed, put back on Cancel), the days, the tag rules.
-  type Typing = { title: string; value: string; type?: 'text' | 'number'; help?: string; placeholder?: string; lines?: boolean; suffix?: string; save: (v: string) => void };
+  // A value typed in its sheet: Names (measured as it is typed, put back on Cancel), the days, the tag rules. `refuse`: why
+  // what is typed can't be taken (genre separators holding "&", OQ-GEN-21), said under the field; Done keeps the sheet then.
+  type Typing = {
+    title: string;
+    value: string;
+    type?: 'text' | 'number';
+    help?: string;
+    placeholder?: string;
+    lines?: boolean;
+    suffix?: string;
+    refuse?: (v: string) => string | null;
+    save: (v: string) => void;
+  };
   let typing = $state<Typing | null>(null);
+  let refused = $state<string | null>(null);
   let naming = $state<string | null>(null);
   let namingTaken = false;
   let colouring = $state<Lib | null>(null);
@@ -234,7 +271,7 @@
         name="Name"
         value={l.name}
         onclick={() =>
-          (typing = { title: 'Name', value: l.name, placeholder: folderName(l.id), save: (v) => ed.setPolicy(l.d, l.id, { name: v.trim() && v.trim() !== folderName(l.id) ? v.trim() : null }) })}
+          (typing = { title: 'Name', value: l.name, placeholder: folderName(l.where), save: (v) => ed.setPolicy(l.d, l.id, { name: v.trim() && v.trim() !== folderName(l.where) ? v.trim() : null }) })}
       />
     {/if}
     <!-- The row says it, the choice sheet picks it (the owner, 2026-10-25). -->
@@ -248,6 +285,8 @@
         value={qualityLabel(pol.quality)}
         onclick={() => (choosingQuality = l)}
       />
+      <!-- How its files write several artists or genres in one tag (OQ-GEN-22: the library's own). -->
+      <Item name="Tag splitting" line={splittingLine(libText(l))} onclick={() => openThing('libraries', libTagsThing(l))} />
     {/if}
     {#if u === 'incoming'}
       <Item
@@ -271,6 +310,7 @@
   </Group>
   <Group title={l.folder ? 'Folder' : 'Where'}>
     <Item lead={l.problem ? 'warn' : 'on'} name={l.where || l.name} line={l.problem ?? l.status} tone={l.problem ? 'warn' : null} wrap />
+    {#if l.folder}<Item name="Change folder" onclick={() => (moving = l)} />{/if}
   </Group>
   {#if l.folder}
     <Group>
@@ -279,31 +319,12 @@
   {/if}
 {:else if wordsThing && thing}
   <WordsPart {thing} />
+{:else if tagsOf}
+  {@const l = tagsOf}
+  {@render splitting(libText(l), (key, v) => setLibText(l, key, v))}
 {:else if thing === 'tags'}
-  <Group title="Separators" more={TAGS_MORE}>
-    <Item
-      name="Artist separators"
-      line={ed.ruleText.artistSeps || 'None'}
-      onclick={() => (typing = { title: 'Artist separators', value: ed.ruleText.artistSeps, help: 'Separated by spaces', save: (v) => (ed.ruleText.artistSeps = v) })}
-    />
-    <Item
-      name="Genre separators"
-      line={ed.ruleText.genreSeps || 'None'}
-      onclick={() => (typing = { title: 'Genre separators', value: ed.ruleText.genreSeps, help: 'Separated by spaces', save: (v) => (ed.ruleText.genreSeps = v) })}
-    />
-  </Group>
-  <Group title="Never split">
-    <Item
-      name="Artists"
-      line={lines(ed.ruleText.artistKeep).join(' · ') || 'None'}
-      onclick={() => (typing = { title: 'Artists never split', value: ed.ruleText.artistKeep, help: 'One per line', placeholder: 'AC/DC', lines: true, save: (v) => (ed.ruleText.artistKeep = v) })}
-    />
-    <Item
-      name="Genres"
-      line={lines(ed.ruleText.genreKeep).join(' · ') || 'None'}
-      onclick={() => (typing = { title: 'Genres never split', value: ed.ruleText.genreKeep, help: 'One per line', placeholder: 'Funk / Soul', lines: true, save: (v) => (ed.ruleText.genreKeep = v) })}
-    />
-  </Group>
+  <!-- What new libraries and own music start from (OQ-GEN-22): each library has its own, on its page. -->
+  {@render splitting(ed.ruleText, (key, v) => (ed.ruleText[key] = v))}
   <!-- Names given otherwise (0.9.7; the owner, 2026-10-26: decided once, for the library, what arrives and the harvest):
        one name for several, written into the files through Health's fixes. -->
   <Group title="Named otherwise">
@@ -425,11 +446,7 @@
     {:else}
       <Item name="Not available" />
     {/if}
-    <Item
-      name="Tag splitting"
-      line={[`Artists: ${ed.ruleText.artistSeps || 'not split'}`, `Genres: ${ed.ruleText.genreSeps || 'not split'}`].join(' · ')}
-      onclick={() => openThing('libraries', 'tags')}
-    />
+    <Item name="For new libraries and own music" line={splittingLine(ed.ruleText)} onclick={() => openThing('libraries', 'tags')} />
     {#if words.value}
       <Item name="Written to files" line={writtenLine} onclick={() => (writtenOpen = true)} />
       <Item name="Sources and spellings" onclick={() => openThing('libraries', 'words')} />
@@ -445,10 +462,13 @@
         value={r.analysis}
         onchange={(v) => void saveRuntime({ analysis: v })}
       />
+      <!-- Off-limits where the server says it never fits (AN1.2), in its words (lib/runtimeRows). -->
+      {@const beat = beatThisRow(r)}
       <Item
         name="Beats with Beat This!"
         more={BEAT_THIS_MORE}
-        line={r.from_env?.beat_this ? 'Set by the environment until changed here' : 'About 650 MB while it hears'}
+        line={beat.line}
+        disabled={beat.disabled}
         toggle={{ checked: r.beat_this, onchange: (on) => void saveRuntime({ beat_this: on }) }}
       />
       {#if r.restart?.some((x) => x === 'analysis' || x === 'beat_this')}<Item lead="warn" name="Takes effect when Cratarr restarts" />{/if}
@@ -457,12 +477,47 @@
   </Group>
 {/if}
 
+<!-- Tag splitting's editors, a library's own and the default's alike: separators, then what is never split. -->
+{#snippet splitting(text: SplitText, set: (key: keyof SplitText, v: string) => void)}
+  <Group title="Separators" more={TAGS_MORE}>
+    <Item
+      name="Artist separators"
+      line={text.artistSeps || 'None'}
+      onclick={() =>
+        (typing = { title: 'Artist separators', value: text.artistSeps, help: 'Separated by spaces', refuse: artistSeparatorsRefused, save: (v) => set('artistSeps', v) })}
+    />
+    <Item
+      name="Genre separators"
+      line={text.genreSeps || 'None'}
+      onclick={() =>
+        (typing = { title: 'Genre separators', value: text.genreSeps, help: 'Separated by spaces', refuse: genreSeparatorsRefused, save: (v) => set('genreSeps', v) })}
+    />
+  </Group>
+  <Group title="Never split">
+    <Item
+      name="Artists"
+      line={lines(text.artistKeep).join(' · ') || 'None'}
+      onclick={() => (typing = { title: 'Artists never split', value: text.artistKeep, help: 'One per line', placeholder: 'AC/DC', lines: true, save: (v) => set('artistKeep', v) })}
+    />
+    <Item
+      name="Genres"
+      line={lines(text.genreKeep).join(' · ') || 'None'}
+      onclick={() => (typing = { title: 'Genres never split', value: text.genreKeep, help: 'One per line', placeholder: 'Funk / Soul', lines: true, save: (v) => set('genreKeep', v) })}
+    />
+  </Group>
+{/snippet}
+
 {#if writtenOpen}
   <WrittenSheet onclose={() => (writtenOpen = false)} />
 {/if}
 {#if browsing}
   {@const d = browsing}
   <FolderBrowser chosen={chosenOf(d)} onadd={(p) => addFolder(d, p)} onclose={() => (browsing = null)} />
+{/if}
+{#if moving}
+  {@const l = moving}
+  <!-- The browser every folder is chosen in (decision 0044), its choice this library's folder. -->
+  <FolderBrowser chosen={chosenOf(l.d)} choose="Use this folder" onadd={(p) => moveFolder(l, p)} onclose={() => (moving = null)} />
 {/if}
 {#if browsingOwn}
   {@const d = browsingOwn}
@@ -488,9 +543,22 @@
     suffix={t.suffix ?? null}
     min={t.type === 'number' ? 1 : null}
     max={t.type === 'number' ? 3650 : null}
-    onsave={(v) => t.save(v)}
-    onclose={() => (typing = null)}
-  />
+    oninput={t.refuse ? (v) => (refused = t.refuse?.(v) ?? null) : null}
+    onsave={(v) => {
+      // Refused: nothing taken, the sheet stays, and why is said under the field.
+      refused = t.refuse?.(v) ?? null;
+      if (refused) throw new Error(refused);
+      t.save(v);
+    }}
+    onclose={() => {
+      typing = null;
+      refused = null;
+    }}
+  >
+    {#snippet extra()}
+      {#if refused}<p class="check bad">{refused}</p>{/if}
+    {/snippet}
+  </ValueSheet>
 {/if}
 {#if flooring && floor.value}
   <ValueSheet
@@ -607,7 +675,7 @@
     text="Its files stay where they are."
     label="Remove"
     onconfirm={() => {
-      removeFolder(l.d, l.id);
+      removeFolder(l);
       backFromThing('libraries');
     }}
     onclose={() => (removing = null)}

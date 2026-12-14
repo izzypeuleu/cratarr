@@ -1,0 +1,306 @@
+[
+  {
+    "added": 3,
+    "current": 0,
+    "expected": {
+      "at": 1,
+      "order": [
+        {
+          "from": 0,
+          "lane": "own"
+        },
+        {
+          "from": 6,
+          "lane": "own"
+        },
+        {
+          "from": 7,
+          "lane": "own"
+        },
+        {
+          "from": 8,
+          "lane": "own"
+        },
+        {
+          "from": 1,
+          "lane": "next"
+        },
+        {
+          "from": 2,
+          "lane": "next"
+        },
+        {
+          "from": 3,
+          "lane": "next"
+        },
+        {
+          "from": 4,
+          "lane": "next"
+        },
+        {
+          "from": 5,
+          "lane": "next"
+        }
+      ]
+    },
+    "lanes": [
+      "own",
+      "next",
+      "own",
+      "own",
+      "own",
+      "next"
+    ],
+    "most": 500,
+    "name": "an album's Play: in right after the playing track, all that was to come after it",
+    "start": 0
+  },
+  {
+    "added": 2,
+    "current": 0,
+    "expected": {
+      "at": 1,
+      "order": [
+        {
+          "from": 0,
+          "lane": "own"
+        },
+        {
+          "from": 4,
+          "lane": "own"
+        },
+        {
+          "from": 5,
+          "lane": "own"
+        },
+        {
+          "from": 1,
+          "lane": "next"
+        }
+      ]
+    },
+    "lanes": [
+      "own",
+      "own",
+      "autoplay",
+      "autoplay"
+    ],
+    "most": 500,
+    "name": "Autoplay's tail goes: it chooses again from the new album",
+    "start": 0
+  },
+  {
+    "added": 1,
+    "current": 0,
+    "expected": {
+      "at": 1,
+      "order": [
+        {
+          "from": 0,
+          "lane": "own"
+        },
+        {
+          "from": 4,
+          "lane": "own"
+        },
+        {
+          "from": 1,
+          "lane": "radio"
+        },
+        {
+          "from": 2,
+          "lane": "radio"
+        },
+        {
+          "from": 3,
+          "lane": "next"
+        }
+      ]
+    },
+    "lanes": [
+      "own",
+      "radio",
+      "radio",
+      "own"
+    ],
+    "most": 500,
+    "name": "Radio's inserts still to come keep their lane, after the album",
+    "start": 0
+  },
+  {
+    "added": 3,
+    "current": 0,
+    "expected": {
+      "at": 1,
+      "order": [
+        {
+          "from": 0,
+          "lane": "own"
+        },
+        {
+          "from": 4,
+          "lane": "own"
+        },
+        {
+          "from": 1,
+          "lane": "next"
+        }
+      ]
+    },
+    "lanes": [
+      "own",
+      "own"
+    ],
+    "most": 500,
+    "name": "from its track 3: the tracks before it left out, it starts",
+    "start": 2
+  },
+  {
+    "added": 2,
+    "current": null,
+    "expected": {
+      "at": 0,
+      "order": [
+        {
+          "from": 3,
+          "lane": "own"
+        }
+      ]
+    },
+    "lanes": [
+      "own",
+      "own"
+    ],
+    "most": 500,
+    "name": "nothing plays: the album alone, from its track",
+    "start": 1
+  },
+  {
+    "added": 1,
+    "current": 2,
+    "expected": {
+      "at": 3,
+      "order": [
+        {
+          "from": 0,
+          "lane": "own"
+        },
+        {
+          "from": 1,
+          "lane": "own"
+        },
+        {
+          "from": 2,
+          "lane": "own"
+        },
+        {
+          "from": 3,
+          "lane": "own"
+        }
+      ]
+    },
+    "lanes": [
+      "own",
+      "own",
+      "own"
+    ],
+    "most": 500,
+    "name": "what was played stays, before the album",
+    "start": 0
+  },
+  {
+    "added": 2,
+    "current": 2,
+    "expected": {
+      "at": 2,
+      "order": [
+        {
+          "from": 1,
+          "lane": "own"
+        },
+        {
+          "from": 2,
+          "lane": "own"
+        },
+        {
+          "from": 4,
+          "lane": "own"
+        },
+        {
+          "from": 5,
+          "lane": "own"
+        },
+        {
+          "from": 3,
+          "lane": "next"
+        }
+      ]
+    },
+    "lanes": [
+      "own",
+      "own",
+      "own",
+      "own"
+    ],
+    "most": 5,
+    "name": "over the cap: the oldest played go first",
+    "start": 0
+  },
+  {
+    "added": 1,
+    "current": 0,
+    "expected": {
+      "at": 1,
+      "order": [
+        {
+          "from": 0,
+          "lane": "own"
+        },
+        {
+          "from": 2,
+          "lane": "own"
+        },
+        {
+          "from": 1,
+          "lane": "other"
+        }
+      ]
+    },
+    "lanes": [
+      "own",
+      "other"
+    ],
+    "most": 500,
+    "name": "a lane not known keeps its own",
+    "start": 0
+  },
+  {
+    "added": 1,
+    "current": 1,
+    "expected": {
+      "at": 2,
+      "order": [
+        {
+          "from": 0,
+          "lane": "own"
+        },
+        {
+          "from": 1,
+          "lane": "autoplay"
+        },
+        {
+          "from": 3,
+          "lane": "own"
+        }
+      ]
+    },
+    "lanes": [
+      "own",
+      "autoplay",
+      "autoplay"
+    ],
+    "most": 500,
+    "name": "Autoplay's track plays: it stays as played, the rest of its tail goes",
+    "start": 0
+  }
+]

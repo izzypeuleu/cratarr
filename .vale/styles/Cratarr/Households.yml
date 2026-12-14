@@ -1,0 +1,7 @@
+# Cratarr's words for people: a person, an account, the people of a home; never "household".
+extends: existence
+message: "Name who it is: a person, an account, the people of a home; not '%s'."
+level: error
+ignorecase: true
+tokens:
+  - households?

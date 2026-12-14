@@ -4,6 +4,7 @@ import type { AudioOutput } from "./AudioOutput";
 import type { Autoplay } from "./Autoplay";
 import type { DeviceTrack } from "./DeviceTrack";
 import type { Landing } from "./Landing";
+import type { Notice } from "./Notice";
 import type { QueueTrack } from "./QueueTrack";
 import type { RadioBy } from "./RadioBy";
 import type { Repeat } from "./Repeat";
@@ -35,7 +36,7 @@ repeat?: Repeat,
 /**
  * Its sleep timer, as it keeps it; none set (or one that fired) is left out or null.
  */
-sleep?: Sleep, 
+sleep?: Sleep | null, 
 /**
  * Its Radio (decision 0036, amended): on or off. Apps from before the amendment report their Autoplay here, as an
  * object; apps from before 0036 leave it out.
@@ -96,6 +97,11 @@ speed_x?: number, accel_x?: number,
  * null once it holds no more. Left out: not said (apps and pages from before, a page in a group).
  */
 landing?: Landing | null, 
+/**
+ * Radio or Autoplay found nothing for its playing track (RD1.4), while that stands; left out otherwise. One not read as a
+ * notice is none, and the report is still taken.
+ */
+notice?: Notice, 
 /**
  * The direction knob as set (0.9.12): `L` backwards, `R` (or left out) forwards.
  */

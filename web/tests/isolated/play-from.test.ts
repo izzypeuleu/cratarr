@@ -1,4 +1,4 @@
-// Play from (docs/records-and-copies.md): a record's queue started from one of its copies, with nothing remembered. The
+// Play from (docs/explanation/records-and-copies.md): a record's queue started from one of its copies, with nothing remembered. The
 // real player on tests/harness/fakeStream, started through the record's real Play, so what a test reads is what the
 // server was asked. AlbumMenu's wiring is read from its source, which says a line is there, not that it works.
 import { beforeEach, test } from 'node:test';
@@ -69,6 +69,8 @@ test('a plain Play names no copy', async () => {
 test('nothing is remembered: the next Play is the best copy again', async () => {
   record(track('r1', 100));
   await play(COPY);
+  // Left by a stop: a Play while it plays goes into it (decision 0033, amended).
+  player.stop();
   await play();
   assert.deepEqual(queue(), [['r1', undefined]]);
   assert.deepEqual(asked().map(([, , copy]) => copy), [COPY, null]);
@@ -109,28 +111,30 @@ test("Repeat all's next round goes on naming the copy", async () => {
   assert.deepEqual([...new Set(local.queue.map((t) => t.from))], [COPY]);
 });
 
-test('a track added afterwards names no copy, and the record goes on naming its own after it', async () => {
+test('a track added to the queue afterwards names no copy, and comes after the record, which names its own', async () => {
   record(track('r1', 40), track('r2', 40));
   await play(COPY);
   enqueue([track('x', 40)], 'last');
   await runFor(60);
-  assert.deepEqual(queue(), [['r1', COPY], ['x', undefined], ['r2', COPY]]);
-  assert.deepEqual(asked(), [['r1', 0, COPY], ['x', 0, null], ['r2', 0, COPY]]);
+  assert.deepEqual(queue(), [['r1', COPY], ['r2', COPY], ['x', undefined]]);
+  assert.deepEqual(asked(), [['r1', 0, COPY], ['r2', 0, COPY], ['x', 0, null]]);
 });
 
-test('what Play does to the queue before it, Play from does: what was added by hand stays, and the queue left is kept', async () => {
+test('what Play does to the queue before it, Play from does: in right after the playing track, the queue going on', async () => {
   record(track('r1', 40), track('r2', 40));
   playQueue([track('a', 40)]);
   await settle();
+  const kept = keptHere.list.length;
   enqueue([track('x', 40)], 'last');
   await play(COPY);
-  assert.deepEqual(queue(), [['r1', COPY], ['x', undefined], ['r2', COPY]]);
-  assert.equal(keptHere.list[0].tracks[0].id, 'a');
+  assert.deepEqual(queue(), [['a', undefined], ['r1', COPY], ['r2', COPY], ['x', undefined]]);
+  assert.equal(keptHere.list.length, kept, 'nothing left behind');
 });
 
 test('a queue left behind keeps its copy as kept for a reload, and taken up again plays it', async () => {
   record(track('r1', 100));
   await play(COPY);
+  player.stop();
   playQueue([track('other', 100)]);
   await settle();
   assert.equal(JSON.parse(localStorage.getItem(perAccount('cratarr-queues'))!)[0].tracks[0].from, COPY);
@@ -143,6 +147,7 @@ test("a queue left behind is its account's on this device, its copy with it: hid
   accountLearnt('ann');
   record(track('r1', 100));
   await play(COPY);
+  player.stop();
   playQueue([track('other', 100)]);
   await settle();
   const hers = keptHere.list.map((k) => k.id);
@@ -202,17 +207,19 @@ test('with a Play from queue running the card goes on saying what Play would giv
 const read = (f: string) => readFileSync(new URL(`../../src/lib/${f}`, import.meta.url), 'utf8');
 
 test("Play from closes the menu first and goes through the record's own Play", () => {
-  assert.match(read('AlbumMenu.svelte'), /onclick=\{\(\) => run\(\(\) => playListedAlbum\(source, a as ListedAlbum, p\.library\)\)\}/);
+  // RS01: the server's Play and Play from, each its copy named by its library (`from`).
+  assert.ok(/onclose\(\);\s*navigator\.vibrate\?\.\(8\);\s*void playListedAlbum\(source, \{ id: album, title \}, a\.fields\?\.from\)/.test(read('sheet/Record.svelte')));
 });
 
 test('Play from is offered wherever the queue would go, and asks no account', () => {
-  const line = read('AlbumMenu.svelte').match(/const playFrom = \$derived\(([^\n]+)\);/)?.[1] ?? '';
-  assert.match(line, /^listedHere \? playFromEntries\(/);
-  assert.doesNotMatch(line, /me\./);
+  // Where it is offered is the server's (CN4: the copy that plays for the place's libraries); a version line's tap is that action.
+  assert.ok(/a\.name === 'play_from' && a\.fields\?\.from === v\.id/.test(read('sheet/record.ts')));
+  assert.ok(!/\bme\./.test(read('sheet/Record.svelte')));
 });
 
 test("this page's report tells Cratarr the copy of each track it holds", () => {
-  assert.match(read('playOnTarget.svelte.ts'), /\.\.\.\(q\.from \? \{ from: q\.from \} : \{\}\)/);
+  assert.match(read('reportQueue.ts'), /\.\.\.\(q\.from \? \{ from: q\.from \} : \{\}\)/);
+  assert.match(read('playOnTarget.svelte.ts'), /queue: own\.map\(\(q\) => reportEntry\(q\b/);
 });
 
 test('the shelf shows each card as the switches stand', () => {

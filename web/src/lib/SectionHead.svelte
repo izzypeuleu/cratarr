@@ -12,8 +12,20 @@
     onplay,
     onrefresh,
     onback,
+    onfilter,
+    filters = 0,
     busy = false,
-  }: { title: string; onmore?: () => void; onplay?: () => void; onrefresh?: () => void; onback?: () => void; busy?: boolean } = $props();
+  }: {
+    title: string;
+    onmore?: () => void;
+    onplay?: () => void;
+    onrefresh?: () => void;
+    onback?: () => void;
+    /** Its list's own funnel (0.19.2: a panel with several lists has a funnel per list), lit with how many filters are on. */
+    onfilter?: () => void;
+    filters?: number;
+    busy?: boolean;
+  } = $props();
 </script>
 
 {#if onback}
@@ -37,7 +49,12 @@
     <span class="more"><Icon name="chevronRight" /></span>
   </button>
 {:else}
-  <div class="head"><h2>{title}</h2></div>
+  <div class="head">
+    <h2>{title}</h2>
+    {#if onfilter}<button class="funnel" class:lit={filters > 0} aria-label={`Filter ${title}`} title="Filter" onclick={onfilter}
+        ><Icon name="funnel" size={22} />{#if filters}<span class="badge">{filters}</span>{/if}</button
+      >{/if}
+  </div>
 {/if}
 
 <style>
@@ -105,6 +122,42 @@
     background: var(--accent);
     color: var(--accent-text);
     cursor: pointer;
+  }
+
+  /* A list's own funnel, at its heading's end; its count as the pill's (lib/ContentControls). */
+  .funnel {
+    position: relative;
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: none;
+    color: inherit;
+    cursor: pointer;
+  }
+
+  .funnel.lit {
+    color: var(--accent-ink);
+  }
+
+  .badge {
+    position: absolute;
+    top: 2px;
+    right: 0;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: var(--accent);
+    color: var(--accent-text);
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 16px;
+    text-align: center;
   }
 
   .play:disabled {

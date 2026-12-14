@@ -8,9 +8,8 @@
 // "Tap to play". Behind a locked screen a paused page is frozen after a minute or so, and shows offline until it is
 // looked at again; playing, it stays. No sync play in a browser: it joins no group.
 import { lastSeq, logLines, note, sendSoonWith } from './deviceLog';
-import { describing } from './described.svelte';
 import { desktop } from './desktop';
-import { getPlayers } from './api';
+import { getPlayers, type PlayerReport } from './api';
 import { me } from './me.svelte';
 import { inApp } from './app.svelte';
 import { canPlayHere, heardDeckSpeed, local, pageVolume, playOnCommand, queueTold, rewindNow, sought, stop } from './localPlayer.svelte';
@@ -24,6 +23,8 @@ import { appInfo } from './app.svelte';
 import { asksSignIn, refused, refusedFor, toSignIn } from './reach.svelte';
 import { setOwnSleep, sleep } from './sleep.svelte';
 import { oneInFlight } from './oneInFlight';
+import { reportEntry } from './reportQueue';
+import { announce, announceTold, announcing } from './announcer.svelte';
 
 /** Every so often a report, even with nothing changed: the position, and that the page is still there. */
 const HEARTBEAT_MS = 5_000;
@@ -217,14 +218,14 @@ async function sendReport(withQueue = false) {
   // (a Vinyl ramp was told as 1×); the one measured between reports only before it has been heard long enough.
   const heardX = !idle && (moving || ramping.dir !== null) ? heardDeckSpeed() : null;
   const landing = !idle && holdNow.on && holdNow.landing !== null && holdNow.landingIndex !== null ? { index: holdNow.landingIndex, position_ms: Math.round(holdNow.landing * 1000), top_x: holdNow.top } : null;
-  const body = {
+  const body: PlayerReport = {
     ...(heardX !== null ? { speed_x: Math.round(heardX * 1000) / 1000 } : moving && ownMeasured.v !== null ? { speed_x: Math.round(ownMeasured.v * 1000) / 1000 } : {}),
     ...(idle ? {} : { landing }),
     index,
     ...(t?.entry ? { entry: t.entry } : {}),
     ...(version !== undefined ? { version } : {}),
     repeat: local.repeat,
-    sleep: s ? { at_ms: s.atMs, end_of_track: s.endOfTrack } : null,
+    sleep: s,
     radio: local.radio,
     radio_by: local.radioBy,
     radio_count: local.radioCount,
@@ -237,6 +238,8 @@ async function sendReport(withQueue = false) {
     rewinding: rewindNow.on,
     volume: pageVolume.level,
     ducked: pageVolume.ducked,
+    // An announcement it plays or last played (lib/announcer): playing, then done or failed, with its timeline.
+    ...(announcing.now ? { announce: announcing.now } : {}),
     // Level the volume, as another device driving this one sets and shows it (the owner, 2026-10-27).
     levelling: prefs.levelling,
     direction: tapeDir.want,
@@ -252,16 +255,7 @@ async function sendReport(withQueue = false) {
     },
     ...(queue
       ? {
-          // Which tracks, not what they are, where the server describes them (lib/described); a server before it is
-          // still told the details.
-          queue: own.map((q) => ({
-            entry: q.entry,
-            source: q.source,
-            id: q.id,
-            ...(describing.server ? {} : { name: q.name, artist: q.artist, album: q.album, album_id: q.album_id }),
-            ...(q.lane ? { lane: q.lane } : {}),
-            ...(q.from ? { from: q.from } : {}),
-          })),
+          queue: own.map((q) => reportEntry(q)),
         }
       : {}),
   };
@@ -272,6 +266,7 @@ async function sendReport(withQueue = false) {
       body: JSON.stringify(body),
     });
     if (res.ok && queue) sentQueue = key;
+    if (res.ok && body.announce) announceTold.key = `${body.announce.id}:${body.announce.state}`;
     if (res.ok) queueTold();
     if (asksSignIn(res)) toSignIn();
     else if (res.status === 403 || res.status === 401) refused();
@@ -342,6 +337,11 @@ function connect() {
       }
       return reportSoon(true);
     }
+    // An announcement: spoken on this device's own sound, whatever its screen drives (lib/announcer, as the app's).
+    if (m.command === 'announce') {
+      if (typeof m.url === 'string' && typeof m.id === 'string') announce(m.url, m.id);
+      return;
+    }
     // Its screen drives another player: music sent here turns it here (the other plays on); the rest is for a player
     // that plays nothing.
     if (elsewhere()) {
@@ -350,7 +350,7 @@ function connect() {
     }
     if (m.command === 'sleep') {
       const atMs = typeof m.at_ms === 'number' ? m.at_ms : null;
-      setOwnSleep(atMs === null && m.end_of_track !== true ? null : { atMs, endOfTrack: m.end_of_track === true });
+      setOwnSleep(atMs === null && m.end_of_track !== true ? null : { at_ms: atMs, end_of_track: m.end_of_track === true });
     } else if (m.command === 'stop' && typeof m.moved_to === 'string' && m.moved_to !== player) {
       // The music moved to another player (a handover there): this one stops, and its screen follows the music
       // (0.10; the owner, 2026-10-30: the laptop stayed on its own empty player when the tablet took it over).
@@ -445,7 +445,7 @@ if (typeof window !== 'undefined' && !inApp) {
     // architecture audit, 2026-10-29: winding, a ramp's start, Radio's by and count and the group's leader waited for it).
     $effect(() => {
       // A seek's jump too (`sought`, 2026-10-30: a seek's new place waited for the heartbeat, up to five seconds).
-      void [local.index, local.paused, local.queue, local.repeat, local.radio, local.radioBy, local.radioCount, local.autoplay, local.skipFavourites, local.starting, rewindNow.on, holdNow.on, sought.n, pageVolume.level, pageVolume.ducked, sleep(), prefs.output, listening.playing, listening.leader, tapeDir.want, prefs.levelling, prefs.levelUnknown, local.levelDb];
+      void [local.index, local.paused, local.queue, local.repeat, local.radio, local.radioBy, local.radioCount, local.autoplay, local.skipFavourites, local.starting, rewindNow.on, holdNow.on, sought.n, pageVolume.level, pageVolume.ducked, announcing.now, sleep(), prefs.output, listening.playing, listening.leader, tapeDir.want, prefs.levelling, prefs.levelUnknown, local.levelDb];
       if (target.connected) reportSoon();
     });
     // Winding or holding: its place as it goes (WIND_REPORT_MS).

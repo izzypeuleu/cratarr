@@ -1,0 +1,41 @@
+[package]
+name = "cratarr-fetchers"
+description = "Cratarr's fetchers: Lidarr and Soulseek (slskd), the services set up to fetch music"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[features]
+# Test helpers and hooks, for the tests of the crates above: only dev-dependencies turn it on (SPLIT-PLAN 5.4).
+test-utils = ["cratarr-store/test-utils", "dep:tower", "dep:ts-rs"]
+
+[dependencies]
+cratarr-store.workspace = true
+cratarr-domain.workspace = true
+# The one length rule (SKR4.1): the search keeps a file by it, as the pairing and the check judge it.
+cratarr-assign.workspace = true
+cratarr-core.workspace = true
+anyhow.workspace = true
+axum.workspace = true
+getrandom.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_urlencoded.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+# Tests' slskd answered within the process (`Slskd::within`): test-utils only.
+tower = { workspace = true, optional = true }
+# The page's types: a Soulseek copy as the page is offered it (test-utils only).
+ts-rs = { workspace = true, optional = true }
+
+[dev-dependencies]
+ts-rs.workspace = true
+cratarr-store = { workspace = true, features = ["test-utils"] }
+tokio = { workspace = true, features = ["test-util"] }
+tower.workspace = true
+
+[lints]
+workspace = true

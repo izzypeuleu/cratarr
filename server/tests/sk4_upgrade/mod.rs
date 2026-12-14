@@ -377,6 +377,10 @@ async fn report_of(s: &Server) -> Value {
             p.remove("at");
         }
     }
+    // CU17's part names this install's folders by their paths (each its id for life): what two installs never share.
+    if let Some(ids) = parts.get_mut("library ids").and_then(Value::as_object_mut) {
+        ids.remove("ids");
+    }
     parts
 }
 
@@ -508,7 +512,11 @@ async fn the_0163_queue_upgrades_end_to_end() {
     for (id, batch, folder) in [("ss-1", "b-01", "Kite Theory/Slack Water 1 (2001)"), ("ss-2", "b-02", "Noor Field/Neap 2 (2002)")] {
         assert_eq!(was[id]["batch"], batch, "the fixture");
         let to = incoming.join(folder);
-        assert_eq!((text(&items[id]["state"]), text(&items[id]["placed"])), ("placed".into(), to.display().to_string()), "{id}: {}", items[id]);
+        // Its folder kept until the folder pass reads it, then let go (Y10); a placing wakes the pass at once (new music read first,
+        // the owner 2026-12-07), so the look may come after it: the folder, or none. Where it went is its files', below.
+        let placed = text(&items[id]["placed"]);
+        assert_eq!(text(&items[id]["state"]), "placed", "{id}: {}", items[id]);
+        assert!(placed.is_empty() || placed == to.display().to_string(), "{id}: placed in {placed}, not {}: {}", to.display(), items[id]);
         assert_eq!(text(&on_disk[id]["state"]), "placed", "{id} in soulseek.json");
         for f in files_of(id) {
             let name = f.rsplit('\\').next().unwrap().to_string();

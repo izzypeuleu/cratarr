@@ -30,6 +30,12 @@ test('a movement is named by its movement only, its numbering as the tags have i
   assert.equal(movementLabel('Symphony No. 9: IV. Presto', fifth.title), 'Symphony No. 9: IV. Presto');
   // Neither: the track's title as it is.
   assert.equal(movementLabel('Prelude in C', fifth.title, null), 'Prelude in C');
+  // SCENARIOS-MN MN.2 (decision 0110): a movement is named by its part, never the tag, where it has one: a tag naming the work
+  // as MusicBrainz does, but shorter, is not the movement's name.
+  const second = 'Concerto for Piano and Orchestra no. 2 in B-flat major, op. 83';
+  const part = `${second}: III. Andante – Più adagio`;
+  assert.equal(movementLabel(`${second}: III. Andante`, second, part), 'III. Andante – Più adagio');
+  assert.equal(movementLabel('Piano Concerto no. 2 in B-flat major, op. 83: III. Andante', second, part), 'III. Andante – Più adagio');
 });
 
 test('an album: movements of one work under its heading; a lone movement, no work or no parent yet, as they are', () => {
@@ -38,7 +44,7 @@ test('an album: movements of one work under its heading; a lone movement, no wor
     row('Symphony No. 5 in C minor, Op. 67: I. Allegro con brio', 'I. Allegro con brio'),
     row('Symphony No. 5 in C minor, Op. 67: II. Andante con moto', 'II. Andante con moto'),
     row('Egmont: Overture', 'Overture', { mbid: 'w-egmont', title: 'Egmont, Op. 84' }),
-    { name: 'Encore', work: { mbid: 'p-x', title: 'Encore', parent: null } },
+    { name: 'Encore', work: { mbid: 'p-x', title: 'Encore' } },
   ];
   const lines = groupByWork(rows);
   assert.deepEqual(

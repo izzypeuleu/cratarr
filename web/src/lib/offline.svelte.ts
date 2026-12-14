@@ -7,6 +7,8 @@
 // is installed (a browser tab's storage is for the browser to drop), and never Bandcamp's previews (relays).
 // Each account keeps its own list (decision 0101), hidden while another is signed in; a stream two accounts keep is
 // stored once, and goes with the last one's.
+import type { OfflineAnswer } from './generated/OfflineAnswer';
+import type { OfflineTracksAnswer } from './generated/OfflineTracksAnswer';
 import { accountKey, perAccount, whenAccount, whoOf } from './account';
 import { describeTracks, type DescribedTrack } from './api';
 import { whenReadsMove } from './deviceIndex.svelte';
@@ -168,9 +170,9 @@ function keptByAnother(key: string): boolean {
   return false;
 }
 
-type Wanted = { source: string; id: string; name: string; artist: string | null; album: string | null; album_id: string | null };
-type Prepared = { source: string; id: string; offline: boolean; error?: string; file?: { url: string; type: string; ready: boolean; bytes: number | null } };
-type Facts = Prepared & { cover?: string; waveform?: string; track?: { duration?: number | null } };
+type Wanted = { source: string; id: string; name: string | null; artist: string | null; album: string | null; album_id: string | null };
+/** A track Cratarr keeps for offline play: its file, and from `/api/offline` its facts. */
+type OfflineKept = Extract<OfflineAnswer, { offline: true }>;
 
 const post = async <T>(path: string, body: unknown): Promise<T> => {
   const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -197,19 +199,19 @@ export async function keepOffline(tracks: Wanted[]) {
   const ask = want.map(({ source, id }) => ({ source, id }));
   try {
     // Until every copy is made (Cratarr makes them on the first ask): asked again every few seconds.
-    let ready: Prepared[] = [];
+    let ready: OfflineKept[] = [];
     for (let round = 0; round < 120; round++) {
-      const p = await post<{ tracks: Prepared[] }>('/api/offline/prepare', { tracks: ask, ...form() });
-      for (const x of p.tracks) if (!x.offline) offline.fetching[keyOf(x)] = { state: 'failed', why: x.error ?? 'It cannot be kept (a preview).' };
-      ready = p.tracks.filter((x) => x.offline);
-      if (ready.every((x) => x.file?.ready)) break;
+      const p = await post<OfflineTracksAnswer>('/api/offline/prepare', { tracks: ask, ...form() });
+      for (const x of p.tracks) if (!x.offline) offline.fetching[keyOf(x)] = { state: 'failed', why: x.error };
+      ready = p.tracks.filter((x): x is OfflineKept => x.offline);
+      if (ready.every((x) => x.file.ready)) break;
       await new Promise((r) => setTimeout(r, 3000));
     }
-    const facts = await post<{ tracks: Facts[] }>('/api/offline', { tracks: ready.map(({ source, id }) => ({ source, id })), ...form() });
+    const facts = await post<OfflineTracksAnswer>('/api/offline', { tracks: ready.map(({ source, id }) => ({ source, id })), ...form() });
     const byKey = new Map(facts.tracks.map((f) => [keyOf(f), f]));
     for (const t of want) {
       const f = byKey.get(keyOf(t));
-      if (!f?.offline || !f.file?.ready) continue;
+      if (!f?.offline || !f.file.ready) continue;
       await fetchOne(t, f, forList);
     }
   } catch (e) {
@@ -217,14 +219,14 @@ export async function keepOffline(tracks: Wanted[]) {
   }
 }
 
-async function fetchOne(t: Wanted, f: Facts, forList: string) {
+async function fetchOne(t: Wanted, f: OfflineKept, forList: string) {
   if (forList !== listOf) return;
   const key = keyOf(t);
   offline.fetching[key] = { state: 'downloading', percent: 0 };
   try {
-    const res = await fetch(f.file!.url);
+    const res = await fetch(f.file.url);
     if (!res.ok || !res.body) throw new Error(`Cratarr said ${res.status}.`);
-    const total = Number(res.headers.get('content-length')) || f.file!.bytes || 0;
+    const total = Number(res.headers.get('content-length')) || f.file.bytes || 0;
     // Read whole, counting, then kept with the stream's own headers (the player reads its sample rate and length).
     const reader = res.body.getReader();
     const parts: Uint8Array[] = [];
@@ -248,7 +250,8 @@ async function fetchOne(t: Wanted, f: Facts, forList: string) {
     offline.kept[key] = {
       source: t.source,
       id: t.id,
-      name: t.name,
+      // No name known: by its id, as a kept track read back with none.
+      name: t.name ?? t.id,
       artist: t.artist,
       album: t.album,
       album_id: t.album_id,

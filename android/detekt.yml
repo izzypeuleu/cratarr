@@ -1,0 +1,24 @@
+# detekt, for one rule (0.19, decision 0114): cognitive complexity per function, limit 15 (Sonar's), scored in the
+# Dockerfile's complexity-android stage; complexity.txt is its ratchet. Every other rule set is off: Android's style is
+# the build's and lint's, not detekt's.
+complexity:
+  active: true
+  CognitiveComplexMethod:
+    active: true
+    threshold: 15
+comments:
+  active: false
+coroutines:
+  active: false
+empty-blocks:
+  active: false
+exceptions:
+  active: false
+naming:
+  active: false
+performance:
+  active: false
+potential-bugs:
+  active: false
+style:
+  active: false

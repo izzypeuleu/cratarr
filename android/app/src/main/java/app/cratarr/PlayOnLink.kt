@@ -609,9 +609,10 @@ class PlayOnLink(
     override fun onEvents(player: Player, events: Player.Events) {
         if (events.contains(Player.EVENT_TIMELINE_CHANGED)) queueSent = false
         if (events.contains(Player.EVENT_IS_PLAYING_CHANGED) && player.isPlaying) release()
-        // Another track (or the queue around it): its levelling.
+        // Another track: its level, decided at its start. The queue around it changed: the level holds to the track's end
+        // (SCENARIOS-TP18 LV1); only a track not decided yet is.
         if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_TIMELINE_CHANGED)) {
-            Levelling.follow(service, player, prefs.serverUrl, ::applyVolume)
+            Levelling.follow(service, player, prefs.serverUrl, ::applyVolume, started = events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION))
         }
         if (events.containsAny(
                 Player.EVENT_MEDIA_ITEM_TRANSITION,
@@ -656,6 +657,8 @@ class PlayOnLink(
             .put("radio_count", Radio.count(service))
             .put("skip_favourites", SkipFavourites.on(service))
             .put("autoplay", Autoplay.json(service))
+            // SCENARIOS-RD1 RD1.4: what a lane found nothing for, while it stands, for a page that steers this player.
+            .put("notice", Said.json(if (index >= 0) trackKey(trackOf(p.getMediaItemAt(index))) else null))
             // Leading a group, where it is heard: a buffer behind this player.
             .put("position_ms", (if (StartStop.winding) deck.ms else service.startStop.heldPosition ?: sync.heardPosition(p)).coerceAtLeast(0))
             .put("duration_ms", if (p.duration == C.TIME_UNSET) JSONObject.NULL else p.duration)

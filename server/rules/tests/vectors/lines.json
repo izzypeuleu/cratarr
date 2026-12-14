@@ -1,0 +1,173 @@
+{
+  "about": "A playlist's lines as tracks (SCENARIOS-DC1b TK4, T-DC1b-2): a line holds its track whatever copy it names; a line with no track by its text. Each case's lines (text, track), what is asked, and the answers of holds, without, first_of_each and not_held (cratarr-rules' lines); and LC11's: which lines show under the switch is the record-on rule's (shown), an edit of what showed puts the hidden lines back after the line each followed (with_hidden), and Remove repeats keeps every hidden line (first_of_each_shown). Written by hand from TK4's fixture: Drive holds tr-423 by its MORE line, tr-425 twice by its MUSIC line, an unresolved line, a missing line; and LC11's: Late holds tr-423 (MUSIC and IN), tr-203 (only in IN), tr-91, an unresolved line, a missing line.",
+  "membership": [
+    {
+      "name": "(a) Drive holds tr-423, asked by its MUSIC line; (c) taking it out takes the MORE line",
+      "lines": [
+        { "text": "../more/Glass Harbour/Night Ferry/03.flac", "track": "tr-423" },
+        { "text": "Glass Harbour/Night Ferry/05.flac", "track": "tr-425" },
+        { "text": "Glass Harbour/Night Ferry/05.flac", "track": "tr-425" },
+        { "text": "X/never.mp3", "track": null },
+        { "text": "C/9.mp3", "track": "tr-900" }
+      ],
+      "asked": { "text": "Glass Harbour/Night Ferry/03.flac", "track": "tr-423" },
+      "holds": true,
+      "without": [1, 2, 3, 4]
+    },
+    {
+      "name": "(d) both of tr-425's lines go, the unresolved and the missing lines stay",
+      "lines": [
+        { "text": "Glass Harbour/Night Ferry/05.flac", "track": "tr-425" },
+        { "text": "Glass Harbour/Night Ferry/05.flac", "track": "tr-425" },
+        { "text": "X/never.mp3", "track": null },
+        { "text": "C/9.mp3", "track": "tr-900" }
+      ],
+      "asked": { "text": "Glass Harbour/Night Ferry/05.flac", "track": "tr-425" },
+      "holds": true,
+      "without": [2, 3]
+    },
+    {
+      "name": "(b) Late holds none of them",
+      "lines": [],
+      "asked": { "text": "Glass Harbour/Night Ferry/03.flac", "track": "tr-423" },
+      "holds": false,
+      "without": []
+    },
+    {
+      "name": "a line with no track is held by its text",
+      "lines": [
+        { "text": "X/never.mp3", "track": null }
+      ],
+      "asked": { "text": "X/never.mp3", "track": null },
+      "holds": true,
+      "without": []
+    }
+  ],
+  "repeats": [
+    {
+      "name": "two lines of one track through two copies are repeats, the first stays; lines with no track by their text",
+      "lines": [
+        { "text": "../more/Glass Harbour/Night Ferry/03.flac", "track": "tr-423" },
+        { "text": "Glass Harbour/Night Ferry/03.flac", "track": "tr-423" },
+        { "text": "X/never.mp3", "track": null },
+        { "text": "X/never.mp3", "track": null }
+      ],
+      "kept": [0, 2]
+    }
+  ],
+  "not_held": [
+    {
+      "name": "Add's only the new ones: none it holds through another copy, each track once",
+      "lines": [
+        { "text": "../more/Glass Harbour/Night Ferry/03.flac", "track": "tr-423" }
+      ],
+      "asked": [
+        { "text": "Glass Harbour/Night Ferry/03.flac", "track": "tr-423" },
+        { "text": "Glass Harbour/Night Ferry/07.flac", "track": "tr-427" },
+        { "text": "../more/Glass Harbour/Night Ferry/07.flac", "track": "tr-427" }
+      ],
+      "new": [1]
+    }
+  ],
+  "shown": [
+    {
+      "name": "LC11 (a): IN off; tr-423 shows by its MUSIC copy, tr-203 (only in IN) not; the unresolved and missing lines are no library's",
+      "copies": [["MUSIC", "IN"], ["IN"], ["OWN-A"], null, []],
+      "off": ["IN"],
+      "shown": [true, false, true, true, true]
+    },
+    {
+      "name": "every library on: every line shows",
+      "copies": [["MUSIC", "IN"], ["IN"], ["OWN-A"], null, []],
+      "off": [],
+      "shown": [true, true, true, true, true]
+    },
+    {
+      "name": "a track hides only when every copy is off",
+      "copies": [["MUSIC", "IN"], ["IN"], ["MORE"]],
+      "off": ["MUSIC", "IN"],
+      "shown": [false, false, true]
+    }
+  ],
+  "hidden": [
+    {
+      "name": "LC11 (b): tr-91 to the top, the gone line out, IN off: tr-203 after tr-423, the line it followed",
+      "lines": ["tr-423", "tr-203", "tr-91", "unmatched", "gone"],
+      "shown": [true, false, true, true, true],
+      "edited": ["tr-91", "tr-423", "unmatched"],
+      "after": ["tr-91", "tr-423", "tr-203", "unmatched"]
+    },
+    {
+      "name": "LC11 (c): opened with every library on, all five lines as the editor showed them",
+      "lines": ["tr-423", "tr-203", "tr-91", "unmatched", "gone"],
+      "shown": [true, true, true, true, true],
+      "edited": ["tr-91", "tr-423", "tr-203", "unmatched"],
+      "after": ["tr-91", "tr-423", "tr-203", "unmatched"]
+    },
+    {
+      "name": "a hidden line that followed none stays at the head",
+      "lines": ["hidden", "a", "b"],
+      "shown": [false, true, true],
+      "edited": ["b", "a"],
+      "after": ["hidden", "b", "a"]
+    },
+    {
+      "name": "its line left out: after the shown line before that, else at the head",
+      "lines": ["a", "b", "hidden", "c"],
+      "shown": [true, true, false, true],
+      "edited": ["c", "a"],
+      "after": ["c", "a", "hidden"]
+    },
+    {
+      "name": "a line shown twice is told apart by which of its times it is",
+      "lines": ["a", "b", "hidden", "a"],
+      "shown": [true, true, false, true],
+      "edited": ["a", "a", "b"],
+      "after": ["a", "a", "b", "hidden"]
+    },
+    {
+      "name": "its line's second time left out: after the shown line before that time",
+      "lines": ["a", "b", "a", "hidden"],
+      "shown": [true, true, true, false],
+      "edited": ["a", "b"],
+      "after": ["a", "b", "hidden"]
+    },
+    {
+      "name": "two hidden lines after one shown line keep their order after it",
+      "lines": ["a", "h1", "h2", "b"],
+      "shown": [true, false, false, true],
+      "edited": ["b", "a"],
+      "after": ["b", "a", "h1", "h2"]
+    },
+    {
+      "name": "every shown line before it left out: at the head",
+      "lines": ["a", "b", "hidden", "c"],
+      "shown": [true, true, false, true],
+      "edited": ["c"],
+      "after": ["hidden", "c"]
+    }
+  ],
+  "repeats_shown": [
+    {
+      "name": "LC11 (b): Remove repeats never touches a hidden line",
+      "lines": [
+        { "text": "Glass Harbour/Night Ferry/03.flac", "track": "tr-423" },
+        { "text": "../in/Glass Harbour/Signal/03.flac", "track": "tr-203" },
+        { "text": "../in/Glass Harbour/Signal/03.flac", "track": "tr-203" },
+        { "text": "Glass Harbour/Night Ferry/03.flac", "track": "tr-423" }
+      ],
+      "shown": [true, false, false, true],
+      "kept": [0, 1, 2]
+    },
+    {
+      "name": "lines with no track always show, their repeats by text; a hidden line between them stays",
+      "lines": [
+        { "text": "X/never.mp3", "track": null },
+        { "text": "../in/Glass Harbour/Signal/03.flac", "track": "tr-203" },
+        { "text": "X/never.mp3", "track": null }
+      ],
+      "shown": [true, false, true],
+      "kept": [0, 1]
+    }
+  ]
+}

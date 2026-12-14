@@ -15,7 +15,8 @@ export type ScrobblePlay = {
   duration_secs?: number | null;
   mbid?: string | null;
 };
-export type Service = 'listenbrainz' | 'lastfm';
+import type { ScrobbleService } from './generated/ScrobbleService';
+export type { ScrobbleService };
 
 /** Last.fm takes a scrobble at most this long after it was played (14 days); ListenBrainz any time. */
 export const LASTFM_MOST_S = 14 * 86_400;
@@ -126,12 +127,12 @@ export async function lastFmPlaying(key: string, secret: string, session: string
 // The queue: what is still to be sent to each service.
 
 /** What a service is sent next of the queue (`sent`: the ids it has), at most a batch: Last.fm's within its 14 days. */
-export function nextBatch(queue: readonly ScrobblePlay[], service: Service, sent: ReadonlySet<string>, now: number): ScrobblePlay[] {
+export function nextBatch(queue: readonly ScrobblePlay[], service: ScrobbleService, sent: ReadonlySet<string>, now: number): ScrobblePlay[] {
   return queue.filter((p) => !sent.has(p.id) && (service !== 'lastfm' || now - p.at <= LASTFM_MOST_S)).slice(0, BATCH[service]);
 }
 
 /** The queue less what every service took or can no longer take (Last.fm's older than 14 days, where ListenBrainz
  *  has it or is not signed in to). */
-export function remaining(queue: readonly ScrobblePlay[], services: readonly Service[], sent: Readonly<Record<Service, ReadonlySet<string>>>, now: number): ScrobblePlay[] {
+export function remaining(queue: readonly ScrobblePlay[], services: readonly ScrobbleService[], sent: Readonly<Record<ScrobbleService, ReadonlySet<string>>>, now: number): ScrobblePlay[] {
   return queue.filter((p) => services.some((s) => !sent[s].has(p.id) && (s !== 'lastfm' || now - p.at <= LASTFM_MOST_S)));
 }

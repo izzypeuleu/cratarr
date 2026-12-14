@@ -3,7 +3,7 @@
   // each key with whom it acts for, what it may do, when made and last used, to revoke; a new one asks for the password
   // again and shows once, here, with Copy. Home Assistant's (lib/settings/HomeAssistantPart: whom it acts for, Control
   // or Read only) and MCP's (lib/settings/McpPart: only ever reading). Acts at once, not with the Save bar.
-  import { newApiKey, revokeApiKey, type ApiKey, type KeyPurpose, type KeyScope } from '../api';
+  import { newApiKey, revokeApiKey, type ApiKey } from '../api';
   import { copyText } from '../clipboard';
   import { me } from '../me.svelte';
   import Seg from '../Seg.svelte';
@@ -23,9 +23,9 @@
     keys: readonly ApiKey[];
     /** The name a new key gets. */
     name: string;
-    purpose: KeyPurpose;
+    purpose: NonNullable<ApiKey['purpose']>;
     /** What a new key may do, chosen (Control first); none: only reading. */
-    scopes?: { value: KeyScope; label: string }[] | null;
+    scopes?: { value: ApiKey['scope']; label: string }[] | null;
     /** Whom a new key may act for, chosen where there are several (an administrator's users). */
     owners?: string[];
     /** A key made or revoked: read them again. */
@@ -41,7 +41,7 @@
   let making = $state(false);
   let busy = $state(false);
   let keyOwner = $state('');
-  let keyScope = $state<KeyScope>('control');
+  let keyScope = $state<ApiKey['scope']>('control');
   let keyPassword = $state('');
   let made = $state<{ id: string; key: string } | null>(null);
   async function makeKey() {

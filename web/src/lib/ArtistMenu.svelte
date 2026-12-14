@@ -14,6 +14,7 @@
   import { coverKey, localCovers, removeLocalCover, setLocalCover } from './localCovers.svelte';
   import type { LocalTrack } from './localPlayer.svelte';
   import { isKept, setKept } from './kept.svelte';
+  import { keptArtist } from './keptKeys';
   import DownloadStep from './DownloadStep.svelte';
   import MenuEntry from './MenuEntry.svelte';
   import MenuTable from './MenuTable.svelte';
@@ -172,13 +173,13 @@
     {#if favorite !== undefined}<MenuEntry icon="heart" label="Favourite" switched={favorite} onclick={ontogglefavorite} />{/if}
   {:else if e === 'excludeArtist'}
     {#if excludedArtists.everywhere !== null}
-      {@const on = excludedEverywhere(name)}
-      <MenuEntry icon="ban" label="Exclude everywhere" switched={on} onclick={() => setExcludedEverywhere(name, !on)} />
+      {@const on = excludedEverywhere(name, id)}
+      <MenuEntry icon="ban" label="Exclude everywhere" switched={on} onclick={() => setExcludedEverywhere(name, !on, id)} />
     {/if}
   {:else if e === 'notInCrate'}
     {#if crate && excludedArtists.crates[crate]}
-      {@const out = notInThisCrate(crate, name)}
-      <MenuEntry icon="crateOut" label="Not in this crate" switched={out} onclick={() => setNotInCrate(crate, name, !out)} />
+      {@const out = notInThisCrate(crate, name, id)}
+      <MenuEntry icon="crateOut" label="Not in this crate" switched={out} onclick={() => setNotInCrate(crate, name, !out, id)} />
     {/if}
   {:else if e === 'addToPlaylist'}
     {#if toList.addable}<MenuEntry icon="playlists" label="Add to playlist" onclick={() => (step = 'lists')} />{/if}
@@ -187,8 +188,8 @@
   {:else if e === 'keep'}
     {#if inApp && !previews}
       <!-- Kept on this device (decision 0038): their tracks stay in step offline. -->
-      {@const on = isKept('artist', source, name)}
-      <MenuEntry icon="download" label="Sync to this device" switched={on} onclick={() => setKept('artist', source, name, !on, name)} />
+      {@const on = isKept('artist', source, keptArtist(name, id))}
+      <MenuEntry icon="download" label="Sync to this device" switched={on} onclick={() => setKept('artist', source, keptArtist(name, id), !on, name)} />
     {/if}
   {:else if e === 'removeFromDevice'}
     <!-- Beside what put them there (the owner, 2026-10-26: removing was out of sight, last in the menu). -->
@@ -220,6 +221,7 @@
   {onclose}
   images={cover ? [cover] : []}
   title={name}
+  item={{ title: name }}
   chips={[albums === 1 ? '1 album' : `${albums} albums`]}
   heart={exporting || step !== 'menu' || favorite === undefined ? null : { on: favorite, toggle: ontogglefavorite }}
   {actions}

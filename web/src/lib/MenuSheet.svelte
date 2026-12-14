@@ -35,8 +35,10 @@
   import { accentOf } from './remote.svelte';
   import { sheetArea } from './SheetArea.svelte';
   import { sheetDrag } from './sheetDrag';
+  import { lockScroll } from './scrollLock';
   import { toast } from './toast.svelte';
   import { copyText } from './clipboard';
+  import { itemCopy, type SheetItem } from './itemCopy';
   import { actionAway } from './menuTable';
   import { reach } from './reach.svelte';
 
@@ -54,7 +56,7 @@
     beside = null,
     step = 'menu',
     over = false,
-    copy = null,
+    item = null,
     children,
   }: {
     label: string;
@@ -80,12 +82,13 @@
     step?: string;
     /** Over the full-screen visuals (lib/visuals), which lie over everything else. */
     over?: boolean;
-    /** What a tap on the item (its cover, title and chips) copies: the usual "Artist – Title" (the owner, 2026-10-24,
-     *  Discover's sheet). Without it the item is not a button. */
-    copy?: string | null;
+    /** The one item the sheet is about (its title, and whom it is by): a tap on it (its cover, title and chips) copies it as
+     *  lib/itemCopy says, every sheet's the same (0.19.4, the owner 2026-12-11). Without it the item is not a button. */
+    item?: SheetItem | null;
     children: Snippet;
   } = $props();
 
+  const copy = $derived(itemCopy(item));
   /** The item copied (its `copy`), said as the share's copy says it. */
   async function copyItem() {
     if (!copy) return;
@@ -158,6 +161,8 @@
 
   // Focus the first control on open, so the keyboard lands in the menu.
   let sheet = $state<HTMLElement>();
+  // While it is open the page behind stays still (lib/scrollLock; the owner, 2026-12-04).
+  $effect(() => lockScroll());
   $effect(() => {
     sheet?.querySelector<HTMLElement>('.content button, .content input')?.focus({ preventScroll: true });
   });
@@ -459,6 +464,8 @@
     min-height: 0;
     overflow-x: hidden;
     overflow-y: auto;
+    /* A list that scrolls stops at its own ends. */
+    overscroll-behavior: contain;
     transition: height 500ms ease-in-out;
   }
 

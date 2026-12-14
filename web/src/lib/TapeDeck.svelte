@@ -45,10 +45,11 @@
   const scale = $derived(deckScale(width, most));
 
   let tape: SVGPathElement;
-  let packL: SVGCircleElement;
-  let packR: SVGCircleElement;
-  let spokesL: HTMLDivElement;
-  let spokesR: HTMLDivElement;
+  // Bound inside {#if}s (`bind:this`): declared with $state so Svelte sees them set (svelte-check's non_reactive_update).
+  let packL: SVGCircleElement = $state()!;
+  let packR: SVGCircleElement = $state()!;
+  let spokesL: HTMLDivElement = $state()!;
+  let spokesR: HTMLDivElement = $state()!;
   let notches: HTMLDivElement[] = [];
   let lit: HTMLDivElement;
 

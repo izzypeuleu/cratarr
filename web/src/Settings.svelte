@@ -5,7 +5,7 @@
   // on a roomy window, where a part is always open (App: the one last open), its row tinted; over the list on a phone,
   // as a playlist opens. About is a sheet from the info button, the pill's own (App, lib/AboutSheet).
   import { installed } from './lib/offline.svelte';
-  import { panelBeside } from './lib/glass.svelte';
+  import { glass, panelBeside } from './lib/glass.svelte';
   import { library } from './lib/albums.svelte';
   import { serverConnection } from './lib/connection.svelte';
   import { switchable } from './lib/deviceMusic.svelte';
@@ -15,7 +15,7 @@
   import { OWN } from './lib/sources.svelte';
   import { plural } from './lib/insights.svelte';
   import { deviceName } from './lib/playOnTarget.svelte';
-  import { getHomeAssistant, getImport, getLog, getSettings, getSignInRequired, getUsers, type ImportJob, type Settings } from './lib/api';
+  import { getHomeAssistant, getImport, getLog, getSettings, getSignInRequired, getUsers, type ImportJob, type SettingsView } from './lib/api';
   import { me } from './lib/me.svelte';
   import { appInfo, inApp } from './lib/app.svelte';
   import { levelOn } from './lib/level.svelte';
@@ -27,14 +27,17 @@
   import { kept } from './lib/kept.svelte';
   import { crates, loadCrates } from './lib/crates.svelte';
   import { excluded, loadExcluded } from './lib/exclusions.svelte';
-  import { keptFor, partsFor, SETTINGS_GROUPS, SECTIONS, settingsRead, settingsSaved, type SettingsSection } from './lib/settingsSections.svelte';
-  import { pageView, searchNone, usePageAction } from './lib/pageView.svelte';
+  import { keptFor, partsShown, SETTINGS_GROUPS, SECTIONS, settingsRead, settingsSaved, type SettingsSection } from './lib/settingsSections.svelte';
+  import { pageView, searchNone, usePageAction, usePageMode } from './lib/pageView.svelte';
+  import { chooseMode, MODE_CHOICES, MODE_LABEL, modeChosen, settingsBasic, settingsListed } from './lib/settings/basic.svelte';
+  import ChoiceSheet from './lib/settings/ChoiceSheet.svelte';
   import { about } from './lib/AboutSheet.svelte';
+  import { loadWhatsNew, whatsNewShows } from './lib/whatsNew.svelte';
   import { loadSettingsWords, settingsMatches, settingsWords } from './lib/settingsSearch.svelte';
   import { words as searchWords } from './lib/search';
 
   // The last answer (kept for the panel too), read again here.
-  const s = $derived<Settings | null>(settingsRead.s);
+  const s = $derived<SettingsView | null>(settingsRead.s);
   /** undefined until read: no "Not yet" before the answer. */
   let lastImport = $state<ImportJob | null | undefined>(undefined);
   let signIn = $state<boolean | null>(null);
@@ -189,7 +192,14 @@
   }
 
   // The pill's own button: About.
-  usePageAction(() => ({ icon: 'info', label: 'About', run: () => (about.open = true) }));
+  usePageAction(() => ({ icon: 'info', label: 'About', run: () => (about.open = true), dot: whatsNewShows() }));
+  // What's New not seen (UC03): its dot on the info pill, read as Settings shows.
+  void loadWhatsNew();
+  // Basic or Advanced (CU22, Q6): on a phone, where the list and a part are apart, the list's pill has it too, in its mode slot,
+  // lit while on Advanced; on a roomy window the part beside it has the one (lib/SettingsPanel). A tap opens a sheet saying
+  // what each shows (the top bar's glass, plans.md 0.19).
+  let choosingMode = $state(false);
+  usePageMode(() => (glass.one ? { icon: 'advanced', label: MODE_LABEL, on: !settingsBasic('page'), toggle: () => (choosingMode = true) } : null));
 
   // The pill's search (lib/settingsSearch): the parts that hold what is searched, each saying where in its line.
   // As every search reads (lib/search, decision 0072).
@@ -197,9 +207,9 @@
   $effect(() => {
     if (words.length) void loadSettingsWords();
   });
-  const found = (id: SettingsSection, title: string) => (words.length ? settingsMatches(id, title, words) : null);
-  // Sync in the installed page too (0.9.8: its own downloads, lib/offline).
-  const allowed = $derived(partsFor(me.admin, inApp, installed));
+  const found = (id: SettingsSection, title: string) => (words.length ? settingsMatches(id, title, words, settingsBasic('page')) : null);
+  // Sync in the installed page too (0.9.8: its own downloads, lib/offline); in Basic the parts with a Basic row (CU23).
+  const allowed = $derived(partsShown(me.admin, inApp, installed, settingsBasic('page')));
   const shown = $derived(
     words.length
       ? allowed.filter((x) => {
@@ -233,7 +243,7 @@
             {@const open = panelBeside() && settingsOf(panel.viewed) === c.id}
             {@const f = found(c.id, c.title)}
             {@const l = f?.rows.length ? f.rows.slice(0, 4).join(' · ') : line(c.id)}
-            <button class="row" class:open aria-pressed={open} onclick={() => viewPlaylist(SETTINGS + c.id)}>
+            <button class="row" class:open aria-pressed={open} onclick={() => ((settingsListed.part = c.id), viewPlaylist(SETTINGS + c.id))}>
               <Icon name={c.icon} size={24} />
               <span class="text">
                 <span class="name">{c.id === 'device' ? deviceName() : c.title}</span>
@@ -247,6 +257,9 @@
     {/if}
   {/each}
 </main>
+{#if choosingMode}
+  <ChoiceSheet title={MODE_LABEL} options={MODE_CHOICES} value={modeChosen('page')} onchange={(v) => chooseMode('page', v)} onclose={() => (choosingMode = false)} />
+{/if}
 
 <style>
   main {

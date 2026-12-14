@@ -7,7 +7,7 @@
   // sheet, never half of them; a Kodi added only once that sheet is saved. Its password is never shown again (blank
   // keeps it).
   import type { Snippet } from 'svelte';
-  import { getPlayOnSettings, savePlayOnSettings, type KodiSetting } from './api';
+  import { getPlayOnSettings, savePlayOnSettings, type KodiConfig, type KodiView, type PlayOnSettingsView } from './api';
   import { backFromThing, openThing } from './panel.svelte';
   import { playOn } from './playOn.svelte';
   import ConfirmSheet from './settings/ConfirmSheet.svelte';
@@ -25,11 +25,13 @@
     "Cratarr drives a Kodi over Kodi's own remote control (Settings → Services → Control → Allow remote control via HTTP); nothing is installed on Kodi. In a group it follows, and never leads.";
 
   let webhooks = $state<string[]>([]);
-  let kodis = $state<KodiSetting[]>([]);
+  /** A Kodi as the page edits it: the server's view, and the password typed for it (blank keeps the saved one). */
+  type KodiEdit = KodiView & Pick<KodiConfig, 'password'>;
+  let kodis = $state<KodiEdit[]>([]);
   let base = $state<string | null>(null);
   let loaded = $state(false);
 
-  function take(s: { webhooks: string[]; kodi: KodiSetting[]; stream_default: string | null }) {
+  function take(s: PlayOnSettingsView) {
     webhooks = s.webhooks;
     kodis = s.kodi.map((k) => ({ ...k, password: '' }));
     base = s.stream_default;
@@ -41,9 +43,9 @@
   });
 
   /** Saves the Kodis as `next`; refused, what the server keeps is read again and why is said. */
-  async function save(next: KodiSetting[] = kodis) {
+  async function save(next: KodiEdit[] = kodis) {
     try {
-      take(await savePlayOnSettings({ webhooks, kodi: next.map(({ name, url, user, password, stream_from }) => ({ name, url, user, password: password ?? '', stream_from })) }));
+      take(await savePlayOnSettings({ webhooks, kodi: next.map(({ name, url, user, password, stream_from }) => ({ name, url, user, password, stream_from })) }));
       return true;
     } catch (e) {
       toast.fail(e, "Kodi wasn't saved");
@@ -53,7 +55,7 @@
   }
 
   /** One of a Kodi's own values, saved at once. */
-  function set(k: KodiSetting, change: Partial<KodiSetting>) {
+  function set(k: KodiEdit, change: Partial<KodiEdit>) {
     Object.assign(k, change);
     void save();
   }
@@ -68,7 +70,7 @@
   async function saveConn(c: ConnForm) {
     connBusy = true;
     const was = c.at === null ? null : kodis[c.at];
-    const entry = { ...(was ?? { stream_from: '' }), name: c.name.trim() || 'Kodi', url: c.url.trim(), user: c.user.trim(), password: c.password } as KodiSetting;
+    const entry: KodiEdit = { password_set: false, stream_from: '', ...was, name: c.name.trim() || 'Kodi', url: c.url.trim(), user: c.user.trim(), password: c.password };
     const next = c.at === null ? [...kodis, entry] : kodis.map((k, i) => (i === c.at ? entry : k));
     const ok = await save(next);
     connBusy = false;

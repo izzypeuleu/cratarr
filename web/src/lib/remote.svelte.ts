@@ -302,7 +302,7 @@ function starting(next: { id: string; name: string; artist: string | null; album
   return {
     ...at,
     ...next,
-    progress: { position_secs: 0, duration_secs: duration, paused: at.progress?.paused ?? false, estimated: false },
+    progress: { position_secs: 0, duration_secs: duration, paused: at.progress?.paused ?? false, rewinding: false, starting: false, estimated: false },
     // The heart stays as it was until the server tells (it waits, disabled, meanwhile): no blink between tracks.
     favorite: at.favorite,
     upcoming,

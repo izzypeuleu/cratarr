@@ -89,3 +89,10 @@ search it shows itself narrowed to the words: its members that match.
 - Pages that held everything in the browser to filter (Playlists) may hold less: the server answers what matches.
 - Search is a server feature with tests per kind; the browser side shrinks to `lib/search.ts` and its examples.
 - Global search needs no matching of its own: `top` and `groups` from the server, plus the registered page matchers.
+
+## Amended 2026-12-08: global search is not coupled to its page (the owner; for 0.19.1)
+
+Global search shows every kind and its whole answer wherever it opens: no kind is left out because the page it opens from
+shows that kind, no scope chip, no "shown above" count. The page's own search stays the page's filter, global search one
+click away. As NN/g's scoped search: results never narrowed by where one came from. Seen on 0.19.0's staging: an artist
+searched on Library showed no Records.

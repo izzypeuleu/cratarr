@@ -4,7 +4,7 @@
 // the rule goes by. Pure.
 
 /** The weather as `app::moment` reads it; `day`: the sun is up, where that is told. */
-export type Weather = { condition: string | null; cloud?: number | null; temperature?: number | null; day?: boolean | null };
+export type MomentWeather = { condition: string | null; cloud?: number | null; temperature?: number | null; day?: boolean | null };
 export type MomentShown = { name: string; sky: string; dark: boolean };
 
 const HOT = 28;
@@ -71,7 +71,7 @@ function skyOf(condition: string, hot: boolean, dark: boolean): string {
 }
 
 /** The moment at `hour` (0 to 24, this device's clock), with the weather where there is one. */
-export function momentOf(w: Weather | null, hour: number): MomentShown {
+export function momentOf(w: MomentWeather | null, hour: number): MomentShown {
   const condition = w?.condition ?? '';
   const part = hour >= 5 && hour < 12 ? 'Morning' : hour >= 12 && hour < 17 ? 'Afternoon' : hour >= 17 && hour < 23 ? 'Evening' : 'Night';
   const hot = !WET.has(condition) && (w?.temperature ?? -Infinity) >= HOT;
@@ -97,7 +97,7 @@ export function conditionOf(code: number, day: boolean): string | null {
 }
 
 /** Open-Meteo's `current`, as the rule reads it; null for an answer that is none. */
-export function weatherOf(answer: unknown): Weather | null {
+export function weatherOf(answer: unknown): MomentWeather | null {
   const c = (answer as { current?: Record<string, unknown> } | null)?.current;
   if (!c || typeof c.weather_code !== 'number') return null;
   const day = c.is_day === 1;

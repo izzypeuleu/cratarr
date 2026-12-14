@@ -4,7 +4,7 @@
   // large actions (the server's choice of them, 500 at most: lib/play), and Start radio from them all (Cratarr's own,
   // played here: lib/TrackMenu's); then in the table's order (lib/menuTable) Go to album (`album`); Exclude everywhere (one Undo for all) and the
   // list's own Excludes (`outs`); Add
-  // to playlist; Download…; Adjust BPM (administrators: lib/TempoStep). `extra`: what the list's own items have
+  // to playlist; Download… (no tempo step: SCENARIOS-DC1b TK7, quiet until 0.19). `extra`: what the list's own items have
   // besides their tracks (several albums' Keep, Delete…; the owner, 2026-10-27: what one has, several have), its
   // groups last, given the menu's close; `chips`: what is ticked, said as the list says it ("5 albums").
   import { openRadio } from './radioAsk.svelte';
@@ -16,8 +16,6 @@
   import { BANDCAMP } from './bandcampPreview';
   import { goToName, ICON_OF, inOrder, type EntryId } from './menuTable';
   import PlaylistsStep from './PlaylistsStep.svelte';
-  import { me } from './me.svelte';
-  import TempoStep from './TempoStep.svelte';
   import { type LocalTrack } from './localPlayer.svelte';
   import { playCollection } from './play.svelte';
   import { excludeGlobally } from './exclusions.svelte';
@@ -38,6 +36,7 @@
     outs = [],
     extra,
     onclose,
+    ondone,
   }: {
     title: string;
     tracks: LocalTrack[];
@@ -50,8 +49,12 @@
     /** Out of the list it is opened in (a crate's Exclude from, Exclude album from), beside Exclude everywhere. */
     outs?: { label: string; icon: IconName; run: () => void }[];
     extra?: Snippet<[() => void]>;
+    /** Closed without an action (back, a tap outside, its ✕). */
     onclose: () => void;
+    /** Closed by an action done to them (SCENARIOS-SR SR3: what ends a selection); where none is given, as `onclose`. */
+    ondone?: () => void;
   } = $props();
+  const done = () => (ondone ?? onclose)();
 
   const source = $derived(tracks[0]?.source ?? '');
   const ids = $derived(tracks.map((t) => t.id));
@@ -66,7 +69,6 @@
   });
   let step = $state<ToPlaylistStep>('menu');
   let exporting = $state(false);
-  let tempo = $state(false);
   let working = $state(false);
 
   async function play(how: 'play' | 'shuffle' | 'next' | 'last') {
@@ -75,7 +77,7 @@
     try {
       await playCollection({ kind: 'tracks', source: s, ids: list }, how, name);
       if (how === 'next' || how === 'last') toast.show({ text: how === 'next' ? 'Plays next.' : 'Added to the queue.', tone: 'done' });
-      onclose();
+      done();
     } catch (e) {
       toast.fail(e, 'Could not start playing');
     } finally {
@@ -87,13 +89,13 @@
   const radioFrom = $derived(port().radio && source === 'cratarr');
   function radio() {
     const [list, name] = [[...ids], title];
-    onclose();
+    done();
     openRadio({ name, kind: 'selection', within: { kind: 'tracks', source: 'cratarr', ids: list }, seed: async () => list });
   }
   /** Many ask first (lib/many). */
   function excludeEverywhere() {
     const [s, list, n] = [source, [...ids], plural(ids.length, 'track')];
-    onclose();
+    done();
     askIfMany(list.length, { title: `Exclude ${n} everywhere?`, label: `Exclude ${n}`, icon: 'ban' }, () =>
       void excludeGlobally(s, list).catch((e) => toast.fail(e, "They weren't excluded")),
     );
@@ -106,17 +108,15 @@
   {#if e === 'excludeEverywhere'}
     {#if source && source !== 'device'}<MenuEntry icon="ban" label="Exclude everywhere" danger onclick={excludeEverywhere} />{/if}
   {:else if e === 'goAlbum'}
-    {#if album}<MenuEntry icon={ICON_OF.album} label={goToName(albumType, albumSecondary)} onclick={() => (album(), onclose())} />{/if}
+    {#if album}<MenuEntry icon={ICON_OF.album} label={goToName(albumType, albumSecondary)} onclick={() => (album(), done())} />{/if}
   {:else if e === 'notInCrate'}
-    {#each outs as o (o.label)}<MenuEntry icon={o.icon} label={o.label} danger onclick={() => (o.run(), onclose())} />{/each}
+    {#each outs as o (o.label)}<MenuEntry icon={o.icon} label={o.label} danger onclick={() => (o.run(), done())} />{/each}
   {:else if e === 'addToPlaylist'}
     {#if toList.addable}<MenuEntry icon="playlists" label="Add to playlist" onclick={() => (step = 'lists')} />{/if}
   {:else if e === 'download'}
     {#if downloadable}<MenuEntry icon="arrowDownToLine" label="Download…" onclick={() => (exporting = true)} />{/if}
-  {:else if e === 'adjustBpm'}
-    {#if me.admin && source !== 'device' && source !== BANDCAMP}<MenuEntry icon="gauge" label="Adjust BPM" onclick={() => (tempo = true)} />{/if}
   {:else if e === 'extra'}
-    {@render extra?.(onclose)}
+    {@render extra?.(done)}
   {/if}
 {/snippet}
 
@@ -125,7 +125,7 @@
   {onclose}
   {title}
   chips={chips ?? [plural(tracks.length, 'track')]}
-  actions={exporting || tempo || step !== 'menu'
+  actions={exporting || step !== 'menu'
     ? []
     : inOrder('selection', [
         { icon: 'play', label: 'Play', disabled: working || !ids.length, onclick: () => play('play') },
@@ -134,13 +134,11 @@
         { icon: 'listAdd', label: 'Add to queue', disabled: working || !ids.length, onclick: () => play('last') },
         ...(radioFrom ? [{ icon: 'radio' as const, label: 'Start radio', disabled: working || !ids.length, onclick: radio }] : []),
       ])}
-  onback={exporting ? () => (exporting = false) : tempo ? () => (tempo = false) : step === 'menu' ? null : () => (step = step === 'again' ? 'lists' : 'menu')}
-  step={exporting ? 'export' : tempo ? 'tempo' : step}
+  onback={exporting ? () => (exporting = false) : step === 'menu' ? null : () => (step = step === 'again' ? 'lists' : 'menu')}
+  step={exporting ? 'export' : step}
 >
   {#if exporting}
     <DownloadStep what={{ kind: 'tracks', name: title, tracks: tracks.map((t) => ({ source: t.source, id: t.id })) }} {tracks} {onclose} />
-  {:else if tempo}
-    <TempoStep {source} tracks={tracks.map((t) => ({ id: t.id, name: t.name }))} />
   {:else if step === 'menu'}
     <!-- The shared groups, in the table's order (decision 0058, lib/menuTable). -->
     <MenuTable kind="selection" {entry} />

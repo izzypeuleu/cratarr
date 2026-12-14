@@ -19,8 +19,14 @@ desktop app (Electron) around the same page. This is how to build it, check a ch
 
 ## Before a change goes in
 
-- **Server**: `cargo check` and `cargo test` in `server/`: the whole suite, not only the part changed, and no new
-  warnings. Both, because a test build can compile what a real build cannot (a method kept for tests only, used in
+- **The gate** ([0114](docs/decisions/0114-proof-as-code.md)): `scripts/gate.sh fast` from the repository's root, on a
+  clean checkout of the commit (GitHub's checks run it too), and `scripts/gate.sh full` on the project's own machine before
+  a landing; the script says what each tier runs. A green commit names its test in a `Red-Test:` trailer, and the full
+  tier runs it on the commit before (it must fail) and on the commit (it must pass). A function scoring over 15 in
+  cognitive complexity fails it unless `complexity.txt` lists it, and a listed one may only fall.
+- **Server**: `cargo check` and `cargo nextest run` in `server/` ([cargo-nextest](https://nexte.st), its config in
+  `server/.config/nextest.toml`), then `cargo test --doc` for the doctests nextest does not run: the whole suite, not
+  only the part changed, and no new warnings. Both, because a test build can compile what a real build cannot (a method kept for tests only, used in
   the server). A change to the rules crate (`server/rules/`) also passes `cargo check-wasm`, after `rustup target add
   wasm32-unknown-unknown`: the page runs that crate as WebAssembly, and the 64-bit server's build cannot say it still
   compiles there. A change to how files are written also passes the end-to-end suite on the fixture library:

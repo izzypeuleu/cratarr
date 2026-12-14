@@ -3,7 +3,8 @@
   // Unlisted and Home's New for you, Sounds like your week and Grave digging, 0.9.3; and one's own), each a big card (lib/CrateCard, decided 2026-10-16) with its picture and what it holds;
   // a tap views it in the panel (decision 0023), where it plays and is sorted like a playlist, and can be saved as one.
   import { panelBeside } from './lib/glass.svelte';
-  import { prefs, type CrateOrder } from './lib/prefs.svelte';
+  import { prefs } from './lib/prefs.svelte';
+  import type { CrateOrderKey } from './lib/generated/CrateOrderKey';
   import type { Crate } from './lib/api';
   import ListHead from './lib/ListHead.svelte';
   import { CRATE_ORDERS, howMany, matchesSearch, pageView, searchNone, usePageAction } from './lib/pageView.svelte';
@@ -34,7 +35,7 @@
   // The list's order (its header): as made, by name, or by what its cards show (decision 0060); either way round. A
   // crate whose card is not known yet (favourites not read) comes first, as made.
   const byName = (a: Crate, b: Crate) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true });
-  const stat: Partial<Record<CrateOrder, (c: Crate) => number | null | undefined>> = {
+  const stat: Partial<Record<CrateOrderKey, (c: Crate) => number | null | undefined>> = {
     tracks: (c) => c.stats?.tracks,
     length: (c) => c.stats?.seconds,
     unplayed: (c) => c.stats?.unplayed,

@@ -81,8 +81,25 @@ impl<'a> Object<'a> {
         out.push(']');
     }
 
+    /// An artist's picture as the server's one field says it (PIC.1, PIC.2): `{url, stand_in: false}` for a picture's address, else
+    /// `{stand_in: true}`, which has no address.
+    pub(super) fn picture(&mut self, name: &str, address: &str) {
+        picture(self.key(name), address);
+    }
+
     pub(super) fn end(self) {
         self.out.push('}');
+    }
+}
+
+/// The picture field (`Object::picture`) written at the end of `out`.
+pub(super) fn picture(out: &mut String, address: &str) {
+    if address.is_empty() {
+        out.push_str("{\"stand_in\":true}");
+    } else {
+        out.push_str("{\"url\":");
+        quoted(out, address);
+        out.push_str(",\"stand_in\":false}");
     }
 }
 
@@ -251,7 +268,7 @@ mod tests {
     fn rows() -> Rows {
         Rows {
             libraries: vec![Library { id: 1, key: "lib/one".into(), name: "One".into(), order: 0, colour: Some("#123".into()), ..Library::default() }],
-            artists: vec![Artist { id: 7, name: "A \"B\"".into(), sort: "b".into(), spelled: Vec::new() }],
+            artists: vec![Artist { id: 7, name: "A \"B\"".into(), sort: "b".into(), spelled: Vec::new(), picture: None }],
             records: vec![Record {
                 id: 3,
                 title: "T\\U".into(),

@@ -16,7 +16,11 @@
   import GlobalResults from './GlobalResults.svelte';
   import { everywhere } from './globalSearch.svelte';
   import { untrack } from 'svelte';
-  import { narrowSettings } from './settings/narrow';
+  import { basicSettings, narrowSettings } from './settings/narrow';
+  import { chooseMode, MODE_CHOICES, MODE_LABEL, modeChosen, settingsBasic, settingsListed } from './settings/basic.svelte';
+  import ChoiceSheet from './settings/ChoiceSheet.svelte';
+  import ContentControls from './ContentControls.svelte';
+  import { basicResets, listedInBasic, TIERED } from './settings/tiers';
   import { matchesSearch, pageView, searchElsewhere, searchNone } from './pageView.svelte';
   import { words } from './search';
   import Crumbs from './Crumbs.svelte';
@@ -30,7 +34,7 @@
   import type { Level, Siblings } from './Crumbs.svelte';
   import { groupsOf, landingOf, remembered } from './groupCrumb';
   import { prefs } from './prefs.svelte';
-  import { keptFor, partsFor, SECTIONS, SETTINGS_GROUPS, thingTitle, type SettingsSection } from './settingsSections.svelte';
+  import { keptFor, partsShown, SECTIONS, SETTINGS_GROUPS, thingTitle, type SettingsSection } from './settingsSections.svelte';
   import { installed } from './offline.svelte';
   import { ed } from './settings/editor.svelte';
   import { resetRows, runReset } from './settings/reset.svelte';
@@ -65,12 +69,19 @@
   // On a phone the part's name is a picker of the other parts of its group, and its group's a picker of the groups
   // (lib/Crumbs, lib/groupCrumb; the owner, 2026-11-02: Settings › Device › Appearance, one list of every part was "way
   // too tall"): a move sideways, a group's landing on the part last seen in it, else its top one.
-  const parts = $derived(partsFor(me.admin, inApp, installed).map((x) => ({ id: x.id as string, group: keptFor(x, me.admin) as string, title: x.id === 'device' ? deviceName() : x.title })));
+  const parts = $derived(
+    partsShown(me.admin, inApp, installed, settingsBasic('panel')).map((x) => ({ id: x.id as string, group: keptFor(x, me.admin) as string, title: x.id === 'device' ? deviceName() : x.title })),
+  );
+  /** To another part from within Settings (its pickers, its search through the others): one reached so is narrowed by Basic. */
+  const toPart = (id: string) => {
+    settingsListed.part = id as SettingsSection;
+    viewSibling(SETTINGS + id);
+  };
   const groupNow = $derived(parts.find((x) => x.id === section)?.group ?? null);
   const groupTitle = (kept: string) => SETTINGS_GROUPS.find((g) => g.kept === kept)?.title ?? kept;
   const siblings = $derived.by<Siblings | null>(() => {
     const own = parts.filter((x) => x.group === groupNow);
-    return own.length > 1 ? { menuLabel: `${groupTitle(groupNow ?? '')} shows`, options: own.map((x) => ({ id: x.id, label: x.title })), chosen: section, onchoose: (id) => viewSibling(SETTINGS + id) } : null;
+    return own.length > 1 ? { menuLabel: `${groupTitle(groupNow ?? '')} shows`, options: own.map((x) => ({ id: x.id, label: x.title })), chosen: section, onchoose: toPart } : null;
   });
   const groupLevel = $derived<Level | null>(
     groupNow
@@ -82,7 +93,7 @@
             chosen: groupNow,
             onchoose: (g) => {
               const to = g === groupNow ? null : landingOf(parts, g, prefs.groupLast[`settings/${g}`]);
-              if (to) viewSibling(SETTINGS + to);
+              if (to) toPart(to);
             },
           },
         }
@@ -125,6 +136,16 @@
     return () => clearTimeout(t);
   });
 
+  // Basic (CU23; lib/settings/basic, tiers): the part narrowed to its Basic rows while the account is on Basic and it was reached
+  // from Settings' list or its pickers. A thing's page, a part opened by its address, and one Basic does not list (open as Basic
+  // came on) show whole.
+  const basicPart = $derived(settingsBasic('panel') && !thing && settingsListed.part === section && TIERED.includes(section) && listedInBasic(section) ? section : null);
+  basicSettings(() => basicPart);
+  /** What its Reset lists in Basic: only what shows. */
+  const resetShows = $derived(basicPart ? (name: string) => basicResets(section, name) : undefined);
+  /** Q5's foot line: how many of what the part keeps are hidden in Basic and not at their defaults. */
+  const moreSet = $derived(basicPart ? resetRows(section).length - resetRows(section, resetShows).length : 0);
+
   // A part's Reset (lib/settings/reset): asked once more, in a sheet, before its preferences go back to their defaults.
   let resetting = $state(false);
   // On a phone this panel's glass is App's (lib/glass, the owner 2026-10-25: one glass, page's and panel's): handed over,
@@ -136,7 +157,7 @@
   // None here or in another part (decision 0095): the pill says so from the magnifier, not the panel's own words.
   // Its own rows read as the other parts' are (lib/settingsSearch), once the words are known.
   searchNone(
-    () => narrowing && !!settingsWords.by && !settingsMatches(section, partTitle, words(pageView.query)).rows.length && { n: settingsWords.by[section]?.length ?? 0, one: 'setting' },
+    () => narrowing && !!settingsWords.by && !settingsMatches(section, partTitle, words(pageView.query), !!basicPart).rows.length && { n: settingsWords.by[section]?.length ?? 0, one: 'setting' },
     'panel',
   );
   narrowSettings(() => narrowing);
@@ -151,16 +172,21 @@
     if (!narrowing) return [];
     void settingsWords.by;
     const w = words(pageView.query);
-    return SECTIONS.filter((x) => x.id !== section && (!x.app || inApp) && (!x.admin || me.admin || x.everyone))
-      .map((x) => ({ id: x.id, title: x.title, found: settingsMatches(x.id, x.title, w) }))
+    const basic = settingsBasic('panel');
+    return partsShown(me.admin, inApp, installed, basic)
+      .filter((x) => x.id !== section)
+      .map((x) => ({ id: x.id, title: x.title, found: settingsMatches(x.id, x.title, w, basic) }))
       .filter((x) => x.found.title || x.found.rows.length);
   });
   searchElsewhere(() => elsewhere.length > 0);
 
-  // Its Reset as the pill's own button, in the top right glass (the owner, 2026-11-02: "to save space", not a glass of
-  // its own beside it).
-  const resetAction = () => (resetRows(section).length ? { icon: 'resetSettings' as const, label: 'Reset', run: () => (resetting = true) } : null);
-  const pill = () => (!thing ? { filter: false, view: false, search: 'settings', action: resetAction() } : null);
+  // The top bar's glass, one rule on every page (plans.md 0.19): its buttons in the pill's slots, none in a glass of its own
+  // beside it. Reset is the part's own button (the owner, 2026-11-02: "to save space"); Basic or Advanced the mode, lit while
+  // on Advanced, a tap opening a sheet saying what each shows; Settings has no action. Handed to App's row on a phone, the
+  // pill carries the page's search; in its own bar on a roomy window, the page's pill beside the list has the search.
+  let choosingMode = $state(false);
+  const modeOf = () => (!thing ? { icon: 'advanced' as const, label: MODE_LABEL, on: !settingsBasic('panel'), toggle: () => (choosingMode = true) } : null);
+  const pill = () => (!thing ? { filter: false, view: false, search: handed ? 'settings' : null, extra: ownButtons, mode: modeOf(), action: null } : null);
   handGlass(() => handed, { left: glassLeft, pill, extra: glassExtra });
 </script>
 
@@ -175,12 +201,13 @@
     <Crumbs back={beside ? null : backOne} trail={top} here={partTitle} siblings={beside ? null : siblings} />
   {/if}
 {/snippet}
+{#snippet ownButtons()}
+  <!-- Each part with preferences offers a Reset, as each of Finamp's settings screens has one in its bar: the part's own
+       button, in the pill's slot for it (Diagnostics' Download is in its Log group's header, beside its Filter). -->
+  {#if resetRows(section, resetShows).length}<button class="own" aria-label="Reset" title="Reset" onclick={() => (resetting = true)}><Icon name="resetSettings" size={22} /></button>{/if}
+{/snippet}
 {#snippet glassExtra()}
-  <!-- Diagnostics' file for a bug report, in the bar as Finamp's logs have their export. -->
-  {#if section === 'diagnostics'}<span class="navpill"><a href="/api/diagnostics/download" download aria-label="Download" title="Download"><Icon name="download" size={22} /></a></span>{/if}
-  <!-- Each part with preferences offers a Reset, as each of Finamp's settings screens has one in its bar; handed to App's
-       glass, it is the pill's own button. -->
-  {#if !thing && !handed && resetRows(section).length}<span class="navpill"><button aria-label="Reset" title="Reset" onclick={() => (resetting = true)}><Icon name="resetSettings" size={22} /></button></span>{/if}
+  <!-- The panel's place, the window's and not the page's: apart from the pill, on a roomy window alone (lib/PanelPlace). -->
   {#if !beside}<PanelPlace />{/if}
 {/snippet}
 
@@ -189,12 +216,12 @@
   <div class="bar" {@attach rowRoot()} class:beside={beside && !thing}>
     {@render glassLeft()}
     <span class="end">
+      {#if pill()}<ContentControls {...pill()!} />{/if}
       {@render glassExtra()}
     </span>
   </div>
   {/if}
   <div class="scroll" class:away={handed && everywhere()} bind:this={scrollEl} {@attach keepsPlace()}>
-    {#if ed.loadError && me.admin}<Notice text={ed.loadError} />{/if}
     {#if me.admin && ed.s && !ed.s.settings_file && (section === 'connections' || section === 'libraries')}<Notice tone="warn" text="Cratarr can't write its settings file, so changes here are not kept." />{/if}
     {#if !allowed}
       <!-- Another user's view of an administrator's part: nothing. -->
@@ -228,21 +255,32 @@
       <PlayersSettings {thing} />
     {:else if section === 'diagnostics'}
       <DiagnosticsPart />
-    {:else if !ed.s}
-      {#if !ed.loadError}<PageLoading />{/if}
-    {:else if section === 'connections'}
-      <ConnectionsPart {thing} />
-    {:else if section === 'libraries'}
-      <LibrariesPart {thing} />
-    {:else if section === 'auth'}
-      <AuthPart />
-    {:else if section === 'serverimport'}
-      <ImportPart {thing} />
+    {:else}
+      <!-- The server's settings' parts: the only ones their read concerns, so its failure is said here alone (0.19.4). -->
+      {#if ed.loadError && me.admin}<Notice text={ed.loadError} onretry={() => ed.load()} away="The server's settings need Cratarr." />{/if}
+      {#if !ed.s}
+        {#if !ed.loadError}<PageLoading />{/if}
+      {:else if section === 'connections'}
+        <ConnectionsPart {thing} />
+      {:else if section === 'libraries'}
+        <LibrariesPart {thing} />
+      {:else if section === 'auth'}
+        <AuthPart />
+      {:else if section === 'serverimport'}
+        <ImportPart {thing} />
+      {/if}
     {/if}
 
-    {#if resetting && resetRows(section).length}
-      <!-- What Reset puts back, each one now → its default (lib/settings/ResetSheet). -->
-      <ResetSheet title={`Reset ${title}`} rows={resetRows(section)} onconfirm={() => runReset(section)} onclose={() => (resetting = false)} />
+    <!-- In Basic, what is set among the rows it hides (Q5): said once at its foot, so nothing changed is out of sight unsaid. -->
+    {#if moreSet}<p class="foot">{moreSet} more set in Advanced</p>{/if}
+
+    {#if resetting && resetRows(section, resetShows).length}
+      <!-- What Reset puts back, each one now → its default (lib/settings/ResetSheet); in Basic only what shows. -->
+      <ResetSheet title={`Reset ${title}`} rows={resetRows(section, resetShows)} onconfirm={() => runReset(section, resetShows)} onclose={() => (resetting = false)} />
+    {/if}
+    {#if choosingMode}
+      <!-- Basic or Advanced, each saying what it shows (lib/settings/basic): the account's choice, taken at once. -->
+      <ChoiceSheet title={MODE_LABEL} options={MODE_CHOICES} value={modeChosen('panel')} onchange={(v) => chooseMode('panel', v)} onclose={() => (choosingMode = false)} />
     {/if}
 
       <!-- On a phone, over the page: the global results at the end of this list (decision 0072). -->
@@ -252,7 +290,7 @@
       <div class="elsewhere" aria-label="In other parts">
         {#each elsewhere as e (e.id)}
           <Group title={e.title}>
-            {#each e.found.rows.length ? e.found.rows : [e.title] as row (row)}<Item name={row} onclick={() => viewSibling(SETTINGS + e.id)} />{/each}
+            {#each e.found.rows.length ? e.found.rows : [e.title] as row (row)}<Item name={row} onclick={() => toPart(e.id)} />{/each}
           </Group>
         {/each}
       </div>
@@ -297,28 +335,24 @@
 
 
 
-  .navpill {
-    display: flex;
-    padding: 2px;
-    border-radius: 26px;
-    background: var(--float-bg);
-    -webkit-backdrop-filter: var(--float-blur);
-    backdrop-filter: var(--float-blur);
-    box-shadow: var(--island-ring), 0 2px 12px rgb(0 0 0 / 0.3);
-  }
-
-  .navpill button,
-  .navpill a {
+  /* The part's own button (Reset) in the pill's slot for it: the pill's buttons' size. */
+  .own {
     display: grid;
     place-items: center;
-    width: 44px;
-    height: 44px;
+    width: var(--glass-button, 44px);
+    height: var(--glass-button, 44px);
     padding: 0;
     border: 0;
-    border-radius: 22px;
+    border-radius: 50%;
     background: none;
     color: inherit;
     cursor: pointer;
+  }
+
+  .foot {
+    margin: 16px 4px 0;
+    color: var(--muted);
+    font-size: 13px;
   }
 
   .scroll {

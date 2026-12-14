@@ -4,6 +4,14 @@
 import { undo } from './api';
 import { refresh } from './live.svelte';
 import { toast } from './toast.svelte';
+import { whenAnswered } from './later.svelte';
+import { replayedTick } from './playlistUndo';
+
+// A tick made away from Cratarr answers its Undo when the outbox sends it, and its toast offers it (SCENARIOS-DC1b TK5).
+whenAnswered.add((path, answer) => {
+  const tick = replayedTick(path, answer);
+  if (tick) withUndo(tick.text, [tick.undo]);
+});
 
 /** Bumped after every undo and redo: views showing what may have changed (a playlist's rows) read it again. */
 export const undos = $state({ n: 0 });

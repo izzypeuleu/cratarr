@@ -13,7 +13,7 @@
   import MenuSheet from './lib/MenuSheet.svelte';
   import PageLoading from './lib/PageLoading.svelte';
   import { albumCoverUrl } from './lib/api';
-  import type { CollectionOrder } from './lib/prefs.svelte';
+  import type { RecordOrderKey } from './lib/generated/RecordOrderKey';
   import { toast } from './lib/toast.svelte';
   import DownloadEntry from './lib/DownloadEntry.svelte';
   import type { LocalTrack } from './lib/localPlayer.svelte';
@@ -29,7 +29,7 @@
       (e) => (fromServer = { albums: [], error: e instanceof Error ? e.message : "Can't reach the server" }),
     );
   });
-  let order = $state<CollectionOrder>('added');
+  let order = $state<RecordOrderKey>('added');
   let down = $state(true);
   const sources = $derived<ShelfSource[] | null>(
     server
@@ -90,7 +90,7 @@
 
 {#if menu}
   {@const a = menu}
-  <MenuSheet label="Album" title={a.title} images={[albumCoverUrl(source, a.id)]} chips={a.artist ? [a.artist] : []} onclose={() => (menu = null)}>
+  <MenuSheet label="Album" title={a.title} item={{ title: a.title, by: a.artist }} images={[albumCoverUrl(source, a.id)]} chips={a.artist ? [a.artist] : []} onclose={() => (menu = null)}>
     <div role="menu">
       {#each [['play', 'Play'], ['shuffle', 'Shuffle'], ['playNext', 'Play next'], ['listAdd', 'Add to queue']] as [icon, label] (label)}
         <MenuEntry

@@ -8,17 +8,19 @@
   import CoverBusy from './CoverBusy.svelte';
   import CoverStatus from './CoverStatus.svelte';
   import AlbumMenu from './AlbumMenu.svelte';
+  import RecordMenu, { opensRecord } from './sheet/Record.svelte';
+  import type { PlaceWord } from './sheet/record';
   import BandcampAlbumMenu from './BandcampAlbumMenu.svelte';
   import { BANDCAMP } from './bandcampPreview';
   import Cover from './Cover.svelte';
   import { longpress } from './longpress';
-  import { albumSubject, viewOver } from './panel.svelte';
+  import { albumSubject, opening, viewOver } from './panel.svelte';
   import { albumPlay, libraryDots, playListedAlbum } from './albums.svelte';
   import CoverPlay from './CoverPlay.svelte';
   import { albumAway } from './away.svelte';
   import { DEVICE } from './deviceMusic.svelte';
   import CoverWait from './CoverWait.svelte';
-  import { editionsMark } from './editions';
+  import { editionsMark } from './recordPage';
 
   let {
     source,
@@ -29,9 +31,11 @@
     busy = false,
     request = undefined,
     notHad = false,
+    from = 'library',
   }: {
     source: string;
-    album: Pick<ListedAlbum, 'id' | 'title' | 'year'> & Partial<ListedAlbum>;
+    /** `request`: a card not the library's (a Bandcamp album) asked for, where it stands (lib/CoverStatus). */
+    album: Pick<ListedAlbum, 'id' | 'title' | 'year'> & Partial<ListedAlbum> & { request?: RequestMark | null };
     lines?: string[] | null;
     /** Not the library's cover (an album not in it): its own, or none. */
     cover?: string | null;
@@ -43,6 +47,8 @@
     request?: RequestMark | null;
     /** A record not had (W9): it opens its own page, and its menu holds only what needs no copy of it. */
     notHad?: boolean;
+    /** Where its record's sheet opens from (the when-table's place): the Library's, More from, Similar; an artist's page. */
+    from?: PlaceWord;
   } = $props();
   let menu = $state(false);
   // Its libraries, as dots before its title (0.9.3): as the Library's lists show them.
@@ -54,7 +60,8 @@
 </script>
 
 {#if menu && source === BANDCAMP}<BandcampAlbumMenu album={{ id: album.id, title: album.title, artist: album.artist ?? null }} onclose={() => (menu = false)} />
-{:else if menu}<AlbumMenu {source} album={{ ...album, artist: album.artist ?? null }} {notHad} onclose={() => (menu = false)} />{/if}
+{:else if menu && opensRecord(source)}<RecordMenu id={album.id} from={from} title={album.title} credit={album.artist ?? null} onclose={() => (menu = false)} />
+{:else if menu}<AlbumMenu {source} album={{ ...album, artist: album.artist ?? null }} onclose={() => (menu = false)} />{/if}
 <div class="card-box">
 <button
   class="card"
@@ -65,7 +72,7 @@
 >
   <span class="cover"
     ><Cover src={cover === undefined ? albumCoverUrl(source, album.id) : cover} /><CoverStatus mark={request ?? album.request} />{#if busy}<CoverBusy />{/if}<CoverWait
-      subject={own ? albumSubject(source, album.id) : null}
+      waiting={own && opening(albumSubject(source, album.id))}
     /></span
   >
   <span class="title">{#each dots as dot (dot.id)}<i class="dot" style:background={dot.colour} role="img" aria-label={dot.name}></i>{/each}{album.title}</span>

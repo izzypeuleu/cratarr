@@ -13,6 +13,7 @@
   let {
     source,
     title,
+    by = null,
     chips,
     items,
     onmenu = null,
@@ -20,6 +21,8 @@
   }: {
     source: string;
     title: string;
+    /** Whom the record is by (its artist), for what its head copies (lib/itemCopy). */
+    by?: string | null;
     chips: string[];
     items: { r: PlaylistRow; i: number }[];
     onmenu?: ((r: PlaylistRow) => void) | null;
@@ -45,6 +48,7 @@
 <MenuSheet
   label={title}
   {title}
+  item={{ title, by }}
   {chips}
   images={first?.id ? [coverUrl({ source, id: first.id })] : null}
   actions={[

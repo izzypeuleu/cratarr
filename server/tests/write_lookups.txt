@@ -1,0 +1,242 @@
+# Every non-GET route for SCENARIOS-LOOKUPS LK.0b: ROUTE | PATH | ROOT'S ANSWER | STATE | NOTE | BODY
+DELETE /api/albums/{source}/{album}/covers | /api/albums/cratarr/{had}/covers | 200 | - | the chosen cover let go, in the record's store (DC1a.3c) | {}
+DELETE /api/artists/{id}/name | /api/artists/{artist}/name | 200 | - | NAMES.6: the hand's name let go, in the catalogue (DC3a 3a-2) | {}
+DELETE /api/auth/keys/{id} | /api/auth/keys/x | 404 | - | writes only what is kept | {}
+DELETE /api/auth/sessions/{id} | /api/auth/sessions/x | 404 | - | writes only what is kept | {}
+DELETE /api/crates/{id} | /api/crates/x | 404 | - | writes only what is kept | {}
+DELETE /api/crates/{id}/image | /api/crates/x/image | 404 | - | writes only what is kept | {}
+DELETE /api/crates/{id}/left-out | /api/crates/x/left-out | 404 | - | writes only what is kept | {}
+DELETE /api/crates/{id}/not-artist/{key} | /api/crates/x/not-artist/x | 404 | - | writes only what is kept | {}
+DELETE /api/discover/excluded | /api/discover/excluded | 204 | - | writes only what is kept | {}
+DELETE /api/excluded | /api/excluded | 422 | - | writes only what is kept | {}
+DELETE /api/history/lastfm | /api/history/lastfm | 422 | - | writes only what is kept | {}
+DELETE /api/history/listenbrainz | /api/history/listenbrainz | 200 | - | writes only what is kept | {}
+DELETE /api/import/file | /api/import/file | 400 | - | writes only what is kept | {}
+DELETE /api/library/albums/{album}/resume | /api/library/albums/{had}/resume | 204 | - | writes only what is kept | {}
+DELETE /api/library/albums/{album}/review | /api/library/albums/{had}/review | 409 | - | writes only what is kept | {}
+DELETE /api/library/albums/{album}/tags | /api/library/albums/{had}/tags | 200 | - | writes only what is kept | {}
+DELETE /api/library/albums/{album}/tags/{tag} | /api/library/albums/{had}/tags/x | 200 | - | writes only what is kept | {}
+DELETE /api/library/tracks/{track}/favourite | /api/library/tracks/{track}/favourite | 204 | - | writes only what is kept | {}
+DELETE /api/me/devices/{id} | /api/me/devices/x | 404 | - | writes only what is kept | {}
+DELETE /api/me/excluded-artists/{key} | /api/me/excluded-artists/x | 200 | - | writes only what is kept | {}
+DELETE /api/me/excluded-labels/{label} | /api/me/excluded-labels/{label} | 200 | - | LBL.8 (b): a label taken back, in the user data (TP12) | {}
+DELETE /api/me/history | /api/me/history | 200 | - | writes only what is kept | {}
+DELETE /api/me/sessions/{id} | /api/me/sessions/x | 404 | - | writes only what is kept | {}
+DELETE /api/players/{name}/follow | /api/players/kitchen/follow | 409 | - | writes only what is kept | {}
+DELETE /api/playlists/{id} | /api/playlists/x | 404 | - | writes only what is kept | {}
+DELETE /api/playlists/{id}/link | /api/playlists/x/link | 400 | - | writes only what is kept | {}
+DELETE /api/playlists/{id}/repeats | /api/playlists/x/repeats | 404 | - | writes only what is kept | {}
+DELETE /api/records/{id}/artists | /api/records/{had}/artists | 200 | - | MATCH.11, MATCH.12: a record's hand credit let go (Reset), in the catalogue (DC3a 3a-3); here none held | {}
+DELETE /api/scrobble/{target} | /api/scrobble/x | 204 | - | writes only what is kept | {}
+DELETE /api/soulseek | /api/soulseek | 200 | - | writes only what is kept | {}
+DELETE /api/soulseek/{id} | /api/soulseek/x | 200 | - | writes only what is kept | {}
+DELETE /api/spotify | /api/spotify | 200 | - | writes only what is kept | {}
+DELETE /api/spotify/import | /api/spotify/import | 200 | - | writes only what is kept | {}
+DELETE /api/subsonic/import | /api/subsonic/import | 422 | - | writes only what is kept | {}
+DELETE /api/tasks/{id} | /api/tasks/x | 400 | - | writes only what is kept | {}
+DELETE /api/track-fetch/{id} | /api/track-fetch/x | 204 | - | writes only what is kept | {}
+DELETE /api/track-intake | /api/track-intake | 204 | - | writes only what is kept | {}
+DELETE /api/track-intake/{id} | /api/track-intake/x | 204 | - | writes only what is kept | {}
+DELETE /api/users/{name}/devices/{id} | /api/users/kitchen/devices/x | 404 | - | writes only what is kept | {}
+DELETE /api/users/{name}/sessions/{id} | /api/users/kitchen/sessions/x | 404 | - | writes only what is kept | {}
+DELETE /api/visuals/snapshots/{id} | /api/visuals/snapshots/x | 404 | - | writes only what is kept | {}
+PATCH /api/visuals/snapshots/{id} | /api/visuals/snapshots/x | 404 | - | writes only what is kept | {}
+POST /api/albums/tracks | /api/albums/tracks | 422 | - | writes only what is kept | {}
+POST /api/albums/{source}/{album}/card/confirm | /api/albums/cratarr/{had}/card/confirm | 422 | - | writes only what is kept | {}
+POST /api/albums/{source}/{album}/credit | /api/albums/bandcamp/{bc_album}/credit | 409 | - | BCA.8: a Bandcamp album's credit picked among its kept candidates, in the catalogue; asks nothing | {"mbid":"a1b2c3d4-0000-4000-8000-000000000106"}
+POST /api/albums/{source}/{album}/covers | /api/albums/cratarr/{had}/covers | 422 | - | writes only what is kept | {}
+POST /api/albums/{source}/{album}/covers/look | /api/albums/cratarr/{had}/covers/look | 202 | - | writes only what is kept | {}
+POST /api/albums/{source}/{album}/delete | /api/albums/cratarr/{had}/delete | 200 | - | writes only what is kept | {}
+POST /api/albums/{source}/{album}/delete-own | /api/albums/cratarr/{had}/delete-own | 409 | - | writes only what is kept | {}
+POST /api/albums/{source}/{album}/favorite | /api/albums/cratarr/{had}/favorite | 400 | - | writes only what is kept | {}
+POST /api/albums/{source}/{album}/move | /api/albums/cratarr/{had}/move | 422 | - | writes only what is kept | {}
+POST /api/albums/{source}/{album}/open | /api/albums/bandcamp/{bc_album}/open | 200 | - | BCA.6: a Bandcamp album view's open, who its credit is on MusicBrainz asked as a job (one a page), never by its GET | {}
+POST /api/albums/{source}/{album}/play | /api/albums/cratarr/{had}/play | 409 | - | writes only what is kept | {}
+POST /api/albums/{source}/{album}/rating | /api/albums/cratarr/{had}/rating | 400 | - | writes only what is kept | {}
+POST /api/albums/{source}/{album}/release | /api/albums/cratarr/{had}/release | 202 | - | writes only what is kept | {}
+POST /api/albums/{source}/{album}/renumber/look | /api/albums/cratarr/{had}/renumber/look | 202 | - | writes only what is kept | {}
+POST /api/analysis/again | /api/analysis/again | 422 | - | writes only what is kept | {}
+POST /api/analysis/import | /api/analysis/import | 400 | - | writes only what is kept | {}
+POST /api/artists/apart | /api/artists/apart | 400 | - | Keep apart (class 1 of the 0.19.1 artist audit): artists said to be two, in the catalogue, asks no source; here one alone, refused | {"artists":["{artist}"]}
+POST /api/artists/open | /api/artists/open | 200 | - | P1: answered at once, MusicBrainz's question a job (DC3a 3a-4, LK.P1) | {"mbid":"a1b2c3d4-0000-4000-8000-000000000106","name":"Kite Theory"}
+POST /api/artists/open | /api/artists/open | 200 | - | NAMES.14 (b): an artist here opened by its id, its name's read a job (DC3a 3a-2) | {"artist":"{artist}"}
+POST /api/artists/{id}/change | /api/artists/{artist}/change | 400 | - | MATCH.12: a record's artist changed by hand, in the catalogue, asks no source (DC3a 3a-3); here into itself, refused | {"record":"{had}","into":"{artist}"}
+POST /api/artists/{id}/join | /api/artists/{artist}/join | 400 | - | MATCH.8: a hand join, in the catalogue and the user data, asks no source (DC3a 3a-3); here into itself, refused | {"into":"{artist}"}
+POST /api/artists/{id}/split | /api/artists/{artist}/split | 400 | - | MATCH.11: a joint credit split by hand, in the catalogue, asks no source (DC3a 3a-3); here into one part, refused | {"record":"{had}","parts":[{"name":"Glass Harbour"}]}
+POST /api/artists/{source}/favorite | /api/artists/cratarr/favorite | 404 | - | writes only what is kept; a heart by a name no artist has is refused (ENT.3, DC3a 3a-2) | {}
+POST /api/auth/keys | /api/auth/keys | 422 | - | writes only what is kept | {}
+POST /api/batch/playlists/delete | /api/batch/playlists/delete | 422 | - | writes only what is kept | {}
+POST /api/batch/playlists/favorite | /api/batch/playlists/favorite | 422 | - | writes only what is kept | {}
+POST /api/batch/playlists/link | /api/batch/playlists/link | 422 | - | writes only what is kept | {}
+POST /api/batch/playlists/rows | /api/batch/playlists/rows | 422 | - | writes only what is kept | {}
+POST /api/catalogue/fresh-ids | /api/catalogue/fresh-ids | 200 | - | writes only what is kept | {}
+POST /api/changes/{token}/drop | /api/changes/x/drop | 409 | - | SE1b: a stuck change dropped, its done steps undone, in the journal; a token naming none is settled (409) | {}
+POST /api/changes/{token}/retry | /api/changes/x/retry | 409 | - | SE1b: a stuck change's stuck step tried again, in the journal; a token naming none is settled (409) | {}
+POST /api/crates | /api/crates | 422 | - | writes only what is kept | {}
+POST /api/crates/preview | /api/crates/preview | 422 | - | writes only what is kept | {}
+POST /api/crates/{id}/left-out | /api/crates/x/left-out | 404 | - | writes only what is kept | {}
+POST /api/crates/{id}/not-artist | /api/crates/x/not-artist | 409 | - | writes only what is kept | {}
+POST /api/crates/{id}/playlist | /api/crates/x/playlist | 422 | - | writes only what is kept | {}
+POST /api/discover/around/next | /api/discover/around/next | 200 | - | Around's make a job of the account's (DC3a 3a-4, LK.D5) | {}
+POST /api/discover/artist/albums | /api/discover/artist/albums | 200 | - | LK.D5: a new artist's albums read by a job (DC3a 3a-4) | {"mbid":"{artist_mbid}","name":"Glass Harbour"}
+POST /api/discover/artist/{name}/not | /api/discover/artist/kitchen/not | 200 | - | writes only what is kept | {}
+POST /api/discover/hide | /api/discover/hide | 422 | - | writes only what is kept | {}
+POST /api/discover/no | /api/discover/no | 422 | - | writes only what is kept | {}
+POST /api/discover/open | /api/discover/open | 200 | - | LK.D5: Discover's open begins its look and Around, jobs (DC3a 3a-4) | {}
+POST /api/discover/refresh | /api/discover/refresh | 202 | - | writes only what is kept | {}
+POST /api/discover/want | /api/discover/want | 422 | - | P3 (DC2 run 6, LK.P3) | {"page":"{page}","artist":"Glass Harbour","album":"Tide Tables"}
+POST /api/excluded | /api/excluded | 422 | - | writes only what is kept | {}
+POST /api/export | /api/export | 422 | - | writes only what is kept | {}
+POST /api/export/preview | /api/export/preview | 422 | - | writes only what is kept | {}
+POST /api/favorite | /api/favorite | 400 | - | writes only what is kept | {}
+POST /api/favorites/{source} | /api/favorites/cratarr | 422 | - | writes only what is kept | {}
+POST /api/file-changes/plans/{kind}/apply | /api/file-changes/plans/fix:library:genre/apply | 409 | - | writes only what is kept | {}
+POST /api/file-changes/runs/{id}/undo | /api/file-changes/runs/x/undo | 409 | - | writes only what is kept | {}
+POST /api/filter | /api/filter | 422 | - | writes only what is kept | {}
+POST /api/guest/hello | /api/guest/hello | 404 | - | writes only what is kept | {}
+POST /api/guest/queue-requests | /api/guest/queue-requests | 404 | - | writes only what is kept | {}
+POST /api/history/lastfm | /api/history/lastfm | 422 | - | writes only what is kept | {}
+POST /api/history/lastfm/preview | /api/history/lastfm/preview | 422 | - | writes only what is kept | {}
+POST /api/history/listenbrainz | /api/history/listenbrainz | 422 | - | writes only what is kept | {}
+POST /api/history/listenbrainz/preview | /api/history/listenbrainz/preview | 422 | - | writes only what is kept | {}
+POST /api/home/heard | /api/home/heard | 422 | - | writes only what is kept | {}
+POST /api/home/weather | /api/home/weather | 200 | - | writes only what is kept | {}
+POST /api/import/file | /api/import/file | 400 | - | writes only what is kept | {}
+POST /api/incoming/delete/{source}/{album} | /api/incoming/delete/cratarr/{had} | 409 | - | writes only what is kept | {}
+POST /api/incoming/jobs/{id}/cancel | /api/incoming/jobs/x/cancel | 400 | - | writes only what is kept | {}
+POST /api/incoming/keep/{source}/{album} | /api/incoming/keep/cratarr/{had} | 409 | - | writes only what is kept | {}
+POST /api/incoming/replace/{source}/{album} | /api/incoming/replace/cratarr/{had} | 409 | - | writes only what is kept | {}
+POST /api/kept | /api/kept | 422 | - | writes only what is kept | {}
+POST /api/labels/open | /api/labels/open | 409 | - | writes only what is kept | {}
+POST /api/labels/{id}/favorite | /api/labels/{label}/favorite | 400 | - | LBL.6: a label's heart, in the user data (DC3b labels) | {}
+POST /api/labels/{id}/join | /api/labels/{label}/join | 422 | - | MATCH.8 (e): two labels joined by hand, in the catalogue and the user data (TP12); no `into`, refused | {}
+POST /api/library/albums/{album}/promote | /api/library/albums/{had}/promote | 409 | - | writes only what is kept | {}
+POST /api/library/albums/{album}/reject | /api/library/albums/{had}/reject | 409 | - | writes only what is kept | {}
+POST /api/library/albums/{album}/tags/{tag} | /api/library/albums/{had}/tags/x | 200 | - | writes only what is kept | {}
+POST /api/library/tracks/{track}/favourite | /api/library/tracks/{track}/favourite | 204 | - | writes only what is kept | {}
+POST /api/like-curve | /api/like-curve | 422 | - | writes only what is kept | {}
+POST /api/log/page | /api/log/page | 204 | - | writes only what is kept | {"words":"Cratarr can't be reached","where":"Library","at":0}
+POST /api/me/taste/fits | /api/me/taste/fits | 422 | - | writes only what is kept | {}
+POST /api/missing/accept | /api/missing/accept | 422 | - | LS03: a held library's next scan let through once, in the catalogue; here no folder named | {}
+POST /api/missing/gone | /api/missing/gone | 422 | - | LS02: tracks whose files are all gone retired, in the catalogue; here no tracks named | {}
+POST /api/missing/reconnect | /api/missing/reconnect | 422 | - | writes only what is kept | {}
+POST /api/moved | /api/moved | 422 | - | writes only what is kept | {}
+POST /api/offline | /api/offline | 422 | - | writes only what is kept | {}
+POST /api/offline/prepare | /api/offline/prepare | 422 | - | writes only what is kept | {}
+POST /api/play | /api/play | 422 | - | writes only what is kept | {}
+POST /api/player/handover | /api/player/handover | 422 | - | writes only what is kept | {}
+POST /api/player/{command} | /api/player/x | 409 | - | writes only what is kept | {}
+POST /api/players/{name}/command | /api/players/kitchen/command | 422 | unproved P2 | the command's `named` reads the album pages a queue's preview tracks are on, the very asks that start the audio (exempt, T-LK-12): the scan can't tell them apart by the ask; DC3's LK.P2 moves `named` and its test names it | {}
+POST /api/players/{name}/log | /api/players/kitchen/log | 422 | - | writes only what is kept | {}
+POST /api/players/{name}/sample | /api/players/kitchen/sample | 422 | - | writes only what is kept | {}
+POST /api/playlists | /api/playlists | 422 | - | writes only what is kept | {}
+POST /api/playlists/{id}/append | /api/playlists/x/append | 422 | - | writes only what is kept | {}
+POST /api/playlists/{id}/copy | /api/playlists/x/copy | 404 | - | writes only what is kept | {}
+POST /api/playlists/{id}/favorite | /api/playlists/x/favorite | 400 | - | writes only what is kept | {}
+POST /api/playlists/{id}/ops | /api/playlists/x/ops | 422 | - | writes only what is kept | {}
+POST /api/playlists/{id}/play | /api/playlists/x/play | 422 | - | writes only what is kept | {}
+POST /api/playlists/{id}/rename | /api/playlists/x/rename | 422 | - | writes only what is kept | {}
+POST /api/playlists/{id}/toggle | /api/playlists/x/toggle | 409 | - | writes only what is kept | {}
+POST /api/plays | /api/plays | 422 | - | writes only what is kept | {}
+POST /api/queue-requests | /api/queue-requests | 422 | - | writes only what is kept | {}
+POST /api/queue-requests/{id}/accept | /api/queue-requests/x/accept | 404 | - | writes only what is kept | {}
+POST /api/queue-requests/{id}/decline | /api/queue-requests/x/decline | 404 | - | writes only what is kept | {}
+POST /api/queue/add | /api/queue/add | 422 | - | writes only what is kept | {}
+POST /api/queue/jump | /api/queue/jump | 422 | - | writes only what is kept | {}
+POST /api/queue/playlist | /api/queue/playlist | 422 | - | writes only what is kept | {}
+POST /api/radio/next | /api/radio/next | 200 | - | writes only what is kept | {}
+POST /api/records/open | /api/records/open | 409 | - | writes only what is kept | {}
+POST /api/records/several | /api/records/several | 200 | - | RS15: several records' Library and Arrival actions, as each record's own read gives them: reads only what is kept | {"ids":["{had}"]}
+POST /api/repairs/apply | /api/repairs/apply | 422 | - | writes only what is kept | {}
+POST /api/repairs/relink | /api/repairs/relink | 422 | - | writes only what is kept | {}
+POST /api/requests/want | /api/requests/want | 200 | - | P4 (DC2 run 6, LK.P3) | {"page":"{page}","artist":"Glass Harbour","album":"Tide Tables"}
+POST /api/requests/{id}/cancel | /api/requests/x/cancel | 400 | - | writes only what is kept | {}
+POST /api/scrobble/lastfm | /api/scrobble/lastfm | 422 | - | writes only what is kept | {}
+POST /api/scrobble/listenbrainz | /api/scrobble/listenbrainz | 422 | - | writes only what is kept | {}
+POST /api/scrobbles | /api/scrobbles | 422 | - | writes only what is kept | {}
+POST /api/scrobbles/now | /api/scrobbles/now | 422 | - | writes only what is kept | {}
+POST /api/search/beyond | /api/search/beyond | 202 | - | LK.D8: a typed search, a job (DC3a 3a-4) | {"q":"harbour"}
+POST /api/server/restart | /api/server/restart | 202 | - | writes only what is kept | {}
+POST /api/settings/lidarr | /api/settings/lidarr | 422 | - | writes only what is kept | {}
+POST /api/settings/preview | /api/settings/preview | 422 | - | writes only what is kept | {}
+POST /api/soulseek/approve | /api/soulseek/approve | 422 | - | the round begun as a job (DC2 run 6, LK.B4) | {"ids":[]}
+POST /api/soulseek/{id}/now | /api/soulseek/x/now | 200 | - | writes only what is kept | {}
+POST /api/soulseek/{id}/track | /api/soulseek/x/track | 422 | - | writes only what is kept | {}
+POST /api/spotify/connect | /api/spotify/connect | 422 | - | writes only what is kept | {}
+POST /api/spotify/sync | /api/spotify/sync | 200 | - | the account's own job (DC2 run 7, LK.E1) | {}
+POST /api/subsonic/accounts | /api/subsonic/accounts | 422 | - | writes only what is kept | {}
+POST /api/subsonic/import | /api/subsonic/import | 422 | - | writes only what is kept | {}
+POST /api/subsonic/password | /api/subsonic/password | 422 | - | writes only what is kept | {}
+POST /api/tempo | /api/tempo | 422 | - | writes only what is kept | {}
+POST /api/track-fetch/{id}/add | /api/track-fetch/x/add | 409 | - | writes only what is kept | {}
+POST /api/track-files/fetch | /api/track-files/fetch | 422 | - | writes only what is kept | {}
+POST /api/track-intake | /api/track-intake | 200 | - | the release read by its job (DC2 run 7) | {"albums":["{had}"]}
+POST /api/track-intake/approve | /api/track-intake/approve | 422 | - | writes only what is kept | {}
+POST /api/track-intake/{id}/now | /api/track-intake/x/now | 200 | - | writes only what is kept | {}
+POST /api/track-search | /api/track-search | 409 | - | the release read by its job (DC2 run 7) | {"album":{"source":"cratarr","id":"{had}"},"recording":"x"}
+POST /api/track-search/{id}/fetch | /api/track-search/x/fetch | 422 | - | no such search: its chain is reached only after slskd's download (a LAN client), its gate's AcoustID check a task of its own (CU15's; DC2's carriers put it on the runner) | {}
+POST /api/track/{source}/{id}/favorite | /api/track/cratarr/{track}/favorite | 400 | - | writes only what is kept | {}
+POST /api/track/{source}/{id}/played | /api/track/cratarr/{track}/played | 200 | - | writes only what is kept | {}
+POST /api/track/{source}/{id}/playlists/{playlist} | /api/track/cratarr/{track}/playlists/pl-1 | 404 | - | writes only what is kept | {}
+POST /api/tracks/describe | /api/tracks/describe | 200 | waiting DC3 | P2 (LK.P2) | {"tracks":[{"source":"bandcamp","id":"{bc_track}"}]}
+POST /api/undo | /api/undo | 422 | - | writes only what is kept | {}
+POST /api/users | /api/users | 422 | - | writes only what is kept | {}
+POST /api/visuals/ratings | /api/visuals/ratings | 422 | - | writes only what is kept | {}
+POST /api/visuals/snapshots | /api/visuals/snapshots | 422 | - | writes only what is kept | {}
+POST /api/whats-new/seen | /api/whats-new/seen | 422 | - | writes only what is kept | {}
+POST /api/words/{kind}/merge | /api/words/fix:library:genre/merge | 422 | - | writes only what is kept | {}
+POST /mcp | /mcp | 401 | unproved R-N6 | MCP's tools, until their per-request wrapper exists | {}
+POST /signin | /signin | 401 | - | writes only what is kept | {}
+POST /signout | /signout | 303 | - | writes only what is kept | {}
+PUT /api/albums/overrides | /api/albums/overrides | 422 | - | writes only what is kept | {}
+PUT /api/albums/{source}/{album}/classical | /api/albums/cratarr/{had}/classical | 200 | - | writes only what is kept | {}
+PUT /api/albums/{source}/{album}/covers | /api/albums/cratarr/{had}/covers | 409 | - | writes only what is kept | {}
+PUT /api/albums/{source}/{album}/references | /api/albums/cratarr/{had}/references | 200 | - | writes only what is kept | {}
+PUT /api/artists/{id}/name | /api/artists/{artist}/name | 200 | - | NAMES.6: the hand's name, in the catalogue (DC3a 3a-2) | {"name":"Glass Harbour II"}
+PUT /api/auth/required | /api/auth/required | 422 | - | writes only what is kept | {}
+PUT /api/connections/home-assistant | /api/connections/home-assistant | 422 | - | writes only what is kept | {}
+PUT /api/crates/{id} | /api/crates/x | 422 | - | writes only what is kept | {}
+PUT /api/crates/{id}/favourite-albums | /api/crates/x/favourite-albums | 422 | - | writes only what is kept | {}
+PUT /api/crates/{id}/favourites | /api/crates/x/favourites | 422 | - | writes only what is kept | {}
+PUT /api/crates/{id}/fit | /api/crates/x/fit | 404 | - | writes only what is kept; a crate not there: "That crate is gone." (DC1b.5's crate doors) | {}
+PUT /api/crates/{id}/image | /api/crates/x/image | 404 | - | writes only what is kept | {}
+PUT /api/diagnostics/levels | /api/diagnostics/levels | 502 | - | writes only what is kept | {}
+PUT /api/groups/{group}/visuals | /api/groups/x/visuals | 422 | - | writes only what is kept | {}
+PUT /api/me/excluded-artists/{key} | /api/me/excluded-artists/x | 200 | - | writes only what is kept | {}
+PUT /api/me/excluded-labels/{label} | /api/me/excluded-labels/{label} | 200 | - | LBL.7: a label out everywhere, in the user data (TP12) | {}
+PUT /api/me/password | /api/me/password | 422 | - | writes only what is kept | {}
+PUT /api/me/preferences/{key} | /api/me/preferences/x | 422 | - | writes only what is kept | {}
+PUT /api/me/settings | /api/me/settings | 422 | - | writes only what is kept | {}
+PUT /api/me/subsonic-password | /api/me/subsonic-password | 422 | - | writes only what is kept | {}
+PUT /api/players/settings | /api/players/settings | 200 | - | writes only what is kept | {}
+PUT /api/players/{name}/delay | /api/players/kitchen/delay | 422 | - | writes only what is kept | {}
+PUT /api/players/{name}/follow | /api/players/kitchen/follow | 422 | - | writes only what is kept | {}
+PUT /api/players/{name}/shared | /api/players/kitchen/shared | 422 | - | writes only what is kept | {}
+PUT /api/players/{name}/state | /api/players/kitchen/state | 422 | - | writes only what is kept | {}
+PUT /api/playlists/{id}/entries | /api/playlists/x/entries | 422 | - | writes only what is kept | {}
+PUT /api/playlists/{id}/link | /api/playlists/x/link | 400 | - | writes only what is kept | {}
+PUT /api/playlists/{id}/shared | /api/playlists/x/shared | 422 | - | writes only what is kept | {}
+PUT /api/playlists/{id}/spoken | /api/playlists/x/spoken | 422 | - | writes only what is kept | {}
+PUT /api/scrobble/{target} | /api/scrobble/x | 422 | - | writes only what is kept | {}
+PUT /api/settings | /api/settings | 422 | - | writes only what is kept | {}
+PUT /api/settings/acoustid | /api/settings/acoustid | 422 | - | writes only what is kept | {}
+PUT /api/settings/background | /api/settings/background | 422 | - | writes only what is kept | {}
+PUT /api/settings/bandcamp | /api/settings/bandcamp | 422 | - | writes only what is kept | {}
+PUT /api/settings/discogs | /api/settings/discogs | 200 | - | writes only what is kept | {}
+PUT /api/settings/file-facts | /api/settings/file-facts | 422 | - | writes only what is kept | {}
+PUT /api/settings/floor | /api/settings/floor | 400 | - | writes only what is kept | {}
+PUT /api/settings/lastfm | /api/settings/lastfm | 200 | - | writes only what is kept | {}
+PUT /api/settings/musicbrainz | /api/settings/musicbrainz | 422 | - | writes only what is kept | {}
+PUT /api/settings/server-runtime | /api/settings/server-runtime | 200 | - | writes only what is kept | {}
+PUT /api/settings/slskd | /api/settings/slskd | 200 | - | writes only what is kept | {}
+PUT /api/settings/sources/{name} | /api/settings/sources/x | 422 | - | EQ1: a source's switch, kept in the settings; here no enabled given | {}
+PUT /api/spotify/client | /api/spotify/client | 200 | - | writes only what is kept | {}
+PUT /api/tempo | /api/tempo | 409 | - | GEN.58: quiet until 0.19, no run starts (DC1b.2) | {}
+PUT /api/track/{source}/{id}/words | /api/track/cratarr/{track}/words | 200 | - | writes only what is kept | {}
+PUT /api/users/{name}/active | /api/users/kitchen/active | 422 | - | writes only what is kept | {}
+PUT /api/users/{name}/password | /api/users/kitchen/password | 422 | - | writes only what is kept | {}
+PUT /api/users/{name}/permissions | /api/users/kitchen/permissions | 404 | - | writes only what is kept | {}
+PUT /api/users/{name}/role | /api/users/kitchen/role | 422 | - | writes only what is kept | {}
+PUT /api/users/{name}/room | /api/users/kitchen/room | 400 | - | writes only what is kept | {}
+PUT /api/words/aliases/{kind} | /api/words/aliases/fix:library:genre | 422 | - | writes only what is kept | {}
+PUT /api/words/catalogue/{kind} | /api/words/catalogue/fix:library:genre | 409 | - | writes only what is kept | {}

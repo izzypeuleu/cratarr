@@ -38,6 +38,9 @@ pub struct Kept {
     pub permanent: bool,
     /// It has a picture of its own.
     pub image: bool,
+    /// The libraries it leaves out, by their keys (`CrateDef.off`; CU19, CR7): none, every library.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub off: Vec<String>,
 }
 
 /// What `/api/index/own` says beside the marks.
@@ -49,6 +52,9 @@ pub struct Own {
     /// The tracks it excluded from every automatic pick, and the artists, by their keys (`excluded_artists`).
     pub excluded: Vec<i64>,
     pub artists_out: Vec<String>,
+    /// The labels it put out everywhere, by their ids (`la-<n>`, `excluded_label`; LBL.7): every track of a record tied to one is out,
+    /// by the index's records' label ids, as on the server.
+    pub labels_out: Vec<String>,
     pub lists: Vec<List>,
     /// Every account's playlists with nothing of whose or what they are: Radio's "what people put together" (`app::radio`).
     pub together: Vec<Vec<i64>>,

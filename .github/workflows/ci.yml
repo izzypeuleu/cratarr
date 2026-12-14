@@ -1,7 +1,9 @@
-# Every push and pull request is tested (the audit, 2026-10-29: release.yml ran on version tags only, so nothing tested
-# an ordinary push): the server's tests in the Dockerfile's own test stage (as a release builds them), the page's tests
-# and type check, the app's JVM tests, the desktop app's tests and its check for house addresses, and one version
-# everywhere (scripts/version.sh). A release still builds from a version tag only (release.yml).
+# Every push and pull request runs the gate's fast tier (0.19, decision 0114: one gate, in the repository), on a clean
+# machine: `scripts/gate.sh fast` (the version numbers, the page's, desktop's and Android's unit tests and checks, the pure
+# core's tests, the server's type check and the complexity ratchet; the script says why each is there). The server's
+# dependencies (cargo-deny) are a job of their own: they compile nothing, so they answer first. Every server test, the
+# images and the browser suite are the full tier, run on the project's own machine; a release still builds from a version
+# tag only (release.yml).
 name: CI
 
 on:
@@ -17,13 +19,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  versions:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - run: sh scripts/version.sh --check
-
-  server:
+  deny:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -31,51 +27,26 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: .
-          target: test
-          cache-from: type=gha,scope=ci-test
-          cache-to: type=gha,mode=max,scope=ci-test
+          target: deny
+          cache-from: type=gha,scope=ci-deny
+          cache-to: type=gha,mode=max,scope=ci-deny
 
-  web:
+  gate:
     runs-on: ubuntu-24.04
-    defaults:
-      run:
-        working-directory: web
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: corepack enable
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm test
-      - run: pnpm check
-
-  android:
-    runs-on: ubuntu-24.04
-    defaults:
-      run:
-        working-directory: android
-    steps:
-      - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew --console=plain testDebugUnitTest
-
-  desktop:
-    runs-on: ubuntu-24.04
-    defaults:
-      run:
-        working-directory: desktop
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: desktop/package-lock.json
-      - run: npm ci
-      - run: npm test
-      - run: npm run check
+      - uses: docker/setup-buildx-action@v3
+      # GitHub's cache for the gate's docker builds (GATE_CACHE=gha): the runtime's token, which buildx's gha cache reads.
+      - uses: crazy-max/ghaction-github-runtime@v3
+      - run: git config user.name gate && git config user.email gate@localhost
+      - run: sh scripts/gate.sh fast
+        env:
+          GATE_CACHE: gha

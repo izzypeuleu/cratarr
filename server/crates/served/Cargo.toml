@@ -1,0 +1,54 @@
+[package]
+name = "cratarr-served"
+description = "Cratarr's served library: Serve, users, sessions, access, sign-in, LDAP, playlists, files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[features]
+# Test helpers and hooks, for the tests of the crates above: only dev-dependencies turn it on (SPLIT-PLAN 5.4).
+test-utils = ["dep:ts-rs", "cratarr-outside/test-utils"]
+
+[dependencies]
+cratarr-domain.workspace = true
+cratarr-rules.workspace = true
+anyhow.workspace = true
+argon2.workspace = true
+axum.workspace = true
+getrandom.workspace = true
+ldap3.workspace = true
+md-5.workspace = true
+reqwest.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_urlencoded.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+# Signed links' heads come off outside the router (`access::signed_links`).
+tower.workspace = true
+tracing.workspace = true
+# The page's types: the app's hold `serve::classical_works`' (test-utils only, as a dev-dependency today).
+ts-rs = { workspace = true, optional = true }
+# SE3: named directly, the re-export chain gone
+cratarr-core.workspace = true
+cratarr-media.workspace = true
+cratarr-store.workspace = true
+cratarr-library.workspace = true
+# G4's seam: a server holds its App's outside services (`Serve::outside`).
+cratarr-outside.workspace = true
+
+[dev-dependencies]
+cratarr-test-utils.workspace = true
+# The page's types of the keys and the weather, written by the tests (SCENARIOS-S3 T2).
+cratarr-library = { workspace = true, features = ["test-utils"] }
+cratarr-store = { workspace = true, features = ["test-utils"] }
+tokio = { workspace = true, features = ["test-util"] }
+tracing-subscriber.workspace = true
+ts-rs.workspace = true
+
+[lints]
+workspace = true

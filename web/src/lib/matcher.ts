@@ -23,6 +23,8 @@ type Exports = {
   matcher_index(ptr: number, len: number): number;
   matcher_query(handle: number, ptr: number, len: number): number;
   matcher_drop(handle: number): void;
+  /** Absent from a module built before 0.19 (one fetched and kept from before): no aliases then. */
+  matcher_genre_aliases?(ptr: number, len: number): number;
   spread_alloc(n: number): number;
   spread_free(ptr: number, n: number): void;
   spread_order(keys: number, n: number, gap: number): number;
@@ -92,6 +94,23 @@ export class Matcher {
     this.x.matcher_drop(handle);
   }
 
+  /** A genre's other names, the built-in groups the server's search reads too (the rules crate's `aliases::genre`): one way to
+   *  match words (plans.md 0.19), the page's searches of words knowing a genre as the server's does. */
+  genreAliases(word: string): string[] {
+    if (!this.x.matcher_genre_aliases) return [];
+    const at = this.write(word);
+    try {
+      const out = this.x.matcher_genre_aliases(at.ptr, at.len);
+      if (!out) return [];
+      const n = new DataView(this.x.memory.buffer).getUint32(out, true);
+      const body = decoder.decode(new Uint8Array(this.x.memory.buffer, out + 4, n));
+      this.x.matcher_free(out, 4 + n);
+      return JSON.parse(body) as string[];
+    } finally {
+      this.x.matcher_free(at.ptr, at.len);
+    }
+  }
+
   /** The rules crate's record spread (0.13, "One spread": the server's crate Play and Shuffle use the same): the places
    *  of `keys` (each track's record as a number) in their spread order, `gap` records apart where they can be. */
   spread(keys: readonly number[], gap: number): number[] {
@@ -139,6 +158,18 @@ export class TextMatcher {
   constructor(matcher: Matcher, most = 6000) {
     this.matcher = matcher;
     this.most = most;
+  }
+
+  /** A genre's other names (`Matcher.genreAliases`), asked of the module once a word. */
+  private readonly aliases = new Map<string, string[]>();
+  genreAliases(word: string): string[] {
+    let known = this.aliases.get(word);
+    if (!known) {
+      known = this.matcher.genreAliases(word);
+      if (this.aliases.size >= this.most) this.aliases.clear();
+      this.aliases.set(word, known);
+    }
+    return known;
   }
 
   /** How `q` meets these texts (empty ones left out), or null. */

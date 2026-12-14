@@ -18,7 +18,7 @@
 <div class="about" aria-label={`About ${pt?.name ?? pid}`}>
   {#if !pt}
     <!-- Failed: said, never the loader for ever (the owner, 2026-11-02: an error is never empty nor endless). -->
-    {#if insights.shown}<p class="note">Nothing is known about it yet.</p>{:else if insights.error}<Notice text={insights.error} onretry={() => insights.load()} />{:else}<Asking />{/if}
+    {#if insights.shown}<p class="note">Nothing is known about it yet.</p>{:else if insights.error}<Notice text={insights.error} onretry={() => insights.load()} away="" />{:else}<Asking />{/if}
   {:else}
     {#if pt.focus !== null && insights.focus[i] !== undefined}
       <p class="note">More focused than {Math.round(100 * insights.focus[i])}% of your playlists</p>

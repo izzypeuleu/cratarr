@@ -3,7 +3,7 @@
   // for what is not, no playing on Spotify): its albums, tracks, playlists or followed artists, as the view menu says,
   // each saying whether it is here, partly, missing or asked for; the Filter leaves out what it is told, the search
   // narrows them. What is here is the library's own: an album's cover plays it and a tap opens it (lib/AlbumCard), a
-  // track plays from it, an artist opens their page. What is not: an album its record's page (W9, lib/openRecord: made one
+  // track plays alone, an artist opens their page. What is not: an album its record's page (W9, lib/openRecord: made one
   // by its release group, Want in its header; with none known, its Bandcamp album), Play on its cover its Bandcamp preview
   // where one is found; a track its album so; an artist their page, by their id where Cratarr has them (W10). A playlist opens its tracks here (`?spotify=` in the
   // address, so back returns).
@@ -30,7 +30,7 @@
   import CoverPlay from './CoverPlay.svelte';
   import type { SpotifyView } from './discoverModes';
   import type { LocalTrack } from './localPlayer.svelte';
-  import { playPlaylistFrom } from './output.svelte';
+  import { choosePlayer, port } from './player/port.svelte';
   import PageLoading from './PageLoading.svelte';
   import { matchesSearch, pageView, searchNone } from './pageView.svelte';
   import ProblemSheet from './ProblemSheet.svelte';
@@ -149,22 +149,23 @@
 
   /** A track's state in its row: what it is here. */
   const trackState = (t: SpotifyTrack) => (t.status === 'requested' ? 'Requested' : t.status === 'missing' ? 'Not here' : null);
-  /** A covered track plays from it, with the covered ones of the list around it; a missing one opens its album. */
-  async function tapTrack(t: SpotifyTrack, list: SpotifyTrack[]) {
+  /** A covered track plays alone, now, the queue kept, as a track's Play now (decision 0033 amended; SCENARIOS-HP HP11); a
+   *  missing one opens its album. */
+  async function tapTrack(t: SpotifyTrack) {
     if (!t.track) return openMissing(t.id, missingOf({ title: t.album, artist: t.artist, release_group: t.release_group }));
+    if (!port().holdsQueue) return choosePlayer();
     const source = t.track.source;
-    const here = list.filter((x) => x.track?.source === source);
-    const queue: LocalTrack[] = here.map((x) => ({
+    const one: LocalTrack = {
       source,
-      id: x.track!.id,
-      name: x.title,
-      artist: x.artist,
-      album: x.album,
+      id: t.track.id,
+      name: t.title,
+      artist: t.artist,
+      album: t.album,
       album_id: null,
-      duration_secs: x.length_ms ? x.length_ms / 1000 : null,
-    }));
+      duration_secs: t.length_ms ? t.length_ms / 1000 : null,
+    };
     try {
-      await playPlaylistFrom(openList?.name ?? 'Spotify tracks', source, queue, here.indexOf(t));
+      await port().playTracks([one], 'now', openList?.name ?? 'Spotify tracks', source);
     } catch (e) {
       toast.fail(e, 'Could not start playing');
     }
@@ -178,7 +179,7 @@
   <ul class="rows">
     {#each list.slice(0, drawn) as t (t.id)}
       <li>
-        <Row size="medium" title={t.title} sub={[t.artist, t.album, trackState(t)].filter(Boolean).join(' · ')} count={length(t.length_ms)} off={!t.track} onclick={() => tapTrack(t, list)} />
+        <Row size="medium" title={t.title} sub={[t.artist, t.album, trackState(t)].filter(Boolean).join(' · ')} count={length(t.length_ms)} off={!t.track} onclick={() => tapTrack(t)} />
       </li>
     {/each}
   </ul>

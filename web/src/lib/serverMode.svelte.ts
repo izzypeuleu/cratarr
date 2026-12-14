@@ -3,7 +3,7 @@
 // playlist, Home's rows and search read it here; its covers come through the app (`/__server/cover/…`, with the
 // sign-in it keeps), as the player's streams do, so no address with a sign-in in it is ever on the page.
 
-import type { AlbumView, ArtistView, ListedAlbum, PlaylistRow, SearchKind, ServerSearch, TrackState } from './api';
+import type { AlbumView, ArtistView, ListedAlbum, PlaylistRow, SearchItem, SearchKind, SearchAnswer, TrackStateView } from './api';
 import { albumSubject, artistSubject } from './panel.svelte';
 import { isFavorite, setFavorite } from './favourites.svelte';
 import { appInfo, inApp } from './app.svelte';
@@ -76,7 +76,7 @@ const starred = (source: string, tracks: ServerTrack[]) => {
 };
 
 /** The playing track's state, as Now Playing shows it: its heart, no playlists of Cratarr's. */
-export const serverTrackState = (source: string, id: string): TrackState => ({ addable: false, album_id: null, favorite: isFavorite(source, id), playlists: [], info: null });
+export const serverTrackState = (source: string, id: string): TrackStateView => ({ addable: false, album_id: null, favorite: isFavorite(source, id), playlists: [], info: null });
 
 /** A heart on that server (its star), shown at once, put back where the server refused it. */
 export async function serverStar(source: string, what: 'track' | 'album', id: string, on: boolean) {
@@ -186,27 +186,28 @@ export const deleteServerPlaylist = async (source: string, id: string) => (await
 
 /** The global search in a server's mode: that server's albums, artists and tracks, as Cratarr's search answers (each
  *  item viewed as Cratarr's are: an album or an artist in the panel, a track on its album). Nothing beyond them. */
-export async function serverSearch(source: string, q: string, kinds: SearchKind[], limit: number): Promise<ServerSearch> {
+export async function serverSearch(source: string, q: string, kinds: SearchKind[], limit: number): Promise<SearchAnswer> {
   const want = (k: SearchKind) => !kinds.length || kinds.includes(k);
   const r = await (await readerOf(source)).search(q, limit);
   const albums = r.albums.map((a) => listed(source, a));
-  const albumItems = albums.map((a) => ({ kind: 'album', subject: albumSubject(source, a.id), title: a.title, sub: a.artist, cover: serverAlbumCoverUrl(source, a.id), artist: a.artist, id: a.id, score: 1, matched: [] }));
-  const artistItems = r.artists.map((a) => ({ kind: 'artist', subject: artistSubject(source, a.name), title: a.name, sub: null, cover: a.cover ? serverCoverUrl(source, a.cover) : null, score: 1, matched: [] }));
-  const trackItems = starred(source, r.tracks).map((t) => ({
+  // As Cratarr's search answers (SearchItem, the server's): what a server does not say left out, not null.
+  const albumItems: SearchItem[] = albums.map((a) => ({ kind: 'album', subject: albumSubject(source, a.id), title: a.title, sub: a.artist ?? '', cover: serverAlbumCoverUrl(source, a.id), artist: a.artist ?? undefined, id: a.id, score: 1, matched: [] }));
+  const artistItems: SearchItem[] = r.artists.map((a) => ({ kind: 'artist', subject: artistSubject(source, a.name), title: a.name, sub: '', cover: a.cover ? serverCoverUrl(source, a.cover) : undefined, score: 1, matched: [] }));
+  const trackItems: SearchItem[] = starred(source, r.tracks).map((t) => ({
     kind: 'track',
     subject: t.album_id ? albumSubject(source, t.album_id) : '',
     title: t.name,
     sub: [t.artist, t.album].filter(Boolean).join(' · '),
-    cover: t.album_id ? serverAlbumCoverUrl(source, t.album_id) : null,
-    artist: t.artist,
-    album: t.album,
-    album_id: t.album_id,
-    duration_secs: t.duration_secs,
+    cover: t.album_id ? serverAlbumCoverUrl(source, t.album_id) : undefined,
+    artist: t.artist ?? undefined,
+    album: t.album ?? undefined,
+    album_id: t.album_id ?? undefined,
+    duration_secs: t.duration_secs ?? undefined,
     track: t.id,
     score: 1,
     matched: [],
   }));
-  const groups: ServerSearch['groups'] = {};
+  const groups: SearchAnswer['groups'] = {};
   if (want('artist') && artistItems.length) groups.artist = { total: artistItems.length, items: artistItems };
   if (want('album') && albumItems.length) groups.album = { total: albumItems.length, items: albumItems };
   if (want('track') && trackItems.length) groups.track = { total: trackItems.length, items: trackItems };
@@ -215,13 +216,14 @@ export async function serverSearch(source: string, q: string, kinds: SearchKind[
 
 /** A server's track as its menu shows it: its heart (its star there), and that server's playlists to add it to (which
  *  ones hold it is not asked: a server says that only playlist by playlist). */
-export async function serverTrackMenuState(source: string, id: string): Promise<TrackState> {
+export async function serverTrackMenuState(source: string, id: string): Promise<TrackStateView> {
   const lists = await (await readerOf(source)).playlists();
   return {
     addable: true,
     album_id: null,
     favorite: isFavorite(source, id),
-    playlists: lists.map((p) => ({ id: p.id, name: p.name, member: false, count: p.tracks, dead: 0, links: [], spoken: [] })),
+    // The viewer's own there (`mine`, as the menu offers what is theirs); no account here owns it, and it is shared with no one here.
+    playlists: lists.map((p) => ({ id: p.id, name: p.name, member: false, count: p.tracks, dead: 0, links: [], spoken: [], owner: '', shared: false, mine: true })),
     info: null,
   };
 }

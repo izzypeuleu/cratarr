@@ -22,7 +22,7 @@
   import QueueSheet from './QueueSheet.svelte';
   import { queueCue } from './queueCue.svelte';
   import { playingCrateOuts } from './crates.svelte';
-  import HeartSheet from './HeartSheet.svelte';
+  import TrackMenu from './TrackMenu.svelte';
   import { longpress } from './longpress';
   import { player } from './live.svelte';
   import { panel } from './panel.svelte';
@@ -37,7 +37,7 @@
   // As shown: the new track's words with its cover, one commit (lib/remote shownPlaying).
   const np = $derived(shownPlaying());
   const src = $derived(shownCover());
-  // A long press on the heart: the full player's sheet (lib/HeartSheet), its crate Excludes included.
+  // A long press on the heart: the one track sheet at its Feel step (lib/TrackMenu, TK1), its crate Excludes included.
   let heartMenu = $state(false);
   const dur = $derived(duration());
   // A long press anywhere but on a button grabs the waveform (the owner, 2026-10-26: as the full player's,
@@ -267,13 +267,8 @@
   <div use:portal><QueueSheet {src} screen onclose={() => (queueOpen = false)} /></div>
 {/if}
 {#if heartMenu && np}
-  <HeartSheet
-    track={np}
-    cover={src}
-    favourite={{ on: favorite(), disabled: pending() || np.favorite === null, flip: toggleFavorite }}
-    outs={playingCrateOuts()}
-    onclose={() => (heartMenu = false)}
-  />
+  <!-- The one track sheet at its Feel step (SCENARIOS-DC1b TK1): Favourite, the playing crate's Excludes, Exclude everywhere. -->
+  <TrackMenu start="feel" feelOuts={playingCrateOuts()} onclose={() => (heartMenu = false)} />
 {/if}
 
 {#if startStopOpen}<StartStopSheet onclose={() => (startStopOpen = false)} />{/if}

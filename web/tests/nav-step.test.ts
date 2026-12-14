@@ -68,3 +68,19 @@ test('a breadcrumb: the panel closed, then the page changed; let go only on the 
   assert.equal(r.apply, null, 'Settings asked, the page before still shows');
   assert.deepEqual(step(r.pending!, settings, settings, 300).apply, { layer: true });
 });
+
+// Search's two scopes (plans.md, 0.19's changes; the owner, 2026-12-04): a result whose place shows already (its panel open
+// under the search) moves nothing, so the step never let go, and the search stayed for MOVE_MS (the tap seemed to do
+// nothing). A step that says where it goes lets go at once where that shows already, as the player's does (STILL_MS).
+test('a result whose panel shows already lets the search go at once, by saying where it goes', () => {
+  const p = arm(null, { search: 'clear' }, album, 0, false, undefined, 'album:x');
+  assert.deepEqual(step(p, album, album, 1), { pending: null, apply: { search: 'clear' } }, 'its place shows already: let go');
+  const q = arm(null, { search: 'clear' }, album, 0, false, undefined, 'album:y');
+  const r = step(q, album, album, 1);
+  assert.equal(r.apply, null, 'another place: it waits for that one to show');
+  assert.notEqual(r.pending, null);
+  const s = step(r.pending!, { page: 'library', viewed: 'album:y' }, { page: 'library', viewed: 'album:y' }, 300);
+  assert.deepEqual(s.apply, { search: 'clear' }, 'and goes once it does');
+  const none = arm(null, { search: 'clear' }, album, 0);
+  assert.equal(step(none, album, album, 1).apply, null, 'a step that says nothing of where it goes (a menu opened instead): as before');
+});

@@ -15,7 +15,10 @@
   // sentence as it was read (`sentence`) or its words still to read (`words`); a new one empty, the caret in its field.
   import { untrack } from 'svelte';
   import { hiddenLibraries } from './listFilter.svelte';
-  import { getCrateAxes, previewCrate, type Axis, type Condition, type ListProfileData } from './api';
+  import { getCrateAxes, getLibraries, previewCrate, type Axis, type Condition, type LibrariesView, type ListProfileData } from './api';
+  import { axesAsked } from './crateAxes';
+  import LibraryChip from './LibraryChip.svelte';
+  import { libraryRows, turned } from './crateRows';
   import ConditionList from './ConditionList.svelte';
   import CrateResults from './CrateResults.svelte';
   import CrateSentence from './CrateSentence.svelte';
@@ -28,6 +31,7 @@
 
   let {
     conditions = $bindable(),
+    off = $bindable([]),
     total = $bindable(null),
     names = {},
     crate = null,
@@ -37,6 +41,8 @@
     named = $bindable(''),
   }: {
     conditions: FilterCondition[];
+    /** Its library rows (SCENARIOS-DC1b CU20.1): the libraries it leaves out, its own; the switch narrows after them. */
+    off?: string[];
     total?: number | null;
     /** The server's names for the ids its conditions hold (decision 0088). */
     names?: Readonly<Record<string, Named>>;
@@ -98,11 +104,12 @@
   let profileOpen = $state(false);
   let profile = $state<ListProfileData | null>(null);
   $effect(() => {
-    const [open, k] = [profileOpen, JSON.stringify(conditions)];
+    // Its rows read here, so a row turned asks again.
+    const [open, k] = [profileOpen, JSON.stringify(conditions), off];
     if (!open || !untrack(() => conditions.length)) return void (profile = null);
     let gone = false;
     const t = setTimeout(() => {
-      previewCrate(JSON.parse(k), 1, prefs.source || undefined, { without: hiddenLibraries(), profile: true }).then(
+      previewCrate(JSON.parse(k), 1, prefs.source || undefined, { without: hiddenLibraries(), off, profile: true }).then(
         (p) => !gone && (profile = p.profile ?? null),
         () => {},
       );
@@ -133,18 +140,37 @@
     });
   });
 
+  // Its library rows (SCENARIOS-DC1b CU20.1): the libraries the account sees on Cratarr's own server, each the control's chip, a
+  // switch of the crate's own, saved with it (`off`); the preview and the axes count its rows, then the switch.
+  let libraries = $state<LibrariesView | null>(null);
+  getLibraries().then(
+    (v) => (libraries = v),
+    (e) => toast.fail(e, "The libraries couldn't be loaded"),
+  );
+  const rows = $derived(libraryRows(libraries, 'cratarr'));
+
   // The axes: their kinds and domains in this library.
   let axes = $state<Axis[] | null>(null);
+  // Each axis counted over what the crate's other conditions hold (disjunctive facets, the owner 2026-12-08): asked again when
+  // those change, a moment after the last edit; the axes shown kept meanwhile, an older answer never over a newer one.
+  const counted = $derived(JSON.stringify(axesAsked(conditions)));
+  let asked = 0;
   $effect(() => {
     // Counted over the libraries switched on, as the crate's preview is (the owner, 2026-11-02: a mood said 18, the
     // crate then 0: all 18 in Incoming, switched off).
-    getCrateAxes(prefs.source || undefined, hiddenLibraries()).then(
-      (a) => (axes = a),
-      (e) => {
-        axes ??= [];
-        toast.fail(e, "The crate's axes couldn't be loaded");
-      },
+    const [key, without, rowsOff, n] = [counted, hiddenLibraries(), off, ++asked];
+    const t = setTimeout(
+      () =>
+        getCrateAxes(prefs.source || undefined, without, rowsOff, JSON.parse(key)).then(
+          (a) => n === asked && (axes = a),
+          (e) => {
+            axes ??= [];
+            toast.fail(e, "The crate's axes couldn't be loaded");
+          },
+        ),
+      untrack(() => axes) ? 250 : 0,
     );
+    return () => clearTimeout(t);
   });
 </script>
 
@@ -166,11 +192,21 @@
     {/if}
   {/if}
 
+  {#if rows.length > 1}
+    <ul class="rows" aria-label="Libraries">
+      {#each rows as r (r.key)}
+        {@const on = !off.includes(r.key)}
+        <li><LibraryChip name={r.name} use={r.use} {on} last={on && rows.filter((x) => !off.includes(x.key)).length === 1} onturn={(v) => (off = turned(off, r.key, v))} /></li>
+      {/each}
+    </ul>
+  {/if}
+
   {#if conditions.length}<div class="profile"><ListProfile data={profile} bind:open={profileOpen} /></div>{/if}
 
   <div class="results">
     <CrateResults
       {conditions}
+      {off}
       name={name || 'New crate'}
       bind:total
       views={crate ?? 'quick'}
@@ -219,6 +255,16 @@
     font-size: 14px;
     text-decoration: line-through;
     cursor: pointer;
+  }
+
+  /* Its library rows, as the Filter sheet's chips. */
+  .rows {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 12px 0 0;
+    padding: 0;
+    list-style: none;
   }
 
   /* Its fold's pill on a divider, as in a list's header (lib/ListProfile), room kept below it. */

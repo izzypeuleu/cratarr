@@ -1,0 +1,107 @@
+{
+  "about": "A record's or a copy's quality, one rule on the server (cratarr_domain::words: `lossless`, `quality`) and its one copy on the page (lib/copiesRule: `isLossless`, `quality`), both tested against these cases. Lossless: FLAC, WAV, AIFF, APE, WavPack, and an MP4 at 500 kbps or more (ALAC; AAC stays far below). Worded \"MP3 320 kbps\"; a lossless one its format alone; a record whose files differ \"Mixed formats\", with no bitrate.",
+  "cases": [
+    {
+      "format": "FLAC",
+      "kbps": 900,
+      "lossless": true,
+      "quality": "FLAC"
+    },
+    {
+      "format": "FLAC",
+      "kbps": null,
+      "lossless": true,
+      "quality": "FLAC"
+    },
+    {
+      "format": "WAV",
+      "kbps": 1411,
+      "lossless": true,
+      "quality": "WAV"
+    },
+    {
+      "format": "AIFF",
+      "kbps": 1411,
+      "lossless": true,
+      "quality": "AIFF"
+    },
+    {
+      "format": "APE",
+      "kbps": 700,
+      "lossless": true,
+      "quality": "APE"
+    },
+    {
+      "format": "WAVPACK",
+      "kbps": 800,
+      "lossless": true,
+      "quality": "WAVPACK"
+    },
+    {
+      "format": "MP4",
+      "kbps": 900,
+      "lossless": true,
+      "quality": "MP4"
+    },
+    {
+      "format": "MP4",
+      "kbps": 500,
+      "lossless": true,
+      "quality": "MP4"
+    },
+    {
+      "format": "MP4",
+      "kbps": 499,
+      "lossless": false,
+      "quality": "MP4 499 kbps"
+    },
+    {
+      "format": "MP4",
+      "kbps": 256,
+      "lossless": false,
+      "quality": "MP4 256 kbps"
+    },
+    {
+      "format": "MP4",
+      "kbps": null,
+      "lossless": false,
+      "quality": "MP4"
+    },
+    {
+      "format": "MP3",
+      "kbps": 320,
+      "lossless": false,
+      "quality": "MP3 320 kbps"
+    },
+    {
+      "format": "MP3",
+      "kbps": null,
+      "lossless": false,
+      "quality": "MP3"
+    },
+    {
+      "format": "OPUS",
+      "kbps": 160,
+      "lossless": false,
+      "quality": "OPUS 160 kbps"
+    },
+    {
+      "format": "VORBIS",
+      "kbps": 192,
+      "lossless": false,
+      "quality": "VORBIS 192 kbps"
+    },
+    {
+      "format": null,
+      "kbps": 320,
+      "lossless": false,
+      "quality": "Mixed formats"
+    },
+    {
+      "format": null,
+      "kbps": null,
+      "lossless": false,
+      "quality": "Mixed formats"
+    }
+  ]
+}

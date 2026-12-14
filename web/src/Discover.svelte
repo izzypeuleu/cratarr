@@ -11,7 +11,7 @@
   // Alike, Gaps and New artists, each suggestion in the one whose reason fits it best, and the account's Spotify lists.
   import ProblemSheet from './lib/ProblemSheet.svelte';
   import { hrefOf, viewOn } from './lib/addresses';
-  import { getDiscover, hideDiscover, notDiscover, notDiscoverArtist, refreshDiscover, wantDiscover, type AlbumRequest, type DiscoverAlbum, type DiscoverView } from './lib/api';
+  import { getDiscover, openDiscover, hideDiscover, notDiscover, notDiscoverArtist, refreshDiscover, wantDiscover, type AlbumRequest, type DiscoverAlbum, type DiscoverView } from './lib/api';
   import Cover from './lib/Cover.svelte';
   import CoverPlay from './lib/CoverPlay.svelte';
   import CoverStatus from './lib/CoverStatus.svelte';
@@ -24,8 +24,12 @@
   import MenuGroup from './lib/MenuGroup.svelte';
   import MenuSheet from './lib/MenuSheet.svelte';
   import LinkSheet from './lib/LinkSheet.svelte';
-  import { goToArtist, openArtistPage, sayWantFailed } from './lib/albums.svelte';
-  import { artistOpen } from './lib/artistIds';
+  import { openArtistPage, openNotHad, sayWantFailed } from './lib/albums.svelte';
+  import { cardOpenable, howToOpen } from './lib/openRecord';
+  import { handOn } from './lib/handedOn';
+  import { albumSubject } from './lib/panel.svelte';
+  import { BANDCAMP, albumIdOf } from './lib/bandcampPreview';
+  import { cardArtists } from './lib/artistIds';
   import { NearBlocks } from './lib/nearBlocks.svelte';
   import { inModeOrder, isSpotifyView, modeOf, type ReasonMode } from './lib/discoverModes';
   import { prefs } from './lib/prefs.svelte';
@@ -34,8 +38,6 @@
   import SectionHead from './lib/SectionHead.svelte';
   import { withUndo } from './lib/undo.svelte';
   import { longpress } from './lib/longpress';
-  import { albumSubject, viewOver } from './lib/panel.svelte';
-  import { BANDCAMP, albumIdOf } from './lib/bandcampPreview';
   import Meter from './lib/Meter.svelte';
   import Notice from './lib/Notice.svelte';
   import PageLoading from './lib/PageLoading.svelte';
@@ -44,6 +46,7 @@
   import { progressOf, tasks } from './lib/tasks.svelte';
   import { me } from './lib/me.svelte';
   import { bandcampPlay, playOnBandcamp, bandcampFailed } from './lib/bandcampFound.svelte';
+  import { ON_ITS_WAY } from './lib/requestState';
   import { toast } from './lib/toast.svelte';
 
   // Want: a request for everyone who may ask (decision 0070); an administrator's (or Auto-approve) is handed to Lidarr
@@ -63,7 +66,16 @@
       },
       (e) => (error = e instanceof Error ? e.message : String(e)),
     );
-  load();
+  // Its open (SCENARIOS-LOOKUPS LK.D5), sent as the page opens: what is kept at once, the look it began followed (its task). Its
+  // re-reads are the GET, which begins nothing; refused the open (a key that only reads), the GET shows what is kept.
+  openDiscover().then(
+    (v) => {
+      view = v;
+      error = null;
+      if (v.task) tasks.begun(v.task);
+    },
+    () => load(),
+  );
 
   // The look under way (the server's task), followed while the page shows; when it ends, the list is read again.
   $effect(() => tasks.follow());
@@ -252,9 +264,16 @@
     what();
     opened = null;
   };
-  // A tap: what plays on Bandcamp opens as an album in the panel, its tracks to hear (decision 0071, the owner
-  // 2026-10-25); the rest, which Cratarr cannot show, its menu. A long-press is always the menu.
-  const tap = (a: DiscoverAlbum) => (a.bandcamp ? viewOver(albumSubject(BANDCAMP, albumIdOf(a.bandcamp))) : (opened = a));
+  // A tap opens its record as search's does (0.19.4, the owner 2026-12-11: "a card opens its record"): made from its release
+  // group first (W9), else its Bandcamp album, its tracks to hear (decision 0071); a card neither opens, its menu. A long-press
+  // is always the menu.
+  const tap = (a: DiscoverAlbum) => (howToOpen(cardOpenable(a)) ? openCard(a) : (opened = a));
+  /** A card opened: a Bandcamp-only one hands on its artists by id to the view it opens (BCA.9; a record carries its own). */
+  function openCard(a: DiscoverAlbum) {
+    const how = howToOpen(cardOpenable(a));
+    if (how && 'bandcamp' in how) handOn(albumSubject(BANDCAMP, albumIdOf(how.bandcamp)), cardArtists(a));
+    openNotHad(cardOpenable(a)).catch((e) => toast.fail(e, "It couldn't be opened"));
+  }
   // A link to another site asks first, Open or Copy link, as every such link does (lib/LinkSheet).
   let link = $state<{ url: string; name: string } | null>(null);
 
@@ -382,7 +401,7 @@
 {#if opened}
   {@const a = opened}
   {@const r = view?.requests?.[a.key]}
-  <MenuSheet label={a.album} title={a.album} images={a.cover ? [a.cover] : []} chips={[a.artist, ...(a.year ? [String(a.year)] : [])]} copy={`${a.artist} – ${a.album}`} onclose={() => (opened = null)}>
+  <MenuSheet label={a.album} title={a.album} images={a.cover ? [a.cover] : []} chips={[a.artist, ...(a.year ? [String(a.year)] : [])]} item={{ title: a.album, by: a.artist }} onclose={() => (opened = null)}>
     <!-- Groups as every menu's (lib/MenuCards); Discover's own (Want, Hide, Not interested) one of them, as in the
          player's menu of a Bandcamp preview (the owner, 2026-10-25). -->
     <MenuCards>
@@ -390,16 +409,12 @@
         {#if a.bandcamp}
           <MenuEntry icon="play" label="Play on Bandcamp" busy={previewing === a.key} onclick={act(() => preview(a))} />
         {/if}
-        <!-- Their page, by their MusicBrainz id where the card has it (G7), else by name: the server says who that is (W10). -->
-        <MenuEntry
-          icon="user"
-          label="Go to {a.artist}"
-          onclick={act(() => (a.artist_mbid ? openArtistPage(artistOpen({ mbid: a.artist_mbid, name: a.artist })) : goToArtist('cratarr', a.artist)))}
-        />
+        <!-- Their pages by id alone (SCENARIOS-CI CI.2, CI.3): each credited artist here, else the one by their MusicBrainz id. -->
+        {#each cardArtists(a) as x (x.label)}<MenuEntry icon="user" label="Go to {x.label}" onclick={act(() => openArtistPage(x.open))} />{/each}
       </MenuGroup>
       <MenuGroup label="Discover">
         {#if r && open(r)}
-          <MenuEntry icon="inbox" label={r.status === 'pending' ? 'Requested' : 'Approved'} onclick={act(() => (location.hash = hrefOf('requests')))} />
+          <MenuEntry icon="inbox" label={r.status === 'pending' ? 'Requested' : ON_ITS_WAY} onclick={act(() => (location.hash = hrefOf('requests')))} />
         {:else}
           <MenuEntry icon="circlePlus" label="Want" disabled={!canWant || asking === a.key} busy={asking === a.key} onclick={act(() => want(a))} />
         {/if}

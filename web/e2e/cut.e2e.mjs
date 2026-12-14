@@ -1,3 +1,4 @@
+// e2e: stand-in (it drives the stand-in through its own address or reads the stand-in's own data: a real Cratarr has neither)
 // The network cut, in a real browser (e2e/standin.mjs; decision 0101 point 28): what a device answers for itself, a search, the
 // Crates page, a crate and Radio among what plays here; signed out, an account's things hidden and kept; a second account on the same
 // device with its own and none of hers; and hers again at her next sign-in, from what was kept. The browser itself goes offline, its

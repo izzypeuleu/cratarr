@@ -24,6 +24,7 @@
     type PlaylistRow,
   } from './lib/api';
   import AlbumMenu from './lib/AlbumMenu.svelte';
+  import RecordMenu, { opensRecord } from './lib/sheet/Record.svelte';
   import { longpress } from './lib/longpress';
   import PlaylistMenu from './lib/PlaylistMenu.svelte';
   import QueuesSheet from './lib/QueuesSheet.svelte';
@@ -48,6 +49,7 @@
   import { albumSubject, viewFor, viewOver, viewPlaylist } from './lib/panel.svelte';
   import { playCollection } from './lib/play.svelte';
   import { CRATE_PART, FLOW_PARTS, prefs, type HomePart } from './lib/prefs.svelte';
+  import { homeShows, type SectionState } from './lib/homeShows';
   import { backdropUrl } from './lib/backdrop.svelte';
   import { me } from './lib/me.svelte';
   import greet from 'greet-by-time';
@@ -383,6 +385,40 @@
     }
   });
   /** A section's failure (what it asked failed, nothing kept), its name and its Try again. */
+  /** Whether a section's answer has rows to show, as its snippet shows it (its first place a flow's hero: its albums). Artists to
+   *  explore and the status are components of their own: counted by their failure alone. */
+  const hasRows = (part: Part, i: number): boolean => {
+    if (i === 0 && FLOW_PARTS.includes(part)) return heroAlbums.length > 0;
+    if (part.startsWith(CRATE_PART)) return !!crateShelves[part.slice(CRATE_PART.length)]?.albums.length;
+    switch (part) {
+      case 'newest':
+        return newest.length > 0;
+      case 'week':
+        return !!week && week.total > 0;
+      case 'back':
+        return back.length > 0;
+      case 'past':
+        return !!dug?.past.length;
+      case 'graves':
+        return graves.length > 0;
+      case 'moment':
+        return !!moment && momentAlbums.length > 0;
+      case 'favAlbums':
+        return favAlbums.length > 0;
+      case 'favTracks':
+        return !!favRows?.length;
+      default:
+        return false;
+    }
+  };
+  /** Out of reach, what Home's line says (lib/homeShows): from each section's answer, in Home's order. */
+  const shows = $derived(
+    homeShows(
+      order.map((part, i): SectionState =>
+        part === 'explore' ? (exploreFailed ? 'failed' : 'empty') : part === 'status' ? (statusFailed ? 'failed' : 'empty') : failedOf(part) ? 'failed' : !turn(part) ? 'waiting' : hasRows(part, i) ? 'rows' : 'empty',
+      ),
+    ),
+  );
   const failedOf = (part: Part) => failed[part === 'past' || part === 'graves' ? 'dug' : part] ?? null;
   const FAILED_NAMES: Partial<Record<Part, string>> = { moment: 'The moment', back: 'Jump back in', week: 'Sounds like your week', favTracks: 'Favourite tracks' };
   const failedName = (part: Part) =>
@@ -561,7 +597,8 @@
 
 {#if albumMenu}
   {@const m = albumMenu}
-  <AlbumMenu source={m.source} album={{ id: m.id, title: m.title, artist: m.artist }} onclose={() => (albumMenu = null)} />
+  {#if opensRecord(m.source)}<RecordMenu id={m.id} from="library" title={m.title} credit={m.artist} onclose={() => (albumMenu = null)} />
+  {:else}<AlbumMenu source={m.source} album={{ id: m.id, title: m.title, artist: m.artist }} onclose={() => (albumMenu = null)} />{/if}
 {/if}
 {#if trackMenu}<TrackMenu track={trackMenu} onclose={() => (trackMenu = null)} />{/if}
 {#if playlistOfMenu}<PlaylistMenu playlists={[playlistOfMenu]} onclose={() => (playlistMenu = null)} />{/if}
@@ -592,7 +629,7 @@
          owner: one offline mode, not a "Cannot reach … Try again" per section). -->
     {#if failedOf(part) && turn(part)}{#if !away()}{@render failedPart(part)}{/if}{:else if part.startsWith(CRATE_PART)}{@render cratePart(part.slice(CRATE_PART.length))}{:else}{@render (i === 0 && FLOW_PARTS.includes(part) ? heroPart : PARTS[part])()}{/if}
   {/each}
-  {#if away() && (order.some((p) => failedOf(p)) || exploreFailed || statusFailed)}<p class="away">The rest of Home needs Cratarr.</p>{/if}
+  {#if away() && (order.some((p) => failedOf(p)) || exploreFailed || statusFailed)}<p class="away">{shows === 'some' ? 'The rest of Home needs Cratarr.' : 'Home needs Cratarr.'}</p>{/if}
   {/if}
 </div>
 

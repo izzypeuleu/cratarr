@@ -12,7 +12,7 @@ import { artistPanel, FOUND_KINDS, foundView, listView, OWN, recordNumber, recor
 import { instantiateIndex, type IndexEngine } from './indexEngine';
 import { readBytes, readPart } from './indexStore';
 import { lookForCratarr, reach, whenAway, whenNetwork, whenReached } from './reach.svelte';
-import type { AlbumsView, AlbumView, ArtistView, SearchKind, ServerSearch } from './api';
+import type { AlbumsView, AlbumView, ArtistView, SearchKind, SearchAnswer } from './api';
 
 export { readsFrom };
 
@@ -20,7 +20,7 @@ let settle: Settle = answered;
 let looking: ReturnType<typeof setTimeout> | null = null;
 
 /** Where reads come from now. */
-export const readsNow = (): ReadsFrom => readsFrom({ unreachable: settle.failed === 2, noNetwork: reach.noNetwork });
+export const readsNow = (): ReadsFrom => readsFrom({ unreachable: settle.failed === 2, noNetwork: reach.noNetwork, mobileOff: reach.mobileOff });
 
 /** Called when reads move, either way: what a page showed came from the other place. */
 export const whenReadsMove = new Set<() => void>();
@@ -136,7 +136,7 @@ export async function deviceAlbums(source?: string): Promise<AlbumsView | null> 
 }
 
 /** What the words find in the index; null where it has none to ask. Other kinds asked are no failure: they are left out. */
-export async function deviceSearch(q: string, kinds: SearchKind[], limit: number, offset: number, without: string[] = []): Promise<ServerSearch | null> {
+export async function deviceSearch(q: string, kinds: SearchKind[], limit: number, offset: number, without: string[] = []): Promise<SearchAnswer | null> {
   const asked = kinds.filter((k) => FOUND_KINDS.includes(k));
   const held = await opened();
   if (!held) return null;

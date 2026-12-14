@@ -11,6 +11,8 @@ test('the line names where the words were found', () => {
   assert.equal(matchLine([{ on: 'track', text: 'Livid Hip Hop', count: 1 }], 'playlist'), 'Track: Livid Hip Hop · 1 track');
   assert.equal(matchLine([{ on: 'artist', text: 'Miles Davis', count: 12 }], 'crate'), 'Artist: Miles Davis · 12 tracks');
   assert.equal(matchLine([{ on: 'composer', text: 'Johannes Brahms' }], 'album'), 'Composer: Johannes Brahms');
+  // SCENARIOS-PF PF.4: a classical record found by its performer.
+  assert.equal(matchLine([{ on: 'performer', text: 'Wilhelm Kempff' }], 'album'), 'Performer: Wilhelm Kempff');
   assert.equal(matchLine([{ on: 'genre', text: 'hip hop' }], 'genre'), 'Genre: hip hop');
 });
 

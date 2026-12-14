@@ -1,7 +1,7 @@
 // The permanent crates and their sizes (decision 0024), for the Crates page and the crate viewed in the panel. Asked for
 // when looked at, and again when the playlists change (sorting a track into one shrinks Unlisted).
 import { untrack } from 'svelte';
-import { albumCoverUrl, crateImageUrl, deleteCrate, getCrate, getCrates, leaveOutOfCrate, type Excluding, removeCrateImage, setCrateFavouriteAlbums, setCrateFavourites, setCrateImage, type Condition, type Crate, type CrateFavourites } from './api';
+import { albumCoverUrl, createCrate, crateImageUrl, deleteCrate, updateCrate, getCrate, getCrates, leaveOutOfCrate, type Excluding, removeCrateImage, setCrateFavouriteAlbums, setCrateFavourites, setCrateImage, type Condition, type Crate, type CrateFavourites } from './api';
 import { whenReadsMove } from './deviceIndex.svelte';
 import { noteChange } from './lastChange.svelte';
 import { port } from './player/port.svelte';
@@ -10,7 +10,7 @@ import { shownPlaylists } from './output.svelte';
 import { pickOf, playCollection } from './play.svelte';
 import { hiddenLibraries } from './listFilter.svelte';
 import { prefs } from './prefs.svelte';
-import { viewOver } from './panel.svelte';
+import { crateDeleted, viewOver } from './panel.svelte';
 import { toast } from './toast.svelte';
 import { openRadio } from './radioAsk.svelte';
 import { withUndo } from './undo.svelte';
@@ -20,17 +20,46 @@ export const crates = $state<{ list: Crate[] | null; error: string | null }>({ l
 // What a page showed came from the other place.
 whenReadsMove.add(() => void (crates.list && loadCrates()));
 
+// The list reads its own writes, and the newest answer wins (0.18.12; on 12-06 a list answered in 5.3 s landed after a save's own,
+// and the new crate showed its id with no Edit). `ours`: each crate this page saved (its entry) or deleted (null), put in every
+// list until a list says it as written: a list from before the write, this device's copy among them, does not know it yet.
+const ours = new Map<string, Crate | null>();
+/** A list with this page's own writes in it, those a list now says forgotten. */
+function withOurs(list: Crate[]): Crate[] {
+  let out = list;
+  for (const [id, mine] of ours) {
+    const there = out.find((c) => c.id === id);
+    if (mine === null) {
+      if (there) out = out.filter((c) => c.id !== id);
+      else ours.delete(id);
+    } else if (there && there.name === mine.name) ours.delete(id);
+    else out = there ? out.map((c) => (c.id === id ? { ...c, name: mine.name } : c)) : [...out, mine];
+  }
+  return out;
+}
+/** A write of this page's, in the list at once. */
+function wrote(id: string, mine: Crate | null) {
+  ours.set(id, mine);
+  if (crates.list) crates.list = withOurs(crates.list);
+}
+let asked = 0;
+let shown = 0;
 export async function loadCrates() {
+  const n = ++asked;
   try {
     const list = await getCrates(prefs.source || undefined, hiddenLibraries());
+    // An answer older than the one shown says nothing newer.
+    if (n < shown) return;
+    shown = n;
     // A tap still on its way to the server keeps showing.
-    crates.list = list.map((c) => ({
+    crates.list = withOurs(list).map((c) => ({
       ...c,
       ...(c.id in pending ? { favourites: pending[c.id] } : {}),
       ...(c.id in pendingAlbums ? { favourite_albums: pendingAlbums[c.id] } : {}),
     }));
     crates.error = null;
   } catch (e) {
+    if (n < shown) return;
     crates.error = e instanceof Error ? e.message : 'Unexpected error';
   }
 }
@@ -147,14 +176,31 @@ export type CrateDraft = {
   names?: Record<string, import('./quickCrate').Named>;
   sentence?: { chips: import('./quickCrate').Chip[]; min: number; modes: import('./quickCrate').Modes };
   words?: string;
+  /** Its library rows, the libraries it leaves out (SCENARIOS-DC1b CU20.1): a draft keeps them too, none where none are left out.
+   *  Required (0.18.12): the editor binds them, and an undefined one threw before it showed. */
+  off: string[];
+  /** The rev its editor read (`CrateHead.rev`, SCENARIOS-CS CS1): its save says it. None for a new crate. */
+  rev?: number;
 };
+/** A crate's definition as its editor's draft, with the rev it was read at (SCENARIOS-CS CS1). */
+export const draftOf = (c: { name: string; conditions: Condition[]; off?: string[]; names?: CrateDraft['names']; rev?: number }): CrateDraft => ({
+  name: c.name,
+  conditions: c.conditions,
+  off: c.off ?? [],
+  names: c.names ?? {},
+  rev: c.rev,
+});
+/** A kept draft the editor goes on with (SCENARIOS-CS CS3): any of a new crate; one of an existing crate only with the rev its
+ *  editor read, else the crate is opened as it stands. */
+export const resumable = (id: string | null, kept: CrateDraft | null): CrateDraft | null => (id && kept?.rev === undefined ? null : kept);
 const draftKey = (id: string | null) => id ?? 'new';
 // Each account's own, as the rest of its preferences here (lib/prefs' PERSONAL, decision 0101), hidden while another is
 // signed in. The builder reads and keeps its draft inside its effects: untracked, as a draft kept, here or from the
 // account, is no reason to start the builder over or to keep it again.
 export function keptDraft(id: string | null): CrateDraft | null {
   const kept = untrack(() => prefs.crateDrafts[draftKey(id)]);
-  return kept ? $state.snapshot(kept) : null;
+  // One kept before its libraries were (or by a start that said none): none left out.
+  return kept ? { ...$state.snapshot(kept), off: $state.snapshot(kept).off ?? [] } : null;
 }
 export function keepDraft(id: string | null, draft: CrateDraft) {
   untrack(() => (prefs.crateDrafts = { ...prefs.crateDrafts, [draftKey(id)]: draft }));
@@ -171,12 +217,12 @@ export function forgetDraft(id: string | null) {
 export const HOME_CRATES: Record<string, string> = { 'home:new': 'New for you', 'home:graves': 'Grave digging' };
 export const homeCrate = (id: string | null) => !!id && id in HOME_CRATES;
 /** The libraries a crate's request leaves out (the owner, 2026-11-02: "Only what's switched on": every number, list,
- *  Play, download, playlist and radio pick from the libraries switched on); New for you and Grave digging the one
- *  exception, a whole one: always every library, everywhere. */
-export const withoutFor = (id: string | null | undefined) => (homeCrate(id ?? null) ? undefined : hiddenLibraries());
+ *  Play, download, playlist and radio pick from the libraries switched on). Every crate alike: Home's two are ordinary crates
+ *  (SCENARIOS-DC1b CU20.3, T-DC1b-25; their 2026-11-02 exception went with the server's). */
+export const withoutFor = (_id?: string | null) => hiddenLibraries();
 export const crateNameKnown = (id: string): string | null =>
   HOME_CRATES[id] ??
-  crates.list?.find((c) => c.id === id)?.name ?? wordOf(id)?.word ?? likeNames[id] ?? (crates.list && !likeOf(id) ? id : null);
+  crates.list?.find((c) => c.id === id)?.name ?? wordOf(id)?.word ?? likeNames[id] ?? null;
 export const crateName = (id: string) => crateNameKnown(id) ?? id;
 
 // A crate's picture (decided 2026-10-16): its own, else its albums' covers (four as a mosaic, else the first), on its
@@ -245,8 +291,8 @@ export const seeded = (crate: string | null) => wordOf(crate) !== null || likeOf
 /** A new crate, named in the name sheet (as a new playlist is): the builder opens on a fresh draft of that name, saved
  *  only with its Save (a crate without conditions would hold the whole library). `conditions`: what it starts from (a
  *  genre's own, from the genre's view). */
-export function startCrate(name: string, conditions: Condition[] = [], more: Omit<CrateDraft, 'name' | 'conditions'> = {}) {
-  keepDraft(null, { name, conditions, ...more });
+export function startCrate(name: string, conditions: Condition[] = [], more: Partial<Omit<CrateDraft, 'name' | 'conditions'>> = {}) {
+  keepDraft(null, { name, conditions, off: [], ...more });
   viewOver(NEW_CRATE);
 }
 
@@ -266,11 +312,30 @@ export function crateRadio(id: string, name: string) {
     seed: async () => (await pickOf({ kind: 'crate', id }, 'shuffle', 'cratarr')).tracks.slice(0, 300).map((t) => t.id),
   });
 }
+/** One's own crate saved (a new one: `id` null), with its rows (SCENARIOS-DC1b CU20.1) and the rev its editor read (SCENARIOS-CS
+ *  CS1): in the list at once, the list read after. */
+export async function saveOwnCrate(id: string | null, name: string, conditions: Condition[], off: readonly string[], rev?: number) {
+  const saved = id ? await updateCrate(id, name, conditions, off, rev) : await createCrate(name, conditions, off);
+  const was = crates.list?.find((c) => c.id === saved.id);
+  wrote(saved.id, was ? { ...was, name } : { id: saved.id, name, favourites: 'all', favourite_albums: 'all', left_out: 0, counts: { all: null, only: null, none: null }, permanent: false, image: false });
+  await loadCrates();
+  return saved;
+}
+
 /** One's own crate deleted, Undo bringing it back. */
 export async function deleteOwnCrate(id: string) {
   const name = crateName(id);
   const { undo } = await deleteCrate(id);
-  withUndo(`Deleted ${name}.`, [undo], { after: () => void loadCrates() });
+  // Out of the list at once, every view of it closed (0.18.12: as a playlist's delete), its draft forgotten; Undo brings it back.
+  wrote(id, null);
+  crateDeleted(id);
+  forgetDraft(id);
+  withUndo(`Deleted ${name}.`, [undo], {
+    after: () => {
+      ours.delete(id);
+      void loadCrates();
+    },
+  });
   await loadCrates();
 }
 

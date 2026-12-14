@@ -1,0 +1,62 @@
+[
+  {
+    "name": "(a) Night Ferry in MUSIC and IN, MUSIC off: on, by its Incoming copy",
+    "libraries": [
+      "music",
+      "in"
+    ],
+    "off": [
+      "music"
+    ],
+    "on": true
+  },
+  {
+    "name": "(a) every library on",
+    "libraries": [
+      "music",
+      "in"
+    ],
+    "off": [],
+    "on": true
+  },
+  {
+    "name": "(b) Two Rooms only in OWN-A, switched off for bob",
+    "libraries": [
+      "own-a"
+    ],
+    "off": [
+      "own-b",
+      "own-a"
+    ],
+    "on": false
+  },
+  {
+    "name": "(b) the same for alice, whose own music it is",
+    "libraries": [
+      "own-a"
+    ],
+    "off": [
+      "own-b"
+    ],
+    "on": true
+  },
+  {
+    "name": "(c) another server's album by its one library, switched off",
+    "libraries": [
+      "jellyfin/lib"
+    ],
+    "off": [
+      "jellyfin/lib"
+    ],
+    "on": false
+  },
+  {
+    "name": "(d) a list entry with no library at all",
+    "libraries": null,
+    "off": [
+      "music",
+      "in"
+    ],
+    "on": true
+  }
+]

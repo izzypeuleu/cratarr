@@ -22,6 +22,10 @@ export const fullOf = (x: HealthItem) => (x.album?.[0] === 'cratarr' ? x.album[1
 export type ToolKind =
   | 'playlistMissing'
   | 'reconnect'
+  | 'gone'
+  | 'heldGone'
+  | 'retryChange'
+  | 'dropChange'
   | 'incoming'
   | 'renumber'
   | 'references'
@@ -33,6 +37,8 @@ export type ToolKind =
   | 'fixes'
   | 'betterCopy'
   | 'changeCover'
+  | 'keepArtist'
+  | 'keepApart'
   | 'goTo';
 
 /** Who asks, and where: an administrator; tracks looked for here (`finds`); Renumber offered; the finding's fixes reviewable;
@@ -46,6 +52,12 @@ const cratarr = (x: HealthItem) => x.album?.[0] === 'cratarr';
 const WHEN: [ToolKind, (problem: string, x: HealthItem, c: ToolsContext) => boolean][] = [
   ['playlistMissing', (_, x) => !!x.playlist],
   ['reconnect', (p, x) => p === 'library:missing' && !!x.track],
+  // Gone (LS05): a missing track let go, an administrator's word; a held library's walk let through, likewise.
+  ['gone', (p, x, c) => p === 'library:missing' && !!x.track && !!c.admin],
+  ['heldGone', (p, x, c) => p === 'library:held' && !!x.folder && !!c.admin],
+  // A stuck change (SE1b): its step tried again now, or the change dropped, an administrator's word.
+  ['retryChange', (p, x, c) => p === 'changes:stuck' && !!x.retry && !!c.admin],
+  ['dropChange', (p, x, c) => p === 'changes:stuck' && !!x.drop && !!c.admin],
   ['incoming', (p, x) => p.startsWith('incoming:') && !!x.album],
   ['renumber', (p, x, c) => RENUMBERS.has(p) && cratarr(x) && !!c.renumber],
   ['references', (p, x) => p === 'library:references' && cratarr(x)],
@@ -57,8 +69,22 @@ const WHEN: [ToolKind, (problem: string, x: HealthItem, c: ToolsContext) => bool
   ['fixes', (_, x, c) => fileLine(x) && !!c.fixable],
   ['betterCopy', (_, x, c) => !!x.track && !!x.album && !!c.finds],
   ['changeCover', (p, x, c) => p === 'library:cover' && cratarr(x) && !!c.admin],
+  // Artists perhaps one (class 1): Keep each, the others joined into it, an administrator's word.
+  ['keepArtist', (p, x, c) => p === 'library:artists-alike' && (x.artists?.length ?? 0) > 1 && !!c.admin],
+  // Or Keep apart: they are two (or more), listed no more, an administrator's word.
+  ['keepApart', (p, x, c) => p === 'library:artists-alike' && (x.artists?.length ?? 0) > 1 && !!c.admin],
   ['goTo', (_, x, c) => (!!x.album || !!x.playlist) && !(c.here && x.album?.[1] === c.here)],
 ];
+
+/** The joins Keep `keep` makes of an Artists perhaps one item: each other artist (`ar-<n>`) into it, in the item's order. */
+export const joinsFor = (x: HealthItem, keep: string): [string, string][] =>
+  x.artists?.some(([id]) => id === keep) ? x.artists.filter(([id]) => id !== keep).map(([id]): [string, string] => [id, keep]) : [];
+
+/** Missing music's tracks among `items`, each one "All gone" lets go (LS05): only tracks, never a parked library or a held
+ *  retired one, which have no track of their own. */
+export const goneTracks = (items: readonly HealthItem[]) => items.flatMap((x) => (x.track ? [x.track] : []));
+/** Whether a finding offers "All gone" (LS05): Missing music with tracks to let go, to an administrator. */
+export const allGone = (problem: string, items: readonly HealthItem[], admin: boolean) => problem === 'library:missing' && admin && goneTracks(items).length > 0;
 
 /** What can be done for `item` of `problem` (a finding's key, a files kind's `files-<kind>`), in today's order. */
 export function itemTools(problem: string, item: HealthItem, ctx: ToolsContext = {}): ToolKind[] {

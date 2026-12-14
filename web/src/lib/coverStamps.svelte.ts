@@ -4,6 +4,7 @@
 // address carries its stamp (lib/api albumCoverUrl), so a browser keeps a cover until it changes, and a changed one
 // shows everywhere at once, on every device, without anything being read again by hand.
 import { on, stream } from './events.svelte';
+import type { CoverStamps } from './generated/CoverStamps';
 
 export const coverStamps = $state<Record<string, string>>({});
 
@@ -11,9 +12,9 @@ async function read() {
   try {
     const r = await fetch('/api/covers/stamps');
     if (!r.ok) return;
-    const now = (await r.json()) as Record<string, string>;
+    const now = (await r.json()) as CoverStamps;
     for (const k of Object.keys(coverStamps)) if (!(k in now)) delete coverStamps[k];
-    for (const [k, v] of Object.entries(now)) if (coverStamps[k] !== v) coverStamps[k] = v;
+    for (const [k, v] of Object.entries(now)) if (v !== undefined && coverStamps[k] !== v) coverStamps[k] = v;
   } catch {
     // A server before 0.9.7 (no such call) or out of reach: covers as before, by their plain address.
   }

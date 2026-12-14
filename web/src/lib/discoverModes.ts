@@ -24,7 +24,7 @@ export type DiscoverMode = ReasonMode | SpotifyView;
 export const isSpotifyView = (v: unknown): v is SpotifyView => SPOTIFY_VIEWS.some((x) => x.value === v);
 export const isDiscoverMode = (v: unknown): v is DiscoverMode => DISCOVER_MODES.some((x) => x.value === v) || isSpotifyView(v);
 /** As much of a suggestion as the modes read (lib/api DiscoverAlbum). */
-export type Moded = { why: string[]; new_artist: boolean; year: number | null; mode?: ReasonMode; score?: number; released?: string; artist_plays?: number };
+export type Moded = { why: string[]; new_artist: boolean; year: number | null; mode?: ReasonMode | null; score?: number; released?: string | null; artist_plays?: number | null };
 /** Fresh's reach (the owner, 2026-10-29: the last three months). */
 export const FRESH_DAYS = 90;
 const DAY_MS = 86_400_000;

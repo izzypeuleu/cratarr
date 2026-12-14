@@ -1,0 +1,13 @@
+[package]
+name = "cratarr-test-utils"
+description = "What only tests use, shared by every package's tests: first, Cratarr's own code read as text, its production code alone"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+# Only tests use it: every package names this crate in its dev-dependencies alone, so no release build reaches it. It depends
+# on nothing.
+[lints]
+workspace = true

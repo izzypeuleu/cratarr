@@ -1,5 +1,6 @@
-// The browser end-to-end tests' two invented accounts (scripts/browser-e2e.sh): `ann`, an administrator (a server with
-// no accounts takes any caller as one), and `bob`, made by her once sign-in is asked. Their passwords are made here
+// The browser end-to-end tests' three invented accounts (scripts/browser-e2e.sh): `ann`, an administrator (a server with
+// no accounts takes any caller as one), and `bob` and `cy`, made by her once sign-in is asked. `cy` is accounts.e2e's alone:
+// it switches her library off and keeps it so, which on ann hid the fixture library from every file after it. Their passwords are made here
 // and written to the file named, one `name password` a line; never printed.
 //
 //   node e2e/accounts.mjs <server> <file>
@@ -11,6 +12,7 @@ if (!server || !file) throw new Error('usage: accounts.mjs <server> <file>');
 const accounts = [
   { name: 'ann', admin: true },
   { name: 'bob', admin: false },
+  { name: 'cy', admin: false },
 ].map((a) => ({ ...a, password: randomBytes(18).toString('base64url') }));
 const headers = { 'Content-Type': 'application/json', Origin: server };
 
@@ -28,6 +30,6 @@ const signIn = await fetch(`${server}/signin`, {
 });
 const cookie = (signIn.headers.getSetCookie?.() ?? []).map((c) => c.split(';')[0]).join('; ');
 if (!cookie) throw new Error(`${accounts[0].name} not signed in: ${signIn.status}`);
-await add(accounts[1], cookie);
+for (const a of accounts.slice(1)) await add(a, cookie);
 writeFileSync(file, accounts.map((a) => `${a.name} ${a.password}`).join('\n') + '\n', { mode: 0o600 });
 console.log(`accounts made: ${accounts.map((a) => a.name).join(', ')}`);

@@ -5,6 +5,7 @@ import type { AutoplayView } from "./AutoplayView";
 import type { FollowTarget } from "./FollowTarget";
 import type { Landing } from "./Landing";
 import type { MovedTo } from "./MovedTo";
+import type { Notice } from "./Notice";
 import type { PlayerLink } from "./PlayerLink";
 import type { QueueItem } from "./QueueItem";
 import type { QueueTrack } from "./QueueTrack";
@@ -12,9 +13,6 @@ import type { RadioBy } from "./RadioBy";
 import type { Repeat } from "./Repeat";
 import type { Sleep } from "./Sleep";
 
-/**
- * A player as Home Assistant and the pages see it.
- */
 export type PlayOnPlayer = { name: string, 
 /**
  * Connected now and heard from lately: commands reach it.
@@ -66,6 +64,10 @@ speed_x?: number, accel_x?: number,
  * Where its hold lands, as the player says (0.11.1): null once it holds no more; left out where it does not say.
  */
 landing?: Landing | null, 
+/**
+ * Its notice (RD1.4), as it says it: a page steering it shows it, once. Left out where it says none.
+ */
+notice?: Notice, 
 /**
  * The direction knob as the player says (0.9.12): `L` or `R`.
  */

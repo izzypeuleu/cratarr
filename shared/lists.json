@@ -1,0 +1,779 @@
+{
+  "about": "Each kind's list, declared once (SCENARIOS-DC1b LK1; DOMAIN-CORE §9), written by cratarr-rules' tests: per kind its conditions, switches (key, word, section; `device`: only the device answers it; `hides`: on, it leaves out what it names, else keeps only what it names: the one engine, LK4), orders (key, word, `down`: starts most first) and views; per place its kind and the order of its own that comes first. The server's filter and the page read only this. `lists`: the request and Soulseek lists (SCENARIOS-DC2 LI1-LI5).",
+  "kinds": [
+    {
+      "kind": "record",
+      "conditions": true,
+      "switches": [
+        {
+          "key": "favourites",
+          "word": "Favourites only"
+        },
+        {
+          "key": "unplayed",
+          "word": "Unplayed only"
+        },
+        {
+          "key": "topRated",
+          "word": "4 stars and up"
+        },
+        {
+          "key": "here",
+          "word": "Available offline",
+          "device": true
+        }
+      ],
+      "orders": [
+        {
+          "key": "artist",
+          "word": "Artist",
+          "down": false
+        },
+        {
+          "key": "title",
+          "word": "Title",
+          "down": false
+        },
+        {
+          "key": "year",
+          "word": "Year",
+          "down": false
+        },
+        {
+          "key": "added",
+          "word": "Added",
+          "down": false
+        },
+        {
+          "key": "plays",
+          "word": "Plays",
+          "down": true,
+          "reads": "use"
+        },
+        {
+          "key": "played",
+          "word": "Last played",
+          "down": true,
+          "reads": "use"
+        },
+        {
+          "key": "rating",
+          "word": "Rating",
+          "down": true,
+          "reads": "use"
+        },
+        {
+          "key": "quality",
+          "word": "Quality",
+          "down": true
+        },
+        {
+          "key": "tracks",
+          "word": "Tracks",
+          "down": true
+        },
+        {
+          "key": "length",
+          "word": "Length",
+          "down": true
+        }
+      ],
+      "views": [
+        "rows",
+        "grid",
+        "table",
+        "flow"
+      ],
+      "columns": {
+        "saved_as": "albums",
+        "list": [
+          {
+            "id": "year",
+            "word": "Year",
+            "width": 48,
+            "end": true,
+            "order": "year"
+          },
+          {
+            "id": "tracks",
+            "word": "Tracks",
+            "width": 52,
+            "end": true,
+            "order": "tracks"
+          },
+          {
+            "id": "length",
+            "word": "Length",
+            "width": 64,
+            "end": true,
+            "order": "length"
+          },
+          {
+            "id": "added",
+            "word": "Added",
+            "width": 96,
+            "order": "added"
+          },
+          {
+            "id": "plays",
+            "word": "Plays",
+            "width": 52,
+            "end": true,
+            "order": "plays"
+          },
+          {
+            "id": "lastPlayed",
+            "word": "Last played",
+            "width": 96,
+            "order": "played"
+          },
+          {
+            "id": "quality",
+            "word": "Quality",
+            "width": 120,
+            "order": "quality"
+          },
+          {
+            "id": "rating",
+            "word": "Rating",
+            "width": 76,
+            "order": "rating"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "track",
+      "conditions": true,
+      "switches": [
+        {
+          "key": "favourites",
+          "word": "Favourites only"
+        },
+        {
+          "key": "unplayed",
+          "word": "Unplayed only"
+        },
+        {
+          "key": "missing",
+          "word": "Hide missing tracks",
+          "hides": true
+        },
+        {
+          "key": "here",
+          "word": "Available offline",
+          "device": true
+        }
+      ],
+      "orders": [
+        {
+          "key": "title",
+          "word": "Title",
+          "down": false
+        },
+        {
+          "key": "artist",
+          "word": "Artist",
+          "down": false
+        },
+        {
+          "key": "albumArtist",
+          "word": "Album artist",
+          "down": false
+        },
+        {
+          "key": "album",
+          "word": "Album",
+          "down": false
+        },
+        {
+          "key": "year",
+          "word": "Year",
+          "down": false
+        },
+        {
+          "key": "track",
+          "word": "Track number",
+          "down": false
+        },
+        {
+          "key": "length",
+          "word": "Length",
+          "down": true
+        },
+        {
+          "key": "tempo",
+          "word": "Tempo",
+          "down": false
+        },
+        {
+          "key": "plays",
+          "word": "Plays",
+          "down": true
+        },
+        {
+          "key": "lastPlayed",
+          "word": "Last played",
+          "down": true
+        },
+        {
+          "key": "added",
+          "word": "Added",
+          "down": true
+        }
+      ],
+      "views": [
+        "rows",
+        "columns"
+      ],
+      "columns": {
+        "saved_as": "tracks",
+        "list": [
+          {
+            "id": "album",
+            "word": "Album",
+            "width": 200,
+            "grow": true,
+            "order": "album"
+          },
+          {
+            "id": "tempo",
+            "word": "Tempo",
+            "width": 56,
+            "end": true,
+            "order": "tempo"
+          },
+          {
+            "id": "plays",
+            "word": "Plays",
+            "width": 52,
+            "end": true,
+            "order": "plays"
+          },
+          {
+            "id": "lastPlayed",
+            "word": "Last played",
+            "width": 96,
+            "order": "lastPlayed"
+          },
+          {
+            "id": "added",
+            "word": "Added",
+            "width": 96,
+            "order": "added"
+          },
+          {
+            "id": "year",
+            "word": "Year",
+            "width": 48,
+            "end": true,
+            "order": "year"
+          },
+          {
+            "id": "albumArtist",
+            "word": "Album artist",
+            "width": 160,
+            "grow": true,
+            "order": "albumArtist"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "playlist",
+      "conditions": true,
+      "switches": [
+        {
+          "key": "favourites",
+          "word": "Favourites only"
+        },
+        {
+          "key": "mine",
+          "word": "Mine only"
+        }
+      ],
+      "orders": [
+        {
+          "key": "name",
+          "word": "Name",
+          "down": false
+        },
+        {
+          "key": "tracks",
+          "word": "Tracks",
+          "down": true
+        },
+        {
+          "key": "length",
+          "word": "Length",
+          "down": true,
+          "reads": "facts"
+        },
+        {
+          "key": "lastPlayed",
+          "word": "Last played",
+          "down": true,
+          "reads": "facts"
+        },
+        {
+          "key": "missing",
+          "word": "Missing",
+          "down": true
+        }
+      ],
+      "views": [
+        "chips",
+        "table"
+      ],
+      "columns": {
+        "saved_as": "playlists",
+        "list": [
+          {
+            "id": "length",
+            "word": "Length",
+            "width": 72,
+            "end": true,
+            "order": "length"
+          },
+          {
+            "id": "genres",
+            "word": "Genres",
+            "width": 180,
+            "grow": true
+          },
+          {
+            "id": "lastPlayed",
+            "word": "Last played",
+            "width": 96,
+            "order": "lastPlayed"
+          },
+          {
+            "id": "changed",
+            "word": "Changed",
+            "width": 96
+          },
+          {
+            "id": "unplayed",
+            "word": "Unplayed",
+            "width": 72,
+            "end": true
+          },
+          {
+            "id": "missing",
+            "word": "Missing",
+            "width": 64,
+            "end": true,
+            "order": "missing"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "crate",
+      "conditions": true,
+      "switches": [
+        {
+          "key": "no-built-in",
+          "word": "Hide built-in crates",
+          "hides": true
+        }
+      ],
+      "orders": [
+        {
+          "key": "name",
+          "word": "Name",
+          "down": false
+        },
+        {
+          "key": "tracks",
+          "word": "Tracks",
+          "down": true
+        },
+        {
+          "key": "length",
+          "word": "Length",
+          "down": true
+        },
+        {
+          "key": "unplayed",
+          "word": "Unplayed",
+          "down": true
+        },
+        {
+          "key": "newWeek",
+          "word": "New this week",
+          "down": true
+        }
+      ],
+      "views": [
+        "chips",
+        "table"
+      ]
+    },
+    {
+      "kind": "artist",
+      "conditions": false,
+      "switches": [
+        {
+          "key": "favourites",
+          "word": "Favourites only"
+        },
+        {
+          "key": "unplayed",
+          "word": "Unplayed only"
+        },
+        {
+          "key": "topRated",
+          "word": "4 stars and up"
+        }
+      ],
+      "orders": [
+        {
+          "key": "name",
+          "word": "Name",
+          "down": false
+        },
+        {
+          "key": "records",
+          "word": "Records",
+          "down": true
+        }
+      ],
+      "views": [
+        "cards",
+        "rows"
+      ],
+      "columns": {
+        "saved_as": "composers",
+        "list": [
+          {
+            "id": "records",
+            "word": "Records",
+            "width": 64,
+            "end": true,
+            "order": "records"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "discover",
+      "conditions": false,
+      "switches": [
+        {
+          "key": "no-source:ListenBrainz",
+          "word": "ListenBrainz",
+          "section": "Sources",
+          "invert": true,
+          "hides": true
+        },
+        {
+          "key": "no-source:Last.fm",
+          "word": "Last.fm",
+          "section": "Sources",
+          "invert": true,
+          "hides": true
+        },
+        {
+          "key": "no-source:MusicBrainz",
+          "word": "MusicBrainz",
+          "section": "Sources",
+          "invert": true,
+          "hides": true
+        },
+        {
+          "key": "no-favourite-artists",
+          "word": "Favourite artists",
+          "section": "Leave out",
+          "hides": true
+        },
+        {
+          "key": "no-library-artists",
+          "word": "In your library",
+          "section": "Leave out",
+          "hides": true
+        },
+        {
+          "key": "no-unplayable",
+          "word": "Unplayable",
+          "section": "Leave out",
+          "hides": true
+        },
+        {
+          "key": "no-monitored",
+          "word": "Requested",
+          "section": "Leave out",
+          "hides": true
+        }
+      ],
+      "orders": [],
+      "views": []
+    },
+    {
+      "kind": "spotify",
+      "conditions": false,
+      "switches": [
+        {
+          "key": "no-in",
+          "word": "In your library",
+          "section": "Leave out",
+          "hides": true
+        },
+        {
+          "key": "no-partly",
+          "word": "Partly there",
+          "section": "Leave out",
+          "hides": true
+        },
+        {
+          "key": "no-requested",
+          "word": "Requested",
+          "section": "Leave out",
+          "hides": true
+        }
+      ],
+      "orders": [],
+      "views": []
+    }
+  ],
+  "places": [
+    {
+      "place": "library",
+      "kind": "record"
+    },
+    {
+      "place": "artist_records",
+      "kind": "record"
+    },
+    {
+      "place": "label",
+      "kind": "record"
+    },
+    {
+      "place": "downloads",
+      "kind": "record"
+    },
+    {
+      "place": "playlist",
+      "kind": "track",
+      "own": {
+        "key": "own",
+        "word": "Playlist order",
+        "down": false
+      }
+    },
+    {
+      "place": "album",
+      "kind": "track",
+      "own": {
+        "key": "own",
+        "word": "Track number",
+        "down": false
+      }
+    },
+    {
+      "place": "artist_tracks",
+      "kind": "track",
+      "own": {
+        "key": "own",
+        "word": "Newest album first",
+        "down": false
+      }
+    },
+    {
+      "place": "crate",
+      "kind": "track",
+      "own": {
+        "key": "bestMatch",
+        "word": "Best match",
+        "down": false
+      }
+    },
+    {
+      "place": "playlists",
+      "kind": "playlist"
+    },
+    {
+      "place": "add_to_playlist",
+      "kind": "playlist",
+      "own": {
+        "key": "playing",
+        "word": "Ticked first",
+        "down": false
+      },
+      "offers": [
+        "name",
+        "tracks",
+        "playing"
+      ]
+    },
+    {
+      "place": "crates",
+      "kind": "crate",
+      "own": {
+        "key": "own",
+        "word": "As made",
+        "down": false
+      }
+    },
+    {
+      "place": "artists",
+      "kind": "artist"
+    },
+    {
+      "place": "composers",
+      "kind": "artist"
+    },
+    {
+      "place": "discover",
+      "kind": "discover"
+    },
+    {
+      "place": "spotify",
+      "kind": "spotify"
+    }
+  ],
+  "lists": [
+    {
+      "kind": "soulseek",
+      "groups": [
+        {
+          "id": "looking",
+          "title": "Looking for it",
+          "states": [
+            "searching"
+          ],
+          "folded": false,
+          "newest_first": false
+        },
+        {
+          "id": "found",
+          "title": "Found",
+          "states": [
+            "found"
+          ],
+          "folded": false,
+          "newest_first": false
+        },
+        {
+          "id": "on_its_way",
+          "title": "On its way",
+          "states": [
+            "picked",
+            "fetching",
+            "fetched",
+            "checking",
+            "placing"
+          ],
+          "folded": false,
+          "newest_first": false
+        },
+        {
+          "id": "not_found_yet",
+          "title": "Not found yet",
+          "states": [
+            "waiting"
+          ],
+          "folded": false,
+          "newest_first": false
+        },
+        {
+          "id": "stuck",
+          "title": "Stuck",
+          "states": [
+            "stuck"
+          ],
+          "folded": false,
+          "newest_first": false
+        },
+        {
+          "id": "done",
+          "title": "Done",
+          "states": [
+            "placed"
+          ],
+          "folded": true,
+          "newest_first": true
+        }
+      ],
+      "filters": [],
+      "orders": [
+        "asked"
+      ]
+    },
+    {
+      "kind": "request",
+      "groups": [
+        {
+          "id": "waiting",
+          "title": "Waiting",
+          "states": [
+            "waits",
+            "looking",
+            "not_found_yet",
+            "stuck",
+            "switched_off",
+            "held"
+          ],
+          "folded": false,
+          "newest_first": false
+        },
+        {
+          "id": "found",
+          "title": "Found",
+          "states": [
+            "waits_for_pick"
+          ],
+          "folded": false,
+          "newest_first": false
+        },
+        {
+          "id": "fetching",
+          "title": "On its way",
+          "states": [
+            "fetching",
+            "fetched",
+            "checking",
+            "placing",
+            "partly"
+          ],
+          "folded": false,
+          "newest_first": false
+        },
+        {
+          "id": "arrived",
+          "title": "Arrived",
+          "states": [
+            "arrived"
+          ],
+          "folded": false,
+          "newest_first": false
+        },
+        {
+          "id": "done",
+          "title": "Done",
+          "states": [
+            "delivered",
+            "rejected",
+            "taken_back",
+            "asked_twice",
+            "merged",
+            "declined",
+            "done"
+          ],
+          "folded": true,
+          "newest_first": true
+        }
+      ],
+      "filters": [
+        "standing",
+        "fetcher",
+        "mine"
+      ],
+      "orders": [
+        "asked",
+        "delivered"
+      ]
+    }
+  ]
+}

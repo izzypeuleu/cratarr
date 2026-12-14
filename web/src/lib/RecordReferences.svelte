@@ -9,13 +9,19 @@
   import { clockText } from './remote.svelte';
   import { loadHealth } from './healthReport.svelte';
   import { me } from './me.svelte';
-  import { TRACKLIST } from './recordNotHad';
+  import { TRACKLIST } from './recordPage';
+  import { on } from './events.svelte';
+  import { namesRecord, type Changed } from './recordCache';
+  import { recordOf } from './cache.svelte';
+  import { secondaryLines, typeLine } from './sheet/record';
   import Notice from './Notice.svelte';
   import PageLoading from './PageLoading.svelte';
   import Group from './settings/Group.svelte';
   import Item from './settings/Item.svelte';
   import ValueSheet from './settings/ValueSheet.svelte';
   import { toast } from './toast.svelte';
+  import { pendingLines } from './pendingReads';
+  import { when } from './settings/when';
 
   let { album, onchange }: { album: string; onchange?: () => void } = $props();
 
@@ -31,6 +37,16 @@
     );
     return () => (gone = true);
   });
+  // The record's read (`record:read`: begun by its open, a Confirm or a pasted link, the PUT's answer's `task`) reaches the page by
+  // `changed` for the record (LOOKUPS Found 10, RV12): the references are read again as it lands.
+  $effect(() => on<Changed>('changed', (c) => namesRecord(c, album) && again++));
+  // The record's type and what it is by (VR39's `type_why`), from its one entity: facts, the same from any place.
+  const rec = recordOf(() => ({ id: album, place: { from: 'page' } }));
+  const typeSaid = $derived(rec.shown?.entity ? typeLine(rec.shown.entity.properties) : null);
+  // Its secondary types, each naming the sources that say it (VR49).
+  const secondaries = $derived(rec.shown?.entity ? secondaryLines(rec.shown.entity.properties) : []);
+  // What of it waits to be read, and why (RN2.3): the entity's pending reads, with each read of it.
+  const pending = $derived(pendingLines(rec.shown?.entity?.pending, when));
   // The record's own lengths, beside the sources' where any gives them.
   const timed = $derived(refs?.sources.filter((x) => x.lengths?.some((ms) => ms > 0)) ?? []);
   let rows = $state<PlaylistRow[] | null>(null);
@@ -80,6 +96,8 @@
 {:else}
   {@const r = refs}
   <Group>
+    {#if typeSaid}<Item name="Type" line={typeSaid} />{/if}
+    {#each secondaries as s (s.name)}<Item name={s.name} line={s.line} />{/each}
     {#each r.sources as x (x.source)}
       {@const counts = r.counting === x.source}
       <Item lead={LEAD[x.state]} name={NAME[x.source] ?? x.source} line={lineOf(x)} tone={x.state === 'differs' ? 'warn' : null} value={counts ? TRACKLIST : null} busy={busy === x.source} wrap>
@@ -89,6 +107,7 @@
         {#if me.admin && !counts && x.state !== 'missing'}<button disabled={!!busy} onclick={() => void choose(x.source, { counting: x.source })}>Use this</button>{/if}
       </Item>
     {/each}
+    {#each pending as l (l.key)}<Item lead="off" name={l.name} line={l.line} />{/each}
   </Group>
   {#if timed.length}
     <Group title="Lengths">

@@ -48,6 +48,13 @@ function buildOf(o) {
   return typeof version === 'string' && version && typeof build === 'string' && build ? { version, build } : null;
 }
 
+/** A health check's answer as Cratarr's (`GET /api/health`): {instance, web}, `web` its page's build or null; null where the
+ *  answer is not Cratarr's. Known by its status and its install's id, as the Android app knows it (Reach.isCratarr). */
+function healthOf(body) {
+  if (!body || typeof body !== 'object' || body.status !== 'ok' || typeof body.instance !== 'string' || !body.instance) return null;
+  return { instance: body.instance, web: buildOf(body.web) };
+}
+
 /** Two releases (X.Y.Z) in order: negative when `a` is the older. A part that is not a number counts as 0. */
 function compare(a, b) {
   const parts = (v) => v.split('.').map((n) => (/^\d+$/.test(n) ? Number(n) : 0));
@@ -188,4 +195,4 @@ function ownPage(dir, told, { waitMs = WAIT_MS, awayMs = AWAY_MS } = {}) {
   return { own, files, serves, fileFor, answer, away, reached };
 }
 
-module.exports = { CRATARRS, WAIT_MS, AWAY_MS, buildOf, compare, prefer, ownPage };
+module.exports = { CRATARRS, WAIT_MS, AWAY_MS, buildOf, compare, healthOf, prefer, ownPage };

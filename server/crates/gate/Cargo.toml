@@ -1,0 +1,33 @@
+[package]
+name = "cratarr-gate"
+description = "Cratarr's file gate: writing tags, moving files, the trash"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[features]
+# Test helpers and hooks, for the tests of the crates above: only dev-dependencies turn it on (SPLIT-PLAN 5.4).
+test-utils = ["cratarr-fetchers/test-utils"]
+
+[dependencies]
+cratarr-fetchers.workspace = true
+anyhow.workspace = true
+image.workspace = true
+libc.workspace = true
+lofty.workspace = true
+sha2.workspace = true
+tracing.workspace = true
+# SE3: named directly, the re-export chain gone
+cratarr-core.workspace = true
+cratarr-media.workspace = true
+cratarr-store.workspace = true
+cratarr-catalogue.workspace = true
+
+[dev-dependencies]
+cratarr-fetchers = { workspace = true, features = ["test-utils"] }
+cratarr-domain.workspace = true
+
+[lints]
+workspace = true

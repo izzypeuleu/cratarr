@@ -6,6 +6,7 @@
   import { onMount } from 'svelte';
   import Icon from '../lib/Icon.svelte';
   import { ask, GuestError, hello, mine, now, search, type GuestAsked, type GuestNow, type GuestTrack } from './api';
+  import { nowCover } from './now';
 
   const NAME = 'cratarr.guestName';
   const kept = () => {
@@ -109,7 +110,7 @@
     {#if playing?.track}
       {@const t = playing.track}
       <section class="now" aria-label="Playing now">
-        {#if t.cover}<img src={t.cover} alt="" />{/if}
+        {#if nowCover(playing)}<img src={nowCover(playing)} alt="" />{/if}
         <div><small>{playing.playing === false ? 'Paused' : 'Playing'}</small><strong>{t.name}</strong><span>{t.artist ?? ''}</span></div>
       </section>
     {/if}

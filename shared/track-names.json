@@ -1,0 +1,120 @@
+{
+  "about": "A track's words (SCENARIOS-DC1 OBJ5), written by the rules crate's tests: its title (its name, else its file's) and its second line (its credit by credit_text, then ' · ' and its record's title line), one rule for the page, the app and the device. `titles`: a title as shown beside a credit naming its featured guests (SCENARIOS-CRED CRED.28, title_shown): only the bracket naming a guest the credit features goes.",
+  "cases": [
+    {
+      "name": "Pier",
+      "file": "Glass Harbour/Night Ferry/01 Pier.flac",
+      "artists": [
+        "Glass Harbour"
+      ],
+      "record": "Night Ferry",
+      "title": "Pier",
+      "line": "Glass Harbour · Night Ferry"
+    },
+    {
+      "name": "Hydra",
+      "file": "Deep Harbour/01 Hydra.flac",
+      "artists": [
+        "Commodo",
+        "Alfa Mist"
+      ],
+      "record": "Deep Harbour",
+      "title": "Hydra",
+      "line": "Commodo & Alfa Mist · Deep Harbour"
+    },
+    {
+      "name": "Echo",
+      "file": "Deep Harbour/03 Echo.flac",
+      "artists": [
+        "Anz",
+        "Commodo",
+        "Alfa Mist"
+      ],
+      "record": "Deep Harbour",
+      "title": "Echo",
+      "line": "Anz, Commodo & Alfa Mist · Deep Harbour"
+    },
+    {
+      "name": null,
+      "file": "Kite Theory/Answered/02 Lamplight.mp3",
+      "artists": [
+        "Kite Theory"
+      ],
+      "record": "Answered",
+      "title": "02 Lamplight",
+      "line": "Kite Theory · Answered"
+    },
+    {
+      "name": "  ",
+      "file": "Kite Theory/Answered/03 Morning.mp3",
+      "artists": [],
+      "record": "Answered",
+      "title": "03 Morning",
+      "line": "Answered"
+    },
+    {
+      "name": "Interlude",
+      "file": "loose/Interlude.flac",
+      "artists": [
+        "Kite Theory"
+      ],
+      "record": "",
+      "title": "Interlude",
+      "line": "Kite Theory"
+    }
+  ],
+  "titles": [
+    {
+      "title": "Harbour (feat. Tamsin Kell)",
+      "featured": [
+        "Tamsin Kell"
+      ],
+      "shown": "Harbour"
+    },
+    {
+      "title": "Sloth (feat. Oda Brenn) [Live]",
+      "featured": [
+        "Oda Brenn"
+      ],
+      "shown": "Sloth [Live]"
+    },
+    {
+      "title": "Song (feat. Friends)",
+      "featured": [],
+      "shown": "Song (feat. Friends)"
+    },
+    {
+      "title": "Tide (feat. Oda Brenn)",
+      "featured": [],
+      "shown": "Tide (feat. Oda Brenn)"
+    },
+    {
+      "title": "Tide (feat. Oda Brenn)",
+      "featured": [
+        "Tamsin Kell"
+      ],
+      "shown": "Tide (feat. Oda Brenn)"
+    },
+    {
+      "title": "Night (Remix) [feat. Oda Brenn]",
+      "featured": [
+        "oda brenn"
+      ],
+      "shown": "Night (Remix)"
+    },
+    {
+      "title": "Harbour (Featuring Tamsin Kell)",
+      "featured": [
+        "Tamsin Kell"
+      ],
+      "shown": "Harbour"
+    },
+    {
+      "title": "Embrace (feat. Kerys Lae & Loïc Brenn)",
+      "featured": [
+        "Kerys Lae & Loïc Brenn"
+      ],
+      "shown": "Embrace"
+    }
+  ]
+}

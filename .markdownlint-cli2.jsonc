@@ -1,0 +1,16 @@
+// Markdown lint (markdownlint-cli2) of the documentation's layers. The documents from before join as each moves into them;
+// SUMMARY.md is mdBook's own form.
+{
+  "config": {
+    "default": true,
+    "MD013": { "line_length": 130, "code_blocks": false, "tables": false },
+    "MD024": { "siblings_only": true }
+  },
+  "globs": [
+    "docs/README.md",
+    "docs/tutorials/**/*.md",
+    "docs/how-to/**/*.md",
+    "docs/reference/**/*.md",
+    "docs/explanation/**/*.md"
+  ]
+}

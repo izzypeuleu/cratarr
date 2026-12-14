@@ -27,6 +27,7 @@
     subsonic: 'Subsonic',
     imports: 'Imports',
     server: 'Server',
+    page: 'Page',
   };
   const areaName = (a: string) => AREA_NAMES[a] ?? a;
   const PAGE = 200;
@@ -220,6 +221,9 @@
 
 <Group title="Log">
   {#snippet tail()}
+    <!-- The log's file for a bug report, as Finamp's logs have their export: in the Log group's header beside its Filter, not
+         in the bar (the top bar's glass, plans.md 0.19). -->
+    <a class="filter" href="/api/diagnostics/download" download aria-label="Download" title="Download"><Icon name="download" size={18} /></a>
     <button class="filter" class:on={filtered} aria-label="Filter" title="Filter" onclick={() => (filtering = true)}><Icon name="filter" size={18} /></button>
   {/snippet}
   {#if error}<Item lead="bad" name={error} />{/if}

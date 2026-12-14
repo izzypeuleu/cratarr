@@ -83,14 +83,15 @@ object DeviceAnswers {
         LinkLog.add(app, "info", "answers", "answered", "kind" to kind, "ms" to ms, "cold" to cold)
     }
 
-    /** What comes next among what plays here, as Cratarr's answer has it; null where nothing is kept to answer from. */
-    fun pick(context: Context, asked: JSONObject, here: List<String>): JSONArray? {
+    /** What comes next among what plays here, as Cratarr's answer has it (`{tracks, why?}`, its JSON); null where nothing is kept to
+     *  answer from. */
+    fun pick(context: Context, asked: JSONObject, here: List<String>): String? {
         val full = JSONObject(asked.toString())
             .put("ask", "pick")
             .put("here", JSONArray(here))
             .put("draw", Random.nextLong(Long.MAX_VALUE shr 11))
             .put("now", System.currentTimeMillis() / 1000)
-        return ask(context, full.toString())?.let { JSONObject(it).optJSONArray("tracks") }
+        return ask(context, full.toString())
     }
 
     /** The page's question, whole in its `ask`. */

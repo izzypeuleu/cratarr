@@ -3,7 +3,7 @@
 // `playback` (the owner, 2026-10-26: "no errors when it breaks, so we need better instrumentation"): what the browser's
 // player did with each track, every refusal and stall included, so a track that will not play on one browser (Safari on
 // iOS) says why.
-export type LogLine = { seq: number; at: number; level: 'info' | 'warn'; area: 'playon' | 'playback'; what: string; fields: Record<string, unknown> };
+export type LogLine = { seq: number; at: number; level: 'info' | 'warn'; area: 'playon' | 'playback' | 'page'; what: string; fields: Record<string, unknown> };
 export const logLines: LogLine[] = [];
 let seq = 0;
 /** The newest line's number. */

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 
 const { approvePayload, anyOver, copyOf, foundIds, itemEnd, itemLine, itemTone, keptTicks, lookedFor, tickable, underWay } = await import('../src/lib/trackIntake.ts');
 
-const copy = (id: string, lossless = true) => ({
+const copy = (id: number, lossless = true) => ({
   id,
   user: 'someone',
   file: `Music\\${id}.flac`,
@@ -30,8 +30,8 @@ const item = (id: string, state: State, extra: Record<string, unknown> = {}) => 
   title: 'Harbour Lights',
   recording: 'r1',
   state,
-  candidates: state === 'found' ? [copy('c1'), copy('c2', false)] : [],
-  chosen: state === 'found' ? 'c1' : null,
+  candidates: state === 'found' ? [copy(0), copy(1, false)] : [],
+  chosen: state === 'found' ? 0 : null,
   ...extra,
 });
 
@@ -39,7 +39,7 @@ test('each state says where it stands; a found one its chosen copy, or the one p
   assert.equal(itemLine(item('1', 'queued')), 'Waiting to be looked for');
   assert.equal(itemLine(item('1', 'searching')), 'Looking for it');
   assert.equal(itemLine(item('1', 'found')), 'FLAC 16/44.1 · 30 MB · free slot · someone');
-  assert.equal(itemLine(item('1', 'found'), 'c2'), 'MP3 320 kbps · 30 MB · free slot · someone');
+  assert.equal(itemLine(item('1', 'found'), 1), 'MP3 320 kbps · 30 MB · free slot · someone');
   assert.equal(itemLine(item('1', 'none')), 'Not found');
   assert.equal(itemLine(item('1', 'none', { misses: 3, due: 1_000 + 4 * 3600 }), undefined, 1_000), 'Not found · 3 times · again in 4 hours');
   assert.equal(itemLine(item('1', 'none', { misses: 4, due: 1_000 + 7 * 86_400 }), undefined, 1_000), 'Not found · 4 times · again in 7 days');
@@ -69,14 +69,34 @@ test('only a found track with a copy can be ticked; Tick all found takes those',
 test('Add sends only the ticked found ones, each with its picked copy, else its chosen one', () => {
   const items = [item('1', 'found'), item('2', 'found'), item('3', 'none'), item('4', 'found')];
   const ticked = new Set(['1', '2', '3']);
-  assert.deepEqual(approvePayload(items, ticked, { 2: 'c2' }), [
-    { id: '1', candidate: 'c1' },
-    { id: '2', candidate: 'c2' },
+  assert.deepEqual(approvePayload(items, ticked, { 2: 1 }), [
+    { id: '1', candidate: 0 },
+    { id: '2', candidate: 1 },
   ]);
   // Nothing ticked, nothing sent.
   assert.deepEqual(approvePayload(items, new Set(), {}), []);
   // A pick no longer among its copies falls back to the chosen one.
-  assert.equal(copyOf(item('1', 'found'), 'gone')?.id, 'c1');
+  assert.equal(copyOf(item('1', 'found'), 7)?.id, 0);
+});
+
+test("the server numbers a track's copies from 0 and chooses the first: that copy shows, and Add sends it", () => {
+  const found = item('1', 'found', { candidates: [copy(0), copy(1, false)], chosen: 0 });
+  assert.equal(copyOf(found, undefined)?.id, 0);
+  assert.notEqual(itemLine(found, undefined, 0), 'Not found');
+  assert.deepEqual(approvePayload([found], new Set(['1']), {}), [{ id: '1', candidate: 0 }]);
+  // Picking the first again, after another: it is the one sent.
+  const second = item('2', 'found', { candidates: [copy(0), copy(1, false)], chosen: 1 });
+  assert.deepEqual(approvePayload([second], new Set(['2']), { 2: 0 }), [{ id: '2', candidate: 0 }]);
+});
+
+test("the server numbers a track's copies from 0 and chooses the first: that copy shows, and Add sends it", () => {
+  const found = item('1', 'found', { candidates: [{ ...copy('c1'), id: 0 }, { ...copy('c2', false), id: 1 }], chosen: 0 });
+  assert.equal(copyOf(found, undefined)?.id, 0);
+  assert.notEqual(itemLine(found, undefined, 0), 'Not found');
+  assert.deepEqual(approvePayload([found], new Set(['1']), {}), [{ id: '1', candidate: 0 }]);
+  // Picking the first again, after another: it is the one sent.
+  const second = item('2', 'found', { candidates: [{ ...copy('c1'), id: 0 }, { ...copy('c2', false), id: 1 }], chosen: 1 });
+  assert.deepEqual(approvePayload([second], new Set(['2']), { 2: 0 }), [{ id: '2', candidate: 0 }]);
 });
 
 test('asked again while it runs or a track is on its way in; Clear finished where any is over', () => {

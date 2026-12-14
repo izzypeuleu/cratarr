@@ -23,4 +23,4 @@ seed?: Array<string>,
  * What it plays inside, only its tracks, endlessly ("Play as radio"; decision 0094: a crate, a playlist, a record,
  * an artist or tracks).
  */
-within?: Within, };
+within?: Within | null, };

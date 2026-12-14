@@ -30,6 +30,13 @@ import java.util.concurrent.Executors
  * the position is counted on from the report's moment on Cratarr's clock ([Clock]).
  */
 @OptIn(UnstableApi::class)
+/** What a remote player's notification says of its track: title, artist and album, the track's own, else the view's. */
+internal fun shownText(track: JSONObject, view: JSONObject): Triple<String, String, String> = Triple(
+    track.text("name").ifEmpty { view.text("title") },
+    track.text("artist").ifEmpty { view.text("artist") },
+    track.text("album").ifEmpty { view.text("album") },
+)
+
 class RemotePlayer(private val service: PlayerService, private val prefs: Prefs) : SimpleBasePlayer(Looper.getMainLooper()) {
     private val main = android.os.Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor()
@@ -146,10 +153,11 @@ class RemotePlayer(private val service: PlayerService, private val prefs: Prefs)
         val server = prefs.serverUrl?.trimEnd('/')
         val source = track.optString("source")
         val id = track.optString("id")
+        val (title, artist, album) = shownText(track, v)
         val metadata = MediaMetadata.Builder()
-            .setTitle(track.optString("name").ifEmpty { v.optString("title") })
-            .setArtist(track.optString("artist").ifEmpty { v.optString("artist") })
-            .setAlbumTitle(track.optString("album").ifEmpty { v.optString("album") })
+            .setTitle(title)
+            .setArtist(artist)
+            .setAlbumTitle(album)
             .apply { if (server != null && id.isNotEmpty()) setArtworkUri(Uri.parse("$server/api/cover/$source/$id")) }
             .build()
         val item = MediaItem.Builder().setMediaId("$source/$id").setMediaMetadata(metadata).build()

@@ -43,3 +43,15 @@ export function askedFor(mine: readonly Mine[], x: { record?: string | null; rel
 
 /** A Want that failed, in words: out of reach it needs Cratarr, as a record not had does; else the server's words. */
 export const wantFailed = (words: string | null, unreached: boolean) => (unreached ? 'Wanting needs Cratarr.' : (words ?? 'Could not ask for it'));
+
+/** A Bandcamp album's Want, or Requested, as one entry (the owner, 2026-12-07: its sheet's Discover group and its page's action
+ *  row alike, lib/bandcampWant): a Discover suggestion's where it is one, else its album's; none while neither is known. Whether
+ *  the account has asked for it, whether it may. Pure. */
+export function wantEntry(
+  suggestion: { asked: boolean; may: boolean } | null,
+  other: { asked: boolean; may: boolean } | null,
+): { asked: boolean; may: boolean; of: 'suggestion' | 'album' } | null {
+  if (suggestion) return { asked: suggestion.asked, may: suggestion.may, of: 'suggestion' };
+  if (other) return { asked: other.asked, may: other.may, of: 'album' };
+  return null;
+}

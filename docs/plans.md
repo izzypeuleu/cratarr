@@ -8,150 +8,235 @@ and the pages, and the app shows the server's pages, with a native player under 
 offline play (0038), but it only knows what the server tells it. Each plan below asks the phone, or a car, to know
 something the server doesn't.
 
-## The runway (the owner, 2026-10-30)
+## The runway
 
-What comes after 0.10, in order. Each becomes a decision when it is taken up.
+What comes next: the one place it is written ([0112](decisions/0112-how-the-runway-is-planned.md) sets how). Only the current
+version and the next two carry numbers; each has a file of its own in [versions](versions) holding its detail, and is listed
+here one item to a line, with a rough size (S, M, L). After them, themes in rough order, numbered when they move up. A version
+has one theme; an item enters it only when it serves that theme. Self-contained page or app items (no server change, nothing
+needed from an unreleased version, no other half waiting) ride point releases between versions instead, from the live
+release branch (now release/0.18: 0.18.10, 0.18.11), each landed on trunk too. 0.19's page items broke this rule and
+stay there, built already (the owner, 2026-12-07); a new item is checked against it as it is placed. The why lives in
+[decisions](decisions) and the scenarios; what each release changed is in its What's new; history is in git.
 
-- **0.11: quick crates.** A crate made from a few typed terms: a genre, an artist meaning "sounds like" that artist,
-  a label or an album, each a chip that can switch between "like" and "by"; filtered first, then ranked, with a
-  closeness cutoff and the artist's own tracks left out. (The Library's Tracks page already went, in 0.10.) With it: a
-  mark on the tracks that have other versions, and a spike of the rules crate inside the Android app, behind a switch.
-  *On trunk:* quick crates (the closeness curve counted among the crate's other words still to come), labels in
-  search, the other-versions mark, the spike (done: one crossing per frame for 0075), the server's capabilities, the
-  page served from a folder, and the apps' own pages ([whats-new-0.11](whats-new-0.11.md)).
-- **0.12: Classical's works and movements** (a composer, their works, each work's recordings, movements grouped under
-  their work), with offline first's steps 2 and 3 whole beside it: Downloads an offline shelf, and nothing done offline
-  lost, playlist edits included (the server's change log; below). Modes per server moved to 0.13 (the owner,
-  2026-10-30: deferred, the change log pulled forward instead). *On trunk:* all of it, and with it Grab a crate as a
-  sentence, snippets, one search matcher, the steady waveform, one table head, menus on search results and works,
-  and menus that offer only what works away ([whats-new-0.12](whats-new-0.12.md)); works in global search wait for
-  the server's search kind.
-- **0.13: what preview.3 holds, frozen** (the owner, 2026-11-01: what remains moves on rather than holding the release;
-  out once the owner has tried preview.3 enough). One crate in two views and only in the panel, more words in the
-  sentence, the crate card atop every search; a page's search as the table, its empty answer from the magnifier, one
-  loading rule; scrolling to what a link leads to, clear of the chrome; the glass moving as one (lib/glassMotion:
-  ContentControls, NavigationControls and the bar laid out once and moved by clip-path, opacity and transform only;
-  the owner, 2026-11-01), the keyboard pushing up only the glass typed in; the Library's types in three layers, records
-  named by their type; the record Edit sheet and Classical's why; Health as Settings, Disc numbers, missing tracks many
-  at once; one way to change files ([0092](decisions/0092-one-way-to-change-files.md)) with types into files its first
-  writer, and the tag writer that keeps every field; STYLE read from the files again; Cratarr as an MCP server
-  ([0090](decisions/0090-mcp-server.md)); test and development data ([0093](decisions/0093-test-and-development-data.md)).
-  ([whats-new-0.13](whats-new-0.13.md).)
-- **0.14: references and the intake** (the owner, 2026-11-01: "this comes next"): MusicBrainz, Discogs and Bandcamp as
-  references, the checks without one, the hand check's intake card, one Health item for references (Soulseek in
-  Cratarr, below). With it, the other writers onto 0092's path (Health's fixes, Renumber, the tempo, the covers, the
-  length fixes, single-track intake), each losing its own Undo ([the map](writers-onto-0092.md)).
-  And all of what the owner decided on 2026-11-02 ("All in 0.14"): taste in sequences and lists
-  ([0094](decisions/0094-taste-in-sequences-and-lists.md): one taste per account, Best match on every list, Your taste
-  as a radio mode, skips keeping tracks away gently, one radio sheet wherever radio starts, own orders named); one way to
-  say nothing ([0095](decisions/0095-one-way-to-say-nothing.md)); a library's quality limit
-  ([0096](decisions/0096-libraries-equal.md)'s amendment); energy and danceability on the library's 0–100% in the
-  profile, the filter's window lit on the panel's bars (the sheet unchanged); a record's own Health problems on its page;
-  and, suggested, the tagged total ("05/06") for missing tracks without a reference. Added the same day: faster
-  previews (the image built on the tests' compiled parts) and a dependency check (duplicate crate versions, ts-rs out of
-  the server); the settings' section Resets from the panel's one declaration, opening its sheet; the choice controls
-  streamlined (the owner, 2026-11-02, as the preview.4 review decided: one row everywhere, one of many, several, a
-  switch or a value, rows never carrying a pill); the global search
-  button always an extension on the back layer; the false "no sound" on some MP3s (the dev page's player reconnecting every 3 s left out: no one
-  could see it again, the owner included). Moved to 0.16 with 0096 (the owner, 2026-11-02): a playlist's Sync into "Shared with other users" and
-  Repair into Health (both rework the .m3u files 0096 replaces), and Health's check for records above their library's
-  quality limit (the limit itself for moves and Keep stays in 0.14). Previews on staging along the way. ([whats-new-0.14](whats-new-0.14.md).)
-- **0.15: modes per server** (the External library below, taken up) **and scrobbling from the device**
-  ([0091](decisions/0091-scrobbling-from-the-device.md)). With them, **Soulseek in Cratarr, Lidarr staying** (the
-  owner, 2026-11-02, below): soularr goes; Cratarr fetches whole albums from Soulseek its own way (Lidarr's wanted
-  albums through its API and Cratarr's own Requests, each searched by its release recording by recording, a folder
-  chosen by its tracks, every file gated), into Incoming for the intake card; Lidarr keeps watching artists and
-  grabbing torrents. Cratarr's mode is Cratarr's own library, its libraries still
-  switched on and off within it; each other server (a Jellyfin, a Subsonic server) is a mode of its own, with its
-  library and playlists, search and Cratarr's players, but no crates, Discover, Insights or Requests. The owner's
-  design choices: [0098](decisions/0098-modes-per-server.md) (2026-11-03: in the app, as Local; no second Cratarr
-  server in 0.15).
-  With it, rhythm (the owner, 2026-11-02): four on the floor as a score (the share of beats a kick lands on, in the sub
-  and bass bands' percussive hits, against the strikes between them) and the time signature from Beat this!'s
-  downbeats (4/4, 3/4; odd meters less sure); measured in the analysis from then on, the library measured again at
-  night (AudioMuse paused); conditions in the filter and the crate, words in the crate sentence ("four on the floor",
-  "4/4"). The device index (0.16) carries them. And the playlist map's fourth closeness signal, Sound (the owner, 2026-11-02): playlists compared
-  by their profiles (energy, danceability, tempo, the moods), so two that share no track or artist sit close when they
-  sound alike; a switch beside shared tracks, genre and artists.
-- **0.16: each user's own music** ([0084](decisions/0084-each-users-own-music.md)), **the whole library's index on the
-  device, and crates and the queue on the device** (offline first's fourth and fifth steps, one version: the owner,
-  2026-11-02, "17 sounds like 16 work"); settled in [0101](decisions/0101-own-music-one-track-id-library-on-the-device.md). Then all servers in one library, on the device (below), as a view over the
-  modes' indexes.
-- **0.17: seven ideas from reading Kima Hub** (the owner, 2026-11-04, picked one by one; Kima Hub,
-  github.com/Chevron7Locked/kima-hub, GPL-3.0):
-  - **Library safety.** A missing track waits in Health for the owner's call (moved, replaced or really gone) instead
-    of being retired after a day; recognised moves stay automatic. Nothing is retired when more than a tenth of the
-    library, and at least ten tracks, goes missing at once: that is a dropped mount, not a deletion.
-  - **Requests and fetches that survive a restart.** The intake's searches and fetches and the bulk queue (0080) are
-    kept on disk, one row per track and step. A source that refuses for its rate limit pauses alone until its deadline
-    (no attempt used, nothing marked failed) instead of failing the job.
-  - **QR pairing.** An app pairs by scanning a short-lived code on the page, and gets a key of its own (0043, 0051).
-  - **The update check.** The server asks GitHub for releases once a day; a dot on the version opens that release's
-    What's New.
-  - **Whole-stack health.** `/api/health` fails when a part Cratarr needs is broken (which parts count: to design).
-  - **An untagged album identified by vote:** the release that more than half of its songs' AcoustID answers agree on.
-  - **Soulseek searches that start simple** (with Soulseek in Cratarr, below): artist and title first, then the title,
-    album and title, then all; classical titles without movement and catalogue numbers.
-  The track map (below) comes after these: the least important of the ideas (the owner, 2026-11-04).
-  - **Audiobooks' first part** (the owner, later on 2026-11-04): Cratarr's own players keep each book's place, every
-    so often and on pause, with a Continue listening row on Home; a speed per book and ±30 s skips; books kept out of
-    music's shuffle, Radio, sounds-like, crates, statistics and scrobbling.
-  - **Carried over from 0.16** (the owner, 2026-11-06 and 2026-11-08: "finish what's in flight", the rest after): the rest
-    of 0100 (references, artists and labels, requests on the record, one missing list, the pages), the verdicts, Copy to,
-    uploads and the allocation. With them: `android/` under AGPL-3.0-or-later before any public APK, the Kotlin moves into
-    the rules crate, the References door, a library's fixed identity in Settings, crates subscribing to their own
-    libraries, the Basic/Advanced toggle, and the "no mobile data" setting.
-  - **From testing 0.16** (the owner, 2026-11-08):
-    - **One offline mode and one way of waiting** ("we should have a unified way of showing progress and a unified way
-      of handling offline mode"): one loader with one line saying what it waits for, wherever something waits, as
-      PageLoading's line under the mark does; with Cratarr out of reach every page answers from the device where it can
-      and says so in one line where it cannot. Home's and playlists' "Cannot reach" rows go.
-    - **Creating a crate:** while the typed words differ from those last searched, the action row shows one button,
-      **Pick** (as Enter), in place of Shuffle and Play. The crate's profile while creating or editing is **optional**,
-      folded until opened, never shown by default.
-    - **Most alike:** a crate with a Sounds like word sorts its records closest to that sound first, taste only breaking
-      ties; without one, Best match as now.
-    - **Replace from Your music:** a better copy in someone's own music can take a main copy's place.
-    - **The Like curve takes a count cut** (as `like:…@n`), so its handle can stop inside a run of equal closeness.
-    - **Own music per account, on or off** (Settings › Libraries): off, no Your music anywhere and no "Add to Your
-      music".
-    - **Home Assistant names the playlist** in its voice answer, from `/api/state`'s `name`.
-    - **A device's first answer of a kind is quick:** the similarity and Radio's index are built at the first ask after
-      the device copy opens (about 0.5 s on a tablet); make them cheaper, build them at open, or keep them.
-    - **Offline search finds an exact record title:** "Indiamore" on the device brings up neither the record nor its
-      tracks, only near matches (the server finds both, the record's tracks on top). With it, one tie-break for search on
-      the server and the device. The cause, found 2026-11-08: the device does find the record, but ranks a track by its
-      own title alone (`index::find`'s `found()`), so a track found only through its record's exact title comes below a
-      near spelling in another track's title. Rank a track by its best direct match across its other names, below a direct
-      hit on its own name and above a near spelling: one function in the rules crate.
-    - **A heart set offline stays shown:** set while the page already knows it is away, it shows off again within a
-      second, though the outbox keeps it and sends it once back; the last copy of favourite albums likely overrides the
-      pending change.
-    - Later still: downloads wholly the device's own, so another
-      server's behave as Cratarr's.
-  - **0.17 ends at its first preview and that preview's fixes** (the owner, 2026-11-19). What it was still to hold moves to
-    0.18 ([whats-new-0.17](whats-new-0.17.md) says what 0.17 is).
-- **0.18: the crate split, then the domain core** (the owner, 2026-11-19):
-  - the server crate split first ([0106](decisions/0106-the-server-crate-split.md)), for a small edit-and-test loop;
-  - the domain core ([0104](decisions/0104-the-domain-core.md)) in three runs:
-    1. records and the one record sheet, with live updates;
-    2. requests and Soulseek;
-    3. artists and labels, with pictures and their picker ([0107](decisions/0107-pictures-are-facts-with-one-picker.md));
-  - versions, none chosen ([0105](decisions/0105-no-source-ranks-above-another.md)), Health's issues as sheets, and filters
-    per object kind on the core;
-  - what 0.17 did not hold: uploads, and the rest of 0.17's list above.
-  - **Cratarr peers, step 1** ([0103](decisions/0103-cratarr-peers.md)), the order to be set after the core's runs: a
-    friend's Cratarr as a read-only library of your own, its catalogue mirrored with its analysis through 0.16's index
-    and feed, its streams relayed. Then playlists, offline, a bounded cache and a record shown once; iroh's tickets after
-    a trial.
-- **Beside these, where there is room:** other versions not in the library (with Discover); matching versions by title
-  and composer where MusicBrainz has no work for them.
-- **Genre aliases from MusicBrainz** (the owner, 2026-11-07): dropped on 2026-11-17. MusicBrainz's web service gives
-  genres no aliases, and its website is not read. The hand-kept list of aliases stays.
-- **Offline first** ([0085](decisions/0085-offline-first.md)), five steps each useful on its own: the apps carry their
-  own pages (0.11, done); Downloads an offline shelf, and nothing done offline lost, playlist edits included (0.12,
-  done); the whole library's index on the device, and crates and the queue on the device (0.16).
-- **Then:** one tape engine ([0075](decisions/0075-one-tape-engine.md)), as the spike above turns out.
+**Shipped:** 0.18.0 to 0.18.9 ([versions/0.18](versions/0.18.md)); production runs 0.18.9.
+
+### Now: 0.19, the foundation: the code's shape ([versions/0.19](versions/0.19.md))
+
+Theme: the code reshaped with no change of behaviour and no outside data moved, then exactly the changes listed
+([0113](decisions/0113-code-then-data-then-identity.md): code, then data, then identity).
+
+- First half: crates side by side, id types, the typed contract, the outside sources' interface, reads and writes by type,
+  requests apart from jobs, the account by name, one owner per table (SE2's first part, code only: every table claimed and its
+  writes marked; each owner's code moved into its own crate goes to 0.20, the owner 2026-12-05) (SCENARIOS-S3). L, under way.
+- One rule per shown fact: the original year, genres and styles from the words store, a track's place. M.
+- 0.19's changes, server: Cratarr's own work never read as everyone (A3, A4); trackless tracks retired; list values split by
+  their library's encoding; "analyse again"; BC-7, SRC-5; the outside sources' paces brought to current practice (SCENARIOS-S3
+  PC1-PC4); What's New answered; Incoming's refusal row; orphans out of Missing;
+  a record retires with its last track; Basic/Advanced kept; Kodi's renewal; the queue's rules (Add to queue at the end, Play
+  is play now). M.
+- 0.19's changes, production's memory: filter builds bounded per account; the unnamed ~300 MB found and kept out. M.
+- 0.19's changes, page: Settings' bar on a phone, one glass on the right, no empty glass on the left, the crumb; one way to
+  match words; global kept, a result already showing, a deep find opening whole; the pill in the page's column, what is in
+  front takes the touch, the artist facts' gutter; the Library's types picker (APP-1); the backdrop photo held from step to
+  step; the player and docked Visuals over the panel, not in its place (both could ride a point release). S each, most landing.
+- One table for every order and column; every type the server sends generated (a ratchet);
+  the crates' dependency gate on Rust 1.100; complexity scored per function and ratcheted at 15 (0.19's changes, the owner
+  2026-12-06). M.
+- Proof as code ([0114](decisions/0114-proof-as-code.md)): one gate in the repository, hermetic, red runs in it; landings a
+  scenario set or a slice at a time. M.
+- After 0.19 ships: AudioMuse installed again, its import keeping each track's analysis (no feature of 0.19's).
+
+### Next: 0.20, data and state: one owner, one home on disk ([versions/0.20](versions/0.20.md))
+
+Theme: what is kept, kept once, by its one owner, on one migration framework; no behaviour change beyond the listed.
+
+- Derived library data built by jobs, kept in tables with what it was built from; the served index (library.sqlite) the first,
+  its copied columns joined or stamped; the device and own index, insights, Home, the crates' selections, then radio and
+  similarity onto it (0.19's second half until 2026-12-04; the owner 2026-12-05). Among the first, the reads a request
+  makes over the whole catalogue (file facts, holdings, known issues: each over a second with the catalogue held, on
+  production 2026-12-06, every other request waiting behind it; the owner, 2026-12-06). L.
+- Answers apart from conclusions: what each outside service said in `outside`'s tables under its own ids, Cratarr's
+  conclusions in their domain crates, mixed tables split, each owner's code moved into its crate below the store with the
+  tables it touches, and every file opened through one checked path, so a raw connection's reads and open-time writes are
+  checked too (0.19 declares them; SE2's second part, migration parts M2 and M5; the moves from 0.19, the owner 2026-12-05,
+  the raw connections 2026-12-06). L.
+- The code moved to its owners by meaning ([0115](decisions/0115-owners-by-meaning-calls-point-down.md)): a typed handle per
+  owner, the moves it lists, `import_choices` and `refusals` split by owner; typed tables, the page's typed keys; the page's
+  lib by owner, as the server; a flat crate graph, its levels ratcheted down; one decode per file for all background hearing, then the library hearing what it holds,
+  flaws in Health, and Find a better copy for a record (moved from 0.19, the owner 2026-12-07). L.
+- A crate's panel as the Library: a crate's records in the Library's orders, columns and table (moved from 0.19, the owner
+  2026-12-07). M.
+- Proof as code, its second part ([0114](decisions/0114-proof-as-code.md)): mutation testing on the pure core; a deterministic
+  clock and scheduler for jobs, builds and the engine. M.
+
+- No process-wide globals; one migration framework per store; running state into SQLite; a consistency check in Health. L.
+- Accounts apart from the Subsonic adapter: one-way hashes, OpenSubsonic API keys. M.
+- Decisions into the pure core; old request columns dropped. M.
+- Whole-stack health: `/api/health` failing when a part Cratarr needs is broken. S.
+- Identifiers and stored names in American spelling, renamed by an upgrade step on this version's framework, in the same parts as SE2's;
+  the served index's `artists` renamed (`artist_index`), so no table name means two things (the owner 2026-12-05); the saved
+  column orders' keys with them, the one table's `saved_as` renamed in the same step (0.19's one table). M.
+
+### Then: 0.21, identity ([versions/0.21](versions/0.21.md))
+
+Theme: who and what each thing is, by id.
+
+- A tracklist paired with a record's files by one rule, matching a daily job; tracks numbered by it (RM, TRL-4, TRL-5). L.
+- A record with no tracklist naming every source and its next ask (TRL-6). S.
+- Records, artists and labels by id: credits by id, one album with its versions, one thing is one thing, the identity rules
+  checked daily in Health (CRD-1, RM.5, RM.7, RM.2, REC-9, REC-10, MTC-7, ART-1, ART-2, LBL-1). L.
+- A credit read from the files as one credit (Trance Frendz, Ireti). M.
+- A label's page as the Library answers (LBL-2): a label filter list with its Type axis, the Library's fields on the rows
+  had, the rows not had sorting last. M.
+- The card editor's server chips (APP-2's second half): a record's label on the Library's rows; Debug's sources and links,
+  catalogue state, how its credit was set, pending jobs. S.
+- Not decided (to weigh with the owner): the bare records' fingerprinting job; a player by id; an artist's picture picked
+  ([0107](decisions/0107-pictures-are-facts-with-one-picker.md)); matching's leftovers.
+
+### For a point release (from release/0.18)
+
+Cut only on the owner's word, every ready item at once ([0112](decisions/0112-how-the-runway-is-planned.md)'s amendment).
+After 0.18.11 and until 0.19's staging day, a point release only for a regression (the owner, 2026-12-07: the lanes prove
+0.19 meanwhile). A lane with nothing
+from the current version takes the next item here as spare work, written on trunk, red first; the version's work comes
+first whenever it arrives (the owner, 2026-12-04).
+
+**0.18.11** (assembled 2026-12-07, its gate run again): a play that does not start, a source's hold in plain words, a record
+placed but not yet read, and several records as one (listed below until it ships); with them, 0.18.12's six small fixes
+(the crate item, Soulseek's last whys, "Shared", new music read first, a record not had answers "none", the relation
+chips), so one gate proves them all (the owner, 2026-12-07); the rest marked 0.18.12 below stays 0.18.12's. **0.18.12** (the point-release lane): the crate item, an artist's relations as chips that open,
+Soulseek's last whys, "Shared", Find more in global search, announcements on the page, the card editor, one offline mode,
+new music read first and a record not had answers "none": every item on the list (the owner, 2026-12-07), each marked below. 0.18.10
+shipped Soulseek's set-asides (SKR1-3), a record's Bandcamp page through its release group, and the bulk intake's first copy.
+
+- **0.18.12** (the owner, 2026-12-07). Announcements on the page's player (the owner, 2026-12-04, fast-tracked: Home Assistant cannot announce on the desktop
+  app): the page plays an announce clip over its ducked music on an element of its own (not through the tape engine's
+  graph) and reports it as the app does; cratarr-ha offers announcing for browser players too. The server already sends it.
+  S.
+- **0.18.12** (the owner, 2026-12-07: the whole list). The View sheet's card editor (APP-2): Basic and Advanced, the live card with its drop targets, the tray, cards per layout
+  with Reset, every chip the Library's rows carry today; on svelte-dnd-action (the owner's go, 2026-12-04). M.
+- **0.18.12** (the owner, 2026-12-07: the whole list). One offline mode and one way of waiting (from testing 0.16): Home and Playlists answer from the device already; first
+  checked on a device for what is left (one loader with one line saying what it waits for; every page answering from the
+  device where it can, one line where it cannot). S.
+- **0.18.12** (the owner, 2026-12-07). Find more music folded into global search (the owner, 2026-12-04): Beyond's heading shows it whole in place, as every
+  group's does (0076), more as it scrolls; with nothing found in Cratarr, Beyond first and no button; the Find page and
+  `#/find` gone. S.
+- **0.18.12** (the owner, 2026-12-07, a screenshot of Mantaray's page: "the artist names that have their own pages
+  clickable, like Susumu Yokota"). An artist's Members, In and "Also as" from its relations (REL.2, REL.3, REL.6's page half;
+  "Also as" the owner's of 2026-12-04, Luke Vibert's page): its members, the groups it is in, MusicBrainz's performance names
+  and Discogs' aliases, as the server already sends them (`relations`, each resolved to an artist here where one is it), every
+  row by one rule, each a chip that opens: the artist here by its id; one not here by its MusicBrainz id through the open
+  related artists use (an administrator's, else by name, Z8); one Discogs alone names, by name. Today the three rows are
+  Discogs' facts, names only, opening nothing. An artist chip is bright when its artist has records in the library and dimmed
+  only when it has none yet (the owner, 2026-12-07), nothing else dimming it: today a former member or group is dimmed; a
+  former one is struck through instead (the owner, 2026-12-07), its brightness still by its records. The server says it: each related artist here carries whether it has
+  records (`had`). Reds first: a page test over an artist whose member is here with records, one here without, one not here. S.
+
+- **0.18.12** (the owner, 2026-12-07: a regression since an earlier 0.18 point release). A crate edited, made and
+  deleted as the page means (found on the owner's tablet, 2026-12-06; also on trunk): an edited
+  crate saved again (0.18's server asks the rev its editor read, which 0.18's page never sends: trunk's 4a2f6c0eb, and the
+  crate head's change carrying its rev too, so the words typed in a crate's sentence are kept); the builder shown at all (every
+  start, New crate, Start a crate from it, the filter's crate, Grab a crate, and words typed in a crate's sentence, keeps a
+  draft with no libraries left out, and the editor's `bind:off={undefined}` throws before it shows, since the 0.18 point
+  release that added a crate's libraries: a draft's libraries made required by type); Delete asking first and closing
+  every view of the crate after, as a playlist's does (today the menu deletes at once and the edit bar's trash arms, and both
+  leave the panel on "That crate is gone."); and a view's error never kills the panel (each panel view in an error boundary that
+  shows the error and logs it: on the tablet one such throw left every crate opened after it on its loading mark, gray).
+  Reds first: one browser test grabbing, saving, typing in the sentence, saving, deleting, then opening a new crate. With it
+  (the owner, 2026-12-07, split from 0.19's crate panel): the page's list of crates reads its own writes (a save, a rename, a
+  delete puts its result in at once) and the newest answer wins (on 2026-12-06 a 5.3 s list answer landed after the save's
+  own and the new crate showed its id, with no Edit); a crate the page cannot place shows no id. Reds first: a slow list
+  after a save, a list answered by the device after a save. S.
+
+- A play that does not start says so (found on the owner's tablet away from home, 2026-12-06; the owner put it here the same
+  day): in the app, with the server answering in 1 to 8 seconds, records spun and stopped with no word on the screen and no
+  failed play, stream or file request on the server (only the record page's own reads were refused), so the play stopped on
+  the device. Scenarios SCENARIOS-PF. Every way a play can fail to start (its record or tracks refused, the stream not reached or timing out, the player's
+  own error) shows one line saying it could not start and why, and is logged with the record and its reason (every error a
+  person sees is in the log, 2026-11-22), on the app and the page alike. A red first; on release/0.18 and trunk. S.
+- A source's hold in plain words (the owner, 2026-12-06, a screenshot: slskd restarted on its own bug, slskd/slskd#1891, and a
+  record's Soulseek line showed reqwest's whole chain, its URL and "os error 111", with "again within the hour" for a
+  5-minute wait): a hold says its source's name and the kind of trouble ("Soulseek could not be reached"), the chain only in
+  the log line it already has; a wait under an hour counts minutes ("again in 5 minutes"). One rule for every source's
+  hold. On release/0.18 and trunk. S. With it (the owner, 2026-12-07): a failure's shown why by the same rule (no chain on
+  the page, the log keeps it), and the page says Soulseek everywhere it names the source ("Soulseek is switched off",
+  Health's and Settings' label); only Settings' address field says it is slskd's address.
+- A record placed but not yet read says so (the owner, 2026-12-06 23:38, Prism's Fallen Angel: placed in Incoming at 23:33,
+  its files read only at ~23:55 behind the crate facts job): a tracklist version's line names its sources ("11 tracks ·
+  MusicBrainz", "11 tracks · Discogs": the record had both lists, equal in count, and the page dropped the sources the view
+  sends; the owner 2026-12-07, two named lines, none chosen for them), and it says that it is in Incoming, being read, never "Not in your library" with the waiting clock while its files are there. S.
+- **0.18.12** (the owner, 2026-12-07). Soulseek's last whys by 0.18.11's rule (found handing 0.18.11 back, 2026-12-07): a
+  set-aside file's why and a search listing's whys, the two Soulseek places 0.18.11's brief did not name, say the source and
+  the kind of trouble as every other shown why does (one rule, `turn::said`'s), the chain only in the log. A red first: each
+  with a reqwest error beneath, its shown words without the chain; on release/0.18 and trunk. S.
+- **0.18.12** (the owner, 2026-12-07). "Shared", never "household", on the page (the owner, 2026-12-06): "Shared tags" for the tags' source, "Main library: the
+  music everyone here shares" in Settings' Libraries, "the shared tags" in a file's words. A page test pinning the three
+  first; on release/0.18 and trunk. The stored WordSource value `household` is renamed with 0.20's stored names. S.
+- **0.18.12** (the owner, 2026-12-07: the whole list). New music is read first (the owner, 2026-12-07: Prism's Fallen Angel, placed at 23:33, in the library at 23:44).
+  Production's log, read the same night, corrected the first reading (a wait behind the crate facts job: that job's wait
+  holds no turn, and blocked nothing): Soulseek's placing never wakes the folder pass (`soulseek.rs`'s "placed in Incoming"
+  calls no `catalogue.poke()`, where a fetched track, Incoming's moves and its replaces do), so its folders wait for the 5-minute timer, and
+  the pass logs no start, end or length, so the rest of the 11 minutes cannot be split. So: a placing wakes the pass, as
+  every arrival does (red first); the pass logs each round (start, length, folders and files read) at info.
+  The crate facts job's 15 minutes is no build (it builds in 6 s): it is the memory gate's whole wait, every time ([0.19](versions/0.19.md)'s memory item). On release/0.18 and trunk (moved from 0.19, the owner 2026-12-07).
+- **0.18.12** (the owner, 2026-12-07: the whole list). A record not had answers "none", not an error (the owner, 2026-12-06, from 0.18.10's log: 25 record pages opened, each
+  refused in the background, nothing shown): its resume point is `{"track": null}`, not "no such album" (404); its own
+  list's filter is the empty list, not "The server could not read this album." (409). A record had whose tracks will not
+  read logs a warning with the record's id and the cause (today a debug line production drops). Red first. On release/0.18 and trunk (moved from 0.19, the owner 2026-12-07).
+- An artist's entity counts by the viewer's switched-on libraries (found proving 0.18.11's relation chips, 2026-12-07): the
+  entity route (`artist_entity`) gets no `without`, as the lists' requests do, so its own count and each related artist's
+  `had` count every library; a related artist whose records sit only in a library the viewer switched off shows bright,
+  and its page lists nothing. The entity GET carries `without` as the lists do, and one count per folder serves both
+  (the libraries switched-on rule: every count). Red first: a related artist with records only in a switched-off library
+  reads had: false. S.
+- Several records as one (found on the owner's tablet, 2026-12-06; the owner put it here the same day): with several cards
+  ticked in the Library, the selection's menu offers every move one record's menu offers (Move to Music and the rest), from
+  the server's answer for them (RS15: today several take theirs from the list's own fields, which the Records list does not
+  carry, so no move shows); and closing the menu keeps the selection, which only Clear, or an action done to them, ends.
+  Reds first: a browser test ticking records of the Records list, finding Move to Music, closing the menu with them still
+  ticked; on release/0.18 and trunk. S.
+
+### Later, in rough order (numbered when they move up)
+
+- **Kodi on Cratarr's stream** (the owner, 2026-12-04): a lone Kodi announces Home Assistant's speech with the music ducked
+  by it. A stock Kodi 21 applies one master volume to every stream and lets nothing outside reach the music's own
+  (xbmc Omega: ActiveAE.cpp's Deamplify, PAPlayer::SetVolume empty), so Cratarr's server mixes music and speech (Android's
+  Mixer, on the server) and the Kodi plays one continuous stream from it. First a test on the box: which Kodi player takes
+  a live stream, its delay, what it shows. Server-side. L.
+- **Navigation and motion:** how areas open, move and step back, designed once. Each area owns its search
+  ([0111](decisions/0111-each-area-owns-its-search.md)); one change, one movement: whatever a tap changes moves together on
+  one clock and curve, every change of place at once (the page's edge glides with the panel, replacing lib/panelMotion's
+  "narrows or widens at once"), likely on the browser's View Transitions, reduced motion instant; the Android app's
+  navigation with it, predictive back included. Page and app only.
+- **Discover and Want:** Fresh and Discover's reasons; Want whatever the version; Bandcamp and YouTube links; Uploads; other
+  versions not in the library, shown with Discover (their detail in [versions/0.21](versions/0.21.md) until numbered).
+- **Interface text:** message catalogs for the page, the app and the desktop app (a missing message failing the build), the
+  server sending message keys and values, never worded text; no second language yet (detail in
+  [versions/0.20](versions/0.20.md) until numbered).
+- **Classical by its works:** an artist page's sections by role, a composer's page, a work its own panel, a track's composer
+  its linked work's (WRK-1 to WRK-6, WD-1, MB-3, APG-1 to APG-6, CRD-2, CRD-3); versions matched by title and composer where
+  MusicBrainz has no work.
+- **The tape engine on every device** ([0075](decisions/0075-one-tape-engine.md),
+  [0102](decisions/0102-the-tape-engine-on-the-device.md)): its start on its own branch, a native switch per device.
+- **Your own files.** Files only (Cratarr reading nothing but the files), the library's sound check, the app's rules moves
+  with one device session, and the artist page's relation sections (a person's groups, a group's members, credits).
+  *Proposed, not decided:* one player machine for the page and the app, a refactor with today's behaviour pinned.
+- **Home Assistant for any account, and the player's objects.** Any account connects its own Home Assistant, several
+  people per Home Assistant; the Play On target, the queue and Ask as objects, one player model; "Playing from" following the
+  playing track's lane (Play inserting and keeping the queue, and Add to queue at the end, came in 0.19).
+- **0.18's polish and outside services.** What 0.18 left: Soulseek's Cancel and "Take it anyway", the gate's runs as
+  jobs, the rest of the credits and covers; Soulseek's search ladder, the update notice, AcoustID voting, Discogs' videos.
+  And the labels' outside half (D2: a label's Bandcamp account and albums, search's Labels from the sources, Discover's
+  "an artist you have"), rebuilt from SCENARIOS-DC3's LBA, SLB and LIB and their reds on D2's own branch, its unfinished green
+  kept there as a reference only (the owner 2026-12-01).
+- **Cratarr across devices and machines.** Cratarr peers ([0103](decisions/0103-cratarr-peers.md)), pairing by QR code,
+  the MCP server ([0090](decisions/0090-mcp-server.md)), worker processes on other machines; downloads wholly the device's own, so
+  another server's behave as Cratarr's.
+- **Writing to files.** Writeback of what Cratarr knows into the files, and new outside sources behind 0.19's interface.
+  Its comparison of a file's words with Cratarr's splits by the library's encoding, not `flat`'s ";" alone (the owner 2026-12-02:
+  "Dub, Reggae" would read as differing from Dub and Reggae).
+- **Audiobooks.**
 
 ## Soulseek in Cratarr, not through Lidarr (explored 2026-10-31)
 
@@ -468,17 +553,14 @@ sources than Soulseek, so Lidarr stays. The owner liked the intermediate step: i
 each request's status itself, and Lidarr is one way of carrying a request out**, behind an interface another could take
 (slskd directly, say) without the requests, their queue or their statuses changing.
 
-## Listening before Want: Bandcamp, and YouTube
+## Listening before Want: Bandcamp
 
 The owner, 2026-10-24, after first deciding against it and then reading GitHub's rules (no rule against software
 using another service's public pages; Bandcamp's streams carry no copy protection; NewPipe, Bandcamp support
-included, has long been on GitHub): "I do want to include this. Most definitely. Even possibly the entire NewPipe
-extractor for YouTube too, unless YouTube fights too hard." A Discover suggestion's tracks play as a preview in
-Cratarr's own player, never counted as plays nor scrobbled. Bandcamp: each album page lists its tracks' streams
-(NewPipeExtractor's Bandcamp part, GPL-3.0-or-later, ported to the server with its notice; a browser may not read
-the pages, the server can). YouTube changes its scrambling and checks often (NewPipe and yt-dlp release fixes every
-few weeks) and NewPipeExtractor is Java (too heavy for the NAS's 768 MB): proposed through yt-dlp as an optional
-service of its own, as AudioMuse is, updated apart from Cratarr. A decision (0071) to be written first.
+included, has long been on GitHub): "I do want to include this. Most definitely." A Discover suggestion on Bandcamp
+plays as a preview in Cratarr's own player, never counted as plays nor scrobbled: each album page lists its tracks'
+streams (NewPipeExtractor's Bandcamp part, GPL-3.0-or-later, ported to the server with its notice; a browser may not
+read the pages, the server can). A decision (0071) to be written first.
 
 ## Genre territories on Insights' Map
 
@@ -636,7 +718,7 @@ milliseconds; a separate search engine; paging.
 
 ## Decisions out of the app (2026-11-07)
 
-The app's Kotlin holds no decisions (`docs/architecture.md`), and today it still holds some. Each moves to the rules crate when
+The app's Kotlin holds no decisions (`docs/explanation/architecture.md`), and today it still holds some. Each moves to the rules crate when
 other work touches it, not as a project of its own: refactoring as part of the work, old and new side by side until the old goes.
 Before a decision moves, shared cases pin what it does now, and both sides must answer them alike. One at a time. From now on
 nothing new is decided in Kotlin, so the list only shrinks.
@@ -650,12 +732,17 @@ nothing new is decided in Kotlin, so the list only shrinks.
 
 ## The References door (2026-11-07)
 
-In 0.17, with the references work: MusicBrainz, Discogs, Bandcamp and AcoustID behind one door, as `docs/architecture.md` has it.
+In 0.17, with the references work: MusicBrainz, Discogs, Bandcamp and AcoustID behind one door, as `docs/explanation/architecture.md` has it.
 Today only MusicBrainz's turn goes through one, and the services are mostly called one by one.
 
 ## Parked
 
 - **Deezer for artists' pictures** (the owner, 2026-11-19): an option much further down the line, noted only.
+- **Slugs: names, not ids, where a person reads them** (the owner, 2026-12-03 ~23:45: "possibly unimportant and good much
+  later"). The address shows an id (`#/library?view=album:cratarr/al-123`, `crate:7`), and so do shares. A slug per
+  record, artist and crate, kept unique, the id only where two share a name, every old address still opening. First a
+  survey of every place an id shows where a name belongs (addresses, shares, notices, the log's words, Health, exports),
+  then one rule for how a subject is named, used everywhere.
 
 Liked, not taken up:
 

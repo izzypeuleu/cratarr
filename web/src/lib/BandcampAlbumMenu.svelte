@@ -94,7 +94,7 @@
     title={album.title}
     images={[albumCoverUrl(BANDCAMP, album.id)]}
     chips={album.artist ? [album.artist] : []}
-    copy={[album.artist, album.title].filter(Boolean).join(' – ')}
+    item={{ title: album.title, by: album.artist }}
     {actions}
     {onclose}
   >

@@ -5,7 +5,7 @@
 import { getMoment, read, type Moment } from './api';
 import { inApp, onApp, toApp } from './app.svelte';
 import { network } from './away.svelte';
-import { askFor, coarse, momentOf, weatherOf, type Weather } from './moment';
+import { askFor, coarse, momentOf, weatherOf, type MomentWeather } from './moment';
 import { prefs } from './prefs.svelte';
 import { reach } from './reach.svelte';
 
@@ -14,7 +14,7 @@ const EVERY_MS = 30 * 60_000;
 /** A device that cannot say where it is within this long has no place to give. */
 const PLACE_MS = 10_000;
 
-type Asked = { at: number; weather: Weather | null };
+type Asked = { at: number; weather: MomentWeather | null };
 
 function lastAsked(): Asked | null {
   try {
@@ -71,9 +71,9 @@ export function askForPlace() {
 
 const internetThere = () => (typeof navigator === 'undefined' || navigator.onLine !== false) && network.validated !== false;
 
-let asking: Promise<Weather | null> | null = null;
+let asking: Promise<MomentWeather | null> | null = null;
 
-async function ask(now: number): Promise<Weather | null> {
+async function ask(now: number): Promise<MomentWeather | null> {
   const place = await roughPlace();
   // Switched off, or Cratarr back, while the device looked: nothing leaves it.
   if (!place || !prefs.momentWeather || !reach.away) return null;
@@ -90,7 +90,7 @@ async function ask(now: number): Promise<Weather | null> {
 
 /** The weather here now, where it may be asked for; the last answer for half an hour, and in that time no new ask, failed or
  *  not. */
-export async function weatherHere(now = Date.now()): Promise<Weather | null> {
+export async function weatherHere(now = Date.now()): Promise<MomentWeather | null> {
   if (!prefs.momentWeather || !reach.away) return null;
   const last = lastAsked();
   if (last && now - last.at < EVERY_MS) return last.weather;

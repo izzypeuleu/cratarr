@@ -1,0 +1,66 @@
+[package]
+name = "cratarr-base"
+description = "Cratarr's base: the app's shared services and what the areas above it share"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[features]
+# Test helpers and hooks, for the tests of the crates above: only dev-dependencies turn it on (SPLIT-PLAN 5.4).
+test-utils = ["cratarr-served/test-utils", "cratarr-outside/test-utils", "cratarr-fetchers/test-utils", "cratarr-library/test-utils", "cratarr-runner/test-utils", "cratarr-domain/test-utils", "cratarr-domain/ts", "cratarr-rules/ts", "dep:ts-rs"]
+
+[dependencies]
+cratarr-fetchers.workspace = true
+cratarr-sources.workspace = true
+cratarr-served.workspace = true
+# The job runner (RN): its jobs, resources and words, below the base.
+cratarr-runner.workspace = true
+cratarr-rules.workspace = true
+cratarr-domain.workspace = true
+anyhow.workspace = true
+axum.workspace = true
+base64.workspace = true
+getrandom.workspace = true
+image.workspace = true
+ipnet.workspace = true
+libc.workspace = true
+lofty.workspace = true
+mp3lame-encoder.workspace = true
+opusic-sys.workspace = true
+# The bulk queue's stand-ins (track_intake_base::testing, test-utils) answer as slskd and AcoustID do.
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+# The page's types: the app's hold base's (test-utils only, as a dev-dependency today).
+ts-rs = { workspace = true, optional = true }
+# SE3: named directly, the re-export chain gone
+cratarr-outside.workspace = true
+cratarr-core.workspace = true
+cratarr-gate.workspace = true
+cratarr-media.workspace = true
+cratarr-store.workspace = true
+cratarr-catalogue.workspace = true
+cratarr-library.workspace = true
+
+[dev-dependencies]
+cratarr-served = { workspace = true, features = ["test-utils"] }
+# The change log's kinds and ops are among the page's types.
+cratarr-library = { workspace = true, features = ["test-utils"] }
+# The one path's own test kind (`commands::testing`, AP1).
+cratarr-domain = { workspace = true, features = ["test-utils", "ts"] }
+cratarr-runner = { workspace = true, features = ["test-utils"] }
+# slskd answered within the process (`Slskd::within`, track intake's tests): cargo hack builds this crate alone.
+cratarr-fetchers = { workspace = true, features = ["test-utils"] }
+# Radio's modes are among the page's types the tests write, and live in the rules.
+cratarr-rules = { workspace = true, features = ["ts", "made-up", "device"] }
+rusqlite.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+ts-rs.workspace = true
+zip.workspace = true
+
+[lints]
+workspace = true

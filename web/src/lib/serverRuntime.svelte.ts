@@ -17,6 +17,8 @@ export type ServerRuntime = {
   beat_this: boolean;
   snapcast_host: string | null;
   from_env?: Partial<Record<'proxies' | 'analysis' | 'beat_this' | 'snapcast_host', boolean>>;
+  /** Why Beat this! can never be switched on here, in the server's words (SCENARIOS-AN1 AN1.2); none: it can. */
+  beat_this_refused?: string;
   /** What needs a restart to take effect, when the server says so. */
   restart?: string[];
 };

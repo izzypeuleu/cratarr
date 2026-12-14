@@ -13,16 +13,19 @@
   import { untrack } from 'svelte';
   import Switch from './Switch.svelte';
   import ConditionList from './ConditionList.svelte';
+  import { axesAsked } from './crateAxes';
   import type { ListAxis } from './ConditionCard.svelte';
   import { activeConditions, filterChange, filterOf, filtersOn, hiddenLibraries, inView, resetFilter, setConditions, setSwitch, switchOn } from './listFilter.svelte';
-  import { SWITCHES } from './pageView.svelte';
+  import { answerable, sheetOf, withoutSent } from './filterKinds';
   import { startCrate, withoutFor } from './crates.svelte';
-  import { filterList, getCrateAxes, getLibraries, getStatus, notAnswered, type LibrariesView, type LibraryUse } from './api';
+  import { filterList, getCrateAxes, getLibraries, getStatus, notAnswered, type Condition, type LibrariesView, type LibraryUse } from './api';
   import Icon from './Icon.svelte';
+  import LibraryChip, { USE_ICON, USE_WORD } from './LibraryChip.svelte';
   import MenuSheet, { type SheetAction } from './MenuSheet.svelte';
   import { keepWhile } from './keepWhile.svelte';
+  import { axesKey, axesSeen, sawAxes } from './axesSeen';
   import Asking from './Asking.svelte';
-  import { prefs, type PanelKind } from './prefs.svelte';
+  import { prefs } from './prefs.svelte';
   import { known, libraryShown, noChoice, remember, showLibrary } from './sources.svelte';
   import { toast } from './toast.svelte';
   import { inSpotify, SPOTIFY_FILTER } from './spotify.svelte';
@@ -37,7 +40,7 @@
     onclose,
   }: {
     page?: string | null;
-    kind?: PanelKind | null;
+    kind?: string | null;
     tempos?: readonly (number | null | undefined)[] | null;
     counted?: { shown: number; total: number; pending?: boolean } | null;
     onclose: () => void;
@@ -51,19 +54,18 @@
 
   // Discover's Spotify lists filter as their own kind (lib/spotify).
   const list = $derived(page === 'discover' && inSpotify() ? SPOTIFY_FILTER : (page ?? kind ?? ''));
-  // Conditions on the lists whose items the server knows the facts of: the Library's albums, Playlists, and a
-  // playlist's tracks in the panel (the panel's only list with a filter, lib/PlaylistView); Any or All where the items
-  // hold tracks (decision 0061). Crates have none (decision 0060).
-  const CONDITIONED = ['library', 'playlists', 'playlist'];
-  const conditioned = $derived(CONDITIONED.includes(list));
+  // What it offers for its list (lib/filterKinds, the one rule): conditions where the server knows the items' facts (Any or All
+  // where they hold tracks, decision 0061), the word for the items, the switches.
+  const offered = $derived(sheetOf(list));
+  const conditioned = $derived(offered.conditioned);
   // What changes while it is open is one step of the history, made as it closes, not one a tick (the owner,
   // 2026-10-31; lib/listFilter filterChange).
   $effect(() => {
     const of = list;
     return untrack(() => filterChange(of));
   });
-  const items = $derived(list === 'library' ? 'record' : list === 'playlists' ? 'playlist' : null);
-  const switches = $derived((SWITCHES[list] ?? []).filter((w) => !w.incoming || hasIncoming));
+  const items = $derived(offered.items);
+  const switches = $derived(offered.switches.filter((w) => !w.incoming || hasIncoming));
   /** The switches by section, in the order the sections first come; switches without one in a section of no title. */
   const sections = $derived.by(() => {
     const out: { title: string | null; switches: typeof switches }[] = [];
@@ -88,17 +90,29 @@
     ...(conditioned ? [{ icon: 'cratePlus' as const, label: 'Save as crate', disabled: !activeConditions(list).length, onclick: saveAsCrate }] : []),
     { icon: 'reset', label: 'Reset', disabled: !filter.conditions.length && !filtersOn(list), onclick: () => resetFilter(list) },
   ]);
-  // The axes and their values with their counts in the list in view, the most common first (decision 0061: over all
-  // its items, so everything there is to choose from shows); a server from before it: the whole library's, uncounted.
+  // The axes and their values with their counts in the list in view, the most common first: each axis counted over the items its
+  // other conditions hold (decision 0061, amended by the owner 2026-12-11: disjunctive facets, as the crate editor's), every value
+  // still there; a server from before it: the whole library's, uncounted. Those last read for the list shown at once while they are
+  // read anew (0.18.6, lib/axesSeen), then replaced in place; asked again when its judging conditions change.
   let axes = $state<ListAxis[] | null>(null);
+  const judging = $derived(JSON.stringify(axesAsked(filter.conditions)));
   $effect(() => {
     if (!conditioned) return;
+    const conditions: Condition[] = JSON.parse(judging);
     const at = inView[list];
     // A crate's: from the libraries switched on, New for you and Grave digging from every one (lib/crates withoutFor).
-    const without = at && (at.list.kind === 'library' || at.list.kind === 'artists') ? hiddenLibraries() : at?.list.kind === 'crate' ? withoutFor(at.list.id) : undefined;
-    const whole = () => getCrateAxes(prefs.source || undefined, hiddenLibraries());
-    (at ? filterList(at.list, [], at.source, without).then((f) => f.axes, whole) : whole()).then(
-      (a) => (axes = a),
+    const without = at && withoutSent(at.list) ? hiddenLibraries() : at?.list.kind === 'crate' ? withoutFor(at.list.id) : undefined;
+    const whole = () => getCrateAxes(prefs.source || undefined, hiddenLibraries(), [], conditions);
+    const key = axesKey(list, at ? { list: at.list, source: at.source } : { source: prefs.source || null, without: hiddenLibraries() }, without);
+    // Of a list in view's answer, only what its items can answer (lib/filterKinds); the conditions on read once, not followed.
+    const offer = (a: ListAxis[]) => (at ? untrack(() => answerable(a, filter.conditions.map((c) => c.axis))) : a);
+    const seen = axesSeen<ListAxis[]>(key);
+    axes = seen ? offer(seen) : null;
+    (at ? filterList(at.list, conditions, at.source, without).then((f) => f.axes, whole) : whole()).then(
+      (a) => {
+        sawAxes(key, a);
+        axes = offer(a);
+      },
       (e) => {
         axes ??= [];
         // Away from Cratarr its switches work all the same, Available offline among them, and the page says so already.
@@ -139,10 +153,7 @@
     return () => (gone = true);
   });
 
-  // A use by the icon of the page that shows it (Collection shows Music, Incoming its own), so a chip needs no second
-  // word; the word is still there for screen readers.
-  const USE_ICON = { main: 'library', incoming: 'incoming', own: 'user' } as const;
-  const USE_WORD: Record<LibraryUse, string> = { main: 'Main library', incoming: 'Incoming', own: 'Own music', unused: 'Not used' };
+  // A use by its icon and word (lib/LibraryChip, the libraries' one chip).
 
   const cards = $derived(
     known.list.map((s) => {
@@ -227,11 +238,7 @@
               {#if c.id === followedId && switchable(l.use) && l.use !== 'unused'}
                 {@const shown = libraryShown(c.id, l.id)}
                 {@const last = shown && c.libraries.filter((x) => switchable(x.use) && libraryShown(c.id, x.id)).length === 1}
-                <li>
-                  <button class="lib" class:off={!shown} aria-pressed={shown} disabled={last} aria-label={`${l.name}, ${USE_WORD[l.use]}`} onclick={() => showLibrary(c.id, l.id, !shown)}
-                    ><Icon name={USE_ICON[l.use]} size={16} /><span>{l.name}</span></button
-                  >
-                </li>
+                <li><LibraryChip name={l.name} use={l.use} on={shown} {last} onturn={(on) => showLibrary(c.id, l.id, on)} /></li>
               {:else}
                 <li class="tag" class:unused={l.use === 'unused'} aria-label={`${l.name}, ${USE_WORD[l.use]}`}>
                   {#if l.use !== 'unused'}<Icon name={USE_ICON[l.use]} size={16} />{/if}<span>{l.name}</span>
@@ -379,8 +386,7 @@
     display: flex;
   }
 
-  .tag,
-  .lib {
+  .tag {
     display: flex;
     align-items: center;
     gap: 6px;
@@ -392,24 +398,6 @@
     color: inherit;
     font: inherit;
     font-size: 0.9rem;
-  }
-
-  /* A switch: on as the chips are, off only outlined; the last one on cannot be switched off. Above the card's own tap
-     area (.pick::after), which covers the whole card. */
-  .lib {
-    position: relative;
-    z-index: 1;
-    cursor: pointer;
-  }
-
-  .lib.off {
-    border-color: var(--border);
-    background: none;
-    color: var(--muted);
-  }
-
-  .lib:disabled {
-    cursor: default;
   }
 
   .libs li.unused {

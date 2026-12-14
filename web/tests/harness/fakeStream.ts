@@ -174,9 +174,17 @@ class FakeAudio extends EventTarget {
       source.dispatchEvent(new Event('sourceopen'));
     });
   }
-  removeAttribute() {
+  /** As an element's: the address taken away alone loads nothing, and the track held stays to play (HTML's media
+   *  element; MDN, "Stopping the download of media"). */
+  removeAttribute() {}
+  /** The load algorithm with no address: what it held let go, paused, at its start. */
+  load() {
     if (this.source) this.source.readyState = 'closed';
     this.source = null;
+    this.time = 0;
+    this.ended = false;
+    this.waiting = false;
+    this.pause();
   }
   play() {
     if (this.ended) this.currentTime = 0;
@@ -323,6 +331,8 @@ g.setInterval = (run: () => void) => {
 };
 
 const player = await import('../../src/lib/localPlayer.svelte.ts');
+// Tracks added by hand are placed by rules.wasm, made ready as the page starts: here, before any test.
+await (await import('../../src/lib/wasm/queuePlace.ts')).queueRulesReady;
 export { player };
 export const audio = player.engineAudio() as unknown as FakeAudio;
 

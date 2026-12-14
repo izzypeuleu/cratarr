@@ -1,0 +1,1587 @@
+{
+  "about": "SCENARIOS-S3 SE4: an album matched with a MusicBrainz release (cratarr-domain release_match.rs; 0.9.7, as Picard does). `score`: the album's files (name, title, length s) against a release (each track: title, length s or null, recording, first artist), the match or null. `words`: a likely match's words (`likely_words`), `agrees`: a certain one's. `differing`: the tracks whose lengths keep a match from exact. `candidates`: a search's answer read or not. `better`: a match scored now taking the best's place. `settled`: the best once every candidate is scored, with how many fit. `fixes`: the fix a match gives a Health finding. `files_of_match`: which written files (track id, name) a matched file's tags go to. Its cases are requests::matching's tests before SE4 and their edges.",
+  "score": [
+    {
+      "case": "certain: every track within 2 s, found by its title, not its order",
+      "files": [
+        [
+          "01.flac",
+          "Angel",
+          379
+        ],
+        [
+          "02.flac",
+          "Risingson",
+          298
+        ]
+      ],
+      "release": {
+        "id": "r1",
+        "group": null,
+        "title": "Mezzanine",
+        "artist": "Massive Attack",
+        "artist_id": null,
+        "year": null,
+        "format": "",
+        "tracks": [
+          [
+            "Risingson",
+            299,
+            "rec0",
+            "a1"
+          ],
+          [
+            "Angel",
+            380,
+            "rec1",
+            "a1"
+          ]
+        ]
+      },
+      "match": {
+        "release": "r1",
+        "release_group": null,
+        "title": "Mezzanine",
+        "artist": "Massive Attack",
+        "artist_id": null,
+        "year": null,
+        "certain": true,
+        "why": "Matches a MusicBrainz edition: Mezzanine, all 2 tracks",
+        "tracks": [
+          [
+            "01.flac",
+            "rec1",
+            "a1"
+          ],
+          [
+            "02.flac",
+            "rec0",
+            "a1"
+          ]
+        ],
+        "lengths": [
+          380,
+          299
+        ],
+        "format": "",
+        "fits": 1
+      }
+    },
+    {
+      "case": "likely: both within 5 s, not 2",
+      "files": [
+        [
+          "01.flac",
+          "Angel",
+          379
+        ],
+        [
+          "02.flac",
+          "Risingson",
+          298
+        ]
+      ],
+      "release": {
+        "id": "r1",
+        "group": null,
+        "title": "Mezzanine",
+        "artist": "Massive Attack",
+        "artist_id": null,
+        "year": null,
+        "format": "",
+        "tracks": [
+          [
+            "Angel",
+            384,
+            "rec0",
+            "a1"
+          ],
+          [
+            "Risingson",
+            302,
+            "rec1",
+            "a1"
+          ]
+        ]
+      },
+      "match": {
+        "release": "r1",
+        "release_group": null,
+        "title": "Mezzanine",
+        "artist": "Massive Attack",
+        "artist_id": null,
+        "year": null,
+        "certain": false,
+        "why": "Compared with MusicBrainz's editions: probably Mezzanine; lengths differ: track 1 (6:19 against 6:24) and track 2 (4:58 against 5:02)",
+        "tracks": [
+          [
+            "01.flac",
+            "rec0",
+            "a1"
+          ],
+          [
+            "02.flac",
+            "rec1",
+            "a1"
+          ]
+        ],
+        "lengths": [
+          384,
+          302
+        ],
+        "format": "",
+        "fits": 1
+      }
+    },
+    {
+      "case": "none: most lengths far",
+      "files": [
+        [
+          "01.flac",
+          "Angel",
+          379
+        ],
+        [
+          "02.flac",
+          "Risingson",
+          298
+        ]
+      ],
+      "release": {
+        "id": "r1",
+        "group": null,
+        "title": "Mezzanine",
+        "artist": "Massive Attack",
+        "artist_id": null,
+        "year": null,
+        "format": "",
+        "tracks": [
+          [
+            "Angel",
+            400,
+            "rec0",
+            "a1"
+          ],
+          [
+            "Risingson",
+            330,
+            "rec1",
+            "a1"
+          ]
+        ]
+      },
+      "match": null
+    },
+    {
+      "case": "none: another number of tracks",
+      "files": [
+        [
+          "01.flac",
+          "Angel",
+          379
+        ],
+        [
+          "02.flac",
+          "Risingson",
+          298
+        ]
+      ],
+      "release": {
+        "id": "r1",
+        "group": null,
+        "title": "Mezzanine",
+        "artist": "Massive Attack",
+        "artist_id": null,
+        "year": null,
+        "format": "",
+        "tracks": [
+          [
+            "Angel",
+            379,
+            "rec0",
+            "a1"
+          ]
+        ]
+      },
+      "match": null
+    },
+    {
+      "case": "none: a title not found",
+      "files": [
+        [
+          "01.flac",
+          "Angel",
+          379
+        ],
+        [
+          "02.flac",
+          "Risingson",
+          298
+        ]
+      ],
+      "release": {
+        "id": "r1",
+        "group": null,
+        "title": "Mezzanine",
+        "artist": "Massive Attack",
+        "artist_id": null,
+        "year": null,
+        "format": "",
+        "tracks": [
+          [
+            "Angel",
+            379,
+            "rec0",
+            "a1"
+          ],
+          [
+            "Teardrop",
+            298,
+            "rec1",
+            "a1"
+          ]
+        ]
+      },
+      "match": null
+    },
+    {
+      "case": "likely, its words naming the edition and the track that differs",
+      "files": [
+        [
+          "01.flac",
+          "Angel",
+          379
+        ],
+        [
+          "02.flac",
+          "Risingson",
+          298
+        ]
+      ],
+      "release": {
+        "id": "r1",
+        "group": null,
+        "title": "Mezzanine",
+        "artist": "Massive Attack",
+        "artist_id": null,
+        "year": 1998,
+        "format": "CD",
+        "tracks": [
+          [
+            "Angel",
+            384,
+            "rec0",
+            "a1"
+          ],
+          [
+            "Risingson",
+            298,
+            "rec1",
+            "a1"
+          ]
+        ]
+      },
+      "match": {
+        "release": "r1",
+        "release_group": null,
+        "title": "Mezzanine",
+        "artist": "Massive Attack",
+        "artist_id": null,
+        "year": 1998,
+        "certain": false,
+        "why": "Compared with MusicBrainz's editions: probably Mezzanine (1998 CD); track 1's length differs (6:19 against 6:24)",
+        "tracks": [
+          [
+            "01.flac",
+            "rec0",
+            "a1"
+          ],
+          [
+            "02.flac",
+            "rec1",
+            "a1"
+          ]
+        ],
+        "lengths": [
+          384,
+          298
+        ],
+        "format": "CD",
+        "fits": 1
+      }
+    },
+    {
+      "case": "none: no files",
+      "files": [],
+      "release": {
+        "id": "r1",
+        "group": null,
+        "title": "Mezzanine",
+        "artist": "Massive Attack",
+        "artist_id": null,
+        "year": null,
+        "format": "",
+        "tracks": []
+      },
+      "match": null
+    },
+    {
+      "case": "two tracks of one title: each file the closest length, each track once",
+      "files": [
+        [
+          "01.flac",
+          "Intro",
+          60
+        ],
+        [
+          "02.flac",
+          "Intro",
+          120
+        ]
+      ],
+      "release": {
+        "id": "r1",
+        "group": null,
+        "title": "Mezzanine",
+        "artist": "Massive Attack",
+        "artist_id": null,
+        "year": null,
+        "format": "",
+        "tracks": [
+          [
+            "Intro",
+            121,
+            "rec0",
+            "a1"
+          ],
+          [
+            "Intro",
+            59,
+            "rec1",
+            "a1"
+          ]
+        ]
+      },
+      "match": {
+        "release": "r1",
+        "release_group": null,
+        "title": "Mezzanine",
+        "artist": "Massive Attack",
+        "artist_id": null,
+        "year": null,
+        "certain": true,
+        "why": "Matches a MusicBrainz edition: Mezzanine, all 2 tracks",
+        "tracks": [
+          [
+            "01.flac",
+            "rec1",
+            "a1"
+          ],
+          [
+            "02.flac",
+            "rec0",
+            "a1"
+          ]
+        ],
+        "lengths": [
+          59,
+          121
+        ],
+        "format": "",
+        "fits": 1
+      }
+    },
+    {
+      "case": "a track with no length is far: likely where four of five are near",
+      "files": [
+        [
+          "01.flac",
+          "T1",
+          200
+        ],
+        [
+          "02.flac",
+          "T2",
+          200
+        ],
+        [
+          "03.flac",
+          "T3",
+          200
+        ],
+        [
+          "04.flac",
+          "T4",
+          200
+        ],
+        [
+          "05.flac",
+          "T5",
+          200
+        ]
+      ],
+      "release": {
+        "id": "r1",
+        "group": null,
+        "title": "Mezzanine",
+        "artist": "Massive Attack",
+        "artist_id": null,
+        "year": 2004,
+        "format": "Digital Media",
+        "tracks": [
+          [
+            "T1",
+            201,
+            "rec0",
+            "a1"
+          ],
+          [
+            "T2",
+            201,
+            "rec1",
+            "a1"
+          ],
+          [
+            "T3",
+            201,
+            "rec2",
+            "a1"
+          ],
+          [
+            "T4",
+            201,
+            "rec3",
+            "a1"
+          ],
+          [
+            "T5",
+            null,
+            "rec4",
+            "a1"
+          ]
+        ]
+      },
+      "match": {
+        "release": "r1",
+        "release_group": null,
+        "title": "Mezzanine",
+        "artist": "Massive Attack",
+        "artist_id": null,
+        "year": 2004,
+        "certain": false,
+        "why": "Compared with MusicBrainz's editions: probably Mezzanine (2004 Digital Media); track 5 has no length at MusicBrainz (3:20)",
+        "tracks": [
+          [
+            "01.flac",
+            "rec0",
+            "a1"
+          ],
+          [
+            "02.flac",
+            "rec1",
+            "a1"
+          ],
+          [
+            "03.flac",
+            "rec2",
+            "a1"
+          ],
+          [
+            "04.flac",
+            "rec3",
+            "a1"
+          ],
+          [
+            "05.flac",
+            "rec4",
+            "a1"
+          ]
+        ],
+        "lengths": [
+          201,
+          201,
+          201,
+          201,
+          null
+        ],
+        "format": "Digital Media",
+        "fits": 0
+      }
+    },
+    {
+      "case": "none: two of five far",
+      "files": [
+        [
+          "01.flac",
+          "T1",
+          200
+        ],
+        [
+          "02.flac",
+          "T2",
+          200
+        ],
+        [
+          "03.flac",
+          "T3",
+          200
+        ],
+        [
+          "04.flac",
+          "T4",
+          200
+        ],
+        [
+          "05.flac",
+          "T5",
+          200
+        ]
+      ],
+      "release": {
+        "id": "r1",
+        "group": null,
+        "title": "Mezzanine",
+        "artist": "Massive Attack",
+        "artist_id": null,
+        "year": null,
+        "format": "",
+        "tracks": [
+          [
+            "T1",
+            200,
+            "rec0",
+            "a1"
+          ],
+          [
+            "T2",
+            200,
+            "rec1",
+            "a1"
+          ],
+          [
+            "T3",
+            200,
+            "rec2",
+            "a1"
+          ],
+          [
+            "T4",
+            230,
+            "rec3",
+            "a1"
+          ],
+          [
+            "T5",
+            230,
+            "rec4",
+            "a1"
+          ]
+        ]
+      },
+      "match": null
+    },
+    {
+      "case": "certain at exactly 2 s; likely at exactly 5 s",
+      "files": [
+        [
+          "01.flac",
+          "Angel",
+          379
+        ],
+        [
+          "02.flac",
+          "Risingson",
+          298
+        ]
+      ],
+      "release": {
+        "id": "r1",
+        "group": null,
+        "title": "Mezzanine",
+        "artist": "Massive Attack",
+        "artist_id": null,
+        "year": null,
+        "format": "",
+        "tracks": [
+          [
+            "Angel",
+            381,
+            "rec0",
+            "a1"
+          ],
+          [
+            "Risingson",
+            303,
+            "rec1",
+            "a1"
+          ]
+        ]
+      },
+      "match": {
+        "release": "r1",
+        "release_group": null,
+        "title": "Mezzanine",
+        "artist": "Massive Attack",
+        "artist_id": null,
+        "year": null,
+        "certain": false,
+        "why": "Compared with MusicBrainz's editions: probably Mezzanine; track 2's length differs (4:58 against 5:03)",
+        "tracks": [
+          [
+            "01.flac",
+            "rec0",
+            "a1"
+          ],
+          [
+            "02.flac",
+            "rec1",
+            "a1"
+          ]
+        ],
+        "lengths": [
+          381,
+          303
+        ],
+        "format": "",
+        "fits": 1
+      }
+    },
+    {
+      "case": "its ids kept: the release group, the artist's id",
+      "files": [
+        [
+          "01.flac",
+          "Angel",
+          379
+        ],
+        [
+          "02.flac",
+          "Risingson",
+          298
+        ]
+      ],
+      "release": {
+        "id": "r1",
+        "group": "rg1",
+        "title": "Mezzanine",
+        "artist": "Massive Attack",
+        "artist_id": "ma1",
+        "year": null,
+        "format": "",
+        "tracks": [
+          [
+            "Angel",
+            379,
+            "rec0",
+            "a1"
+          ],
+          [
+            "Risingson",
+            298,
+            "rec1",
+            "a1"
+          ]
+        ]
+      },
+      "match": {
+        "release": "r1",
+        "release_group": "rg1",
+        "title": "Mezzanine",
+        "artist": "Massive Attack",
+        "artist_id": "ma1",
+        "year": null,
+        "certain": true,
+        "why": "Matches a MusicBrainz edition: Mezzanine, all 2 tracks",
+        "tracks": [
+          [
+            "01.flac",
+            "rec0",
+            "a1"
+          ],
+          [
+            "02.flac",
+            "rec1",
+            "a1"
+          ]
+        ],
+        "lengths": [
+          379,
+          298
+        ],
+        "format": "",
+        "fits": 1
+      }
+    }
+  ],
+  "words": [
+    {
+      "case": "one track differs",
+      "title": "Down the Stairs",
+      "year": 2002,
+      "format": "CD",
+      "differ": [
+        [
+          18,
+          120,
+          638
+        ]
+      ],
+      "several": false,
+      "words": "Compared with MusicBrainz's editions: probably Down the Stairs (2002 CD); track 18's length differs (2:00 against 10:38)"
+    },
+    {
+      "case": "one track with no length at MusicBrainz",
+      "title": "Ebb",
+      "year": null,
+      "format": "",
+      "differ": [
+        [
+          4,
+          61,
+          null
+        ]
+      ],
+      "several": false,
+      "words": "Compared with MusicBrainz's editions: probably Ebb; track 4 has no length at MusicBrainz (1:01)"
+    },
+    {
+      "case": "two differ",
+      "title": "Neap",
+      "year": 1998,
+      "format": "Digital Media",
+      "differ": [
+        [
+          2,
+          200,
+          205
+        ],
+        [
+          7,
+          250,
+          241
+        ]
+      ],
+      "several": false,
+      "words": "Compared with MusicBrainz's editions: probably Neap (1998 Digital Media); lengths differ: track 2 (3:20 against 3:25) and track 7 (4:10 against 4:01)"
+    },
+    {
+      "case": "five differ: three shown, then how many more",
+      "title": "Neap",
+      "year": 2002,
+      "format": "CD",
+      "differ": [
+        [
+          1,
+          100,
+          110
+        ],
+        [
+          2,
+          100,
+          110
+        ],
+        [
+          3,
+          100,
+          110
+        ],
+        [
+          4,
+          100,
+          110
+        ],
+        [
+          5,
+          100,
+          110
+        ]
+      ],
+      "several": false,
+      "words": "Compared with MusicBrainz's editions: probably Neap (2002 CD); lengths differ: track 1 (1:40 against 1:50), track 2 (1:40 against 1:50), track 3 (1:40 against 1:50) and 2 more"
+    },
+    {
+      "case": "several fit within a few seconds",
+      "title": "Neap",
+      "year": 2002,
+      "format": "CD",
+      "differ": [
+        [
+          2,
+          200,
+          204
+        ]
+      ],
+      "several": true,
+      "words": "Compared with MusicBrainz's editions: several fit within a few seconds; none exactly"
+    },
+    {
+      "case": "several, but one track far: which and why",
+      "title": "Neap",
+      "year": 2002,
+      "format": "CD",
+      "differ": [
+        [
+          2,
+          120,
+          638
+        ]
+      ],
+      "several": true,
+      "words": "Compared with MusicBrainz's editions: probably Neap (2002 CD); track 2's length differs (2:00 against 10:38)"
+    },
+    {
+      "case": "none differ",
+      "title": "Neap",
+      "year": null,
+      "format": "  ",
+      "differ": [],
+      "several": false,
+      "words": "Compared with MusicBrainz's editions: probably Neap"
+    },
+    {
+      "case": "three differ, one with no length",
+      "title": "Tide",
+      "year": 2012,
+      "format": "Vinyl",
+      "differ": [
+        [
+          1,
+          60,
+          70
+        ],
+        [
+          2,
+          61,
+          null
+        ],
+        [
+          3,
+          62,
+          80
+        ]
+      ],
+      "several": false,
+      "words": "Compared with MusicBrainz's editions: probably Tide (2012 Vinyl); lengths differ: track 1 (1:00 against 1:10), track 2 (1:01, none at MusicBrainz) and track 3 (1:02 against 1:20)"
+    }
+  ],
+  "agrees": [
+    {
+      "title": "Down the Stairs",
+      "tracks": 18,
+      "words": "Matches a MusicBrainz edition: Down the Stairs, all 18 tracks"
+    },
+    {
+      "title": "Mezzanine",
+      "tracks": 1,
+      "words": "Matches a MusicBrainz edition: Mezzanine, all 1 tracks"
+    }
+  ],
+  "differing": [
+    {
+      "case": "within 2 s it matches; 3 s or none differs",
+      "tracks": [
+        [
+          1,
+          100,
+          102
+        ],
+        [
+          2,
+          100,
+          103
+        ],
+        [
+          3,
+          100,
+          null
+        ]
+      ],
+      "differing": [
+        [
+          2,
+          100,
+          103
+        ],
+        [
+          3,
+          100,
+          null
+        ]
+      ]
+    },
+    {
+      "case": "shorter on the edition alike",
+      "tracks": [
+        [
+          1,
+          100,
+          98
+        ],
+        [
+          2,
+          100,
+          97
+        ]
+      ],
+      "differing": [
+        [
+          2,
+          100,
+          97
+        ]
+      ]
+    }
+  ],
+  "candidates": [
+    {
+      "case": "a score of 80, its count the files'",
+      "score": 80,
+      "tracks": 9,
+      "files": 9,
+      "read": true
+    },
+    {
+      "case": "a score of 79",
+      "score": 79,
+      "tracks": 9,
+      "files": 9,
+      "read": false
+    },
+    {
+      "case": "another count",
+      "score": 100,
+      "tracks": 10,
+      "files": 9,
+      "read": false
+    },
+    {
+      "case": "no count said",
+      "score": 95,
+      "tracks": null,
+      "files": 9,
+      "read": true
+    }
+  ],
+  "better": [
+    {
+      "case": "the first found",
+      "scored": false,
+      "best": null,
+      "better": true
+    },
+    {
+      "case": "certain over likely",
+      "scored": true,
+      "best": false,
+      "better": true
+    },
+    {
+      "case": "likely after likely: the first stays",
+      "scored": false,
+      "best": false,
+      "better": false
+    },
+    {
+      "case": "certain after certain: the first stays",
+      "scored": true,
+      "best": true,
+      "better": false
+    },
+    {
+      "case": "likely never over certain",
+      "scored": false,
+      "best": true,
+      "better": false
+    }
+  ],
+  "settled": [
+    {
+      "case": "one fits: its words stay",
+      "match": {
+        "release": "r1",
+        "release_group": null,
+        "title": "Mezzanine",
+        "artist": "Massive Attack",
+        "artist_id": null,
+        "year": 1998,
+        "certain": false,
+        "why": "Compared with MusicBrainz's editions: probably Mezzanine (1998 CD); track 1's length differs (6:19 against 6:24)",
+        "tracks": [
+          [
+            "01.flac",
+            "rec0",
+            "a1"
+          ],
+          [
+            "02.flac",
+            "rec1",
+            "a1"
+          ]
+        ],
+        "lengths": [
+          384,
+          298
+        ],
+        "format": "CD",
+        "fits": 1
+      },
+      "fits": 1,
+      "files": [
+        [
+          "01.flac",
+          "Angel",
+          379
+        ],
+        [
+          "02.flac",
+          "Risingson",
+          298
+        ]
+      ],
+      "settled": {
+        "release": "r1",
+        "release_group": null,
+        "title": "Mezzanine",
+        "artist": "Massive Attack",
+        "artist_id": null,
+        "year": 1998,
+        "certain": false,
+        "why": "Compared with MusicBrainz's editions: probably Mezzanine (1998 CD); track 1's length differs (6:19 against 6:24)",
+        "tracks": [
+          [
+            "01.flac",
+            "rec0",
+            "a1"
+          ],
+          [
+            "02.flac",
+            "rec1",
+            "a1"
+          ]
+        ],
+        "lengths": [
+          384,
+          298
+        ],
+        "format": "CD",
+        "fits": 1
+      }
+    },
+    {
+      "case": "several fit: a likely match says so",
+      "match": {
+        "release": "r1",
+        "release_group": null,
+        "title": "Mezzanine",
+        "artist": "Massive Attack",
+        "artist_id": null,
+        "year": 1998,
+        "certain": false,
+        "why": "Compared with MusicBrainz's editions: probably Mezzanine (1998 CD); track 1's length differs (6:19 against 6:24)",
+        "tracks": [
+          [
+            "01.flac",
+            "rec0",
+            "a1"
+          ],
+          [
+            "02.flac",
+            "rec1",
+            "a1"
+          ]
+        ],
+        "lengths": [
+          384,
+          298
+        ],
+        "format": "CD",
+        "fits": 1
+      },
+      "fits": 2,
+      "files": [
+        [
+          "01.flac",
+          "Angel",
+          379
+        ],
+        [
+          "02.flac",
+          "Risingson",
+          298
+        ]
+      ],
+      "settled": {
+        "release": "r1",
+        "release_group": null,
+        "title": "Mezzanine",
+        "artist": "Massive Attack",
+        "artist_id": null,
+        "year": 1998,
+        "certain": false,
+        "why": "Compared with MusicBrainz's editions: several fit within a few seconds; none exactly",
+        "tracks": [
+          [
+            "01.flac",
+            "rec0",
+            "a1"
+          ],
+          [
+            "02.flac",
+            "rec1",
+            "a1"
+          ]
+        ],
+        "lengths": [
+          384,
+          298
+        ],
+        "format": "CD",
+        "fits": 2
+      }
+    },
+    {
+      "case": "a certain match keeps its words however many fit",
+      "match": {
+        "release": "r1",
+        "release_group": "rg1",
+        "title": "Mezzanine",
+        "artist": "Massive Attack",
+        "artist_id": "ma1",
+        "year": null,
+        "certain": true,
+        "why": "Matches a MusicBrainz edition: Mezzanine, all 2 tracks",
+        "tracks": [
+          [
+            "01.flac",
+            "rec0",
+            "a1"
+          ],
+          [
+            "02.flac",
+            "rec1",
+            "a1"
+          ]
+        ],
+        "lengths": [
+          379,
+          298
+        ],
+        "format": "",
+        "fits": 1
+      },
+      "fits": 3,
+      "files": [
+        [
+          "01.flac",
+          "Angel",
+          379
+        ],
+        [
+          "02.flac",
+          "Risingson",
+          298
+        ]
+      ],
+      "settled": {
+        "release": "r1",
+        "release_group": "rg1",
+        "title": "Mezzanine",
+        "artist": "Massive Attack",
+        "artist_id": "ma1",
+        "year": null,
+        "certain": true,
+        "why": "Matches a MusicBrainz edition: Mezzanine, all 2 tracks",
+        "tracks": [
+          [
+            "01.flac",
+            "rec0",
+            "a1"
+          ],
+          [
+            "02.flac",
+            "rec1",
+            "a1"
+          ]
+        ],
+        "lengths": [
+          379,
+          298
+        ],
+        "format": "",
+        "fits": 3
+      }
+    }
+  ],
+  "fixes": [
+    {
+      "case": "the album artist, certain",
+      "finding": "library:album-artist",
+      "match": {
+        "release": "r1",
+        "release_group": "rg1",
+        "title": "Mezzanine",
+        "artist": "Massive Attack",
+        "artist_id": "ma1",
+        "year": null,
+        "certain": true,
+        "why": "Matches a MusicBrainz edition: Mezzanine, all 2 tracks",
+        "tracks": [
+          [
+            "01.flac",
+            "rec0",
+            "a1"
+          ],
+          [
+            "02.flac",
+            "rec1",
+            "a1"
+          ]
+        ],
+        "lengths": [
+          379,
+          298
+        ],
+        "format": "",
+        "fits": 1
+      },
+      "fix": {
+        "field": "albumartist",
+        "to": "Massive Attack",
+        "certainty": "certain",
+        "why": "Matches a MusicBrainz edition: Mezzanine, all 2 tracks",
+        "tags": {
+          "EveryFile": [
+            [
+              "albumartist",
+              "Massive Attack"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "case": "no album artist named: none",
+      "finding": "library:album-artist",
+      "match": {
+        "release": "r1",
+        "release_group": "rg1",
+        "title": "Mezzanine",
+        "artist": "",
+        "artist_id": "ma1",
+        "year": null,
+        "certain": true,
+        "why": "Matches a MusicBrainz edition: Mezzanine, all 2 tracks",
+        "tracks": [
+          [
+            "01.flac",
+            "rec0",
+            "a1"
+          ],
+          [
+            "02.flac",
+            "rec1",
+            "a1"
+          ]
+        ],
+        "lengths": [
+          379,
+          298
+        ],
+        "format": "",
+        "fits": 1
+      },
+      "fix": null
+    },
+    {
+      "case": "MusicBrainz's ids, likely, each file's own",
+      "finding": "library:musicbrainz",
+      "match": {
+        "release": "r1",
+        "release_group": null,
+        "title": "Mezzanine",
+        "artist": "Massive Attack",
+        "artist_id": null,
+        "year": 1998,
+        "certain": false,
+        "why": "Compared with MusicBrainz's editions: probably Mezzanine (1998 CD); track 1's length differs (6:19 against 6:24)",
+        "tracks": [
+          [
+            "01.flac",
+            "rec0",
+            "a1"
+          ],
+          [
+            "02.flac",
+            "rec1",
+            "a1"
+          ]
+        ],
+        "lengths": [
+          384,
+          298
+        ],
+        "format": "CD",
+        "fits": 1
+      },
+      "fix": {
+        "field": "musicbrainz",
+        "to": "r1",
+        "certainty": "likely",
+        "why": "Compared with MusicBrainz's editions: probably Mezzanine (1998 CD); track 1's length differs (6:19 against 6:24)",
+        "tags": {
+          "ByFile": [
+            [
+              "01.flac",
+              [
+                [
+                  "musicbrainz_albumid",
+                  "r1"
+                ],
+                [
+                  "musicbrainz_releasegroupid",
+                  null
+                ],
+                [
+                  "musicbrainz_albumartistid",
+                  null
+                ],
+                [
+                  "musicbrainz_trackid",
+                  "rec0"
+                ],
+                [
+                  "musicbrainz_artistid",
+                  "a1"
+                ]
+              ]
+            ],
+            [
+              "02.flac",
+              [
+                [
+                  "musicbrainz_albumid",
+                  "r1"
+                ],
+                [
+                  "musicbrainz_releasegroupid",
+                  null
+                ],
+                [
+                  "musicbrainz_albumartistid",
+                  null
+                ],
+                [
+                  "musicbrainz_trackid",
+                  "rec1"
+                ],
+                [
+                  "musicbrainz_artistid",
+                  "a1"
+                ]
+              ]
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "case": "a recording left empty is no tag value",
+      "finding": "library:musicbrainz",
+      "match": {
+        "release": "r1",
+        "release_group": "rg1",
+        "title": "Mezzanine",
+        "artist": "Massive Attack",
+        "artist_id": "ma1",
+        "year": null,
+        "certain": true,
+        "why": "Matches a MusicBrainz edition: Mezzanine, all 2 tracks",
+        "tracks": [
+          [
+            "01.flac",
+            "",
+            null
+          ],
+          [
+            "02.flac",
+            "rec1",
+            "a1"
+          ]
+        ],
+        "lengths": [
+          379,
+          298
+        ],
+        "format": "",
+        "fits": 1
+      },
+      "fix": {
+        "field": "musicbrainz",
+        "to": "r1",
+        "certainty": "certain",
+        "why": "Matches a MusicBrainz edition: Mezzanine, all 2 tracks",
+        "tags": {
+          "ByFile": [
+            [
+              "01.flac",
+              [
+                [
+                  "musicbrainz_albumid",
+                  "r1"
+                ],
+                [
+                  "musicbrainz_releasegroupid",
+                  "rg1"
+                ],
+                [
+                  "musicbrainz_albumartistid",
+                  "ma1"
+                ],
+                [
+                  "musicbrainz_trackid",
+                  null
+                ],
+                [
+                  "musicbrainz_artistid",
+                  null
+                ]
+              ]
+            ],
+            [
+              "02.flac",
+              [
+                [
+                  "musicbrainz_albumid",
+                  "r1"
+                ],
+                [
+                  "musicbrainz_releasegroupid",
+                  "rg1"
+                ],
+                [
+                  "musicbrainz_albumartistid",
+                  "ma1"
+                ],
+                [
+                  "musicbrainz_trackid",
+                  "rec1"
+                ],
+                [
+                  "musicbrainz_artistid",
+                  "a1"
+                ]
+              ]
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "case": "another finding: none",
+      "finding": "library:genre",
+      "match": {
+        "release": "r1",
+        "release_group": "rg1",
+        "title": "Mezzanine",
+        "artist": "Massive Attack",
+        "artist_id": "ma1",
+        "year": null,
+        "certain": true,
+        "why": "Matches a MusicBrainz edition: Mezzanine, all 2 tracks",
+        "tracks": [
+          [
+            "01.flac",
+            "rec0",
+            "a1"
+          ],
+          [
+            "02.flac",
+            "rec1",
+            "a1"
+          ]
+        ],
+        "lengths": [
+          379,
+          298
+        ],
+        "format": "",
+        "fits": 1
+      },
+      "fix": null
+    }
+  ],
+  "files_of_match": [
+    {
+      "case": "the same track's files in the copy written",
+      "record": [
+        [
+          "t1",
+          "01.flac"
+        ],
+        [
+          "t2",
+          "02.flac"
+        ]
+      ],
+      "written": [
+        [
+          "t1",
+          "1 Angel.mp3"
+        ],
+        [
+          "t2",
+          "2 Risingson.mp3"
+        ],
+        [
+          "t1",
+          "1 Angel (alt).mp3"
+        ]
+      ],
+      "file": "01.flac",
+      "places": [
+        0,
+        2
+      ]
+    },
+    {
+      "case": "a track of its own there: by its name",
+      "record": [
+        [
+          "t1",
+          "01.flac"
+        ]
+      ],
+      "written": [
+        [
+          "t9",
+          "01.flac"
+        ],
+        [
+          "t8",
+          "02.flac"
+        ]
+      ],
+      "file": "01.flac",
+      "places": [
+        0
+      ]
+    },
+    {
+      "case": "neither: none",
+      "record": [
+        [
+          "t1",
+          "01.flac"
+        ]
+      ],
+      "written": [
+        [
+          "t9",
+          "03.flac"
+        ]
+      ],
+      "file": "02.flac",
+      "places": []
+    }
+  ]
+}

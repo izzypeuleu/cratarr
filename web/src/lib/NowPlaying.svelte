@@ -13,7 +13,7 @@
   import { fade } from 'svelte/transition';
   import { reducedMotion } from './motion';
   import Icon from './Icon.svelte';
-  import { live, player, refresh } from './live.svelte';
+  import { live, player, playerScreen, playerScreenLeft, refresh } from './live.svelte';
   import TrackMenu from './TrackMenu.svelte';
   import QueueSheet from './QueueSheet.svelte';
   import OutputSheet from './OutputSheet.svelte';
@@ -25,7 +25,7 @@
   import { placeNow } from './trackPlace.svelte';
   import { art, clockText, coverComing, coverFailed, coverLate, coverSrc, shownCover, duration, favorite, paused, pending, playing, shownPlaying, position, seekTo, send, toggleFavorite, playPause, rampBusy, rampInert, shownPaused, wind, windTouch, hasNext, waveStill, playingKey } from './remote.svelte';
   import SeekWave from './SeekWave.svelte';
-  import ProgressRing from './ProgressRing.svelte';
+  import CoverWait from './CoverWait.svelte';
   import { Seek } from './seekState.svelte';
   import { heardOf, loadWaveform, waveformOf, waveLoading } from './waveforms.svelte';
   import { SILENT, loadSpectrum, spectrumOf } from './bandWaves.svelte';
@@ -44,7 +44,6 @@
   import { playingCrateOuts } from './crates.svelte';
   import { askMix, isServerSource, mixes, ownMode, serverMode } from './serverMode.svelte';
   import { localMode } from './deviceMusic.svelte';
-  import HeartSheet from './HeartSheet.svelte';
   import { isCircle } from './circle';
   import Cover from './Cover.svelte';
   import CoverOverview from './CoverOverview.svelte';
@@ -115,18 +114,6 @@
     // The app's vinyl starts from a quarter of its speed (Android's floor), the browser's from 0.07.
     return ss.ms ? 1 - windUpMs(ss.ms, ss.mode, pos, inApp ? 0.25 : undefined) / ss.ms : 1;
   });
-  // A new cover slow to come (the owner, 2026-10-26): after COVER_WAIT_MS the old one fades to dark and the ring fades
-  // in over it; the new one takes its place at once when it is in, at full brightness (the owner, 2026-10-26: it faded up
-  // from the dark, `coverSlow` let go an effect later than the new cover came). Twice the wait it had (300 ms), so an
-  // ordinary load never dims.
-  const COVER_WAIT_MS = 600;
-  let slowSince = $state(false);
-  const coverSlow = $derived(slowSince && coverComing());
-  $effect(() => {
-    if (!coverComing()) return void (slowSince = false);
-    const t = setTimeout(() => (slowSince = true), COVER_WAIT_MS);
-    return () => clearTimeout(t);
-  });
   // The backdrop list: the current blurred cover, and while it fades in, the one before it.
   let backdrops = $state<{ key: number; src: string }[]>([]);
   let backdropKey = 0;
@@ -174,7 +161,7 @@
   let menuStart = $state<'menu' | 'lists'>('menu');
   // A long press on the heart (the owner): Favourite, the crate's Excludes (decision 0024, amended 2026-10-19: the
   // track or its album, from the crate the queue came from, its own tracks; here only, not the track's menu: "Heart
-  // sheet only"), and Exclude globally (lib/HeartSheet).
+  // sheet only"), and Exclude globally: the one track sheet at its Feel step (lib/TrackMenu, TK1).
   let heartMenu = $state(false);
 
   // More music's sheet (Radio and Autoplay), from the radio button.
@@ -205,10 +192,16 @@
     // Beside the page over a viewed playlist: folding shows the playlist again (decision 0023).
     if (place === 'side' && panel.viewed !== null) panel.playerTop = false;
     else if (place === 'side') player.min = true;
-    else player.full = false;
+    // Over everything: always back to the mini-player (the owner, 2026-12-04), the panel as it was.
+    else {
+      player.full = false;
+      if (player.roomy) player.min = true;
+    }
   }
+  // Full window: the player's own state, not the panel's place (the owner, 2026-12-04: the panel never inherits the player's). Out
+  // of the panel's area, so the panel put beside the page again shows itself, not the player.
   function maximise() {
-    prefs.sidebar = false;
+    panel.playerTop = false;
     player.full = true;
   }
   // Full screen, where the browser can: over the page, then the whole screen; full screen, the same button leaves it
@@ -220,11 +213,12 @@
     document.addEventListener('fullscreenchange', changed);
     return () => document.removeEventListener('fullscreenchange', changed);
   });
+  // The full screen it took is given back when it leaves its full window (lib/live screenBack).
   function goFullscreen() {
-    document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+    playerScreen();
     if (place === 'side') maximise();
   }
-  const leaveFullscreen = () => document.exitFullscreen().catch(() => {});
+  const leaveFullscreen = playerScreenLeft;
   // Beside the page again: the player moves into the panel, over what it shows there (a playlist, a crate, a part of
   // Settings, Health or Insights), as the mini-player's tap brings it; folding it shows that again (the owner,
   // 2026-10-24: on Settings it went to the mini-player instead).
@@ -238,6 +232,8 @@
     if (place !== 'overlay') return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || menuAt || visuals.open) return;
+      // Its Esc: the panel under it does not close too (lib/PlaylistView's Esc).
+      e.preventDefault();
       if (queueOpen) queueOpen = false;
       else close();
     };
@@ -529,7 +525,7 @@
     </div>
     <!-- Finamp's layout: the cover's region, then the controls' box with three groups spread in it (track name,
          controls, actions); in landscape side by side. Sizes from lib/playerLayout.ts. -->
-    <div class="album" class:waiting={coverSlow} style:width={layout ? `${layout.album.width}px` : null} style:height={layout ? `${layout.album.height}px` : null}>
+    <div class="album" style:width={layout ? `${layout.album.width}px` : null} style:height={layout ? `${layout.album.height}px` : null}>
       <!-- the stand-in only when there is no cover to load (lib/Cover), not while one loads -->
       {#if np && (src || !coverSrc() || coverLate())}
         {#key src}
@@ -548,7 +544,9 @@
           </button>
         {/key}
       {/if}
-      <span class="cover-wait" class:on={coverSlow} aria-hidden="true"><ProgressRing progress={null} size={56} spin /></span>
+      <!-- A new cover slow to come (the owner, 2026-10-26): the one cover wait (lib/CoverWait), over the old one; the cover still
+           plays and pauses under it. -->
+      <CoverWait waiting={coverComing()} size={56} />
     </div>
     <div
       class="controls"
@@ -739,13 +737,8 @@
   <TrackMenu start={menuStart} onplaylists={place === 'overlay' ? toPlaylistsPage : null} onclose={() => (menuAt = null)} />
 {/if}
 {#if heartMenu && np}
-  <HeartSheet
-    track={np}
-    cover={src}
-    favourite={{ on: favorite(), disabled: pending() || np.favorite === null, flip: toggleFavorite }}
-    outs={playingCrateOuts()}
-    onclose={() => (heartMenu = false)}
-  />
+  <!-- The one track sheet at its Feel step (SCENARIOS-DC1b TK1): Favourite, the playing crate's Excludes, Exclude everywhere. -->
+  <TrackMenu start="feel" feelOuts={playingCrateOuts()} onclose={() => (heartMenu = false)} />
 {/if}
 {#if outputOpen}
   <OutputSheet onclose={() => (outputOpen = false)} />
@@ -1226,22 +1219,6 @@
   /* A new cover slow to come: the old one darkens and the ring comes in over its middle, both over 400 ms. */
   .album .cover-btn {
     transition: filter 400ms ease-out;
-  }
-
-  .album.waiting .cover-btn {
-    filter: brightness(0.3);
-  }
-
-  .cover-wait {
-    position: absolute;
-    inset: 0;
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 400ms ease-out;
-  }
-
-  .cover-wait.on {
-    opacity: 1;
   }
 
   .fav.off {

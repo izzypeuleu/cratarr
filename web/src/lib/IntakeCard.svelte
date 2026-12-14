@@ -11,7 +11,9 @@
   import { clockText } from './remote.svelte';
   import Group from './settings/Group.svelte';
   import Item from './settings/Item.svelte';
+  import { middleOf, peaksOf } from './intakeRows';
   import SnippetMark from './SnippetMark.svelte';
+  import SnippetStrip from './SnippetStrip.svelte';
   import { heardShare, snippetAtOn, toggleSnippetAt } from './snippetPlayer.svelte';
 
   let { source, album }: { source: string; album: string } = $props();
@@ -57,7 +59,7 @@
 </script>
 
 {#if failed && !card}
-  <Notice text={failed} onretry={() => again++} />
+  <Notice text={failed} onretry={() => again++} away="" />
 {:else if !card}
   <!-- A part of Health's list, not the page: its own room, the mark in its middle, saying what it reads (the owner, 2026-11-19). -->
   <Asking said="Checking its files" />
@@ -84,15 +86,15 @@
           <span class="len" class:off={off(t)}
             >{time(t.length_ms)}{#if t.reference_ms && off(t)}<small> · MusicBrainz says {time(t.reference_ms)}</small>{/if}</span
           >
+          <!-- Its whole track as the one snippet strip draws it, scaled to its own row (F52b). -->
           {#if t.peaks?.length}
-            <svg class="peaks" viewBox="0 0 {t.peaks.length} 255" preserveAspectRatio="none" aria-hidden="true">
-              {#each t.peaks as p, i (i)}<rect x={i + 0.15} y={(255 - p) / 2} width="0.7" height={Math.max(p, 6)} />{/each}
-            </svg>
+            <span class="peaks"><SnippetStrip track={heard} bins={peaksOf(t)} stretch={middleOf(t)} playing={snippetAtOn(heard, t.snippets.middle)} /></span>
           {/if}
-          <!-- One play a track, from its middle (the owner, 2026-11-19: three unnamed buttons a track were "just weird"). -->
+          <!-- One play a track, from its middle (the owner, 2026-11-19: three unnamed buttons a track were "just weird"), the snippet
+               rows' button (lib/SnippetRows), in one column. -->
           <span class="parts">
-            <button aria-label={`Hear ${t.title}`} title="Hear it" onclick={() => toggleSnippetAt(heard, t.snippets.middle)}
-              ><SnippetMark open={snippetAtOn(heard, t.snippets.middle)} share={snippetAtOn(heard, t.snippets.middle) ? heardShare() : 0} size={26} /></button
+            <button class="snip" aria-label={snippetAtOn(heard, t.snippets.middle) ? `Stop ${t.title}` : `Hear ${t.title}`} aria-pressed={snippetAtOn(heard, t.snippets.middle)} onclick={() => toggleSnippetAt(heard, t.snippets.middle)}
+              ><SnippetMark open={snippetAtOn(heard, t.snippets.middle)} share={snippetAtOn(heard, t.snippets.middle) ? heardShare() : 0} /></button
             >
           </span>
         </li>
@@ -102,23 +104,28 @@
 {/if}
 
 <style>
+  /* One grid for every row (F52b): number, title and waveform, then length and play in one column, whatever a track's length,
+     its title or its reference's length (a row's own columns put each play button elsewhere, and its waveform at its own width). */
   .tracks {
     display: grid;
+    grid-template-columns: 2.4em minmax(0, 1fr) auto;
+    column-gap: 10px;
     margin: 0;
-    padding: 4px 0;
+    padding: 4px 14px;
     list-style: none;
   }
 
-  /* Number, title, length; its peaks and parts under them. */
+  /* Number, title, length; its waveform and play under them, on the list's columns. */
   li {
     display: grid;
-    grid-template-columns: 2.4em minmax(0, 1fr) auto;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
     grid-template-areas:
       'num name len'
       '. peaks parts';
     align-items: center;
-    gap: 2px 10px;
-    padding: 8px 14px;
+    row-gap: 2px;
+    padding: 8px 0;
   }
 
   .num {
@@ -136,6 +143,7 @@
 
   .len {
     grid-area: len;
+    justify-self: end;
     color: var(--muted);
     font-variant-numeric: tabular-nums;
   }
@@ -146,28 +154,23 @@
 
   .peaks {
     grid-area: peaks;
-    width: 100%;
-    height: 22px;
-    fill: var(--muted);
-    opacity: 0.7;
+    display: grid;
+    min-width: 0;
   }
 
   .parts {
     grid-area: parts;
-    display: flex;
-    gap: 2px;
+    justify-self: end;
   }
 
-  .parts button {
+  /* The snippet rows' button (lib/SnippetRows), its mark at its size. */
+  .snip {
     display: grid;
     place-items: center;
-    width: 34px;
-    height: 34px;
-    padding: 0;
+    padding: 4px;
     border: 0;
-    border-radius: 999px;
     background: none;
-    color: inherit;
+    color: var(--text);
     cursor: pointer;
   }
 </style>

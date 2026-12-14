@@ -107,10 +107,10 @@
       <ChoiceList label="Format" options={FORMATS} value={exporting.format} onchange={(v) => (exporting.format = v)} />
     </Card>
     {#if exporting.format === 'opus'}
-      <SettingRow card label="Bit rate" hint="kb/s">
+      <SettingRow card label="Bit rate" hint="kbps">
         <Seg
           label="Bit rate"
-          options={BITRATES.map((n) => ({ value: String(n), label: String(n), title: `${n} kb/s` }))}
+          options={BITRATES.map((n) => ({ value: String(n), label: String(n), title: `${n} kbps` }))}
           bind:value={() => String(exporting.bitrate), (v) => (exporting.bitrate = Number(v))}
         />
       </SettingRow>

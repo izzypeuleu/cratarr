@@ -125,6 +125,14 @@ export function trackBars(bins: Uint8Array, n: number): number[] {
   return gridBars(tracks, { span: 1 / n, o: 0, g0: 0, count: n, e0: 0, e1: 1 });
 }
 
+/** A snippet strip's bar, in px: the player's (lib/SnippetStrip). */
+export const BAR_PX = 3;
+/** How many bars a snippet strip `width` px wide draws: one each BAR_PX, 16 to 512. */
+export const stripBarCount = (width: number) => Math.max(16, Math.min(512, Math.floor(width / BAR_PX)));
+/** A snippet strip's bars (lib/SnippetStrip; an intake card's rows, SCENARIOS-F53 F52b): the whole track, in as many bars as its own
+ *  strip is wide, never another's. */
+export const stripHeights = (bins: Uint8Array, width: number) => trackBars(bins, stripBarCount(width));
+
 /** Which track each bar's middle is in (its index in `tracks`; -1: none), for its colour. */
 export function barTracks(tracks: readonly StripTrack[], s: GridStrip): number[] {
   return Array.from({ length: s.count }, (_, i) => {

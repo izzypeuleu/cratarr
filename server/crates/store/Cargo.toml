@@ -1,0 +1,51 @@
+[package]
+name = "cratarr-store"
+description = "Cratarr's stores: the catalogue, the user data, the journal, crates and playlists, the served library"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[features]
+# Test helpers and hooks, for the tests of the crates above: only dev-dependencies turn it on (SPLIT-PLAN 5.4).
+test-utils = ["cratarr-core/test-utils", "cratarr-media/test-utils", "cratarr-catalogue/test-utils", "cratarr-library/test-utils", "cratarr-discography/test-utils", "cratarr-domain/ts", "dep:ts-rs"]
+
+[dependencies]
+cratarr-catalogue.workspace = true
+cratarr-library.workspace = true
+cratarr-discography.workspace = true
+cratarr-core.workspace = true
+cratarr-media.workspace = true
+cratarr-rules.workspace = true
+cratarr-assign.workspace = true
+# The pure domain: the one title rule the copies pair by (PAIR01, C4).
+cratarr-domain.workspace = true
+anyhow.workspace = true
+axum.workspace = true
+base64.workspace = true
+getrandom.workspace = true
+lofty.workspace = true
+md-5.workspace = true
+reqwest.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+# The page's types: the app's hold `source::ComposerRef` (test-utils only, as a dev-dependency today).
+ts-rs = { workspace = true, optional = true }
+
+[dev-dependencies]
+cratarr-test-utils.workspace = true
+cratarr-core = { workspace = true, features = ["test-utils"] }
+cratarr-media = { workspace = true, features = ["test-utils"] }
+cratarr-catalogue = { workspace = true, features = ["test-utils"] }
+# Its types inside the store's carry their TypeScript too (settings' tag rules), so the crate's tests build alone.
+cratarr-domain = { workspace = true, features = ["ts"] }
+ts-rs.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

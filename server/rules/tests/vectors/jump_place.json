@@ -1,0 +1,51 @@
+[
+  {
+    "current": 0,
+    "expected": 1,
+    "len": 5,
+    "name": "a later track: moved right after the playing one",
+    "target": 3
+  },
+  {
+    "current": 1,
+    "expected": 2,
+    "len": 5,
+    "name": "the last one, two along",
+    "target": 4
+  },
+  {
+    "current": 0,
+    "expected": 1,
+    "len": 5,
+    "name": "the next one: where it is",
+    "target": 1
+  },
+  {
+    "current": 2,
+    "expected": 2,
+    "len": 5,
+    "name": "the playing one: where it is",
+    "target": 2
+  },
+  {
+    "current": 3,
+    "expected": 1,
+    "len": 5,
+    "name": "a played one (Back): where it is",
+    "target": 1
+  },
+  {
+    "current": null,
+    "expected": 0,
+    "len": 5,
+    "name": "nothing plays: to the front",
+    "target": 3
+  },
+  {
+    "current": 5,
+    "expected": 2,
+    "len": 5,
+    "name": "the queue ended: every track played, where it is",
+    "target": 2
+  }
+]

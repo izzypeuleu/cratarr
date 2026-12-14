@@ -4,9 +4,10 @@
   // rest), strongest first, as a filter's chips (lib/ConditionCard); the strongest picked to begin with. On the review
   // sheet's genre field (lib/FileChanges).
   import Icon from './Icon.svelte';
+  import type { WordKind } from './api';
 
   /** A genre field on the review sheet (lib/FileChanges): as it is, and every word found. */
-  type Found = { from: string | null; candidates?: { word: string; kind: 'genre' | 'style'; source: string }[] };
+  type Found = { from: string | null; candidates?: { word: string; kind: WordKind; source: string }[] };
   let { fix, picked = $bindable() }: { fix: Found; picked: string[] } = $props();
 
   function pick(word: string) {

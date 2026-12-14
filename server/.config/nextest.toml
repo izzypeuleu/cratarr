@@ -1,0 +1,20 @@
+# One test runner everywhere (0.19, docs/versions/0.19.md): the image's test and e2e stages, the batch proofs and every
+# machine that runs the server's tests use nextest with this config. Each test runs in a process of its own. Doctests are not
+# nextest's: `cargo test --doc` runs them after.
+
+[profile.default]
+# A run reports every failure, not only the first: a proof lists them all at once.
+fail-fast = false
+# A test is named slow after a minute and stopped after ten; the slowest today (a records test reading works' releases) take
+# one to two.
+slow-timeout = { period = "60s", terminate-after = 10 }
+
+[profile.ci]
+# The image's runs, CI's and the batch proofs' (`--profile ci`; the rest of default's above). A failed test is tried twice more,
+# to tell a flake from a failure (0.19, flakes tracked): one that passes only on a retry still fails the run, never green, and the
+# report names it flaky (its failed tries as flakyFailure).
+retries = 2
+flaky-result = "fail"
+
+[profile.ci.junit]
+path = "junit.xml"

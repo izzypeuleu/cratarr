@@ -3,7 +3,10 @@
 // chip switching to "by" them, their own tracks left out unless kept. Filtered first, then ranked by how alike, cut
 // where it stops being close (the closeness curve's handle loosens it). A word that reads several ways takes its best
 // reading, its kind shown, the others a tap away. Pure: terms in, chips and a crate's conditions out.
-import type { Condition } from './api';
+import type { Condition, CrateName } from './api';
+import type { SearchAnswer } from './generated/SearchAnswer';
+import type { SearchGroup } from './generated/SearchGroup';
+import type { SearchKind } from './generated/SearchKind';
 import { byRelevance, relevance, words, type SearchResult } from './search';
 
 export type ChipKind = 'artist' | 'album' | 'track' | 'label' | 'genre' | 'style' | 'mood' | 'tag' | 'year' | 'bpm' | 'four' | 'meter';
@@ -12,7 +15,7 @@ export type ChipKind = 'artist' | 'album' | 'track' | 'label' | 'genre' | 'style
 export type Reading = { kind: ChipKind; value: string; label: string; id?: string };
 /** A typed term made a chip: its reading, the other ways it could read, and for an artist "like" or "by" them and
  *  whether their own tracks stay. */
-export type Chip = { term: string; reading: Reading; others: Reading[]; how?: 'like' | 'by'; own?: boolean; not?: boolean };
+export type Chip = { term: string; reading: Reading; others: Reading[]; how?: 'like' | 'by'; own?: boolean; records?: boolean; not?: boolean };
 
 /** Where the cut starts: a close fit (0–100, the closeness curve's scale; the owner: "Close, adjustable"). Provisional
  *  until measured on a library. */
@@ -612,6 +615,9 @@ export const seedsOf = (chips: readonly Chip[]): string[] => chips.filter(likes)
 /** Whether the artists chipped "like" keep their own tracks (one of them keeping them keeps them). */
 export const keepsOwn = (chips: readonly Chip[]) => chips.some((c) => likes(c) && !!c.own);
 
+/** Whether the Sounds like they make leaves out its seeds' records, as the crate's own Like did (SL1 (b)): kept on its chips. */
+export const leavesRecords = (chips: readonly Chip[]) => chips.some((c) => likes(c) && !!c.records);
+
 /** The kinds a crate holds as one span (a range row), in their rows' order: the years, the tempos (0.14). */
 const SPANNED = ['year', 'bpm'] as const;
 type Spanned = (typeof SPANNED)[number];
@@ -650,7 +656,9 @@ export function conditionsOf(chips: readonly Chip[], min = CLOSE, modes: Modes =
         continue;
       }
       const vs = notAxis.get(r.kind) ?? [];
-      if (!vs.includes(r.value)) vs.push(r.value);
+      // An artist by its id where known (UPG.4), as "by" writes it.
+      const v = r.kind === 'artist' ? (r.id ?? r.value) : r.value;
+      if (!vs.includes(v)) vs.push(v);
       notAxis.set(r.kind, vs);
       continue;
     }
@@ -659,7 +667,7 @@ export function conditionsOf(chips: readonly Chip[], min = CLOSE, modes: Modes =
       const [a, b] = r.value.split('-').map(Number);
       const was = spans[r.kind];
       spans[r.kind] = was ? [Math.min(was[0], a), Math.max(was[1], b)] : [a, b];
-    } else add(r.kind, r.value);
+    } else add(r.kind, r.kind === 'artist' ? (r.id ?? r.value) : r.value);
   }
   // Several of a kind a track carries, joined "and": all of them (0.13).
   for (const [axis, values] of byAxis) {
@@ -681,7 +689,15 @@ export function conditionsOf(chips: readonly Chip[], min = CLOSE, modes: Modes =
     rows.push({
       axis: 'like',
       not: false,
-      value: { kind: 'like', of: seeds, count, min, ...(keepsOwn(chips) ? { own: true } : {}), ...(either ? { mode: 'either' as const } : {}) },
+      value: {
+        kind: 'like',
+        of: seeds,
+        count,
+        min,
+        ...(keepsOwn(chips) ? { own: true } : {}),
+        ...(either ? { mode: 'either' as const } : {}),
+        ...(leavesRecords(chips) ? { records: true } : {}),
+      },
     });
   }
   return rows;
@@ -827,12 +843,12 @@ export function sentenceOf(chips: readonly Chip[], modes: Modes = {}, brief: str
   return out;
 }
 
-/** What `names` says of an id (the server's, with a crate's conditions; decision 0088). */
-export type Named = { name: string; kind: 'artist' | 'album' | 'track' };
+/** What `names` says of an id: the server's CrateName, with a crate's conditions (decision 0088), by the name its readers know. */
+export type { CrateName as Named };
 /** The names a crate's chips hold, by the id (or album key) its conditions use: a term read in the sentence, named for
  *  the conditions' cards. */
-export function namesOf(chips: readonly Chip[]): Record<string, Named> {
-  const out: Record<string, Named> = {};
+export function namesOf(chips: readonly Chip[]): Record<string, CrateName> {
+  const out: Record<string, CrateName> = {};
   for (const c of chips)
     if (c.reading.kind === 'album' || c.reading.id)
       out[c.reading.id ?? c.reading.value] = { name: c.reading.label, kind: c.reading.kind === 'album' ? 'album' : c.reading.kind === 'track' ? 'track' : 'artist' };
@@ -852,7 +868,7 @@ export function keptChips(next: readonly Chip[], had: readonly Chip[]): Chip[] {
 export const SEEDS_LISTED = 6;
 /** A Sounds like said briefly (0.13; the owner: a built-in crate "says itself briefly"): from the crate's own name
  *  ("Sounds like your week" → "your week", "Sounds like Air" → "Air"), else its one seed's name, else how many. */
-export function briefOf(of: readonly string[], names: Readonly<Record<string, Named>>, crateName = ''): string {
+export function briefOf(of: readonly string[], names: Readonly<Record<string, CrateName>>, crateName = ''): string {
   const m = /^sounds like (.+)$/i.exec(crateName.trim());
   if (m) return m[1];
   if (of.length === 1 && names[of[0]]) return names[of[0]].name;
@@ -866,7 +882,7 @@ export function briefOf(of: readonly string[], names: Readonly<Record<string, Na
  *  of `conditionsOf`. */
 export function chipsOf(
   conditions: readonly Condition[],
-  names: Readonly<Record<string, Named>> = {},
+  names: Readonly<Record<string, CrateName>> = {},
   crateName = '',
 ): { chips: Chip[]; modes: Modes; min: number; count: number; rest: Condition[]; brief: { text: string; condition: Condition } | null } {
   const chips: Chip[] = [];
@@ -876,8 +892,8 @@ export function chipsOf(
   let brief: { text: string; condition: Condition } | null = null;
   let min = CLOSE;
   let count = LIKE_MOST;
-  const kindOfId = (id: string): Named['kind'] => names[id]?.kind ?? (id.startsWith('al-') ? 'album' : id.startsWith('tr-') ? 'track' : 'artist');
-  const gone = (k: Named['kind']) => `${k === 'album' ? 'an album' : k === 'track' ? 'a track' : 'an artist'} no longer in the library`;
+  const kindOfId = (id: string): CrateName['kind'] => names[id]?.kind ?? (id.startsWith('al-') ? 'album' : id.startsWith('tr-') ? 'track' : 'artist');
+  const gone = (k: CrateName['kind']) => `${k === 'album' ? 'an album' : k === 'track' ? 'a track' : 'an artist'} no longer in the library`;
   for (const c of conditions) {
     const v = c.value;
     const at = `${c.axis}${c.not ? '!' : ''}`;
@@ -888,7 +904,12 @@ export function chipsOf(
     if (plain && several && v.values.length && sayable && (!c.not || v.kind === 'any_of')) {
       const not = c.not ? { not: true } : {};
       for (const value of v.values) {
-        if (c.axis === 'artist') chips.push({ term: value, reading: { kind: 'artist', value, label: value }, others: [], how: 'by', own: false, ...not });
+        if (c.axis === 'artist') {
+          // An artist by id (UPG.4), or an own list's record or track, shown by the name the crate's `names` give it ("Salamanda (1)").
+          const label = names[value]?.name;
+          const reading = label ? { kind: 'artist' as const, value: label, label, id: value } : { kind: 'artist' as const, value, label: value };
+          chips.push({ term: reading.label, reading, others: [], how: 'by', own: false, ...not });
+        }
         else if (c.axis === 'meter') chips.push({ term: value, reading: { kind: 'meter', value, label: value }, others: [], ...not });
         else if (c.axis === 'album') {
           const label = names[value]?.name ?? gone('album');
@@ -911,14 +932,14 @@ export function chipsOf(
     } else if (plain && c.axis === 'four' && v.kind === 'yes') {
       // Four on the floor (0.15), or left out: "but not four on the floor".
       chips.push({ term: 'four on the floor', reading: { kind: 'four', value: 'yes', label: 'four on the floor' }, others: [], ...(c.not ? { not: true } : {}) });
-    } else if (plain && !c.not && v.kind === 'like' && !brief && (v.min === undefined || v.fresh || !!v.weights?.length || v.of.length > SEEDS_LISTED)) {
+    } else if (plain && !c.not && v.kind === 'like' && !brief && (v.min == null || v.fresh || !!v.weights?.length || v.of.length > SEEDS_LISTED)) {
       // A built-in crate's (by how many, weighted, fresh) or a long list: said briefly, kept as it is.
       brief = { text: briefOf(v.of, names, crateName), condition: c };
       continue;
-    } else if (plain && !c.not && v.kind === 'like' && v.min !== undefined && !v.fresh && !v.weights?.length && v.of.length) {
+    } else if (plain && !c.not && v.kind === 'like' && v.min != null && !v.fresh && !v.weights?.length && v.of.length) {
       v.of.forEach((id, k) => {
         const kind = kindOfId(id);
-        chips.push({ ...likeChip(kind, id, names[id]?.name ?? gone(kind)), own: k === 0 && !!v.own });
+        chips.push({ ...likeChip(kind, id, names[id]?.name ?? gone(kind)), own: k === 0 && !!v.own, ...(v.records ? { records: true } : {}) });
       });
       min = v.min;
       count = v.count;
@@ -967,8 +988,12 @@ export const countCut = (curve: readonly number[], count: number) => (countAt(cu
 /** Where the handle stands for a cut by its floor `min` and its count: the fewer of the two. */
 export const cutAt = (curve: readonly number[], min: number, count: number) => Math.min(count, countAt(curve, min));
 
-/** A search answer, as far as a crate's terms need it (lib/api ServerSearch). */
-type Answer<I extends { subject: string }> = { q: string; groups: Partial<Record<string, { total: number; items: I[] }>>; top: I[] };
+/** A search answer (the generated SearchAnswer), its items as far as a crate's terms need them: its words, and each kind's group
+ *  (the generated SearchGroup) holding them. */
+type Answer<I extends { subject: string }> = Pick<SearchAnswer, 'q'> & {
+  groups: Partial<Record<SearchKind, Omit<SearchGroup, 'items'> & { items: I[] }>>;
+  top: I[];
+};
 /** What a search's terms find, together (0.13; the owner, 2026-10-31: the results under a crate's card are what its
  *  understood terms find, not the whole line): each term's own answer (`answers`, by its words as `words` gives them),
  *  each kind's finds one after another, a find once, the totals added. The terms not asked add nothing. */

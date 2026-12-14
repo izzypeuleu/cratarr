@@ -338,7 +338,7 @@ account hears, unless their own music holds the better copy or a library is off.
 
 ## Amended 2026-11-07: a folder of one release, shared facts, libraries that change place (the owner, by question)
 
-docs/records-and-copies.md has these in full.
+docs/explanation/records-and-copies.md has these in full.
 
 - **A folder with the exact MusicBrainz release id of a record joins it at once,** even with tracks still missing. Without that id it
   waits for its last file (CR19). This bends "the tracklists must match" for this case only, so 0100's rule of the same record keeps its
@@ -379,7 +379,7 @@ seeds becomes one pass over the library, under 0.3 s, as a crate is. The numbers
 ## Amended 2026-11-18: what 0.17's first preview built (the owner's answers of 2026-11-15 to 2026-11-18)
 
 Copies, room and the floor came in 0.17's first preview, not in 0.16 (26). Uploads (5) come in 0.17's second preview.
-[records-and-copies.md](../records-and-copies.md) has them in full. Where this changes the record above:
+[records-and-copies.md](../explanation/records-and-copies.md) has them in full. Where this changes the record above:
 
 - **No approval per request** (the owner, 2026-11-17). "Request albums" is the gate: an account that has it Wants freely,
   and Lidarr and Soulseek fetch with no administrator's yes. The "approve requests automatically" permission is gone.

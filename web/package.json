@@ -1,7 +1,7 @@
 {
   "name": "cratarr-web",
   "private": true,
-  "version": "0.17.0",
+  "version": "0.19.5",
   "type": "module",
   "packageManager": "pnpm@11.17.0",
   "engines": {
@@ -15,7 +15,8 @@
     "check:phone": "node scripts/check-phone.mjs",
     "test": "node --experimental-strip-types --experimental-test-isolation=none --import ./tests/ts-resolve.mjs --test tests/*.test.ts && node --experimental-strip-types --import ./tests/ts-resolve.mjs --test tests/isolated/*.test.ts",
     "e2e:browser": "sh ../scripts/browser-e2e.sh",
-    "e2e:standin": "node e2e/standin-run.mjs"
+    "e2e:standin": "node e2e/standin-run.mjs",
+    "complexity": "eslint --no-warn-ignored --format json --output-file ../.gate/complexity/page.json src"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
@@ -23,14 +24,19 @@
     "@types/d3-selection": "3.0.11",
     "@types/d3-zoom": "3.0.8",
     "@types/spark-md5": "3.0.5",
+    "eslint": "10.16.0",
+    "eslint-plugin-sonarjs": "4.2.3",
     "playwright-core": "1.64.1",
     "svelte": "^5.57.2",
     "svelte-check": "^4.7.6",
+    "svelte-eslint-parser": "1.13.0",
     "typescript": "^6.0.3",
+    "typescript-eslint": "8.74.0",
     "vite": "^8.3.4"
   },
   "dependencies": {
     "@jellyfin/sdk": "1.0.1",
+    "@tanstack/query-core": "5.107.1",
     "@xyflow/svelte": "1.7.0",
     "axios": "1.19.0",
     "d3-force": "3.0.0",
@@ -39,6 +45,7 @@
     "elkjs": "0.12.0",
     "greet-by-time": "1.0.1",
     "spark-md5": "3.0.2",
-    "subsonic-api": "3.4.1"
+    "subsonic-api": "3.4.1",
+    "svelte-dnd-action": "0.9.81"
   }
 }

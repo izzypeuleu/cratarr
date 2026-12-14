@@ -18,13 +18,13 @@
   import { albumCoverUrl, search, setAlbumFavorite, type ListBlocked, type ListedAlbum, type ShelfSource } from './api';
   import { answers, pointAt, type Answer } from './attribution';
   import { lastOf } from './lastChange.svelte';
-  import { causeChip } from './listFilter.svelte';
+  import { causeChip, filterOf } from './listFilter.svelte';
   import NothingPopover from './NothingPopover.svelte';
   import ExcludedSheet from './ExcludedSheet.svelte';
   import { askIfMany, fewAtATime } from './many.svelte';
   import { plural } from './insights.svelte';
   import { recordsWord } from './recordTypeRules';
-  import { listShows, matchLine, type Matched } from './search';
+  import { listShows, matchLine, shelfWords, type Matched } from './search';
   import { keepWhile } from './keepWhile.svelte';
   import Asking from './Asking.svelte';
   import Notice from './Notice.svelte';
@@ -48,20 +48,23 @@
   import Icon from './Icon.svelte';
   import { longpress } from './longpress';
   import SelectSheet from './SelectSheet.svelte';
-  import { albumSubject, pageCovered, panel, viewPlaylist } from './panel.svelte';
+  import { albumSubject, opening, pageCovered, panel, viewFound, viewPlaylist } from './panel.svelte';
   import { leaveSearch } from './globalSearch.svelte';
-  import { prefs, type AlbumLayout, type CollectionOrder } from './prefs.svelte';
+  import { prefs, type AlbumLayout } from './prefs.svelte';
+  import type { RecordOrderKey } from './generated/RecordOrderKey';
+  import CardChip from './CardChip.svelte';
+  import { cardOf, type CardLayout } from './cardLayout';
   import { clockText } from './remote.svelte';
   import { playing as nowPlaying } from './remote.svelte';
   import Row from './Row.svelte';
   import ListHead from './ListHead.svelte';
-  import { matchesSearch, ALBUM_ORDERS, ALBUM_WIDTHS, howMany, isLossless, pageView, qualityOf, searchNone, USE_ORDERS, explainHidden } from './pageView.svelte';
+  import { matchesSearch, ALBUM_ORDERS, ALBUM_WIDTHS, howMany, pageView, qualityOf, searchNone, USE_ORDERS, explainHidden } from './pageView.svelte';
   import { dotsOf, heardAs, recordOn } from './copiesRule';
   import { libraryShown, shownIn } from './sources.svelte';
   import Tile from './Tile.svelte';
   import type { Cell } from './Row.svelte';
   import { headCells as headCellsOf, headSort, type Order } from './columnHead';
-  import { fit } from './columns.svelte';
+  import { columnOrder, fit } from './columns.svelte';
 
   let {
     sources,
@@ -81,7 +84,7 @@
     /** Said for a server without albums. */
     empty: string;
     /** The order the viewer chose (the list's header, or View), and turned round. */
-    order: CollectionOrder;
+    order: RecordOrderKey;
     down?: boolean;
     /** More lines about an album, the page's own (Incoming: its conversion, how it relates to Music). */
     extra?: Snippet<[ShelfSource, ListedAlbum]>;
@@ -114,6 +117,11 @@
   /** As chosen in View, as it can be here (lib/layouts: no table on a phone's screen); the table while the page's
    *  search has words, a phone's too. */
   const layout = $derived(libraryLayoutShown('albums'));
+  /** The row's or the tile's card as placed by hand (APP-2, the View sheet's editor at Advanced), else today's. */
+  const cardLayout = $derived<CardLayout>(layout === 'grid' ? 'grid' : 'rows');
+  const card = $derived(cardOf(prefs.albumCards[cardLayout], cardLayout));
+  /** A tile's dots: beside its title where its card has them. */
+  const tileDots = (s: ShelfSource, a: ListedAlbum) => (card.title.includes('dots') ? dotsIn(s, a) : []);
   const table = $derived(layout === 'table');
   // A table's lines touch, as a table's do.
   const GAP = $derived(table ? 0 : 10);
@@ -202,8 +210,8 @@
   });
   /** Why an album found only by a track is there: the track, and how many of its tracks match. */
   const deepOf = (s: ShelfSource, a: ListedAlbum) => (pageView.query.trim() ? deep.get(albumSubject(s.id, a.id)) : undefined);
-  // A classical record's composers found by the search too (0.10: "Brahms" finds Arrau's).
-  const matches = (s: ShelfSource, a: ListedAlbum) => matchesSearch(a.artist, a.title, ...(a.composers ?? []).map((c) => c.name)) || !!deepOf(s, a);
+  // Whatever its line shows, the words find (`shelfWords`, SCENARIOS-PF PF.5), and the server's hits by a track.
+  const matches = (s: ShelfSource, a: ListedAlbum) => matchesSearch(...shelfWords(a)) || !!deepOf(s, a);
   /** Its second line: a classical record's performers (0.10: conductor, orchestra, soloists), else its artist. */
   const byline = (a: ListedAlbum) => (a.performers?.length ? a.performers.join(' · ') : (a.artist ?? 'Unknown artist'));
   // The libraries switched off in the filter leave their albums out; the pill's funnel says so while one is.
@@ -224,7 +232,7 @@
   const byArtist = (x: ListedAlbum, y: ListedAlbum) => collator.compare(name(x.artist), name(y.artist)) || (x.year ?? 0) - (y.year ?? 0);
   const byTitle = (x: ListedAlbum, y: ListedAlbum) => collator.compare(x.title, y.title);
   // An order of one server's albums: how you used them (plays, last played, rating) is per server.
-  const compareIn = (source: string): Record<CollectionOrder, (x: ListedAlbum, y: ListedAlbum) => number> => {
+  const compareIn = (source: string): Record<RecordOrderKey, (x: ListedAlbum, y: ListedAlbum) => number> => {
     const use = (a: ListedAlbum) => useOf(source, a.id);
     return {
       artist: (x, y) => byArtist(x, y) || byTitle(x, y),
@@ -282,7 +290,7 @@
   const noneShown = $derived(!kept.loader && shown.length > 0 && shown.every(({ albums }) => !albums.length) && (unfiltered ?? sources).some((x) => x.albums.some((a) => recordOn(a, shownIn(x.id)))));
   $effect(() => {
     if (!noneShown || (!explain && !pageView.query.trim())) return void (blocked = null);
-    const asked = JSON.stringify([pageView.query, $state.snapshot(prefs.filters[kind] ?? null), prefs.hiddenLibraries]);
+    const asked = JSON.stringify([pageView.query, $state.snapshot(filterOf(kind)), prefs.hiddenLibraries]);
     if (untrack(() => blocked?.for) === asked) return;
     let gone = false;
     (explain ? explain() : Promise.resolve(null)).then(
@@ -357,10 +365,14 @@
     for (const s of untrack(() => sources)) loadAlbumUses(s.id);
   });
 
-  // Opened from a search, the words go, but where it was found by its tracks (lib/globalSearch's leaveSearch).
+  // Opened from a search, the words go (lib/globalSearch's leaveSearch); one found by its tracks opens whole, those tracks
+  // marked and the first in view (plans.md 0.19: never narrowed to the words).
   const view = (source: string, a: ListedAlbum) => {
-    if (pageView.query.trim()) leaveSearch(!!deep.get(albumSubject(source, a.id)));
-    viewPlaylist(albumSubject(source, a.id));
+    const subject = albumSubject(source, a.id);
+    const q = pageView.query.trim();
+    if (q) leaveSearch(subject);
+    if (q && deep.get(subject)) viewFound(subject, q, true);
+    else viewPlaylist(subject);
   };
   /** A flow's front album's facts, its Details (the owner, 2026-10-26: as the player's info): what is known of it. */
   function detailsOf(s: ShelfSource, a: ListedAlbum) {
@@ -388,7 +400,7 @@
     if (order === 'year') return a.year ? String(a.year) : null;
     if (order === 'added') return a.added ? addedOn(a.added) : null;
     if (order === 'length') return a.duration_secs ? clockText(a.duration_secs) : null;
-    if (order === 'quality') return a.format ? [a.format, isLossless(a.format) ? null : a.bitrate_kbps].filter(Boolean).join(' ') : null;
+    if (order === 'quality') return a.format ? quality(a) : null;
     const u = useOf(s.id, a.id);
     if (order === 'plays') return u.plays ? (u.plays === 1 ? '1 play' : `${u.plays} plays`) : null;
     if (order === 'played') return u.played ? addedOn(u.played) : null;
@@ -404,19 +416,18 @@
 
   // The table's columns (decision 0042): as many as the list's width allows, in the owner's order (View).
   const tableCols = $derived(table ? fit('albums', width) : []);
-  // The ones that order the list, by the order they stand for; Plays, dates and Rating start most and newest first.
-  const ORDER_OF: Partial<Record<string, CollectionOrder>> = { year: 'year', tracks: 'tracks', length: 'length', added: 'added', plays: 'plays', lastPlayed: 'played', rating: 'rating', format: 'quality' };
   // A tap on a name orders by it, again the other way round, as every table's head does (lib/columnHead).
-  const now = $derived<Order<CollectionOrder>>({ key: order, down });
-  const setOrder = (o: Order<CollectionOrder>) => ((order = o.key), (down = o.down));
-  const headSorts = $derived({ title: headSort<CollectionOrder>('title', now, ALBUM_ORDERS, setOrder) });
+  const now = $derived<Order<RecordOrderKey>>({ key: order, down });
+  const setOrder = (o: Order<RecordOrderKey>) => ((order = o.key), (down = o.down));
+  const headSorts = $derived({ title: headSort<RecordOrderKey>('title', now, ALBUM_ORDERS, setOrder) });
   /** A long press on the column names: the View sheet, where the columns are chosen and ordered (the owner,
    *  2026-10-26). */
   let columnsOpen = $state(false);
   const headPress = fromAction(longpress, () => () => (columnsOpen = true));
   // How you used them, read while a column shows it.
   $effect(() => {
-    if (!tableCols.some((c) => c.id === 'plays' || c.id === 'lastPlayed' || c.id === 'rating')) return;
+    const usesShown = [...card.title, ...card.artist, ...card.lines.flat()].some((c) => c === 'plays' || c === 'lastPlayed' || c === 'rating');
+    if (!usesShown && !tableCols.some((c) => c.id === 'plays' || c.id === 'lastPlayed' || c.id === 'rating')) return;
     for (const s of untrack(() => sources)) loadAlbumUses(s.id);
   });
   function cellText(s: ShelfSource, a: ListedAlbum, id: string): string {
@@ -427,13 +438,13 @@
     if (id === 'added') return a.added ? addedOn(a.added) : '';
     if (id === 'plays') return u?.plays ? u.plays.toLocaleString() : '';
     if (id === 'lastPlayed') return u?.played ? addedOn(u.played) : '';
-    if (id === 'format') return quality(a);
+    if (id === 'quality') return quality(a);
     if (id === 'rating') return u?.rating ? '★'.repeat(u.rating) : '';
     return '';
   }
   const cellsOf = (s: ShelfSource, a: ListedAlbum): Cell[] =>
-    tableCols.map((c) => ({ ...c, text: cellText(s, a, c.id), warn: c.id === 'format' && weak(a) }));
-  const headCells = $derived<Cell[]>(headCellsOf(tableCols, (id) => ORDER_OF[id], now, ALBUM_ORDERS, setOrder));
+    tableCols.map((c) => ({ ...c, text: cellText(s, a, c.id), warn: c.id === 'quality' && weak(a) }));
+  const headCells = $derived<Cell[]>(headCellsOf(tableCols, (id) => columnOrder<RecordOrderKey>('albums', id), now, ALBUM_ORDERS, setOrder));
 
   // Select: the ticked albums by `source/id`; null while not selecting.
   let selecting = $state<Set<string> | null>(null);
@@ -618,7 +629,7 @@
             {#if layout === 'grid'}
               <Tile
                 title={a.title}
-                dots={dotsIn(s, a)}
+                dots={tileDots(s, a)}
                 tag={axisOf(s, a)}
                 label={selecting ? `${on ? 'Untick' : 'Tick'} ${a.title}` : `View ${a.title}`}
                 active={viewed || on}
@@ -629,11 +640,12 @@
               >
                 {#snippet image()}{@render cover(s, a)}{/snippet}
                 {#snippet sub()}
-                  <span class="line">{byline(a)}</span>
+                  <span class="line">{byline(a)}{@render artistChips(s, a, here)}</span>
                   {@render why(s, a)}
+                  {@render lines(s, a, here)}
                   {@render extra?.(s, a)}
                 {/snippet}
-                {#snippet over()}{#if !selecting}{@render play(s, a)}{/if}<CoverWait subject={albumSubject(s.id, a.id)} />{/snippet}
+                {#snippet over()}{#if !selecting}{@render coverChips(s, a)}{/if}<CoverWait waiting={opening(albumSubject(s.id, a.id))} />{/snippet}
                 {#snippet action()}{#if selecting}{@render tickOf(s, a)}{/if}{/snippet}
               </Tile>
             {:else if table}
@@ -670,20 +682,14 @@
                 onclick={() => (selecting ? tick(s, a) : view(s.id, a))}
                 attach={longPress(s, a)}
               >
-                {#snippet front()}{@render playCover(s, a)}{/snippet}
+                {#snippet front()}{@render playCover(s, a, card.cover)}{/snippet}
                 {#snippet badges()}
-                  {#each dotsIn(s, a) as dot (dot.id)}<i class="dot" style:background={dot.colour} role="img" aria-label={dot.name}></i>{/each}
-                  {#if a.year}<span class="released">{a.year}</span>{/if}
+                  {#each card.title as id (id)}<CardChip {id} source={s.id} {a} place="title" dots={dotsIn(s, a)} {here} used={usedLine(s, a)} />{/each}
                 {/snippet}
                 {#snippet sub()}
-                  <span class="artist">{byline(a)}{#if here}<span class="now"> · playing</span>{/if}</span>
+                  <span class="artist">{byline(a)}{@render artistChips(s, a, here)}</span>
                   {@render why(s, a)}
-                  <span class="facts">
-                    <span>{a.tracks} {a.tracks === 1 ? 'track' : 'tracks'}</span>
-                    <span class:weak={weak(a)}>{quality(a)}</span>
-                    {#if usedLine(s, a)}<span>{usedLine(s, a)}</span>{:else if a.added}<span>added {addedOn(a.added)}</span>{/if}
-                    {#each a.tags as t (t)}<span class="tag">{t}</span>{/each}
-                  </span>
+                  {@render lines(s, a, here)}
                   {@render extra?.(s, a)}
                 {/snippet}
                 {#snippet action()}
@@ -738,17 +744,35 @@
 
 <!-- A row's cover (the owner, 2026-10-27): a tap on it opens the album, as on the rest of the row; Play in its upper
      right corner alone plays (lib/CoverPlay), and it dims with the ring while it opens, when that takes long. -->
-{#snippet playCover(s: ShelfSource, a: ListedAlbum)}
+{#snippet playCover(s: ShelfSource, a: ListedAlbum, chips: readonly string[] = ['play'])}
   {#if selecting}
     <button class="cover plays" aria-label="Select {a.title}" title="Select" onclick={() => tick(s, a)}>{@render cover(s, a)}</button>
   {:else}
     <span class="cover"
-      ><button class="open" aria-label="View {a.title}" onclick={() => view(s.id, a)}>{@render cover(s, a)}</button>{@render play(s, a, true)}<CoverWait
-        subject={albumSubject(s.id, a.id)}
+      ><button class="open" aria-label="View {a.title}" onclick={() => view(s.id, a)}>{@render cover(s, a)}</button>{@render coverChips(s, a, chips, true)}<CoverWait
+        waiting={opening(albumSubject(s.id, a.id))}
         size={28}
       /></span
     >
   {/if}
+{/snippet}
+
+<!-- A card's chips after the artist (APP-2, lib/cardLayout). -->
+{#snippet artistChips(s: ShelfSource, a: ListedAlbum, here: boolean)}
+  {#each card.artist as id (id)}<CardChip {id} source={s.id} {a} place="artist" dots={dotsIn(s, a)} {here} used={usedLine(s, a)} />{/each}
+{/snippet}
+
+<!-- A card's lines of chips of their own (APP-2, lib/cardLayout): each line as the row's facts line looked. -->
+{#snippet lines(s: ShelfSource, a: ListedAlbum, here: boolean)}
+  {#each card.lines as line, i (i)}
+    <span class="facts">{#each line as id (id)}<CardChip {id} source={s.id} {a} place="line" dots={dotsIn(s, a)} {here} used={usedLine(s, a)} />{/each}</span>
+  {/each}
+{/snippet}
+
+<!-- What a card puts on the cover: its play button, its heart. -->
+{#snippet coverChips(s: ShelfSource, a: ListedAlbum, chips: readonly string[] = card.cover, small = false)}
+  {#if chips.includes('play')}{@render play(s, a, small)}{/if}
+  {#if chips.includes('heart') && isFavorite(s.id, a.id)}<span class="cover-heart" role="img" aria-label="Favourite">♥</span>{/if}
 {/snippet}
 
 <!-- Play, in the cover's upper right corner (lib/CoverPlay): the only thing on a cover that plays. Gone where nothing of it can. -->
@@ -768,7 +792,8 @@
     tracks={several.tracks}
     chips={[plural(several.list.length, recordsWord(several.list.map((x) => x.a.type)))]}
     extra={severalExtra}
-    onclose={() => ((several = null), (selecting = null))}
+    onclose={() => (several = null)}
+    ondone={() => ((several = null), (selecting = null))}
   />
 {/if}
 {#if editing}
@@ -931,7 +956,6 @@
     border-radius: inherit;
   }
 
-  .released,
   .artist {
     color: var(--muted);
     font-weight: 400;
@@ -976,14 +1000,16 @@
     font-weight: 600;
   }
 
-  .weak {
-    color: var(--danger-ink);
-  }
 
-  .tag {
-    padding: 0 8px;
-    border: 1px solid var(--border);
-    border-radius: 999px;
+  /* A card's heart on its cover (APP-2): its lower left corner, as the play button has the upper right. */
+  .cover-heart {
+    position: absolute;
+    left: 4px;
+    bottom: 2px;
+    color: var(--accent-ink);
+    font-size: 14px;
+    text-shadow: 0 0 3px rgba(0, 0, 0, 0.6);
+    pointer-events: none;
   }
 
   ul.rows li.playing,

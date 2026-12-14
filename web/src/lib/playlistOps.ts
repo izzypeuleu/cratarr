@@ -69,3 +69,8 @@ export function applyOps<T>(entries: readonly T[], ops: readonly PlaylistOp[], i
   }
   return list;
 }
+
+/** What Cratarr refused of a playlist's operations, as the page says it (SCENARIOS-RO RO1): each reason once, in its order; none
+ *  refused, nothing to say. */
+export const refusedSaid = (refused: readonly { why: string }[]): string | null =>
+  refused.length ? `Not done: ${[...new Set(refused.map((r) => r.why))].join(', ')}.` : null;

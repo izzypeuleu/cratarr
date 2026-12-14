@@ -3,11 +3,10 @@
 // "Sources and spellings" pages (2026-11-03: a row, a page per kind) both read and change this one copy. Type and year
 // share one write with 0.13's switch, which Health reads too (lib/fileFacts).
 import { getWordsCatalogue, mergeWord, setWordAliases, setWordsKind, type CatalogueKind, type WordAliases, type WordKind, type WordSource, type WordsCatalogue, type WordsOfKind } from './api';
-import { WORD_ROW_LABEL } from './wordRows';
 import { loadFileFacts } from './fileFacts.svelte';
 import { toast } from './toast.svelte';
 
-export const KIND_NAMES: Record<CatalogueKind, string> = { type: 'Type', year: 'Year', ...WORD_ROW_LABEL };
+export const KIND_NAMES: Record<CatalogueKind, string> = { type: 'Type', year: 'Year', genre: 'Genre', style: 'Style', mood: 'Mood', tag: 'Tags' };
 /** The kinds with sources and spellings of their own (type and year have neither). */
 export const SPELLED: WordKind[] = ['genre', 'style', 'mood', 'tag'];
 
@@ -18,10 +17,11 @@ const SOURCE_NAME: Record<WordSource, string> = {
   hand: 'set by hand',
   files: 'files',
   audiomuse: 'AudioMuse',
-  household: 'household',
+  household: 'Shared tags',
   musicbrainz: 'MusicBrainz',
   discogs: 'Discogs',
   lastfm: 'Last.fm',
+  bandcamp: 'Bandcamp',
 };
 /** Who says a word, strongest first: "set by hand, Discogs". */
 export const sourceNames = (ids: readonly WordSource[]) => ids.map((id) => SOURCE_NAME[id] ?? id).join(', ');

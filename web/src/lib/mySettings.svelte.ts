@@ -33,7 +33,9 @@ export type Choices = {
 export type MoreFrom = { libraries: string[] | null; bandcamp: boolean };
 
 /** What can make music alike for Radio and Autoplay (the server's one similarity, `similarity.rs`), in the order offered. */
-export type Signal = 'sound' | 'artists' | 'genre' | 'style' | 'mood' | 'energy' | 'tempo' | 'danceability' | 'era' | 'playlists' | 'tags';
+import type { SimilaritySignal } from './generated/SimilaritySignal';
+/** Tracks alike between sets alone, never a track's: no choice here. */
+export type Signal = Exclude<SimilaritySignal, 'tracks'>;
 export const SIGNALS: { id: Signal; label: string }[] = [
   { id: 'sound', label: 'Sound' },
   { id: 'artists', label: 'Artist' },

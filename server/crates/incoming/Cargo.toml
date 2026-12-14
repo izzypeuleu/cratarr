@@ -1,0 +1,60 @@
+[package]
+name = "cratarr-incoming"
+description = "Cratarr's incoming: new music and its runs, the album actions, fixes, covers, the analysis pass"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[features]
+# Test helpers and hooks, for the tests of the crates above: only dev-dependencies turn it on (SPLIT-PLAN 5.4).
+test-utils = ["cratarr-requests/test-utils", "cratarr-playing/test-utils"]
+
+[dependencies]
+cratarr-fetchers.workspace = true
+cratarr-requests.workspace = true
+cratarr-playing.workspace = true
+# Change cover on the one path (COU.11): its command's rights and Change kind.
+cratarr-domain.workspace = true
+anyhow.workspace = true
+image.workspace = true
+lofty.workspace = true
+realfft.workspace = true
+reqwest.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tract-onnx.workspace = true
+# SE3: named directly, the re-export chain gone
+cratarr-base.workspace = true
+cratarr-outside.workspace = true
+cratarr-core.workspace = true
+cratarr-gate.workspace = true
+cratarr-listening.workspace = true
+cratarr-media.workspace = true
+cratarr-records.workspace = true
+cratarr-rules.workspace = true
+cratarr-runner.workspace = true
+cratarr-served.workspace = true
+cratarr-store.workspace = true
+cratarr-catalogue.workspace = true
+cratarr-library.workspace = true
+
+[dev-dependencies]
+cratarr-test-utils.workspace = true
+# The page's types: a record's sheet's answers (ts-rs, test only).
+ts-rs.workspace = true
+cratarr-requests = { workspace = true, features = ["test-utils"] }
+# A Soulseek copy is among the page's types the bulk intake answers.
+cratarr-outside = { workspace = true, features = ["test-utils"] }
+cratarr-fetchers = { workspace = true, features = ["test-utils"] }
+cratarr-playing = { workspace = true, features = ["test-utils"] }
+axum.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

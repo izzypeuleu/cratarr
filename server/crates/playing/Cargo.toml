@@ -1,0 +1,72 @@
+[package]
+name = "cratarr-playing"
+description = "Cratarr's playing: Play On, the queue, devices, radio, home, playlists, the stream, the opus copies"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[features]
+# Test helpers and hooks, for the tests of the crates above: only dev-dependencies turn it on (SPLIT-PLAN 5.4).
+test-utils = ["cratarr-crates/test-utils", "cratarr-base/test-utils", "cratarr-records/test-utils", "dep:ts-rs"]
+
+[dependencies]
+cratarr-sources.workspace = true
+cratarr-crates.workspace = true
+cratarr-rules.workspace = true
+# ENT.3: an artist's words, the domain's one table of them.
+cratarr-domain.workspace = true
+alac-encoder.workspace = true
+anyhow.workspace = true
+axum.workspace = true
+base64.workspace = true
+flate2.workspace = true
+getrandom.workspace = true
+image.workspace = true
+mp3lame-encoder.workspace = true
+reqwest.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+symphonia.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+tracing.workspace = true
+# The page's types: the app's hold playing's (test-utils only, as a dev-dependency today).
+ts-rs = { workspace = true, optional = true }
+# SE3: named directly, the re-export chain gone
+cratarr-base.workspace = true
+cratarr-outside.workspace = true
+cratarr-core.workspace = true
+cratarr-listening.workspace = true
+cratarr-media.workspace = true
+cratarr-playlists.workspace = true
+cratarr-records.workspace = true
+cratarr-runner.workspace = true
+cratarr-served.workspace = true
+cratarr-store.workspace = true
+cratarr-catalogue.workspace = true
+cratarr-library.workspace = true
+
+[dev-dependencies]
+cratarr-crates = { workspace = true, features = ["test-utils"] }
+# The album view's parts (its words, labels, lists' words) are among the page's types the tests write (family 8).
+cratarr-base = { workspace = true, features = ["test-utils"] }
+cratarr-records = { workspace = true, features = ["test-utils"] }
+# VR49: the record's view's one rule for its secondaries, held against the served words and the index.
+cratarr-domain.workspace = true
+# Radio's modes are among the page's types the tests write, and live in the rules.
+cratarr-rules = { workspace = true, features = ["ts", "made-up", "device"] }
+# A test that reads its own source reads its production code only (0.19's guard).
+cratarr-test-utils.workspace = true
+flacenc.workspace = true
+lofty.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+tower.workspace = true
+ts-rs.workspace = true
+
+[lints]
+workspace = true

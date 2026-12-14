@@ -35,6 +35,7 @@
   import SelectSheet from './SelectSheet.svelte';
   import ContentControls from './ContentControls.svelte';
   import AlbumMenu from './AlbumMenu.svelte';
+  import RecordMenu, { opensRecord } from './sheet/Record.svelte';
   import MenuEntry from './MenuEntry.svelte';
   import MenuSheet from './MenuSheet.svelte';
   import SubjectMenu from './SubjectMenu.svelte';
@@ -215,7 +216,9 @@
   }
 
   const handed = $derived(glass.one && !beside);
-  const pill = () => (!beside ? { filter: false, view: false, search: 'downloads' } : null);
+  // The top bar's glass, one rule on every page (plans.md 0.19): Select is the list's own button, in the pill's slot for it,
+  // never a glass of its own beside the pill; beside the page's list on a roomy window, where this panel has no pill, its bar's.
+  const pill = () => (!beside ? { filter: false, view: false, search: 'downloads', extra: selectButton } : null);
   handGlass(() => handed, { left: glassLeft, pill, extra: glassExtra });
 </script>
 
@@ -229,12 +232,11 @@
   />
 {/snippet}
 
+{#snippet selectButton()}
+  {#if shownKeys.length}<button class="own" aria-label="Select" title="Select" aria-pressed={!!selecting} onclick={() => (selecting = selecting ? null : new Set())}><Icon name="listChecks" size={22} /></button>{/if}
+{/snippet}
 {#snippet glassExtra()}
-  {#if shownKeys.length}
-    <span class="navpill"
-      ><button aria-label="Select" title="Select" aria-pressed={!!selecting} onclick={() => (selecting = selecting ? null : new Set())}><Icon name="listChecks" size={22} /></button></span
-    >
-  {/if}
+  {#if beside && shownKeys.length}<span class="navpill">{@render selectButton()}</span>{/if}
 {/snippet}
 
 {#snippet tickOf(k: string, name: string)}
@@ -369,7 +371,7 @@
   {@const m = shownMenu!}
   {#if reach.away}
     <!-- Out of Cratarr's reach (decision 0085): only what this device can do itself. -->
-    <MenuSheet label={m.name} title={m.name} images={m.cover ? [m.cover] : []} onclose={() => (menu = null)}>
+    <MenuSheet label={m.name} title={m.name} item={{ title: m.name, by: m.artist }} images={m.cover ? [m.cover] : []} onclose={() => (menu = null)}>
       <div role="menu">
         <MenuEntry icon="play" label="Play" onclick={() => playMenu(m, 'play')} />
         <MenuEntry icon="listAdd" label="Add to queue" onclick={() => playMenu(m, 'last')} />
@@ -380,12 +382,14 @@
         {/if}
       </div>
     </MenuSheet>
+  {:else if ownMenu(m) && m.kind === 'album' && opensRecord(m.source)}
+    <RecordMenu id={m.id} from="downloads" title={m.name} credit={m.artist ?? null} onclose={() => (menu = null)} />
   {:else if ownMenu(m) && m.kind === 'album'}
     <AlbumMenu source={m.source} album={{ id: m.id, title: m.name, artist: m.artist ?? '' }} cover={m.cover} onclose={() => (menu = null)} />
   {:else if ownMenu(m)}
     <SubjectMenu subject={m.subject} onclose={() => (menu = null)} />
   {:else}
-    <MenuSheet label={m.name} title={m.name} images={m.cover ? [m.cover] : []} onclose={() => (menu = null)}>
+    <MenuSheet label={m.name} title={m.name} item={{ title: m.name, by: m.artist }} images={m.cover ? [m.cover] : []} onclose={() => (menu = null)}>
       <div role="menu">
         <MenuEntry icon={ICON_OF[m.kind]} label="Go to {m.name}" onclick={() => (goTo(m.kind, m.subject), (menu = null))} />
         {#if m.synced}<MenuEntry icon="close" label="Stop syncing" danger onclick={() => (setKept(m.kind, m.source, m.id, false, m.name), (menu = null))} />{/if}
@@ -437,7 +441,8 @@
     box-shadow: var(--island-ring), 0 2px 12px rgb(0 0 0 / 0.3);
   }
 
-  .navpill button {
+  /* The list's own button (Select), in the pill or in its own glass beside the list: the pill's buttons' size. */
+  .own {
     display: grid;
     place-items: center;
     width: 44px;
@@ -469,7 +474,7 @@
     padding-bottom: calc(var(--mini-h, 0px) + var(--glass-bottom) + 16px);
   }
 
-  .navpill button[aria-pressed='true'] {
+  .own[aria-pressed='true'] {
     color: var(--accent);
   }
 

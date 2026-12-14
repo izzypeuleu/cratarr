@@ -16,6 +16,9 @@ const tracks = (v: unknown) => (Array.isArray(v) ? (v as QueueTrack[]) : []);
 /** The fields given, without those not given (as the op's own spread left them out). */
 const given = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
 
+/** Whether a command a player takes is a plain toggle: at once, never wound (SCENARIOS-PLAIN P3). */
+export const plainToggle = (m: Record<string, unknown>) => m.command === 'toggle' && m.plain === true;
+
 /** The command for op `op` with its `args` (as lib/localPlayer hands them); null for an op no player takes. */
 export function commandOf(op: string, args: Args = {}): PlayerCommand | null {
   switch (op) {
@@ -60,6 +63,9 @@ export function commandOf(op: string, args: Args = {}): PlayerCommand | null {
     case 'direction':
       return { command: 'direction', dir: str(args.dir) ?? '' };
     case 'toggle':
+      // Plain only when said so: an ordinary toggle keeps the player's own way (SCENARIOS-PLAIN P4). `plain`: a switch
+      // between devices (Where it plays › Don't take over), played or paused at once, never wound (SCENARIOS-PLAIN).
+      return args.plain === true ? { command: 'toggle', plain: true } : { command: 'toggle' };
     case 'next':
     case 'previous':
     case 'stop':

@@ -20,6 +20,7 @@ pub const VERSION: u32 = 1;
 /// can be muted (`enabled` false: ignored, kept to switch back on) and, on items that hold tracks, says of how many of
 /// them it must hold (`quantifier`). Saved crates without either are on, of any track.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Condition {
     pub axis: String,
     #[serde(default)]
@@ -63,6 +64,7 @@ fn is_on(b: &bool) -> bool {
 /// Of how many of an item's tracks a condition must hold (decision 0061: an album, an artist, a playlist).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum Quantifier {
     /// At least one of them.
     #[default]
@@ -81,6 +83,8 @@ impl Quantifier {
 /// them (0.13, decision 0088: the axes a track has several values on, `ALL_OF_AXES`), or a range (either end open).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "CrateValue"))]
 pub enum Value {
     Yes,
     AnyOf {
@@ -127,6 +131,10 @@ pub enum Value {
         /// moves ahead of at most `LEAN_UNLISTED` closer ones that are in a playlist.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         unlisted: bool,
+        /// Its seeds' records left out (SL1): a Sounds like of a record, or of one of its tracks, is not that record's,
+        /// so every file of a seed's record, any copy, is left out before the closest are picked (`SeedsOut`).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        records: bool,
         /// What it should not be like: the traits learned from what was turned down for it, those dismissed left out
         /// (its fit model's other side, `closest_fit`).
         #[serde(default, skip_serializing_if = "Avoid::is_empty")]
@@ -150,6 +158,7 @@ pub enum Value {
 /// (like this one or like that one: `closest_fit`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum LikeMode {
     #[default]
     Blend,
@@ -158,10 +167,17 @@ pub enum LikeMode {
 
 /// A crate: its id never changes; its name is unique among crates.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "CrateDefinition"))]
+#[cfg_attr(all(test, feature = "ts"), ts(export))]
 pub struct CrateDef {
     pub id: String,
     pub name: String,
     pub conditions: Vec<Condition>,
+    /// The libraries it leaves out, by their keys (`source/library`, as the account's switch names them; CU19, R8): none is every
+    /// library, so a library added later is in it. A fixed crate has none. Which copy of a track plays is the switch's (R9).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub off: Vec<String>,
 }
 
 /// A genre, viewed in the panel: a crate of one condition, made when asked for (`genre:<name>`), never saved. Its tracks
@@ -179,7 +195,7 @@ pub fn genre_crate(id: &str) -> Option<CrateDef> {
         return None;
     }
     let word = Condition::new(axis, false, Value::AnyOf { values: vec![name.to_string()] });
-    Some(CrateDef { id: id.to_string(), name: name.to_string(), conditions: vec![word] })
+    Some(CrateDef { id: id.to_string(), name: name.to_string(), conditions: vec![word], off: Vec::new() })
 }
 
 /// A track or an album, viewed in the panel as a crate of what sounds like it (the owner, 2026-10-23: "just like genre,
@@ -187,7 +203,7 @@ pub fn genre_crate(id: &str) -> Option<CrateDef> {
 /// names it and turns an album into its songs (`like_crate`).
 /// Home's shelves as crates (the owner, 2026-10-24: New for you's and Grave digging's › open them, not the Library,
 /// whose own filter could hide them): made when asked for, never saved; their tracks the albums the shelf shows, album
-/// by album in its order, of every library (what Home showed, whatever is switched off).
+/// by album in its order, narrowed by the switch as every crate is (CU19, CR3: their every-library exception went).
 pub const HOME_NEW: &str = "home:new";
 pub const HOME_GRAVES: &str = "home:graves";
 /// Sounds like your week, Home's crate of what sounds like the account's week (`like_crate`'s `WEEK`).
@@ -199,7 +215,7 @@ pub const fn home_crate(id: &str) -> bool {
 /// A crate of exactly these lines, in this order (a Home shelf's).
 pub fn lines_crate(id: &str, name: &str, lines: Vec<String>) -> CrateDef {
     let within = Condition::new("like", false, Value::Within { lines: Arc::new(lines.iter().cloned().collect()), ranked: Arc::new(lines), alike: Arc::default() });
-    CrateDef { id: id.to_string(), name: name.to_string(), conditions: vec![within] }
+    CrateDef { id: id.to_string(), name: name.to_string(), conditions: vec![within], off: Vec::new() }
 }
 
 pub const LIKE: &str = "like:";
@@ -213,8 +229,8 @@ pub const WEEK_SECS: i64 = 7 * 24 * 3600;
 /// leaves out.
 pub fn week_crate(id: &str, played: Vec<(String, f32)>, count: usize) -> CrateDef {
     let (of, weights) = played.into_iter().unzip();
-    let like = Condition::new("like", false, Value::Like { of, count, min: None, own: None, mode: None, fresh: true, weights, unlisted: false, avoid: Avoid::default() });
-    CrateDef { id: id.to_string(), name: "Sounds like your week".into(), conditions: vec![like] }
+    let like = Condition::new("like", false, Value::Like { of, count, min: None, own: None, mode: None, fresh: true, weights, unlisted: false, records: false, avoid: Avoid::default() });
+    CrateDef { id: id.to_string(), name: "Sounds like your week".into(), conditions: vec![like], off: Vec::new() }
 }
 /// Home's moment (`like:now[@<count>]`, `app::moment`): the tracks nearest what the weather and the time of day ask,
 /// named after the moment ("Music for a Rainy Evening"); Home's radio plays inside it.
@@ -222,7 +238,7 @@ pub const NOW: &str = "now";
 
 pub fn moment_crate(id: &str, name: &str, target: Target, count: usize) -> CrateDef {
     let near = Condition::new("like", false, Value::Moment { target, count });
-    CrateDef { id: id.to_string(), name: name.to_string(), conditions: vec![near] }
+    CrateDef { id: id.to_string(), name: name.to_string(), conditions: vec![near], off: Vec::new() }
 }
 
 /// How many tracks it holds until its curve says otherwise, and the fewest and most it can.
@@ -241,8 +257,8 @@ pub fn like_of(id: &str) -> Option<(&str, usize)> {
 }
 
 pub fn like_crate(id: &str, name: &str, songs: Vec<String>, count: usize) -> CrateDef {
-    let like = Condition::new("like", false, Value::Like { of: songs, count, min: None, own: None, mode: None, fresh: false, weights: Vec::new(), unlisted: false, avoid: Avoid::default() });
-    CrateDef { id: id.to_string(), name: name.to_string(), conditions: vec![like] }
+    let like = Condition::new("like", false, Value::Like { of: songs, count, min: None, own: None, mode: None, fresh: false, weights: Vec::new(), unlisted: false, records: true, avoid: Avoid::default() });
+    CrateDef { id: id.to_string(), name: name.to_string(), conditions: vec![like], off: Vec::new() }
 }
 
 /// A playlist's suggestions (`like:list:<playlist id>`; the owner, 2026-10-23: tracks to add to it, "secretly each
@@ -251,8 +267,8 @@ pub fn like_crate(id: &str, name: &str, songs: Vec<String>, count: usize) -> Cra
 pub const LIST: &str = "list:";
 
 pub fn playlist_crate(id: &str, name: &str, songs: Vec<String>, count: usize) -> CrateDef {
-    let like = Condition::new("like", false, Value::Like { of: songs, count, min: None, own: None, mode: None, fresh: true, weights: Vec::new(), unlisted: true, avoid: Avoid::default() });
-    CrateDef { id: id.to_string(), name: format!("Sounds like {name}"), conditions: vec![like] }
+    let like = Condition::new("like", false, Value::Like { of: songs, count, min: None, own: None, mode: None, fresh: true, weights: Vec::new(), unlisted: true, records: false, avoid: Avoid::default() });
+    CrateDef { id: id.to_string(), name: format!("Sounds like {name}"), conditions: vec![like], off: Vec::new() }
 }
 
 /// How many closer tracks in a playlist one in none may pass (`Value::Like`'s `unlisted`), and how many beyond its
@@ -264,10 +280,17 @@ const LEAN_POOL: usize = 50;
 /// what was turned down for it, shown, and each one can be dismissed: "that's not why").
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum Trait {
     /// An AudioMuse style.
     Style { name: String },
-    Artist { name: String },
+    /// An artist credited on two or more of them (main or featured), by their id (`Facts::credits`), named by their one name: what
+    /// a dismissal keeps (UPG.4), never a namesake.
+    Artist {
+        #[serde(default)]
+        id: String,
+        name: String,
+    },
     /// One of CLAP's moods standing out.
     Mood { name: String },
     /// A tempo band (BPM).
@@ -281,7 +304,7 @@ impl Trait {
     pub fn key(&self) -> String {
         match self {
             Trait::Style { name } => format!("style:{}", name.to_lowercase()),
-            Trait::Artist { name } => format!("artist:{}", name.to_lowercase()),
+            Trait::Artist { id, .. } => format!("artist:{id}"),
             Trait::Mood { name } => format!("mood:{}", name.to_lowercase()),
             Trait::Tempo { .. } => "tempo".into(),
             Trait::Energy { .. } => "energy".into(),
@@ -290,10 +313,10 @@ impl Trait {
 
     /// Whether a file has it.
     pub fn holds(&self, f: &Facts) -> bool {
-        let named = |names: &[String], name: &str| names.iter().any(|n| n.eq_ignore_ascii_case(name));
+        let named = |names: &[Arc<str>], name: &str| names.iter().any(|n| n.eq_ignore_ascii_case(name));
         match self {
             Trait::Style { name } => named(&f.styles, name),
-            Trait::Artist { name } => named(&f.artists, name),
+            Trait::Artist { id, .. } => f.credits.iter().any(|c| **c == **id),
             Trait::Mood { name } => named(&f.moods, name),
             Trait::Tempo { lo, hi } => f.bpm.is_some_and(|b| (*lo..=*hi).contains(&b)),
             Trait::Energy { lo, hi } => f.energy.is_some_and(|e| (*lo..=*hi).contains(&e)),
@@ -303,6 +326,8 @@ impl Trait {
 
 /// What a ranked crate should not be like, and how much that counts against its own pull.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "CrateAvoid"))]
 pub struct Avoid {
     pub traits: Vec<Trait>,
     pub weight: f64,
@@ -349,12 +374,14 @@ pub fn learned(down: &[&Facts], library: &[&Facts]) -> Vec<Trait> {
     let scales = Scales::of(library);
     let mut out: Vec<Trait> =
         telling(down, &scales.styles, scales.tracks, |f| &f.styles).into_iter().take(LEARN_NAMES).map(|name| Trait::Style { name }).collect();
-    let by_count = |names: fn(&Facts) -> &[String], least: usize| {
+    let by_count = |names: fn(&Facts) -> &[Arc<str>], least: usize| {
         let mut c: Vec<(usize, String)> = name_counts(down, names).into_values().filter(|(n, _)| *n >= least).collect();
         c.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
         c.into_iter().take(LEARN_NAMES).map(|(_, name)| name).collect::<Vec<_>>()
     };
-    out.extend(by_count(|f| &f.artists, 2).into_iter().map(|name| Trait::Artist { name }));
+    // An artist by id (UPG.4), named by their one name as a turned-down track credits them.
+    let named = |id: &str| down.iter().find_map(|f| f.credits.iter().position(|c| &**c == id).and_then(|i| f.credit_names.get(i).map(|n| n.to_string()))).unwrap_or_else(|| id.to_string());
+    out.extend(by_count(|f| &f.credits, 2).into_iter().map(|id| Trait::Artist { name: named(&id), id }));
     out.extend(by_count(|f| &f.moods, LEARN_FROM.max(down.len().div_ceil(2))).into_iter().map(|name| Trait::Mood { name }));
     let bpms = sorted(down.iter().filter_map(|f| f.bpm));
     if bpms.len() >= 3 {
@@ -423,8 +450,8 @@ pub fn permanent() -> Vec<CrateDef> {
         unlisted.clone(),
     ];
     vec![
-        CrateDef { id: "unlisted".into(), name: "Unlisted".into(), conditions: vec![unlisted] },
-        CrateDef { id: SECOND_CHANCE.into(), name: "Second chance".into(), conditions: second },
+        CrateDef { id: "unlisted".into(), name: "Unlisted".into(), conditions: vec![unlisted], off: Vec::new() },
+        CrateDef { id: SECOND_CHANCE.into(), name: "Second chance".into(), conditions: second, off: Vec::new() },
     ]
 }
 
@@ -443,6 +470,8 @@ pub fn needs_fits(conditions: &[Condition]) -> bool {
 /// A crate not set yet takes them all, as it plays and on the Crates page alike (the owner, 2026-11-07).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "CrateFavourites"))]
 pub enum Favourites {
     #[default]
     All,
@@ -521,6 +550,8 @@ pub fn kept_id(id: &str) -> String {
 /// How an axis is chosen from in the builder.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "AxisKind"))]
 pub enum Kind {
     /// Holds or not (favourite).
     YesNo,
@@ -536,6 +567,8 @@ pub enum Kind {
 
 /// An axis as the builder sees it: its kind and its domain (the values there are, or the numbers' span).
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "Axis"))]
 pub struct AxisView {
     pub key: &'static str,
     pub label: &'static str,
@@ -544,6 +577,7 @@ pub struct AxisView {
     /// How many items have each of `values` (a list in view's, decision 0061; a track list's items are its tracks);
     /// empty where not counted (the builder's playlists).
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<usize>>", optional))]
     pub counts: Vec<usize>,
     pub min: Option<f64>,
     pub max: Option<f64>,
@@ -552,6 +586,7 @@ pub struct AxisView {
     /// A range's density (the owner, 2026-10-23: the profile's bars as the sliders): how many tracks fall in each of
     /// `DENSITY_BINS` equal steps from `min` to `max`; empty for other kinds.
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<u32>>", optional))]
     pub bins: Vec<u32>,
     /// Whether the tracks within one item differ on it, so "any" or "all of its tracks" can mean different things (an
     /// album's tracks share its year and its heart: they cannot; a playlist's can). False where items are tracks.
@@ -559,6 +594,7 @@ pub struct AxisView {
     /// The Type axis' values' layers (`type_layer`), as `values`: what joins with "or" and what with "and"; empty for
     /// other axes.
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<u8>>", optional))]
     pub layers: Vec<u8>,
 }
 
@@ -582,8 +618,8 @@ pub fn type_layer(value: &str) -> u8 {
 
 /// Whether a record's types hold a Type row's values: one of each layer's the row names ("Album, EP" either; "Album,
 /// Live" a live album). A row negated holds where this does not.
-pub fn types_hold(values: &[String], types: &[String]) -> bool {
-    let has = |v: &String| types.iter().any(|t| t.eq_ignore_ascii_case(v));
+pub fn types_hold<S: AsRef<str>>(values: &[String], types: &[S]) -> bool {
+    let has = |v: &String| types.iter().any(|t| t.as_ref().eq_ignore_ascii_case(v));
     !values.is_empty()
         && [1, 2, 3].into_iter().all(|layer| {
             let mut of = values.iter().filter(|v| type_layer(v) == layer).peekable();
@@ -612,6 +648,7 @@ pub const TEMPO_BANDS: usize = 24;
 
 /// How many tracks fall in each tempo band, how many have a tempo, and how many there are.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct TempoBands {
     pub bands: Vec<u32>,
     pub with_tempo: usize,
@@ -638,6 +675,8 @@ pub fn tempo_bands(bpms: impl IntoIterator<Item = Option<f64>>) -> TempoBands {
 /// far each of CLAP's moods sits above or below the library's. A number all its tracks share (an album's year) is
 /// that one value, no spread (`one`; the owner, 2026-10-23: shown as the value, not as a graph).
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "ListProfileData"))]
 pub struct Profile {
     pub tracks: usize,
     /// How many CLAP heard (the moods, danceability).
@@ -650,8 +689,11 @@ pub struct Profile {
 
 /// One number of a profile: its scale (`lo` to `hi`), the density over it (`DENSITY_BINS`), its middle half and middle.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "ListProfileNumber"))]
 pub struct NumberRow {
-    /// "tempo", "energy", "danceability", "year".
+    /// "tempo", "energy", "danceability", "year": the only keys `profile_in` writes, so the page may switch on them.
+    #[cfg_attr(feature = "ts", ts(type = "\"tempo\" | \"energy\" | \"danceability\" | \"year\""))]
     pub key: &'static str,
     pub lo: f64,
     pub hi: f64,
@@ -661,11 +703,13 @@ pub struct NumberRow {
     pub q3: f64,
     /// Every track has this one value: the row is the value, no density.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub one: Option<f64>,
     /// Drawn on the library's percentiles (energy, danceability; `lo` 0, `hi` 100, the rest in percent): the measure's
     /// value at each hundredth, 0% to 100%, for the page to place a filter's range (in the measure's own values) on
     /// the bar (the owner, 2026-11-02: the filter's window lit on the panel's bars).
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub percentiles: Option<Vec<f64>>,
 }
 
@@ -688,6 +732,8 @@ fn percent_in(table: &[f64], v: f64) -> f64 {
 
 /// One of CLAP's moods: the list's middle against the library's, -1 (far below) to 1 (far above).
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "ListProfileMood"))]
 pub struct MoodLift {
     pub name: &'static str,
     pub lift: f64,
@@ -725,11 +771,11 @@ fn sorted(vals: impl IntoIterator<Item = f64>) -> Vec<f64> {
 }
 
 /// How many of `fs` have each name (lowercased), each once per file.
-fn name_counts(fs: &[&Facts], names: fn(&Facts) -> &[String]) -> HashMap<String, (usize, String)> {
+fn name_counts<S: AsRef<str>>(fs: &[&Facts], names: fn(&Facts) -> &[S]) -> HashMap<String, (usize, String)> {
     let mut c: HashMap<String, (usize, String)> = HashMap::new();
     for f in fs {
-        for name in names(f).iter().collect::<std::collections::BTreeSet<_>>() {
-            c.entry(name.to_lowercase()).or_insert((0, name.clone())).0 += 1;
+        for name in names(f).iter().map(AsRef::as_ref).collect::<std::collections::BTreeSet<&str>>() {
+            c.entry(name.to_lowercase()).or_insert((0, name.to_string())).0 += 1;
         }
     }
     c
@@ -801,6 +847,8 @@ pub fn profile_in(list: &[&Facts], scales: &Scales) -> Profile {
 /// percentile: 0 calm, 1 intense), and, when the weather is known, how happy, sad and relaxed against the library (a
 /// `MoodLift`'s scale: -1 far below its middle, 1 far above).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "MomentTarget"))]
 pub struct Target {
     pub energy: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -856,7 +904,7 @@ pub fn profiles_along(closest: &[&Facts], scales: &Scales) -> Vec<(usize, Profil
 /// The names most telling of a list: on many of its tracks and few of the library's (`library`: how many of its
 /// `total` tracks have each, lowercased; tf-idf, as one similarity weighs words), on at least two of its tracks or a
 /// twentieth of them (one odd tag does not lead an album).
-fn telling(list: &[&Facts], library: &HashMap<String, usize>, total: usize, names: fn(&Facts) -> &[String]) -> Vec<String> {
+fn telling<S: AsRef<str>>(list: &[&Facts], library: &HashMap<String, usize>, total: usize, names: fn(&Facts) -> &[S]) -> Vec<String> {
     let mine = name_counts(list, names);
     let least = if list.len() < 2 { 1 } else { 2.max(list.len().div_ceil(20)) };
     let total = total.max(1) as f64;
@@ -885,7 +933,7 @@ pub struct Facts {
     pub folders: Vec<i64>,
     /// When the catalogue first saw its track (epoch seconds; a moved file keeps it): when it came into the library.
     pub born: Option<i64>,
-    pub genres: Vec<String>,
+    pub genres: Vec<Arc<str>>,
     pub year: Option<f64>,
     pub bpm: Option<f64>,
     /// Rhythm (0.15, `analysis::rhythm`): four on the floor as measured (0 to 1), and the time signature Beat this!'s
@@ -896,22 +944,22 @@ pub struct Facts {
     /// style tags; none where AudioMuse has not heard the file.
     pub energy: Option<f64>,
     pub danceability: Option<f64>,
-    pub moods: Vec<String>,
-    pub styles: Vec<String>,
+    pub moods: Vec<Arc<str>>,
+    pub styles: Vec<Arc<str>>,
     /// The library's words of its album that are tags (0.9.7, `app::words`): Last.fm's, MusicBrainz's, the household's.
-    pub tags: Vec<String>,
+    pub tags: Vec<Arc<str>>,
     /// Its track in the catalogue, and AudioMuse's "sounds like" vector of it (unit length; none where not heard): the
     /// one vector, which `similarity::Library` shares.
     pub track: Option<i64>,
     pub sound: Option<Arc<[f32]>>,
     /// Its artists and album artist (a compilation's left out), for a list's profile.
-    pub artists: Vec<String>,
-    /// Every artist it credits, by their keys (`excluded_artists::credited`: its artists, its artists list and
-    /// album artist, each credit split where it joins several, "feat." among them): what the Artist filter and the
-    /// artists excluded everywhere are matched against (decision 0083; the owner, 2026-10-30).
-    pub credits: Vec<String>,
-    /// Each of `credits` as first written, in its order: what the Artist filter offers.
-    pub credit_names: Vec<String>,
+    pub artists: Vec<Arc<str>>,
+    /// Every artist its track credits, main and featured, by the catalogue's credit (`ar-<n>`; a library of its own may key them so
+    /// otherwise): what the artists excluded everywhere (decision 0083) and an artist seed are matched against (NAMES.11, NAMES.17,
+    /// CRED.26; DC3a 3a-3). Never a credit's text cut into names (F54.4 (3)).
+    pub credits: Vec<Arc<str>>,
+    /// Each of `credits`' one name, in its order: what the Artist filter offers and matches by (OQ-NAMES-5 (a)).
+    pub credit_names: Vec<Arc<str>>,
     /// CLAP's score of each mood, in `similarity::MOODS`' order; none until CLAP heard it.
     pub clap_moods: Option<[f32; 5]>,
     /// Its length (s); lossless or its bitrate's class (`quality_of`); its key, as one spelling (`key_name`).
@@ -919,16 +967,53 @@ pub struct Facts {
     pub quality: Option<String>,
     pub key: Option<String>,
     /// Its album's release types as shown ("EP", "Live"), primary first (0.9.6); empty where not known.
-    pub release_types: Vec<String>,
+    pub release_types: Vec<Arc<str>>,
     /// Its album's id (0.11, quick crates: the Album axis, an album seed); one copy shared by its tracks. None where
     /// the library has not built it.
     pub album: Option<Arc<str>>,
     /// Its labels (0.11, quick crates): its tags' (LABEL, ID3 TPUB, PUBLISHER), else what Discogs said of its album
     /// where that is kept (never asked for here: the Discogs rounds fill it in).
-    pub labels: Vec<String>,
-    /// Its files' STYLE and MOOD words as read, for the words' store (decision 0097) to weigh beside AudioMuse's
-    /// (`styles`, `moods` until the store makes them its own); none where its tags hold neither, and once read.
-    pub file_words: Option<Box<(Vec<String>, Vec<String>)>>,
+    pub labels: Vec<Arc<str>>,
+    /// Its record's labels by their ids for life (`la-<n>`), as the catalogue ties them (SCENARIOS-DC3 LBL.7, UPG.10): what a label
+    /// put out everywhere and a crate's "Label is" kept by id match. Never a label's name: `labels` is the words'.
+    pub label_ids: Vec<Arc<str>>,
+    /// What the words' store (decision 0097) weighs as read ([`ReadWords`]): none where there is nothing, and once read.
+    pub read_words: Option<Box<ReadWords>>,
+}
+
+/// Words as [`Facts`] holds them (genres, styles, moods, artists, labels and the rest): each a copy of its own. A build shares
+/// one copy of each word among its files instead (0.19 memory, stage C: ~60 MB of the same words copied per file).
+pub fn word_list<S: AsRef<str>>(words: impl IntoIterator<Item = S>) -> Vec<Arc<str>> {
+    words.into_iter().map(|w| Arc::from(w.as_ref())).collect()
+}
+
+/// Every word of the facts (each list of [`Facts`]' words) pointed at one copy of its text, the same for every file that says
+/// it: a build's words held once (0.19 memory, stage C). Its words' count, one a text.
+pub fn share_words(facts: &mut [Facts]) -> usize {
+    let mut one: HashSet<Arc<str>> = HashSet::new();
+    for f in facts {
+        for list in f.word_lists_mut() {
+            for w in list.iter_mut() {
+                match one.get(&**w) {
+                    Some(kept) => *w = kept.clone(),
+                    None => {
+                        one.insert(w.clone());
+                    }
+                }
+            }
+        }
+    }
+    one.len()
+}
+
+/// A file's words as read, for the words' store (decision 0097) to sort and weigh before it makes `Facts`' words its own:
+/// its files' STYLE and MOOD words, and AudioMuse's top styles with their scores (GEN.26: a record's AudioMuse word rises by
+/// its average score over the heard tracks; `styles` holds their names until then).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ReadWords {
+    pub style: Vec<String>,
+    pub mood: Vec<String>,
+    pub heard: Vec<(String, f32)>,
 }
 
 /// What a listener did with a line (the owner, 2026-10-23: crates on plays, last played and rating): how often it was
@@ -990,6 +1075,27 @@ pub fn key_name(raw: &str) -> Option<String> {
 }
 
 impl Facts {
+    /// Its lists of words, every one: what a build shares (`share_words`) and the facts' gauge counts.
+    pub fn word_lists(&self) -> [&Vec<Arc<str>>; 10] {
+        [&self.genres, &self.moods, &self.styles, &self.tags, &self.artists, &self.credits, &self.credit_names, &self.release_types, &self.labels, &self.label_ids]
+    }
+
+    /// [`Facts::word_lists`], to change.
+    pub fn word_lists_mut(&mut self) -> [&mut Vec<Arc<str>>; 10] {
+        [
+            &mut self.genres,
+            &mut self.moods,
+            &mut self.styles,
+            &mut self.tags,
+            &mut self.artists,
+            &mut self.credits,
+            &mut self.credit_names,
+            &mut self.release_types,
+            &mut self.labels,
+            &mut self.label_ids,
+        ]
+    }
+
     /// Every playlist line it goes by, the file it is read from first.
     pub fn every_line(&self) -> impl Iterator<Item = &str> {
         std::iter::once(self.rel.as_str()).chain(self.lines.iter().map(String::as_str))
@@ -1040,6 +1146,14 @@ pub fn by_line<'a>(files: impl IntoIterator<Item = &'a Facts>) -> HashMap<&'a st
 /// A compilation's album artist ("Various Artists"): no artist.
 pub fn various(name: &str) -> bool {
     matches!(name.trim().to_lowercase().as_str(), "various artists" | "various" | "va" | "verschiedene interpreten")
+}
+
+/// A placeholder part of a credit ("Carlos Niño & Friends"'s "Friends"; a title's "(feat. Friends)"): no one, never an artist, a
+/// chip, a filter value, an Out entry or a featured credit (SCENARIOS-DC3 F54, OQ-DC3-5 (a): a short fixed list, beside
+/// `various()`; SCENARIOS-CRED CRED.24 (p16), T-CRED-30). For a credit's parts only: a whole credit that is a band's name stays its
+/// artist (T-DC3-38), which is the caller's to keep.
+pub fn placeholder(name: &str) -> bool {
+    matches!(name.trim().to_lowercase().as_str(), "friends" | "others" | "guests")
 }
 
 /// What the axes test about the library as a whole: which playlists hold a line, which lines are favourites.
@@ -1106,24 +1220,30 @@ const AXES: [(&str, &str, Kind); 27] = [
 
 /// Names as the items have them, the most common first (a genre's or a style's, in any case), each with how many items
 /// have it among their tracks.
-fn by_count<'a>(items: &[&[&'a Facts]], names: fn(&'a Facts) -> &'a [String]) -> Vec<(String, usize)> {
-    keyed_count(items, |f| names(f).iter().map(|n| (n.to_lowercase(), n)))
+fn by_count<'a, S: AsRef<str> + 'a>(items: &[&[&'a Facts]], names: fn(&'a Facts) -> &'a [S]) -> Vec<(String, usize)> {
+    keyed_count(items, |f| names(f).iter().map(|n| (n.as_ref().to_lowercase(), n.as_ref())))
 }
 
-/// Each credited artist (`Facts::credits`, by their key), the most common first, as first written, with how many items
-/// credit them among their tracks: "Air feat. Beck" counts for Air and for Beck.
+/// [`by_count`]'s names and counts apart, as an axis keeps them.
+fn counted<'a, S: AsRef<str> + 'a>(items: &[&[&'a Facts]], names: fn(&'a Facts) -> &'a [S]) -> (Vec<String>, Vec<usize>) {
+    by_count(items, names).into_iter().unzip()
+}
+
+/// Each credited artist's one name (`Facts::credit_names`, the catalogue's credits by id), once a name, the most common first,
+/// with how many items credit it among their tracks: a featured artist counts for her track (CRED.26). By name until conditions
+/// keep ids (the UPG run): two namesakes are one value.
 fn credits_by_count(items: &[&[&Facts]]) -> Vec<(String, usize)> {
-    keyed_count(items, |f| f.credits.iter().cloned().zip(&f.credit_names))
+    keyed_count(items, |f| crate::excluded_artists::keyed(&f.credit_names))
 }
 
 /// `by_count` by each name's key (`each`: a file's names, each with its key), each named as first met.
-fn keyed_count<'a, I: Iterator<Item = (String, &'a String)>>(items: &[&[&'a Facts]], each: impl Fn(&'a Facts) -> I) -> Vec<(String, usize)> {
+fn keyed_count<'a, I: Iterator<Item = (String, &'a str)>>(items: &[&[&'a Facts]], each: impl Fn(&'a Facts) -> I) -> Vec<(String, usize)> {
     let mut seen: HashMap<String, (String, usize)> = HashMap::new();
     for tracks in items {
         let mut here = HashSet::new();
         for (key, n) in tracks.iter().flat_map(|f| each(*f)) {
             if here.insert(key.clone()) {
-                seen.entry(key).or_insert_with(|| (n.clone(), 0)).1 += 1;
+                seen.entry(key).or_insert_with(|| (n.to_string(), 0)).1 += 1;
             }
         }
     }
@@ -1150,6 +1270,8 @@ pub fn not_taken(conditions: &[Condition]) -> Option<String> {
 /// What an id in a crate's conditions names (0.13, decision 0088): the page shows the name, not the id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "CrateNameKind"))]
 pub enum NameKind {
     Artist,
     Album,
@@ -1174,6 +1296,8 @@ impl NameKind {
 
 /// An id's name as the library has it (an artist's name, an album's or a track's title), and what it names.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "CrateName"))]
 pub struct Named {
     pub name: String,
     pub kind: NameKind,
@@ -1186,7 +1310,8 @@ pub fn named_ids(conditions: &[Condition]) -> Vec<String> {
     for c in conditions {
         let these: &[String] = match (&c.value, c.axis.as_str()) {
             (Value::Like { of, .. }, _) => of,
-            (Value::AnyOf { values } | Value::AllOf { values }, "album") => values,
+            // An "Artist is" kept by id (UPG.4): its artists, and an own list's records and tracks.
+            (Value::AnyOf { values } | Value::AllOf { values }, "album" | "artist") => values,
             _ => &[],
         };
         for id in these {
@@ -1205,7 +1330,7 @@ pub fn move_named(conditions: &mut [Condition], new: &mut dyn FnMut(&str) -> Opt
     for c in conditions {
         let (these, weights) = match (&mut c.value, c.axis.as_str()) {
             (Value::Like { of, weights, .. }, _) => (of, Some(weights)),
-            (Value::AnyOf { values } | Value::AllOf { values }, "album") => (values, None),
+            (Value::AnyOf { values } | Value::AllOf { values }, "album" | "artist") => (values, None),
             _ => continue,
         };
         let (mut moved, mut weighed): (Vec<String>, Vec<f32>) = (Vec::with_capacity(these.len()), Vec::new());
@@ -1241,12 +1366,63 @@ pub fn axes<'a>(files: impl IntoIterator<Item = &'a Facts>, playlists: &[String]
     list_axes(&items, playlists, None, None, 0)
 }
 
+/// The crate editor's axes as disjunctive facets (the owner, 2026-12-08, from 0.19.0's staging hour: Hip Hop chosen, the Style
+/// chips still counted the whole library, Downtempo first): each axis's values counted over the files every other condition that
+/// is on holds for, its own left out (Meilisearch's disjunctive facets, Solr's JSON faceting with `excludeTags`); sorted by that
+/// count, a value at 0 last and still there to be found. `whole`: the axes over all `files`; `count` the axes over some of them.
+/// A Sounds like or a moment picks among the files rather than judging each (`Value::ranks`): no count leaves it out.
+pub fn disjunctive(whole: Vec<AxisView>, files: &[&Facts], conditions: &[Condition], w: &World, count: impl Fn(&[&Facts]) -> Vec<AxisView>) -> Vec<AxisView> {
+    let judging: Vec<&Condition> = conditions.iter().filter(|c| c.enabled && c.complete() && !c.value.ranks()).take(64).collect();
+    // Each file's failing conditions, a bit each.
+    let sets: Vec<u64> = files.iter().map(|f| judging.iter().enumerate().filter(|(_, c)| !item_holds(c, &[*f], w)).fold(0, |set, (k, _)| set | (1 << k))).collect();
+    let bits: Vec<(&str, u64)> = judging.iter().enumerate().map(|(k, c)| (c.axis.as_str(), 1 << k)).collect();
+    recount(whole, &sets, &bits, |at| count(&at.iter().map(|&i| files[i]).collect::<Vec<_>>()))
+}
+
+/// Disjunctive facets over items already judged (the Filter sheet's, the owner 2026-12-11: as the crate editor's): `sets` each
+/// item's failing causes, a bit each; `bits` the bits of each axis's conditions. An item counts on an axis when it fails nothing,
+/// or only that axis's conditions; a cause of no axis (a switch) leaves it out of every count. `count` gives the axes over the
+/// items at some places; `whole`, over all of them, keeps every value.
+pub fn recount(whole: Vec<AxisView>, sets: &[u64], bits: &[(&str, u64)], count: impl Fn(&[usize]) -> Vec<AxisView>) -> Vec<AxisView> {
+    let over = |own: u64| -> Vec<AxisView> { count(&sets.iter().enumerate().filter(|(_, s)| **s & !own == 0).map(|(i, _)| i).collect::<Vec<_>>()) };
+    let held = over(0);
+    let mut by_axis: Vec<(&str, u64)> = Vec::new();
+    for &(axis, bit) in bits {
+        match by_axis.iter_mut().find(|(a, _)| *a == axis) {
+            Some(e) => e.1 |= bit,
+            None => by_axis.push((axis, bit)),
+        }
+    }
+    let own: HashMap<&str, Vec<AxisView>> = by_axis.iter().map(|&(axis, bit)| (axis, over(bit))).collect();
+    whole
+        .into_iter()
+        .map(|mut a| {
+            if a.counts.is_empty() {
+                return a;
+            }
+            let from = own.get(a.key).unwrap_or(&held);
+            let counted: HashMap<&str, usize> = from.iter().find(|b| b.key == a.key).map(|b| b.values.iter().map(String::as_str).zip(b.counts.iter().copied()).collect()).unwrap_or_default();
+            let mut rows: Vec<(String, usize, Option<u8>)> =
+                a.values.iter().enumerate().map(|(i, v)| (v.clone(), counted.get(v.as_str()).copied().unwrap_or(0), a.layers.get(i).copied())).collect();
+            if a.kind == Kind::Values {
+                // Stable: values of one count keep the library's order.
+                rows.sort_by_key(|r| std::cmp::Reverse(r.1));
+            }
+            a.values = rows.iter().map(|r| r.0.clone()).collect();
+            a.counts = rows.iter().map(|r| r.1).collect();
+            if !a.layers.is_empty() {
+                a.layers = rows.iter().filter_map(|r| r.2).collect();
+            }
+            a
+        })
+        .collect()
+}
+
 /// The axes over a list in view (decision 0061, the Filter sheet), its items each a group of tracks (a list of tracks:
 /// one each): genres, moods and styles most common first with how many items have each among their tracks, the
 /// ranges' span over the tracks, and how many items have a value on each axis. `membership` counts the playlists'
 /// items too. `now` (epoch s): Last played and Added are counted in days back from it.
 pub fn list_axes(items: &[&[&Facts]], playlists: &[String], membership: Option<&HashMap<String, Vec<String>>>, uses: Option<&HashMap<String, Use>>, now: i64) -> Vec<AxisView> {
-    let counted = |names: fn(&Facts) -> &[String]| -> (Vec<String>, Vec<usize>) { by_count(items, names).into_iter().unzip() };
     let tracks = || items.iter().flat_map(|t| t.iter().copied());
     let used = |f: &Facts| uses.map(|u| u.get(&f.rel).copied().unwrap_or_default());
     // A number axis' value of a file (none where not known; never played has no last play here, only in a test).
@@ -1322,7 +1498,7 @@ pub fn list_axes(items: &[&[&Facts]], playlists: &[String], membership: Option<&
                     }
                 }
                 "genre" => {
-                    (a.values, a.counts) = counted(|f| &f.genres);
+                    (a.values, a.counts) = counted(items, |f| &f.genres);
                     a.known = known(|f| !f.genres.is_empty());
                 }
                 // Every artist credited, featured and joint ones too (the owner, 2026-10-30), as the axis matches.
@@ -1334,37 +1510,37 @@ pub fn list_axes(items: &[&[&Facts]], playlists: &[String], membership: Option<&
                 // comes from search's albums, its value the album's id).
                 "album" => a.known = known(|f| f.album.is_some()),
                 "label" => {
-                    (a.values, a.counts) = counted(|f| &f.labels);
+                    (a.values, a.counts) = counted(items, |f| &f.labels);
                     a.known = known(|f| !f.labels.is_empty());
                 }
                 "type" => {
-                    (a.values, a.counts) = counted(|f| &f.release_types);
+                    (a.values, a.counts) = counted(items, |f| &f.release_types);
                     a.known = known(|f| !f.release_types.is_empty());
                     a.layers = a.values.iter().map(|v| type_layer(v)).collect();
                 }
                 "mood" => {
-                    (a.values, a.counts) = counted(|f| &f.moods);
+                    (a.values, a.counts) = counted(items, |f| &f.moods);
                     a.known = known(|f| f.danceability.is_some());
                 }
                 "style" => {
-                    (a.values, a.counts) = counted(|f| &f.styles);
+                    (a.values, a.counts) = counted(items, |f| &f.styles);
                     a.known = known(|f| !f.styles.is_empty());
                 }
                 "tag" => {
-                    (a.values, a.counts) = counted(|f| &f.tags);
+                    (a.values, a.counts) = counted(items, |f| &f.tags);
                     a.known = known(|f| !f.tags.is_empty());
                 }
                 "quality" => {
-                    (a.values, a.counts) = counted(|f| f.quality.as_slice());
+                    (a.values, a.counts) = counted(items, |f| f.quality.as_slice());
                     a.known = known(|f| f.quality.is_some());
                 }
                 "key" => {
-                    (a.values, a.counts) = counted(|f| f.key.as_slice());
+                    (a.values, a.counts) = counted(items, |f| f.key.as_slice());
                     a.known = known(|f| f.key.is_some());
                 }
                 "four" => a.known = known(|f| f.four.is_some()),
                 "meter" => {
-                    (a.values, a.counts) = counted(|f| f.meter.as_slice());
+                    (a.values, a.counts) = counted(items, |f| f.meter.as_slice());
                     a.known = known(|f| f.meter.is_some());
                 }
                 "like" => a.known = known(|f| f.sound.is_some()),
@@ -1415,7 +1591,8 @@ fn matches(c: &Condition, f: &Facts, w: &World) -> bool {
     };
     let used = || w.uses.map(|u| u.get(&f.rel).copied().unwrap_or_default());
     // All of them, any case (0.13, decision 0088); all of none matches nothing, as any of none.
-    let all_of = |values: &[String], has: &[String]| !values.is_empty() && values.iter().all(|v| has.iter().any(|h| h.eq_ignore_ascii_case(v)));
+    // A word compared by its key (0.18.5: "Drum n Bass" is "Drum & Bass"), case ignored as ever.
+    let all_of = |values: &[String], has: &[Arc<str>]| !values.is_empty() && values.iter().all(|v| has.iter().any(|h| crate::genres::same(h, v)));
     match (c.axis.as_str(), &c.value) {
         ("plays", Value::Range { min, max }) => within(used().map(|u| f64::from(u.plays)), min, max),
         ("skips", Value::Range { min, max }) => within(used().map(|u| f64::from(u.skips)), min, max),
@@ -1423,11 +1600,17 @@ fn matches(c: &Condition, f: &Facts, w: &World) -> bool {
         ("played", Value::Range { min, max }) => within(used().map(|u| u.last.map_or(f64::INFINITY, |t| days_ago(w.now, t))), min, max),
         ("added", Value::Range { min, max }) => within(f.born.map(|b| days_ago(w.now, b)), min, max),
         ("rating", Value::Range { min, max }) => within(used().and_then(|u| u.rating).map(f64::from), min, max),
-        // Any credit, by its key (the owner, 2026-10-30): "Beck" is Air feat. Beck's, Beck & Air's, never Becky Hill's;
-        // as the artists excluded everywhere are matched (decision 0083).
-        ("artist", Value::AnyOf { values }) => values.iter().any(|v| f.credits.contains(&crate::excluded_artists::key(v))),
+        // Any credited artist (the owner, 2026-10-30), kept by id (UPG.4, T-DC3-36): an artist's its tracks', main or featured,
+        // never a namesake's; an own list's record or track by its id; a name no artist here has by a credited artist's one name
+        // (T-NAMES-8). "Beck" is never Becky Hill's, never a part of "Beck & Air" (F54.4 (3)).
+        ("artist", Value::AnyOf { values }) => {
+            let song = f.song();
+            values.iter().any(|v| crate::excluded_artists::credits_entry(&f.credits, &f.credit_names, f.album.as_deref(), song.as_deref(), v))
+        }
         ("album", Value::AnyOf { values }) => f.album.as_deref().is_some_and(|a| values.iter().any(|v| v == a)),
-        ("label", Value::AnyOf { values }) => values.iter().any(|v| f.labels.iter().any(|l| l.eq_ignore_ascii_case(v))),
+        // A label kept by id (`la-<n>`, UPG.10) matches the records tied to it, by any of their labels; a name no label here has is
+        // matched by name, as before the step (T-NAMES-8's way).
+        ("label", Value::AnyOf { values }) => values.iter().any(|v| crate::excluded_labels::label_is(&f.label_ids, &f.labels, v)),
         ("type", Value::AnyOf { values }) => types_hold(values, &f.release_types),
         ("length", Value::Range { min, max }) => within(f.length.map(minutes), min, max),
         ("quality", Value::AnyOf { values }) => f.quality.as_ref().is_some_and(|q| values.contains(q)),
@@ -1438,17 +1621,21 @@ fn matches(c: &Condition, f: &Facts, w: &World) -> bool {
         ("four", Value::Yes) => four_on_the_floor(f),
         ("meter", Value::AnyOf { values }) => f.meter.as_ref().is_some_and(|m| values.iter().any(|v| v.eq_ignore_ascii_case(m))),
         (LEFT_OUT, Value::AnyOf { values }) => f.song().is_some_and(|s| values.contains(&s)),
-        (CREDITED, Value::AnyOf { values }) => values.iter().any(|v| f.credits.contains(v)),
+        (CREDITED, Value::AnyOf { values }) => {
+            crate::excluded_artists::out_by(&f.credits, &f.credit_names, f.album.as_deref(), |e| values.iter().any(|v| v == e))
+                || f.song().is_some_and(|s| values.contains(&s))
+                || f.label_ids.iter().any(|l| values.iter().any(|v| v.as_str() == &**l))
+        }
         ("playlist", Value::AnyOf { values }) => {
             let lists = f.lists(w.membership);
             if values.is_empty() { !lists.is_empty() } else { values.iter().any(|v| lists.contains(&v)) }
         }
-        ("genre", Value::AnyOf { values }) => values.iter().any(|v| f.genres.iter().any(|g| g.eq_ignore_ascii_case(v))),
+        ("genre", Value::AnyOf { values }) => values.iter().any(|v| f.genres.iter().any(|g| crate::genres::same(g, v))),
         ("year", Value::Range { min, max }) => within(f.year, min, max),
         ("bpm", Value::Range { min, max }) => within(f.bpm, min, max),
-        ("mood", Value::AnyOf { values }) => values.iter().any(|v| f.moods.iter().any(|m| m.eq_ignore_ascii_case(v))),
-        ("style", Value::AnyOf { values }) => values.iter().any(|v| f.styles.iter().any(|s| s.eq_ignore_ascii_case(v))),
-        ("tag", Value::AnyOf { values }) => values.iter().any(|v| f.tags.iter().any(|t| t.eq_ignore_ascii_case(v))),
+        ("mood", Value::AnyOf { values }) => values.iter().any(|v| f.moods.iter().any(|m| crate::genres::same(m, v))),
+        ("style", Value::AnyOf { values }) => values.iter().any(|v| f.styles.iter().any(|s| crate::genres::same(s, v))),
+        ("tag", Value::AnyOf { values }) => values.iter().any(|v| f.tags.iter().any(|t| crate::genres::same(t, v))),
         ("genre", Value::AllOf { values }) => all_of(values, f.genres.as_slice()),
         ("style", Value::AllOf { values }) => all_of(values, f.styles.as_slice()),
         ("mood", Value::AllOf { values }) => all_of(values, f.moods.as_slice()),
@@ -1478,7 +1665,7 @@ fn has_value(c: &Condition, f: &Facts, w: &World) -> bool {
         "added" => f.born.is_some(),
         "artist" => !f.credits.is_empty(),
         "album" => f.album.is_some(),
-        "label" => !f.labels.is_empty(),
+        "label" => !f.labels.is_empty() || !f.label_ids.is_empty(),
         "length" => f.length.is_some(),
         "quality" => f.quality.is_some(),
         "key" => f.key.is_some(),
@@ -1521,10 +1708,45 @@ fn item_holds(c: &Condition, tracks: &[&Facts], w: &World) -> bool {
     }
 }
 
+/// A track never played by the asking account (its plays as `uses` holds them, the plays log's on the server, the server's last and
+/// this device's since on a device): Unplayed only's meaning, one for both. With no account, nothing is known played.
+pub fn never_played(f: &Facts, uses: Option<&HashMap<String, Use>>) -> bool {
+    uses.is_none_or(|u| u.get(&f.rel).is_none_or(|u| u.plays == 0 && u.last.is_none()))
+}
+
 /// Whether an item passes the conditions (decision 0061): every one that is on and asks something (a muted one, or
 /// one not finished, is ignored), each with its quantifier over the item's tracks. None: every item passes.
 pub fn passes(tracks: &[&Facts], conditions: &[Condition], w: &World) -> bool {
     conditions.iter().filter(|c| c.enabled && c.complete()).all(|c| item_holds(c, tracks, w))
+}
+
+/// What a record is judged on in a list of records (0.19.2, the Filter's North Star (3): one rule judges everything, on the server):
+/// its facts built one way. Its own (`own`: what its row says of it, its types, year, credits and labels) where it has no files, so
+/// a record without files answers every file condition truly from them (no lossless copy of it is had, it was never played);
+/// else its files', each with what its own says that the file does not (a file read without its record's year or type).
+pub fn record_facts(own: &Facts, files: &[&Facts]) -> Vec<Facts> {
+    if files.is_empty() {
+        return vec![own.clone()];
+    }
+    files.iter().map(|f| with_own(f, own)).collect()
+}
+
+/// A record's file with what its record's own facts say that it does not.
+fn with_own(file: &Facts, own: &Facts) -> Facts {
+    let mut f = file.clone();
+    let words = |mine: &mut Vec<Arc<str>>, theirs: &[Arc<str>]| {
+        if mine.is_empty() {
+            mine.extend(theirs.iter().cloned());
+        }
+    };
+    f.year = f.year.or(own.year);
+    words(&mut f.release_types, &own.release_types);
+    words(&mut f.labels, &own.labels);
+    words(&mut f.label_ids, &own.label_ids);
+    words(&mut f.artists, &own.artists);
+    words(&mut f.credits, &own.credits);
+    words(&mut f.credit_names, &own.credit_names);
+    f
 }
 
 /// The conditions with each Sounds like worked out once, not for every file: its closest `count` among `among` (the
@@ -1542,9 +1764,9 @@ pub fn resolved_in(conditions: &[Condition], alike: &Alike, among: &[&Facts], by
     conditions
         .iter()
         .map(|c| match &c.value {
-            Value::Like { of, count, min, own, mode, fresh, weights, unlisted, avoid } => {
+            Value::Like { of, count, min, own, mode, fresh, weights, unlisted, records, avoid } => {
                 // Its own left out before the closest are picked, so they take no place among them (`SeedsOut`).
-                let out = SeedsOut::of(of, *fresh, *own, alike);
+                let out = SeedsOut::of(of, *fresh, *own, *records, alike);
                 let among: Vec<&Facts> = among.iter().copied().filter(|f| !out.holds(f)).collect();
                 let picks: Vec<(&Facts, f64)> = closest_fit(of, weights, mode.unwrap_or_default(), avoid, alike, &among, by)
                     .into_iter()
@@ -1573,7 +1795,8 @@ pub fn resolved_in(conditions: &[Condition], alike: &Alike, among: &[&Facts], by
 
 /// What a Sounds like leaves out of its picks as its own (0.11, quick crates): with `fresh`, its track and album seeds'
 /// tracks (Sounds like your week: what was played is not offered again); an artist seed's own tracks, by any credit,
-/// unless `own` keeps them (a crate like Air is not Air's: they are the seed).
+/// unless `own` keeps them (a crate like Air is not Air's: they are the seed); with `records` (SL1), its track and album
+/// seeds' records, every copy (a Sounds like of a record, or of one of its tracks, is not that record's).
 pub struct SeedsOut {
     tracks: HashSet<i64>,
     albums: HashSet<String>,
@@ -1581,14 +1804,27 @@ pub struct SeedsOut {
 }
 
 impl SeedsOut {
-    pub fn of(of: &[String], fresh: bool, own: Option<bool>, alike: &Alike) -> Self {
+    pub fn of(of: &[String], fresh: bool, own: Option<bool>, records: bool, alike: &Alike) -> Self {
         let mut out = SeedsOut { tracks: HashSet::new(), albums: HashSet::new(), credits: HashSet::new() };
         for id in of {
             if let Some(k) = alike.artist_key(id) {
                 if own != Some(true) {
                     out.credits.insert(k.to_string());
                 }
-            } else if !fresh {
+                continue;
+            }
+            if records {
+                // A track's record (none built: the track itself), an album's itself.
+                if let Some(t) = crate::ids::track_of(id) {
+                    match alike.record_of_track(t) {
+                        Some(a) => out.albums.insert(a.to_string()),
+                        None => out.tracks.insert(t),
+                    };
+                } else if id.starts_with(crate::ids::ALBUM) {
+                    out.albums.insert(id.clone());
+                }
+            }
+            if !fresh {
                 continue;
             } else if let Some(t) = crate::ids::track_of(id) {
                 out.tracks.insert(t);
@@ -1603,17 +1839,29 @@ impl SeedsOut {
     pub fn holds(&self, f: &Facts) -> bool {
         f.track.is_some_and(|t| self.tracks.contains(&t))
             || f.album.as_deref().is_some_and(|a| self.albums.contains(a))
-            || (!self.credits.is_empty() && f.credits.iter().any(|k| self.credits.contains(k)))
+            || (!self.credits.is_empty() && f.credits.iter().any(|k| self.credits.contains(&**k)))
     }
 }
 
 /// The library as the one similarity sees it (`crate::similarity`; the owner, 2026-10-23: Sounds like on it, as the
 /// radio and the similar lists): every file's facts as a similarity track (its playlists, artists, genres, AudioMuse's
 /// styles, year, tempo, energy, danceability, CLAP's moods and its sound), by the files' places.
+///
+/// Two parts (SCENARIOS-S3.1): its core, of the files alone and the same for every account (built once per facts version, by the
+/// facts' job), and an account's layer over it, of what that account's playlists hold (word kind 0: each track's playlists, their
+/// rarity, their names). An Alike is a core and a layer made over that very core, never another's (`join` asserts it); it ranks and
+/// fits as one made of the files and that account's playlists at once.
 pub struct Alike {
-    lib: Library,
-    tracks: Vec<Track>,
-    /// The names by their numbers, per kind (0 playlists, 1 artists, 2 genres, 3 styles, 4 tags), as first spelled.
+    core: Arc<AlikeCore>,
+    layer: Arc<AlikeLayer>,
+}
+
+/// An Alike's account-free part: every file's track with no playlists, the library of them, and every way to a file's place.
+pub struct AlikeCore {
+    base: Library,
+    base_tracks: Vec<Track>,
+    /// The names by their numbers, per kind (0 playlists: the layer's, empty here; 1 artists, 2 genres, 3 styles, 4 tags), as first
+    /// spelled.
     names: [Vec<String>; 5],
     /// Each file's place, by its line.
     place: FxHashMap<String, usize>,
@@ -1630,6 +1878,26 @@ pub struct Alike {
     /// a file of those files is found where it lies, as a Sounds like reads every one of them, and looking each up cost a fifth of it.
     origin: usize,
     own_lines: Vec<Option<Box<str>>>,
+    /// Each place's record (`Facts::album`), where built: a track seed's, left out with it (SL1, `SeedsOut`).
+    record_at: Vec<Option<Arc<str>>>,
+}
+
+/// An account's playlists over a core (`Alike`): the tracks in any of them, each its core's track with its playlists; the library with
+/// the playlists' rarity (its core's otherwise, the sounds shared); their names by number. Made of the files the core was made of.
+pub struct AlikeLayer {
+    lib: Library,
+    listed: FxHashMap<usize, Track>,
+    names: Vec<String>,
+    /// The core it was made over, held weakly: an Alike joins it to that core alone (its box stays while this is kept, so no other core
+    /// is made at its address and taken for it, batch 7's lesson).
+    over: std::sync::Weak<AlikeCore>,
+}
+
+impl std::ops::Deref for Alike {
+    type Target = AlikeCore;
+    fn deref(&self) -> &AlikeCore {
+        &self.core
+    }
 }
 
 /// Each artist the files name, once, with their key: what a library's ids are asked for (`Alike::of`).
@@ -1637,12 +1905,12 @@ pub fn credited_names(all: &[Facts]) -> HashMap<&str, String> {
     let mut named: HashMap<&str, String> = HashMap::new();
     for f in all {
         for (k, n) in f.credits.iter().zip(&f.credit_names) {
-            named.entry(n.as_str()).or_insert_with(|| k.clone());
+            named.entry(&**n).or_insert_with(|| k.to_string());
         }
         // A credit as the tags write it whole ("Air feat. Beck"): the library's artist of that name is its first's.
         for n in &f.artists {
-            if !named.contains_key(n.as_str()) {
-                named.insert(n.as_str(), crate::excluded_artists::key(n));
+            if !named.contains_key(&**n) {
+                named.insert(&**n, crate::excluded_artists::key(n));
             }
         }
     }
@@ -1654,10 +1922,25 @@ impl Alike {
     /// says who): the ids are data here, as how a library makes one is its own business. A name without an id is no
     /// artist seed.
     pub fn of(all: &[Facts], membership: &HashMap<String, Vec<String>>, artist_ids: &HashMap<String, String>) -> Self {
+        let core = Arc::new(AlikeCore::of(all, artist_ids));
+        let layer = Arc::new(AlikeLayer::of(&core, all, membership));
+        Alike::join(core, layer)
+    }
+
+    /// A core and a layer made over it. Panics for a layer made over another core (another facts version's): the pair is never mixed.
+    pub fn join(core: Arc<AlikeCore>, layer: Arc<AlikeLayer>) -> Self {
+        assert!(layer.is_over(&core), "an account's layer joined to a core it was not made over");
+        Alike { core, layer }
+    }
+
+    /// Today's Alike (0.18.1, before S3.1's split), its builder verbatim: one library of the files and the account's playlists at once,
+    /// the playlists in its tracks. The equivalence test's reference alone.
+    #[cfg(test)]
+    fn of_whole(all: &[Facts], membership: &HashMap<String, Vec<String>>, artist_ids: &HashMap<String, String>) -> Self {
         let mut numbers: [HashMap<String, u32>; 5] = Default::default();
         let mut names: [Vec<String>; 5] = Default::default();
-        let mut intern = |kind: usize, name: &str| {
-            let key = name.trim().to_lowercase();
+        let mut intern = |kind: usize, key: &str, name: &str| {
+            let key = key.trim().to_lowercase();
             let next = numbers[kind].len() as u32;
             *numbers[kind].entry(key).or_insert_with(|| {
                 names[kind].push(name.trim().to_string());
@@ -1667,13 +1950,131 @@ impl Alike {
         let mut tracks = Vec::with_capacity(all.len());
         let mut sounds = Vec::with_capacity(all.len());
         for f in all {
-            let mut t = f.like(|kind, name| intern(kind, name));
-            t.playlists = f.lists(membership).into_iter().map(|p| intern(0, p)).collect();
-            t.artists = f.artists.iter().map(|a| intern(1, a)).collect();
+            let mut t = f.like(|kind, name| intern(kind, name, name));
+            t.playlists = f.lists(membership).into_iter().map(|p| intern(0, p, p)).collect();
+            t.artists = f.credits.iter().zip(&f.credit_names).map(|(k, n)| intern(1, k, n)).collect();
             tracks.push(t);
             sounds.push(f.sound.clone());
         }
-        let lib = Library::new(&tracks, sounds);
+        let mut lib = Library::new(&tracks, sounds);
+        for (k, kind) in [(2, crate::similarity::Signal::Genres), (3, crate::similarity::Signal::Styles), (4, crate::similarity::Signal::Tags)] {
+            let decades: Vec<u32> = names[k].iter().enumerate().filter(|(_, w)| crate::similarity::era_word(w)).map(|(n, _)| n as u32).collect();
+            lib = lib.untold(kind, decades);
+        }
+        // The rest is the core's, the same of the files alone; the library and the tracks, today's, stand in for its own.
+        let mut core = AlikeCore::of(all, artist_ids);
+        let playlists = std::mem::take(&mut names[0]);
+        core.base = lib.clone();
+        core.base_tracks = tracks;
+        let core = Arc::new(core);
+        let layer = Arc::new(AlikeLayer { lib, listed: FxHashMap::default(), names: playlists, over: Arc::downgrade(&core) });
+        Alike { core, layer }
+    }
+
+    /// Its core, as shared by every account's Alike over these files.
+    pub fn core(&self) -> &Arc<AlikeCore> {
+        &self.core
+    }
+
+    /// The library as this account's similarity sees it: its core's with its playlists' rarity.
+    pub fn lib(&self) -> &Library {
+        &self.layer.lib
+    }
+
+    /// The file at a place as this account's similarity sees it: its core's track, with its playlists where it is in any.
+    pub fn track(&self, i: usize) -> &Track {
+        self.layer.listed.get(&i).unwrap_or(&self.core.base_tracks[i])
+    }
+
+    /// Its account's layer.
+    pub fn layer(&self) -> &Arc<AlikeLayer> {
+        &self.layer
+    }
+}
+
+impl AlikeLayer {
+    /// An account's playlists (`membership`: each line's) over a core made of `all`, these very files: their kind-0 words numbered
+    /// as `Alike::of` numbers them (first met, in the files' order), the tracks in any of them, and their rarity among every file.
+    /// Panics for files other than the core's (its facts version's): a layer is made over its own core alone.
+    pub fn of(core: &Arc<AlikeCore>, all: &[Facts], membership: &HashMap<String, Vec<String>>) -> Self {
+        assert!(all.as_ptr() as usize == core.origin && all.len() == core.base_tracks.len(), "a layer made of files other than its core's");
+        let mut numbers: HashMap<String, u32> = HashMap::new();
+        let mut names: Vec<String> = Vec::new();
+        let mut listed: FxHashMap<usize, Track> = FxHashMap::default();
+        for (i, f) in all.iter().enumerate() {
+            let lists = f.lists(membership);
+            if lists.is_empty() {
+                continue;
+            }
+            let mut t = core.base_tracks[i].clone();
+            t.playlists = lists
+                .into_iter()
+                .map(|p| {
+                    let next = numbers.len() as u32;
+                    *numbers.entry(p.trim().to_lowercase()).or_insert_with(|| {
+                        names.push(p.trim().to_string());
+                        next
+                    })
+                })
+                .collect();
+            listed.insert(i, t);
+        }
+        let lib = core.base.clone().with_words(crate::similarity::Signal::Playlists, listed.values(), all.len());
+        AlikeLayer { lib, listed, names, over: Arc::downgrade(core) }
+    }
+
+    /// Whether it was made over this very core (`Alike::join` asks it too).
+    pub fn is_over(&self, core: &Arc<AlikeCore>) -> bool {
+        std::ptr::eq(self.over.as_ptr(), Arc::as_ptr(core))
+    }
+
+    /// Whether the core it was made over is gone (a version before's, let go): of no use again.
+    pub fn core_gone(&self) -> bool {
+        self.over.strong_count() == 0
+    }
+
+    /// How many tracks are in its playlists.
+    pub fn listed(&self) -> usize {
+        self.listed.len()
+    }
+
+    /// Roughly how many bytes it holds of its own (logged): its tracks in playlists, its words' tables, its names.
+    pub fn bytes(&self) -> usize {
+        let track = |t: &Track| std::mem::size_of::<Track>() + 4 * (t.playlists.len() + t.artists.len() + t.genres.len() + t.tags.len() + t.styles.len());
+        self.listed.values().map(|t| 8 + track(t)).sum::<usize>() + self.lib.words_bytes() + self.names.iter().map(|n| n.len() + 24).sum::<usize>()
+    }
+}
+
+impl AlikeCore {
+    /// The files' account-free part: as `Alike::of` made it, with no playlists (each account's layer holds its own).
+    pub fn of(all: &[Facts], artist_ids: &HashMap<String, String>) -> Self {
+        let mut numbers: [HashMap<String, u32>; 5] = Default::default();
+        let mut names: [Vec<String>; 5] = Default::default();
+        // Each word by its key (a name's, or an artist's id), named as first met.
+        let mut intern = |kind: usize, key: &str, name: &str| {
+            let key = key.trim().to_lowercase();
+            let next = numbers[kind].len() as u32;
+            *numbers[kind].entry(key).or_insert_with(|| {
+                names[kind].push(name.trim().to_string());
+                next
+            })
+        };
+        let mut tracks = Vec::with_capacity(all.len());
+        let mut sounds = Vec::with_capacity(all.len());
+        for f in all {
+            let mut t = f.like(|kind, name| intern(kind, name, name));
+            // Its credited artists, featured ones too, by the catalogue's credits (CRED.26: similarity counts a featured artist as a
+            // credited artist of her track), each named by its one name.
+            t.artists = f.credits.iter().zip(&f.credit_names).map(|(k, n)| intern(1, k, n)).collect();
+            tracks.push(t);
+            sounds.push(f.sound.clone());
+        }
+        let mut lib = Library::new(&tracks, sounds);
+        // A decade is a number in words, never telling when shared (SIM, T-SIM-6): of the genres, styles and tags.
+        for (k, kind) in [(2, crate::similarity::Signal::Genres), (3, crate::similarity::Signal::Styles), (4, crate::similarity::Signal::Tags)] {
+            let decades: Vec<u32> = names[k].iter().enumerate().filter(|(_, w)| crate::similarity::era_word(w)).map(|(n, _)| n as u32).collect();
+            lib = lib.untold(kind, decades);
+        }
         // By every line: a playlist's entry may name any copy.
         let place: FxHashMap<String, usize> = all.iter().enumerate().flat_map(|(i, f)| f.every_line().map(move |l| (l.to_string(), i))).collect();
         let of_track = all.iter().enumerate().filter_map(|(i, f)| Some((f.track?, i))).collect();
@@ -1684,17 +2085,51 @@ impl Alike {
                 albums.entry(a.clone()).or_default().push(i);
             }
             for k in &f.credits {
-                match credited.get_mut(k) {
+                match credited.get_mut(&**k) {
                     Some(places) => places.push(i),
                     None => {
-                        credited.insert(k.clone(), vec![i]);
+                        credited.insert(k.to_string(), vec![i]);
                     }
                 }
             }
         }
-        let artist_keys = credited_names(all).into_iter().filter_map(|(n, k)| Some((artist_ids.get(n)?.clone(), k))).collect();
+        let mut artist_keys: HashMap<String, String> = credited_names(all).into_iter().filter_map(|(n, k)| Some((artist_ids.get(n)?.clone(), k))).collect();
+        // A file credited by the catalogue's ids (3a-3) names its artists' seeds itself: `like:ar-<n>` is that artist's alone (T-DC3-15).
+        for k in credited.keys().filter(|k| k.starts_with(crate::ids::ARTIST)) {
+            artist_keys.insert(k.clone(), k.clone());
+        }
         let own_lines = all.iter().enumerate().map(|(i, f)| (place.get(&f.rel) == Some(&i)).then(|| f.rel.as_str().into())).collect();
-        Alike { lib, tracks, names, place, of_track, albums, credited, artist_keys, origin: all.as_ptr() as usize, own_lines }
+        let record_at = all.iter().map(|f| f.album.clone()).collect();
+        AlikeCore { base: lib, base_tracks: tracks, names, place, of_track, albums, credited, artist_keys, origin: all.as_ptr() as usize, own_lines, record_at }
+    }
+
+    /// Roughly how many bytes it holds (logged with the facts): its tracks and their words, its words' tables and names, its ways to
+    /// a place. Not the sounds, the facts' own (shared).
+    pub fn bytes(&self) -> usize {
+        let words = |t: &Track| 4 * (t.artists.len() + t.genres.len() + t.tags.len() + t.styles.len());
+        let tracks: usize = self.base_tracks.iter().map(|t| std::mem::size_of::<Track>() + words(t)).sum();
+        let names: usize = self.names.iter().flatten().map(|n| n.len() + 24).sum();
+        let places: usize = self.place.keys().map(|l| l.len() + 40).sum::<usize>() + self.of_track.len() * 24 + self.own_lines.len() * 16 + self.record_at.len() * 16;
+        let by: usize = self.albums.values().map(|v| v.len() * 8 + 48).sum::<usize>() + self.credited.iter().map(|(k, v)| k.len() + v.len() * 8 + 48).sum::<usize>();
+        tracks + names + places + by + self.base.words_bytes() + self.base_tracks.len() * 16
+    }
+
+    /// The files it was made of: how many.
+    pub fn len(&self) -> usize {
+        self.base_tracks.len()
+    }
+
+    /// Whether it was made of no files.
+    pub fn is_empty(&self) -> bool {
+        self.base_tracks.is_empty()
+    }
+}
+
+impl Alike {
+
+    /// A track's record (`Facts::album`), where it is known here and its record built.
+    pub fn record_of_track(&self, track: i64) -> Option<&Arc<str>> {
+        self.record_at.get(*self.of_track.get(&track)?)?.as_ref()
     }
 
     /// The places a seed stands for (0.11, quick crates; as the radio's `of_item`): a song's (`tr-…`), an album's songs'
@@ -1719,7 +2154,7 @@ impl Alike {
 
     /// The profile of places, each weighing its weight (`similarity::Profile::of_weighted`).
     pub fn profile(&self, set: &[(usize, f64)]) -> crate::similarity::Profile {
-        crate::similarity::Profile::of_weighted(&self.lib, set, |i| &self.tracks[i])
+        crate::similarity::Profile::of_weighted(self.lib(), set, |i| self.track(i))
     }
 
     /// A word's name: its kind (`Signal::Playlists`, `Artists`, `Genres`, `Styles`, `Tags`) and number.
@@ -1733,6 +2168,9 @@ impl Alike {
             Signal::Tags => 4,
             _ => return None,
         };
+        if k == 0 {
+            return self.layer.names.get(id as usize).map(String::as_str);
+        }
         self.names[k].get(id as usize).map(String::as_str)
     }
 
@@ -1757,25 +2195,25 @@ impl Alike {
 
     /// How alike two profiles are, by `by` (the listener's Similar by); none when nothing is known of it.
     pub fn compare(&self, a: &crate::similarity::Profile, b: &crate::similarity::Profile, by: &Weights) -> Option<f64> {
-        let signals = a.to_profile(&self.lib, b);
+        let signals = a.to_profile(self.lib(), b);
         signals.known().then(|| signals.score(by))
     }
 
     /// How well the file at a place fits a profile (a taste: decision 0094's Best match, an artist's top tracks), by
     /// `by`, as Sounds like ranks a file against its seed; none when nothing is known of it.
     pub fn fit(&self, p: &crate::similarity::Profile, i: usize, by: &Weights) -> Option<f64> {
-        let signals = p.to_track(&self.lib, i, &self.tracks[i]);
+        let signals = p.to_track(self.lib(), i, self.track(i));
         signals.known().then(|| signals.score(by))
     }
 
     /// Whether AudioMuse heard the file at a place.
     pub fn heard(&self, i: usize) -> bool {
-        self.lib.sound(i).is_some()
+        self.lib().sound(i).is_some()
     }
 
-    /// Every file as the one similarity sees it, by place.
+    /// Every file as its core has it, by place: no playlists (`track` has a file's with this account's).
     pub fn tracks(&self) -> &[Track] {
-        &self.tracks
+        &self.core.base_tracks
     }
 }
 
@@ -1834,15 +2272,15 @@ fn blended<'a>(of: &[String], weights: &[f32], avoid: &Avoid, alike: &Alike, amo
     // A varied seed is several sounds (the owner, 2026-10-23: a week's styles kept apart, not averaged into what lies
     // between): each group its own profile, and the picks taken from the groups by their share of the seed, the
     // closest of each first. One group: closest first, as one profile.
-    let groups = sound_groups(&seed, &alike.lib);
-    let profiles: Vec<crate::similarity::Profile> = groups.iter().map(|group| crate::similarity::Profile::of_counted(&alike.lib, group, |i| &alike.tracks[i])).collect();
+    let groups = sound_groups(&seed, alike.lib());
+    let profiles: Vec<crate::similarity::Profile> = groups.iter().map(|group| crate::similarity::Profile::of_counted(alike.lib(), group, |i| alike.track(i))).collect();
     // One pass over the library, however many sounds the seed holds: what is the file's own is read once, and each group adds its side.
-    let mut together = crate::similarity::Together::of(&alike.lib, &profiles);
+    let mut together = crate::similarity::Together::of(alike.lib(), &profiles);
     let mut scores: Vec<Vec<(usize, f64)>> = vec![Vec::new(); groups.len()];
     for (k, f) in among.iter().enumerate() {
         let Some(i) = alike.place_of(f) else { continue };
         let against = avoid.against(f);
-        together.to_track(i, &alike.tracks[i], |group, signals| {
+        together.to_track(i, alike.track(i), |group, signals| {
             if signals.known() {
                 scores[group].push((k, signals.score(by) - against));
             }
@@ -1981,10 +2419,13 @@ pub fn select<'a>(files: impl IntoIterator<Item = &'a Facts>, conditions: &[Cond
 /// ✕ lifts it. One per cause that keeps something out, even when lifting it alone brings nothing back (it keeps out
 /// with another); none where nothing would come back with every cause lifted: the list is truly empty.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "ListReason"))]
 pub struct Reason {
     pub kind: Why,
     /// Which one, where it matters: a condition's axis, a switch, the library switched off (`source/library`).
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub key: Option<String>,
     /// The chip's word ("Favourites only", "2 libraries off", "Energy").
     pub label: String,
@@ -2013,6 +2454,8 @@ impl Reason {
 /// them, and every thing one of them at least keeps out, grouped by the exact set that does. What none keeps out is
 /// not listed. Asked for (`explain`) only when what the page shows is empty.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "ListBlocked"))]
 pub struct Blocked {
     pub causes: Vec<BlockCause>,
     pub groups: Vec<BlockGroup>,
@@ -2020,9 +2463,12 @@ pub struct Blocked {
 
 /// A cause that is on: a reason's kind, key and word.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "ListBlockCause"))]
 pub struct BlockCause {
     pub kind: Why,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub key: Option<String>,
     pub label: String,
 }
@@ -2036,6 +2482,8 @@ impl From<Reason> for BlockCause {
 /// The things one set of causes keeps out (`causes`: indices into `Blocked::causes`): their keys, as the answer's
 /// `keys` name them (a crate's rows: their `entry`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "ListBlockGroup"))]
 pub struct BlockGroup {
     pub causes: Vec<usize>,
     pub keys: Vec<String>,
@@ -2163,6 +2611,8 @@ impl Verdicts {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "ListReasonKind"))]
 pub enum Why {
     /// A condition of the filter, or one of its switches (decision 0061).
     Filter,
@@ -2265,7 +2715,36 @@ impl Judged {
 /// any copy is. An Incoming copy counts though it does not play by itself: with the kept library off, that is where the
 /// page finds the record (its `recordOn`). What lies nowhere has nothing to switch off.
 pub fn on_for(folders: &[i64], off: &HashSet<i64>) -> bool {
-    folders.is_empty() || folders.iter().any(|f| !off.contains(f))
+    crate::lists::record_on((!folders.is_empty()).then_some(folders), |f| !off.contains(f))
+}
+
+/// Whether a track or a record with copies in these folders is in a crate that leaves out the folders in `crate_off`, the libraries
+/// in `switched_off` switched off (CU19, CR1): a copy in one of the crate's libraries that is switched on. The crate draws from its
+/// own rows, then the switch narrows it; the switch never widens it (R8).
+pub fn on_in(folders: &[i64], crate_off: &HashSet<i64>, switched_off: &HashSet<i64>) -> bool {
+    crate::lists::record_on((!folders.is_empty()).then_some(folders), |f| !crate_off.contains(f) && !switched_off.contains(f))
+}
+
+/// LI10's own version (the device's one upgrade step: the libraries switched off taken once from the server, by ids): a device did
+/// the step once it marked it done at this, whatever the index's version since (TP15: the step was due again at every index bump,
+/// TP12's and TP14's). Raised only by a step that must run again.
+pub const LIBRARY_KEYS_STEP: u32 = 1;
+
+/// The catalogue folder a library key of Cratarr's own names (`cratarr/<n>`; CU17: a library is its folder's id for life): n. None for
+/// another server's key, or a 0.17 path. A library's id goes in, its folder comes out, never the reverse (until 0.19's `LibraryId`).
+/// Vectors: `tests/vectors/library_keys.json`, the device's Kotlin reads them too.
+pub fn own_folder(key: &str) -> Option<i64> {
+    let n = key.strip_prefix("cratarr/")?;
+    if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    n.parse().ok()
+}
+
+/// A crate with no rows of its own (R8): it draws from every library. Every fixed crate is so.
+pub fn no_rows() -> &'static HashSet<i64> {
+    static NONE: std::sync::LazyLock<HashSet<i64>> = std::sync::LazyLock::new(HashSet::new);
+    &NONE
 }
 
 /// The library as one viewer looks at it, and the last step of working a crate out over it (point 17: one engine, so a
@@ -2276,6 +2755,9 @@ pub struct View<'a, A> {
     pub files: &'a [Facts],
     /// The catalogue folders of the libraries switched off (decision 0024, amended 2026-10-23).
     pub switched_off: &'a HashSet<i64>,
+    /// The catalogue folders of the libraries the crate leaves out (`CrateDef.off`; CU19, R8): never in it, whatever is switched on,
+    /// and never a cause (R10: "libraries off" names the switch's alone). `no_rows()`: every library.
+    pub crate_off: &'a HashSet<i64>,
     pub world: World<'a>,
     /// What makes music alike to the viewer.
     pub by: &'a Weights,
@@ -2285,9 +2767,10 @@ pub struct View<'a, A> {
 }
 
 impl<'a, A: Fn() -> &'a Alike> View<'a, A> {
-    /// The files of the libraries switched on, or every library's (`every`: what switching them all on would show).
+    /// The crate's files (of its own libraries, `crate_off`) in the libraries switched on, or in every one (`every`: what switching
+    /// them all on would show).
     fn files_of(&self, every: bool) -> impl Iterator<Item = &'a Facts> {
-        self.files.iter().filter(move |f| every || on_for(&f.folders, self.switched_off))
+        self.files.iter().filter(move |f| if every { on_for(&f.folders, self.crate_off) } else { on_in(&f.folders, self.crate_off, self.switched_off) })
     }
 
     /// The conditions with their Sounds like worked out (`resolved_in`), once for all the files.
@@ -2323,7 +2806,9 @@ impl<'a, A: Fn() -> &'a Alike> View<'a, A> {
     pub fn select_saying_in(&self, resolved: &[Condition], conditions: &[Condition], causes: &[Cause], off: &[String], explain: bool) -> (Vec<String>, Vec<Reason>, usize, Option<Judged>) {
         let ranked: Vec<bool> = conditions.iter().map(|c| c.value.ranks()).collect();
         let at: Vec<std::ops::Range<usize>> = causes.iter().map(|c| c.at.clone()).collect();
-        let (lines, verdicts) = select_saying(self.files.iter(), |f| !on_for(&f.folders, self.switched_off), resolved, &ranked, &at, explain, &self.world);
+        // What the crate leaves out by its own rows is no part of it, so no cause (R10); the switch's libraries are one.
+        let mine = self.files.iter().filter(|f| on_for(&f.folders, self.crate_off));
+        let (lines, verdicts) = select_saying(mine, |f| !on_in(&f.folders, self.crate_off, self.switched_off), resolved, &ranked, &at, explain, &self.world);
         let mut lines: Vec<String> = lines.into_iter().map(str::to_string).collect();
         closest_first(&mut lines, resolved);
         // The causes as the verdicts' bits number them: the libraries switched off last, when any of this source's is.
@@ -2439,11 +2924,48 @@ pub fn leaving_out(tracks: &[String], conditions: &[Condition]) -> Vec<Condition
     all
 }
 
+/// Song ids as they are to be matched now (SCENARIOS-S3.1, the move followed at once): the crates' facts are a version built by
+/// their job, and a take (`moved`: each track id that went, to the one that took it, as the catalogue's `track_moved` keeps it,
+/// one step) leaves that version naming the id that went while a list names the one that stays, or the other way. Each song is
+/// kept, with every id that is the same track now, so what is left out or excluded stays out whichever id the facts read.
+pub fn following(songs: &[String], moved: &HashMap<i64, i64>) -> Vec<String> {
+    if moved.is_empty() {
+        return songs.to_vec();
+    }
+    let now = |track: i64| moved.get(&track).copied().unwrap_or(track);
+    let tracks: HashSet<i64> = songs.iter().filter_map(|s| crate::ids::track_of(s)).map(now).collect();
+    let mut out = songs.to_vec();
+    let mut had: HashSet<String> = songs.iter().cloned().collect();
+    let same = tracks.iter().copied().chain(moved.iter().filter(|(_, id)| tracks.contains(id)).map(|(old, _)| *old));
+    for track in same {
+        let song = crate::ids::song(track);
+        if had.insert(song.clone()) {
+            out.push(song);
+        }
+    }
+    out
+}
+
+/// The tracks the crates' facts read twice after a take (SCENARIOS-S3.1, the move followed at once): each id that went into another
+/// (`moved`, one step) while the facts' version has a file of both, by its song id, in order. They are one track now, read from
+/// the one that took it: a crate holds it once, and its counts with it. One that took a track the version has no file of yet
+/// is not here: the track is read from the file that went, and its line followed (`Catalogue::lines_now`).
+pub fn superseded(files: &[Facts], moved: &HashMap<i64, i64>) -> Vec<String> {
+    if moved.is_empty() {
+        return Vec::new();
+    }
+    let read: HashSet<i64> = files.iter().filter_map(|f| f.track).collect();
+    let mut went: Vec<i64> = moved.iter().filter(|(old, id)| old != id && read.contains(old) && read.contains(id)).map(|(old, _)| *old).collect();
+    went.sort_unstable();
+    went.into_iter().map(crate::ids::song).collect()
+}
+
 /// The left-out list's condition: a track that is one of these, by its song id.
 const LEFT_OUT: &str = "track";
 
 /// A crate's conditions with the artists excluded everywhere left out (decision 0083): a file crediting one of these
-/// (their keys, `Facts::credits`) is not in it, whatever else holds. Not an axis one builds with: every crate carries
+/// (their keys, `Facts::credits`), or of a record tied to a label among them (`la-<n>`, `Facts::label_ids`: LBL.7), is not in it,
+/// whatever else holds. Not an axis one builds with: every crate carries
 /// it unseen, as its left-out list.
 pub fn leaving_out_artists(keys: &HashSet<String>, conditions: &[Condition]) -> Vec<Condition> {
     let mut all = conditions.to_vec();
@@ -2455,21 +2977,25 @@ pub fn leaving_out_artists(keys: &HashSet<String>, conditions: &[Condition]) -> 
     all
 }
 
-/// The artists excluded everywhere's condition: a file crediting one of these keys.
+/// The artists excluded everywhere's condition: a file crediting one of these entries (`excluded_artists::out_of`).
 const CREDITED: &str = "credited";
 
-/// Whether a file credits one of the artists excluded everywhere (their keys): what a pick that is not a crate leaves
-/// out (decision 0083).
+/// Whether a file credits one of the artists excluded everywhere (their entries: ids, the names of none here, a list's records), or
+/// its record is tied to a label put out everywhere (`la-<n>`, by any of its labels: LBL.7, T-DC3-23): what a pick that is not a
+/// crate leaves out (decision 0083; NAMES.17). The server's and the device's one rule.
 pub fn credits_out(f: &Facts, keys: &HashSet<String>) -> bool {
-    !keys.is_empty() && f.credits.iter().any(|k| keys.contains(k))
+    crate::excluded_artists::out_of(&f.credits, &f.credit_names, f.album.as_deref(), keys)
+        || (!keys.is_empty() && f.song().is_some_and(|s| keys.contains(&s)))
+        || crate::excluded_labels::out_of(&f.label_ids, keys)
 }
 
-/// Not in this crate (decision 0083, the owner 2026-10-30): the crate's conditions with "Artist is not `name`", as one
-/// would set it by hand: the name added to an "Artist is not" row that is on (of any track), else a row of its own.
-/// `None` when the artist is left out so already (any spelling of their key).
-pub fn with_not_artist(conditions: &[Condition], name: &str) -> Option<Vec<Condition>> {
-    let name = name.trim();
-    let key = crate::excluded_artists::key(name);
+/// Not in this crate (decision 0083, the owner 2026-10-30): the crate's conditions with "Artist is not `entry`", as one
+/// would set it by hand: the entry (an artist's id, kept by artist, UPG.4; else a name no artist here has) added to an "Artist is
+/// not" row that is on (of any track), else a row of its own. `None` when the artist is left out so already (by its id, or any
+/// spelling of a name's key).
+pub fn with_not_artist(conditions: &[Condition], entry: &str) -> Option<Vec<Condition>> {
+    let entry = entry.trim();
+    let key = crate::excluded_artists::entry_key(entry);
     if key.is_empty() || not_artists(conditions).iter().any(|(k, _)| *k == key) {
         return None;
     }
@@ -2477,23 +3003,23 @@ pub fn with_not_artist(conditions: &[Condition], name: &str) -> Option<Vec<Condi
     match all.iter().position(|c| is_not_artist(c) && c.enabled && c.quantifier == Quantifier::Any) {
         Some(i) => {
             if let Value::AnyOf { values } = &mut all[i].value {
-                values.push(name.to_string());
+                values.push(entry.to_string());
             }
         }
-        None => all.push(Condition::new("artist", true, Value::AnyOf { values: vec![name.to_string()] })),
+        None => all.push(Condition::new("artist", true, Value::AnyOf { values: vec![entry.to_string()] })),
     }
     Some(all)
 }
 
-/// The conditions without the artist of this key in their "Artist is not" rows (a row left empty goes); `None` when no
-/// row names them.
+/// The conditions without the entry of this key (`excluded_artists::entry_key`: an id, or a name's key) in their "Artist is not"
+/// rows (a row left empty goes); `None` when no row names it.
 pub fn without_not_artist(conditions: &[Condition], key: &str) -> Option<Vec<Condition>> {
     let mut all = conditions.to_vec();
     let mut found = false;
     for c in all.iter_mut().filter(|c| is_not_artist(c)) {
         if let Value::AnyOf { values } = &mut c.value {
             let before = values.len();
-            values.retain(|v| crate::excluded_artists::key(v) != key);
+            values.retain(|v| crate::excluded_artists::entry_key(v) != key);
             found |= values.len() != before;
         }
     }
@@ -2501,13 +3027,14 @@ pub fn without_not_artist(conditions: &[Condition], key: &str) -> Option<Vec<Con
     found.then_some(all)
 }
 
-/// The artists a crate's "Artist is not" rows that are on leave out: each one's key and name, as the crate lists them.
+/// The artists a crate's "Artist is not" rows that are on leave out: each one's key (an id as it is, a name's key) and its value
+/// (the id the server names, or the name), as the crate lists them.
 pub fn not_artists(conditions: &[Condition]) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     for c in conditions.iter().filter(|c| is_not_artist(c) && c.enabled) {
         if let Value::AnyOf { values } = &c.value {
             for v in values {
-                let k = crate::excluded_artists::key(v);
+                let k = crate::excluded_artists::entry_key(v);
                 if !k.is_empty() && !out.iter().any(|(x, _)| *x == k) {
                     out.push((k, v.clone()));
                 }
@@ -2554,13 +3081,14 @@ pub fn year_of(tags: &BTreeMap<&str, &str>) -> Option<f64> {
     tags.get("originaldate").and_then(|d| year(d)).or_else(|| tags.get("date").and_then(|d| year(d)))
 }
 
-/// The genres most of these tracks have (each track's own list), most first, at most `n`: what the panel shows on top
-/// of an album or a crate. Spelled as first seen; "rock" and "Rock" are one.
-pub fn top_genres<'a>(tracks: impl IntoIterator<Item = &'a [String]>, n: usize) -> Vec<String> {
+/// The words most of these tracks have (each track's own list of one kind: genres, styles), most first, at most `n`: what
+/// a page's header shows of an album or a crate (0.18.5: its styles too). Spelled as first seen; "rock" and "Rock" are one.
+pub fn top_words<'a, S: AsRef<str> + 'a>(tracks: impl IntoIterator<Item = &'a [S]>, n: usize) -> Vec<String> {
     let mut count: HashMap<String, (usize, String)> = HashMap::new();
     for genres in tracks {
         let mut seen = HashSet::new();
         for g in genres {
+            let g = g.as_ref();
             let key = g.trim().to_lowercase();
             if !key.is_empty() && seen.insert(key.clone()) {
                 count.entry(key).or_insert_with(|| (0, g.trim().to_string())).0 += 1;
@@ -2586,6 +3114,89 @@ pub fn bpm_of(raw: &str) -> Option<f64> {
 mod tests {
     use super::*;
 
+    /// Disjunctive facets (the owner, 2026-12-08): Hip Hop on, Style counts only hip-hop tracks, its values at 0 last and still
+    /// there; Genre's own counts leave Genre's condition out but take Style's; a muted condition, a Not and a Sounds like each as
+    /// they judge.
+    #[test]
+    fn each_axis_is_counted_over_what_the_other_conditions_hold() {
+        let file = |rel: &str, genre: &str, style: &str| Facts { rel: rel.into(), genres: word_list([genre]), styles: word_list([style]), ..Facts::default() };
+        let files = [
+            file("a", "Electronic", "Downtempo"),
+            file("b", "Electronic", "Downtempo"),
+            file("c", "Electronic", "Downtempo"),
+            file("d", "Hip Hop", "Boom Bap"),
+            file("e", "Hip Hop", "Boom Bap"),
+            file("f", "Hip Hop", "Downtempo"),
+            file("g", "Electronic", "Boom Bap"),
+        ];
+        let all: Vec<&Facts> = files.iter().collect();
+        let membership = HashMap::new();
+        let w = World { membership: &membership, favourites: None, favourite_albums: None, uses: None, now: 0, fits: None };
+        let count = |some: &[&Facts]| axes(some.iter().copied(), &[]);
+        let of = |axes: &[AxisView], key: &str| {
+            let a = axes.iter().find(|a| a.key == key).unwrap();
+            a.values.iter().cloned().zip(a.counts.iter().copied()).collect::<Vec<_>>()
+        };
+        let pair = |v: &str, n: usize| (v.to_string(), n);
+        let any = |axis: &str, v: &str| Condition::new(axis, false, Value::AnyOf { values: vec![v.into()] });
+
+        let hip_hop = [any("genre", "Hip Hop")];
+        let got = disjunctive(count(&all), &all, &hip_hop, &w, count);
+        assert_eq!(of(&got, "style"), vec![pair("Boom Bap", 2), pair("Downtempo", 1)], "over the hip-hop tracks only");
+        assert_eq!(of(&got, "genre"), vec![pair("Electronic", 4), pair("Hip Hop", 3)], "its own condition left out");
+
+        let both = [any("genre", "Hip Hop"), any("style", "Downtempo")];
+        let got = disjunctive(count(&all), &all, &both, &w, count);
+        assert_eq!(of(&got, "genre"), vec![pair("Electronic", 3), pair("Hip Hop", 1)], "Style's condition taken");
+        assert_eq!(of(&got, "style"), vec![pair("Boom Bap", 2), pair("Downtempo", 1)]);
+
+        let jazz = [any("genre", "Jazz")];
+        let got = disjunctive(count(&all), &all, &jazz, &w, count);
+        assert_eq!(of(&got, "style"), vec![pair("Downtempo", 0), pair("Boom Bap", 0)], "nothing held: every value at 0, still there");
+
+        let mut muted = any("genre", "Hip Hop");
+        muted.enabled = false;
+        assert_eq!(of(&disjunctive(count(&all), &all, &[muted], &w, count), "style"), vec![pair("Downtempo", 4), pair("Boom Bap", 3)], "a muted one counts for nothing");
+        let not = [Condition::new("genre", true, Value::AnyOf { values: vec!["Hip Hop".into()] })];
+        assert_eq!(of(&disjunctive(count(&all), &all, &not, &w, count), "style"), vec![pair("Downtempo", 3), pair("Boom Bap", 1)], "Not Hip Hop");
+    }
+
+    /// 0.19 memory (stage C): the same words copied per file, ~60 MB of 277 live. Measured: the copies of words the facts hold
+    /// against the words they say. Red: 18 copies for 5 words (three files saying six each, one word in two fields).
+    #[test]
+    fn a_build_holds_one_copy_of_each_word() {
+        let file = |rel: &str| Facts {
+            rel: rel.into(),
+            genres: word_list(["Jazz"]),
+            styles: word_list(["Bebop", "Jazz"]),
+            artists: word_list(["Miles Davis"]),
+            credits: word_list(["ar-7"]),
+            labels: word_list(["Blue Note"]),
+            ..Facts::default()
+        };
+        let mut facts = vec![file("a.flac"), file("b.flac"), file("c.flac")];
+        let words = share_words(&mut facts);
+        let copies: HashSet<*const u8> = facts
+            .iter()
+            .flat_map(|f| f.genres.iter().chain(&f.styles).chain(&f.artists).chain(&f.credits).chain(&f.labels))
+            .map(|w| w.as_ptr())
+            .collect();
+        assert_eq!((copies.len(), words), (5, 5), "{} copies for 5 words", copies.len());
+        assert_eq!(facts[2].styles, word_list(["Bebop", "Jazz"]), "each file's words as they were");
+    }
+
+    /// F54.1 (n) and (n3), OQ-DC3-5 (a), and CRED.24 (p16): a placeholder is a short fixed list, case and spaces aside: "Friends"
+    /// is on it (Going Home's "Carlos Niño & Friends"; a title's "(feat. Friends)"), "Others" and "Guests" too; a name is not
+    /// ("Nicola Conte", "Rosalia De Souza", "Carlos Niño"), nor Various Artists (`various()`'s). Red first: no list.
+    #[test]
+    fn a_placeholder_is_a_short_fixed_list() {
+        for p in ["Friends", " friends ", "FRIENDS", "Others", "Guests"] {
+            assert!(placeholder(p), "{p:?} is a placeholder");
+        }
+        for name in ["Nicola Conte", "Rosalia De Souza", "Carlos Niño", "Carlos Niño & Friends", "Various Artists", "Friendship", ""] {
+            assert!(!placeholder(name), "{name:?} is no placeholder");
+        }
+    }
 
     #[test]
     fn most_alike_goes_by_the_whole_percent_and_the_taste_only_among_those_as_alike() {
@@ -2689,7 +3300,8 @@ mod tests {
     fn an_artist_seeds_a_sounds_like_with_their_songs_their_own_left_out_unless_kept() {
         // 0.11, quick crates: an artist by their library id, their songs by any credit; a floor by how alike.
         let heard = |rel: &str, track: i64, v: [f32; 2], credit: &str| {
-            let (credits, credit_names) = crate::excluded_artists::credited(&[credit]);
+            // The catalogue's credits: "Bo feat. Ana" is Bo's, Ana featured.
+            let (credits, credit_names) = credited_as(&credit.split(" feat. ").collect::<Vec<_>>());
             Facts { rel: rel.into(), track: Some(track), sound: Some(Arc::from(v.as_slice())), artists: vec![credit.into()], credits, credit_names, ..Facts::default() }
         };
         let files = vec![
@@ -2705,7 +3317,7 @@ mod tests {
         assert!(alike.seed_places("ar-nobody").is_empty());
         let every: Vec<&Facts> = files.iter().collect();
         let like = |count: usize, min: Option<u8>, own: Option<bool>| {
-            vec![Condition::new("like", false, Value::Like { of: vec![ana.clone()], count, min, own, mode: None, fresh: false, weights: Vec::new(), unlisted: false, avoid: Avoid::default() })]
+            vec![Condition::new("like", false, Value::Like { of: vec![ana.clone()], count, min, own, mode: None, fresh: false, weights: Vec::new(), unlisted: false, records: false, avoid: Avoid::default() })]
         };
         let picked = |conditions: Vec<Condition>| -> Vec<String> {
             match &resolved(&conditions, &alike, &every, &Weights::EQUAL)[0].value {
@@ -2726,9 +3338,9 @@ mod tests {
         assert_eq!(picked(like(10, Some(floor), None)), ["near.flac"], "below the floor: out");
         assert_eq!(picked(like(10, Some(0), None)), ["near.flac", "far.flac"]);
         // The curve leaves out what the crate does.
-        let out = SeedsOut::of(std::slice::from_ref(&ana), false, None, &alike);
+        let out = SeedsOut::of(std::slice::from_ref(&ana), false, None, false, &alike);
         assert!(out.holds(&files[2]) && !out.holds(&files[3]));
-        assert!(!SeedsOut::of(std::slice::from_ref(&ana), false, Some(true), &alike).holds(&files[0]), "kept");
+        assert!(!SeedsOut::of(std::slice::from_ref(&ana), false, Some(true), false, &alike).holds(&files[0]), "kept");
     }
 
     #[test]
@@ -2751,8 +3363,8 @@ mod tests {
         assert_eq!(alike.seed_places("al-a"), [0, 1]);
         // Fresh: an album seed's own tracks left out, as a track seed's; not fresh, kept.
         let a = ["al-a".to_string()];
-        assert!(SeedsOut::of(&a, true, None, &alike).holds(&files[1]) && !SeedsOut::of(&a, true, None, &alike).holds(&files[2]));
-        assert!(!SeedsOut::of(&a, false, None, &alike).holds(&files[0]));
+        assert!(SeedsOut::of(&a, true, None, false, &alike).holds(&files[1]) && !SeedsOut::of(&a, true, None, false, &alike).holds(&files[2]));
+        assert!(!SeedsOut::of(&a, false, None, false, &alike).holds(&files[0]));
         // The Album axis: by id; no albums listed (its chips come from search).
         let all = axes(&files, &[]);
         let album = all.iter().find(|x| x.key == "album").unwrap();
@@ -2769,7 +3381,7 @@ mod tests {
         assert_eq!(labels_of("Warp; Bleep"), ["Warp", "Bleep"]);
         assert_eq!(labels_of("Ninja Tune / Big Dada"), ["Ninja Tune", "Big Dada"]);
         assert_eq!(labels_of("AV/V"), ["AV/V"], "a bare slash is part of a name");
-        let f = |rel: &str, labels: &[&str]| Facts { rel: rel.into(), labels: labels.iter().map(|l| l.to_string()).collect(), ..Facts::default() };
+        let f = |rel: &str, labels: &[&str]| Facts { rel: rel.into(), labels: labels.iter().map(|l| l.to_string().into()).collect(), ..Facts::default() };
         let files = vec![f("1.flac", &["Warp"]), f("2.flac", &["warp", "Bleep"]), f("3.flac", &[])];
         let all = axes(&files, &[]);
         let label = all.iter().find(|x| x.key == "label").unwrap();
@@ -2830,16 +3442,16 @@ mod tests {
     /// sorted whole, the picks taken by their turn.
     fn blended_sorting_all<'a>(of: &[String], alike: &Alike, among: &[&'a Facts], by: &Weights) -> Vec<(&'a Facts, f64)> {
         let seed: Vec<usize> = of.iter().flat_map(|id| alike.seed_places(id)).flat_map(|i| [i, i]).collect();
-        let groups = sound_groups(&seed, &alike.lib);
+        let groups = sound_groups(&seed, alike.lib());
         let mut best: HashMap<usize, (f64, f64)> = HashMap::new();
         for group in &groups {
-            let p = crate::similarity::Profile::of_counted(&alike.lib, group, |i| &alike.tracks[i]);
+            let p = crate::similarity::Profile::of_counted(alike.lib(), group, |i| alike.track(i));
             let mut scored: Vec<(usize, f64)> = among
                 .iter()
                 .enumerate()
                 .filter_map(|(k, f)| {
                     let i = *alike.place.get(&f.rel)?;
-                    let signals = p.to_track(&alike.lib, i, &alike.tracks[i]);
+                    let signals = p.to_track(alike.lib(), i, alike.track(i));
                     signals.known().then(|| (k, signals.score(by)))
                 })
                 .collect();
@@ -2912,7 +3524,7 @@ mod tests {
         let among: Vec<&Facts> = files.iter().collect();
         let of: Vec<String> = (0..16).map(|k| format!("tr-{}", 1 + k * 197)).collect();
         let seed: Vec<usize> = of.iter().flat_map(|id| alike.seed_places(id)).collect();
-        assert!(sound_groups(&seed, &alike.lib).len() > 1, "a varied seed");
+        assert!(sound_groups(&seed, alike.lib()).len() > 1, "a varied seed");
         let by = Weights::EQUAL;
         let now = blended(&of, &[], &Avoid::default(), &alike, &among, &by);
         let whole = blended_sorting_all(&of, &alike, &among, &by);
@@ -2943,6 +3555,9 @@ mod tests {
             track: Some(track),
             sound: Some(Arc::from(v.as_slice())),
             artists: vec![artist.into()],
+            // The catalogue's credit by id (UPG.4: the trait is the artist's id).
+            credits: vec![format!("ar-{}", artist.to_lowercase()).into()],
+            credit_names: vec![artist.into()],
             bpm: Some(bpm),
             ..Facts::default()
         };
@@ -2957,7 +3572,7 @@ mod tests {
         let every: Vec<&Facts> = files.iter().collect();
         let down: Vec<&Facts> = files[3..].iter().collect();
         let traits = learned(&down, &every);
-        assert!(traits.contains(&Trait::Artist { name: "Bo".into() }), "an artist on two of them: {traits:?}");
+        assert!(traits.contains(&Trait::Artist { id: "ar-bo".into(), name: "Bo".into() }), "an artist on two of them, by id: {traits:?}");
         assert!(traits.iter().any(|t| matches!(t, Trait::Tempo { lo, hi } if *lo <= 124.0 && *hi >= 124.0)), "a narrow tempo band: {traits:?}");
         assert!(learned(&down[..1], &every).is_empty(), "one turned down teaches nothing");
         let alike = Alike::of(&files, &HashMap::new(), &HashMap::new());
@@ -2965,7 +3580,9 @@ mod tests {
         let order = |avoid: &Avoid| closest_fit(&["tr-1".into()], &[], LikeMode::Blend, avoid, &alike, &among, &Weights::EQUAL).into_iter().map(|(f, _)| f.rel.clone()).collect::<Vec<_>>();
         assert_eq!(order(&Avoid::default()), ["a-by-the-turned-down.flac", "b-other.flac"], "alike, by name");
         assert_eq!(order(&Avoid::of(traits.clone(), 3)), ["b-other.flac", "a-by-the-turned-down.flac"], "what has their traits sinks");
-        let kept: Vec<Trait> = traits.into_iter().filter(|t| t.key() != "artist:bo" && t.key() != "tempo").collect();
+        // Dismissed by their keys as Fit keeps them: the artist's by its id (UPG.4), the engine's own key.
+        let bo = Trait::Artist { id: "ar-bo".into(), name: "Bo".into() }.key();
+        let kept: Vec<Trait> = traits.into_iter().filter(|t| t.key() != bo && t.key() != "tempo").collect();
         assert_eq!(order(&Avoid::of(kept, 3)), ["a-by-the-turned-down.flac", "b-other.flac"], "dismissed, they no longer count");
     }
 
@@ -3024,9 +3641,10 @@ mod tests {
         let membership = HashMap::new();
         let w = World { membership: &membership, favourites: None, favourite_albums: None, uses: None, now: 0, fits: None };
         let every: Vec<&Facts> = files.iter().collect();
-        assert_eq!(select(&files, &resolved(&like.conditions, &Alike::of(&files, &HashMap::new(), &HashMap::new()), &every, &Weights::EQUAL), &w), ["seed.flac", "near.flac"], "the closest two");
+        // SL1: the seed itself left out (no record built: the track is its own).
+        assert_eq!(select(&files, &resolved(&like.conditions, &Alike::of(&files, &HashMap::new(), &HashMap::new()), &every, &Weights::EQUAL), &w), ["near.flac", "far.flac"], "the closest two");
         let all = like_crate("like:tr-1", "Seed", vec!["tr-1".into()], 10);
-        assert_eq!(select(&files, &resolved(&all.conditions, &Alike::of(&files, &HashMap::new(), &HashMap::new()), &every, &Weights::EQUAL), &w), ["seed.flac", "near.flac", "far.flac"], "every heard one");
+        assert_eq!(select(&files, &resolved(&all.conditions, &Alike::of(&files, &HashMap::new(), &HashMap::new()), &every, &Weights::EQUAL), &w), ["near.flac", "far.flac"], "every heard one");
         // The seed left out of what the crate may show: the closest two are then the next two, still two.
         let shown: Vec<&Facts> = files.iter().filter(|f| f.rel != "seed.flac").collect();
         assert_eq!(select(&files, &resolved(&like.conditions, &Alike::of(&files, &HashMap::new(), &HashMap::new()), &shown, &Weights::EQUAL), &w), ["near.flac", "far.flac"]);
@@ -3043,13 +3661,152 @@ mod tests {
         assert!(select(&files, &resolved(&unheard.conditions, &Alike::of(&files, &HashMap::new(), &HashMap::new()), &every, &Weights::EQUAL), &w).is_empty());
     }
 
+    /// SL1: a Sounds like of a record, or of one of its tracks, is not that record's. Dots and Loops (12 tracks, and two more
+    /// of it in another library, the same record) sounds like itself first; three other records sound alike to it, each a
+    /// little further. Its crate holds only their tracks, most alike first, up to its count; a playlist's suggestions keep
+    /// their own rule (its own tracks left out, its records' others not).
+    #[test]
+    fn a_sounds_like_leaves_out_its_own_record() {
+        let heard = |rel: String, track: i64, album: &str, folder: i64, v: [f32; 3]| {
+            let length = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+            Facts {
+                rel,
+                track: Some(track),
+                folders: vec![folder],
+                album: Some(Arc::from(album)),
+                sound: Some(v.iter().map(|x| x / length).collect()),
+                ..Facts::default()
+            }
+        };
+        let mut files = Vec::new();
+        for t in 1..=12i64 {
+            let name = if t == 3 { "Lo Boob Oscillator".to_string() } else { format!("{t:02}") };
+            files.push(heard(format!("dots/{name}.flac"), t, "al-dots", 0, [1.0, 0.01 * t as f32, 0.0]));
+        }
+        // Another library's copy of the same record.
+        for t in 13..=14i64 {
+            files.push(heard(format!("other/dots/{t:02}.flac"), t, "al-dots", 1, [1.0, 0.0, 0.01 * t as f32]));
+        }
+        let mut track = 14;
+        for (album, y) in [("al-near", 0.3f32), ("al-mid", 0.5), ("al-far", 0.8)] {
+            for t in 1..=4 {
+                track += 1;
+                files.push(heard(format!("{}/{t:02}.flac", album.trim_start_matches("al-")), track, album, 0, [1.0, y + 0.01 * t as f32, 0.0]));
+            }
+        }
+        let membership = HashMap::new();
+        let alike = Alike::of(&files, &membership, &HashMap::new());
+        let every: Vec<&Facts> = files.iter().collect();
+        let ranked = |c: &CrateDef| -> Vec<String> {
+            match &resolved(&c.conditions, &alike, &every, &Weights::EQUAL)[0].value {
+                Value::Within { ranked, .. } => ranked.to_vec(),
+                v => panic!("not worked out: {v:?}"),
+            }
+        };
+        let its_own = |l: &str| l.starts_with("dots/") || l.starts_with("other/dots/");
+        let others: Vec<&Facts> = files.iter().filter(|f| !its_own(&f.rel)).collect();
+        let closest = |seeds: &[String], count: usize| -> Vec<String> {
+            closest_weighted(seeds, &[], LikeMode::default(), &alike, &others, &Weights::EQUAL).into_iter().take(count).map(|(f, _)| f.rel.clone()).collect()
+        };
+        // A record seed: the caller turns it into its songs, the other library's copy's among them.
+        let record: Vec<String> = (1..=14).map(|t| format!("tr-{t}")).collect();
+        let like_record = ranked(&like_crate("like:al-dots@8", "Sounds like Dots and Loops", record.clone(), 8));
+        assert!(!like_record.iter().any(|l| its_own(l)), "the record's own tracks left out, every copy: {like_record:?}");
+        assert_eq!(like_record, closest(&record, 8), "only other records' tracks, most alike first, its count full");
+        // A track seed: its record left out too, not just the track.
+        let seed = vec!["tr-3".to_string()];
+        let like_track = ranked(&like_crate("like:tr-3@8", "Sounds like Lo Boob Oscillator", seed.clone(), 8));
+        assert!(!like_track.iter().any(|l| its_own(l)), "the track's own record left out: {like_track:?}");
+        assert_eq!(like_track, closest(&seed, 8), "only other records' tracks, most alike first, its count full");
+        // A playlist's suggestions, unchanged: its own tracks left out, the other tracks of their records not.
+        let tide: Vec<String> = ["tr-1", "tr-2", "tr-15", "tr-19", "tr-23"].iter().map(|s| s.to_string()).collect();
+        let suggested = ranked(&playlist_crate("like:list:Tide", "Tide", tide, 20));
+        let listed = ["dots/01.flac", "dots/02.flac", "near/01.flac", "mid/01.flac", "far/01.flac"];
+        assert!(!suggested.iter().any(|l| listed.contains(&l.as_str())), "its own tracks left out: {suggested:?}");
+        assert!(suggested.iter().any(|l| its_own(l)), "its records' other tracks still suggested: {suggested:?}");
+        assert_eq!(suggested.len(), 20);
+    }
+
+    /// F-LISTS' P, Q, R and T as files (SCENARIOS-SIM): P and its kin Q heard near one sound, Ambient and drone, of the same years
+    /// and tempo; R of P's years and nothing else; T heard far off, Metal, later and faster.
+    fn p_q_r_t() -> Vec<Facts> {
+        let near = |c: [f32; 4], j: usize| -> Arc<[f32]> { c.iter().zip([0.0, 0.03 * (j % 3) as f32, 0.03 * ((j + 1) % 3) as f32, 0.02 * (j % 2) as f32]).map(|(a, b)| a + b).collect() };
+        let mut files = Vec::new();
+        for j in 1..=8usize {
+            let x = 30.0 + (j % 3) as f64;
+            let heard = |rel: String, track: i64, artist: &str, c: [f32; 4], year: f64| Facts {
+                rel,
+                track: Some(track),
+                artists: vec![artist.into()],
+                genres: vec!["Ambient".into()],
+                styles: vec!["drone".into()],
+                year: Some(year),
+                bpm: Some(90.0 + (j - 1) as f64 * 20.0 / 7.0),
+                energy: Some(x),
+                danceability: Some(x),
+                clap_moods: Some([x as f32 / 100.0; 5]),
+                sound: Some(near(c, j)),
+                ..Facts::default()
+            };
+            files.push(heard(format!("p/{j}.flac"), j as i64, "a", [1.0, 0.0, 0.0, 0.0], 1994.0 + j as f64));
+            files.push(heard(format!("q/{j}.flac"), 10 + j as i64, "b", [0.92, 0.39, 0.0, 0.0], 1995.0 + j as f64));
+            files.push(Facts { rel: format!("r/{j}.flac"), track: Some(20 + j as i64), artists: vec!["c".into()], year: Some(1994.0 + j as f64), ..Facts::default() });
+            files.push(Facts {
+                genres: vec!["Metal".into()],
+                styles: Vec::new(),
+                year: Some(2015.0 + ((j - 1) % 5) as f64),
+                bpm: Some(150.0 + (j - 1) as f64 * 10.0 / 7.0),
+                energy: Some(95.0),
+                danceability: Some(95.0),
+                clap_moods: Some([0.95; 5]),
+                sound: Some(near([0.0, 0.0, 1.0, 0.0], j)),
+                ..heard(format!("t/{j}.flac"), 30 + j as i64, "d", [0.0; 4], 0.0)
+            });
+        }
+        files
+    }
+
+    /// SIM.17 (a guard): a Sounds like keeps its own measure (T-SIM-9): rules 1 and 2 order it, its count is its own, and no floor,
+    /// too little known or something telling cuts it.
+    #[test]
+    fn sounds_like_keeps_its_count_and_min() {
+        let files = p_q_r_t();
+        let membership = HashMap::new();
+        let w = World { membership: &membership, favourites: None, favourite_albums: None, uses: None, now: 0, fits: None };
+        let like = like_crate("like:p", "P", (1..=8).map(|j| format!("tr-{j}")).collect(), 30);
+        let others: Vec<&Facts> = files.iter().filter(|f| !f.rel.starts_with("p/")).collect();
+        let picked = select(&files, &resolved(&like.conditions, &Alike::of(&files, &HashMap::new(), &HashMap::new()), &others, &Weights::EQUAL), &w);
+        assert_eq!(picked.len(), 24, "every file of Q, R and T, within its count of 30: {picked:?}");
+        // Rules 1 and 2 order it: the rank its picks are taken by (`closest_fit`, as `resolved` takes them; `select` keeps the files'
+        // order), every Q above every R.
+        let alike = Alike::of(&files, &HashMap::new(), &HashMap::new());
+        let seeds: Vec<String> = (1..=8).map(|j| format!("tr-{j}")).collect();
+        let ranked: Vec<&str> = closest_weighted(&seeds, &[], LikeMode::default(), &alike, &others, &Weights::EQUAL).iter().map(|(f, _)| f.rel.as_str()).collect();
+        let (last_q, first_r) = (ranked.iter().rposition(|r| r.starts_with("q/")), ranked.iter().position(|r| r.starts_with("r/")));
+        assert!(last_q.is_some() && first_r.is_some() && last_q < first_r, "R's after Q's: {ranked:?}");
+        assert_eq!(picked.iter().filter(|r| r.starts_with("t/")).count(), 8, "T's, alike on nothing telling and under any floor, still listed");
+    }
+
+    /// SIM.17 (change by design, L8): Grave digging leaves out an album sharing none of the taste's signals; one sharing any is
+    /// compared as before.
+    #[test]
+    fn grave_digging_leaves_out_an_album_sharing_nothing_with_the_taste() {
+        let mut files = p_q_r_t();
+        files.push(Facts { rel: "x/1.flac".into(), track: Some(99), length: Some(200.0), ..Facts::default() });
+        let alike = Alike::of(&files, &HashMap::new(), &HashMap::new());
+        let places = |prefix: &str| -> Vec<(usize, f64)> { files.iter().enumerate().filter(|(_, f)| f.rel.starts_with(prefix)).map(|(i, _)| (i, 1.0)).collect() };
+        let taste = alike.profile(&places("p/"));
+        assert_eq!(alike.compare(&taste, &alike.profile(&places("x/")), &Weights::EQUAL), None, "nothing of the taste's to compare");
+        assert!(alike.compare(&taste, &alike.profile(&places("r/")), &Weights::EQUAL).is_some(), "its years, at least");
+    }
+
     #[test]
     fn a_profile_names_what_tells_and_leaves_out_one_value() {
         let t = |rel: &str, bpm: f64, styles: &[&str]| Facts {
             rel: rel.into(),
             year: Some(2003.0),
             bpm: Some(bpm),
-            styles: styles.iter().map(|s| s.to_string()).collect(),
+            styles: styles.iter().map(|s| s.to_string().into()).collect(),
             ..Facts::default()
         };
         let album = [t("A/1.flac", 170.0, &["jungle", "electronic"]), t("A/2.flac", 172.0, &["jungle", "electronic"]), t("A/3.flac", 120.0, &["odd", "electronic"])];
@@ -3094,7 +3851,7 @@ mod tests {
     }
 
     fn f(rel: &str, genres: &[&str], year: Option<f64>, bpm: Option<f64>) -> Facts {
-        Facts { rel: rel.into(), genres: genres.iter().map(|g| g.to_string()).collect(), year, bpm, ..Facts::default() }
+        Facts { rel: rel.into(), genres: genres.iter().map(|g| g.to_string().into()).collect(), year, bpm, ..Facts::default() }
     }
 
     #[test]
@@ -3170,8 +3927,8 @@ mod tests {
             rel: rel.into(),
             energy,
             danceability: dance,
-            moods: moods.iter().map(|s| s.to_string()).collect(),
-            styles: styles.iter().map(|s| s.to_string()).collect(),
+            moods: moods.iter().map(|s| s.to_string().into()).collect(),
+            styles: styles.iter().map(|s| s.to_string().into()).collect(),
             ..Facts::default()
         };
         let files = vec![
@@ -3289,10 +4046,73 @@ mod tests {
         assert!(Verdicts::new(false).reasons(&causes).is_empty());
     }
 
-    /// A file by these artists (its track's and its album's), credited as the catalogue credits it.
+    /// NAMES.17's and NAMES.11's rules half (SCENARIOS-NAMES; DC3a 3a-3): a file's credited artists are the catalogue's, by id
+    /// (`credits`), each with its one name (`credit_names`), its featured artists among them (CRED.26). "Out everywhere" matches
+    /// them by id, an entry naming no artist here by the one name's key (T-NAMES-8), and an entry kept as its own list by the
+    /// record (OQ-DC3-6 (b)); the Artist filter offers each one name once and matches "Artist is X" by the one name's key (both
+    /// namesakes of a name, until the UPG run keeps conditions by id). Never an Out of one artist hiding a namesake's tracks;
+    /// never a credit cut by its text. Red first: the filter and the name and list entries read `credits` as name keys.
+    #[test]
+    fn out_and_the_artist_filter_read_a_tracks_artists_by_id() {
+        let file = |rel: &str, album: &str, credited: &[(&str, &str)]| Facts {
+            rel: rel.into(),
+            album: Some(Arc::from(album)),
+            artists: vec![credited.iter().map(|(_, n)| *n).collect::<Vec<_>>().join(" feat. ").into()],
+            credits: credited.iter().map(|(id, _)| id.to_string().into()).collect(),
+            credit_names: credited.iter().map(|(_, n)| n.to_string().into()).collect(),
+            ..Facts::default()
+        };
+        let files = [
+            file("rainbow.flac", "al-203", &[("ar-201", "Jimi Hendrix")]),
+            file("experienced.flac", "al-201", &[("ar-202", "The Jimi Hendrix Experience")]),
+            file("lair.flac", "al-221", &[("ar-221", "Salamanda")]),
+            file("allez.flac", "al-222", &[("ar-222", "Salamanda")]),
+            file("choir.flac", "al-271", &[("ar-271", "Low Tide Choir")]),
+            file("andorra.flac", "al-325", &[("ar-321", "Caribou")]),
+            file("flames.flac", "al-326", &[("ar-321", "Caribou")]),
+            file("signals.flac", "al-491", &[("ar-480", "Rowan Fell"), ("ar-496", "Oda Brenn")]),
+            file("bookends.flac", "al-311", &[("ar-311", "Simon & Garfunkel")]),
+        ];
+        let out = |entries: &[&str]| -> Vec<&str> {
+            let set: HashSet<String> = entries.iter().map(|e| e.to_string()).collect();
+            files.iter().filter(|f| credits_out(f, &set)).map(|f| f.rel.as_str()).collect()
+        };
+        assert_eq!(out(&["ar-201"]), ["rainbow.flac"], "Jimi Hendrix's own, never the group's");
+        assert_eq!(out(&["ar-222"]), ["allez.flac"], "one Salamanda, never the namesake");
+        assert_eq!(out(&["ar-496"]), ["signals.flac"], "a featured artist is a credited artist (CRED.26)");
+        assert_eq!(out(&[crate::excluded_artists::key("Low Tide Choir").as_str()]), ["choir.flac"], "an entry by name matches the one name");
+        assert_eq!(out(&["al-326"]), ["flames.flac"], "an entry kept as its own list hides exactly its records");
+        assert!(out(&[crate::excluded_artists::key("Garfunkel").as_str()]).is_empty(), "no credit cut on a bare \"&\" (F54.4 (3))");
+        let membership = HashMap::new();
+        let w = World { membership: &membership, favourites: None, favourite_albums: None, uses: None, now: 0, fits: None };
+        let artist = |name: &str| Condition::new("artist", false, Value::AnyOf { values: vec![name.to_string()] });
+        assert_eq!(select(&files, &[artist("The Jimi Hendrix Experience")], &w), ["experienced.flac"], "by the one name");
+        assert_eq!(select(&files, &[artist("jimi hendrix")], &w), ["rainbow.flac"], "the one name's key");
+        assert_eq!(select(&files, &[artist("Salamanda")], &w), ["lair.flac", "allez.flac"], "both namesakes, by name, until conditions keep ids");
+        assert_eq!(select(&files, &[artist("Oda Brenn")], &w), ["signals.flac"], "her featured track");
+        assert_eq!(select(&files, &[artist("Simon & Garfunkel")], &w), ["bookends.flac"]);
+        assert!(select(&files, &[artist("Simon")], &w).is_empty(), "no credit cut");
+        let all: Vec<&Facts> = files.iter().collect();
+        let items: Vec<&[&Facts]> = vec![&all];
+        let axes = list_axes(&items, &[], None, None, 0);
+        let offered = axes.iter().find(|a| a.key == "artist").map(|a| a.values.clone()).unwrap_or_default();
+        for name in ["Jimi Hendrix", "The Jimi Hendrix Experience", "Oda Brenn", "Simon & Garfunkel"] {
+            assert!(offered.iter().any(|v| v == name), "{name} offered: {offered:?}");
+        }
+        assert_eq!(offered.iter().filter(|v| *v == "Salamanda").count(), 1, "one name offered once: {offered:?}");
+        assert!(!offered.iter().any(|v| v.starts_with("ar-")), "names, never ids: {offered:?}");
+    }
+
+    /// The credits of a file the catalogue credits these artists on (main or featured, each whole): each by its id (`ar-` and the
+    /// name's key, standing for the catalogue's id) and its one name.
+    fn credited_as(artists: &[&str]) -> (Vec<Arc<str>>, Vec<Arc<str>>) {
+        artists.iter().map(|a| (format!("ar-{}", crate::excluded_artists::key(a)).into(), Arc::from(*a))).unzip()
+    }
+
+    /// A file the catalogue credits these artists on (main or featured, each whole: never a credit's text cut, F54.4 (3)).
     fn by(rel: &str, artists: &[&str]) -> Facts {
-        let (credits, credit_names) = crate::excluded_artists::credited(artists);
-        Facts { rel: rel.into(), genres: vec!["Electronic".into()], artists: artists.iter().map(|a| a.to_string()).collect(), credits, credit_names, ..Facts::default() }
+        let (credits, credit_names) = credited_as(artists);
+        Facts { rel: rel.into(), genres: vec!["Electronic".into()], artists: artists.iter().map(|a| a.to_string().into()).collect(), credits, credit_names, ..Facts::default() }
     }
 
     #[test]
@@ -3319,11 +4139,12 @@ mod tests {
 
     #[test]
     fn the_artist_filter_counts_every_credit_by_whole_names() {
-        // The owner, 2026-10-30: featured and joint credits count, everywhere the Artist filter is used.
+        // The owner, 2026-10-30: featured and joint credits count, everywhere the Artist filter is used: each artist the catalogue
+        // credits ("Air feat. Beck": Air, and Beck featured; a joint credit the files name each of), never a cut of the text (3a-3).
         let files = [
-            by("feat", &["Air feat. Beck"]),
-            by("and", &["Beck & Air"]),
-            by("comma", &["Beck, Air"]),
+            by("feat", &["Air", "Beck"]),
+            by("and", &["Beck", "Air"]),
+            by("comma", &["Beck", "Air"]),
             by("becky", &["Becky Hill"]),
             by("acdc", &["AC/DC"]),
             by("air", &["Air"]),
@@ -3350,6 +4171,70 @@ mod tests {
         assert_eq!((count("AC/DC"), count("Becky Hill"), count("Air feat. Beck")), (Some(1), Some(1), None));
         assert!(count("AC").is_none() && count("DC").is_none());
         assert_eq!(a.known, 6);
+    }
+
+    /// UPG.4, F54.7's crate-condition half (T-DC3-36; crate conditions by id): "Artist is" keeps an artist by its id, an own list by
+    /// its records' and tracks' ids, and a name no artist here has by the name (T-NAMES-8's way). An id matches the tracks crediting
+    /// it (main or featured), never a namesake's; a record's id its tracks; a track's id that track; a name a credited artist's one
+    /// name. "Not in this crate" keeps its entry the same way, taken back by it; the ids are named for the page (decision 0088).
+    /// Red first: every value was read as a name.
+    #[test]
+    fn an_artist_condition_keeps_artists_by_id_and_lists_by_theirs() {
+        let named = |rel: &str, track: i64, album: &str, artists: &[(&str, &str)]| Facts {
+            rel: rel.into(),
+            track: Some(track),
+            album: Some(Arc::from(album)),
+            credits: artists.iter().map(|(id, _)| id.to_string().into()).collect(),
+            credit_names: artists.iter().map(|(_, n)| n.to_string().into()).collect(),
+            ..Facts::default()
+        };
+        let files = [
+            named("lair", 1, "al-21", &[("ar-221", "Salamanda")]),
+            named("allez", 2, "al-22", &[("ar-222", "Salamanda")]),
+            named("andorra", 3, "al-25", &[("ar-321", "Caribou")]),
+            named("flames-1", 4, "al-26", &[("ar-321", "Caribou")]),
+            named("flames-2", 5, "al-26", &[("ar-321", "Caribou")]),
+            named("feat", 6, "al-34", &[("ar-347", "Air"), ("ar-348", "Beck")]),
+            named("shoals", 7, "al-40", &[("ar-400", "Low Tide Choir")]),
+        ];
+        let (membership, favourites) = (HashMap::new(), HashSet::new());
+        let w = World { membership: &membership, favourites: Some(&favourites), favourite_albums: None, uses: None, now: 0, fits: None };
+        let artist = |not: bool, values: &[&str]| vec![Condition::new("artist", not, Value::AnyOf { values: values.iter().map(|v| v.to_string()).collect() })];
+        assert_eq!(select(&files, &artist(false, &["ar-221"]), &w), vec!["lair"], "an artist by id, never its namesake");
+        assert_eq!(select(&files, &artist(false, &["ar-221", "ar-222"]), &w), vec!["lair", "allez"]);
+        assert_eq!(select(&files, &artist(false, &["al-26"]), &w), vec!["flames-1", "flames-2"], "an own list's record: its tracks, never Andorra");
+        assert_eq!(select(&files, &artist(false, &["tr-6"]), &w), vec!["feat"], "an own list's track");
+        assert_eq!(select(&files, &artist(false, &["ar-348"]), &w), vec!["feat"], "featured, by id");
+        assert_eq!(select(&files, &artist(false, &["Low Tide Choir"]), &w), vec!["shoals"], "a name: a credited artist's one name (T-NAMES-8)");
+        assert_eq!(select(&files, &artist(true, &["ar-321"]), &w), vec!["lair", "allez", "feat", "shoals"], "is not, by id");
+        // Not in this crate by the entry: an artist's id, once, taken back by it.
+        let one = with_not_artist(&[], "ar-283").unwrap();
+        assert_eq!(not_artists(&one), vec![("ar-283".to_string(), "ar-283".to_string())], "kept by its id");
+        assert_eq!(with_not_artist(&one, "ar-283"), None, "once");
+        assert_eq!(without_not_artist(&one, "ar-283"), Some(Vec::new()), "taken back by it");
+        // The ids its conditions name, the artist axis' among them, for their names.
+        assert_eq!(named_ids(&artist(false, &["ar-221", "al-26", "tr-6", "Low Tide Choir"])), ["ar-221", "al-26", "tr-6"]);
+    }
+
+    /// UPG.4: Fit's artist trait is learned and held by the artist's id, named by its one name: a dismissal keeps `artist:ar-<n>`, and
+    /// a namesake is never avoided with it. Red first: learned and held by the files' text.
+    #[test]
+    fn an_artist_trait_is_learned_and_held_by_id() {
+        let down = |rel: &str, track: i64, id: &str| Facts {
+            rel: rel.into(),
+            track: Some(track),
+            artists: vec!["Salamanda".into()],
+            credits: vec![id.into()],
+            credit_names: vec!["Salamanda".into()],
+            ..Facts::default()
+        };
+        let files = [down("d1", 1, "ar-7"), down("d2", 2, "ar-7"), down("d3", 3, "ar-8"), down("other", 4, "ar-8")];
+        let every: Vec<&Facts> = files.iter().collect();
+        let traits = learned(&every[..3], &every);
+        let artists: Vec<&Trait> = traits.iter().filter(|t| matches!(t, Trait::Artist { .. })).collect();
+        assert_eq!(artists, [&Trait::Artist { id: "ar-7".into(), name: "Salamanda".into() }], "on two of them, by id");
+        assert_eq!(artists[0].key(), "artist:ar-7");
+        assert!(artists[0].holds(&files[0]) && !artists[0].holds(&files[3]), "never its namesake");
     }
 
     #[test]
@@ -3382,7 +4267,7 @@ mod tests {
     fn an_artist_excluded_everywhere_is_out_of_every_crate_by_any_credit() {
         // Decision 0083: featured, a collaboration, the album artist; a crate's own conditions, a fixed one's, both
         // toggles and a Sounds like's pool.
-        let files = [by("a", &["Air feat. Beck"]), by("b", &["Bonobo", "Beck"]), by("c", &["Caribou & Beck"]), by("d", &["Daft Punk"]), by("e", &["Beckett"])];
+        let files = [by("a", &["Air", "Beck"]), by("b", &["Bonobo", "Beck"]), by("c", &["Caribou", "Beck"]), by("d", &["Daft Punk"]), by("e", &["Beckett"])];
         let (membership, favourites) = (HashMap::new(), HashSet::from(["a".to_string(), "d".to_string()]));
         let w = World { membership: &membership, favourites: Some(&favourites), favourite_albums: None, uses: None, now: 0, fits: None };
         let out = HashSet::from([crate::excluded_artists::key("Beck")]);
@@ -3427,7 +4312,7 @@ mod tests {
     fn albums() -> Vec<Vec<Facts>> {
         let t = |rel: &str, genre: Option<&str>, energy: Option<f64>| Facts {
             rel: rel.into(),
-            genres: genre.map(|g| vec![g.to_string()]).unwrap_or_default(),
+            genres: genre.map(|g| vec![g.into()]).unwrap_or_default(),
             energy,
             ..Facts::default()
         };
@@ -3593,8 +4478,8 @@ mod tests {
     fn the_top_genres_are_the_most_shared_counted_once_per_track() {
         let t = |g: &[&str]| g.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         let tracks = [t(&["Jazz", "jazz", "Soul"]), t(&["jazz"]), t(&["Funk", "Soul"]), t(&[])];
-        assert_eq!(top_genres(tracks.iter().map(|v| v.as_slice()), 5), vec!["Jazz", "Soul", "Funk"]);
-        assert_eq!(top_genres(tracks.iter().map(|v| v.as_slice()), 1), vec!["Jazz"]);
+        assert_eq!(top_words(tracks.iter().map(|v| v.as_slice()), 5), vec!["Jazz", "Soul", "Funk"]);
+        assert_eq!(top_words(tracks.iter().map(|v| v.as_slice()), 1), vec!["Jazz"]);
     }
 
     #[test]
@@ -3639,7 +4524,7 @@ mod tests {
         let min = ((near_either + near_blend) / 2.0).round() as u8;
         let every: Vec<&Facts> = files.iter().collect();
         let picked = |mode: Option<LikeMode>, count: usize| -> Vec<String> {
-            let like = Value::Like { of: of.clone(), count, min: Some(min), own: None, mode, fresh: true, weights: Vec::new(), unlisted: false, avoid: Avoid::default() };
+            let like = Value::Like { of: of.clone(), count, min: Some(min), own: None, mode, fresh: true, weights: Vec::new(), unlisted: false, records: false, avoid: Avoid::default() };
             match &resolved(&[Condition::new("like", false, like)], &alike, &every, &Weights::EQUAL)[0].value {
                 Value::Within { ranked, .. } => ranked.to_vec(),
                 _ => Vec::new(),
@@ -3721,6 +4606,7 @@ mod tests {
             fresh: false,
             weights: Vec::new(),
             unlisted: false,
+            records: false,
             avoid: Avoid::default(),
         };
         let conditions = [
@@ -3770,7 +4656,8 @@ mod tests {
 
     #[test]
     fn an_artist_is_a_seed_by_the_id_handed_in_and_by_no_other() {
-        let (credits, credit_names) = crate::excluded_artists::credited(&["Air feat. Beck"]);
+        // A library whose credits are its names' keys (the shared vectors' shape), its ids handed in by name.
+        let (credits, credit_names) = (word_list(["air", "beck"]), word_list(["Air", "Beck"]));
         let files = vec![Facts { rel: "a.flac".into(), artists: vec!["Air feat. Beck".into()], credits, credit_names, ..Facts::default() }];
         let mut names: Vec<(&str, String)> = credited_names(&files).into_iter().collect();
         names.sort();
@@ -3779,6 +4666,14 @@ mod tests {
         assert_eq!(alike.seed_places("ar-7"), [0]);
         assert_eq!(alike.artist_key("ar-7"), Some("beck"));
         assert!(alike.seed_places("ar-8").is_empty(), "a name without an id is no seed");
+        // The catalogue's credits by id (3a-3): an artist's seed is its own tracks, never a namesake's (T-DC3-15).
+        let name = vec![Arc::<str>::from("Salamanda")];
+        let files = vec![
+            Facts { rel: "lair.flac".into(), credits: vec!["ar-221".into()], credit_names: name.clone(), ..Facts::default() },
+            Facts { rel: "allez.flac".into(), credits: vec!["ar-222".into()], credit_names: name, ..Facts::default() },
+        ];
+        let alike = Alike::of(&files, &HashMap::new(), &HashMap::new());
+        assert_eq!((alike.seed_places("ar-221"), alike.seed_places("ar-222")), (vec![0], vec![1]), "each Salamanda its own");
     }
 
     #[test]
@@ -3798,7 +4693,7 @@ mod tests {
         assert_eq!(by_line(&files).len(), 2);
         let alike = Alike::of(&files, &membership, &HashMap::new());
         assert_eq!((alike.place_of_line("A/1.flac"), alike.place_of_line(&other)), (Some(0), Some(0)));
-        assert_eq!(alike.tracks[0].playlists.len(), 1, "its playlist counts in what it is like");
+        assert_eq!(alike.track(0).playlists.len(), 1, "its playlist counts in what it is like");
     }
 
     /// A track left out or excluded is the track, on every copy of it (0101: lines to tracks): the file a crate reads it from
@@ -3806,7 +4701,7 @@ mod tests {
     #[test]
     fn moving_named_ids_moves_what_named_ids_reads_and_nothing_else() {
         let like = |of: &[&str], weights: &[f32]| {
-            Value::Like { of: of.iter().map(|s| s.to_string()).collect(), count: 5, min: None, own: None, mode: None, fresh: false, weights: weights.to_vec(), unlisted: false, avoid: Avoid::default() }
+            Value::Like { of: of.iter().map(|s| s.to_string()).collect(), count: 5, min: None, own: None, mode: None, fresh: false, weights: weights.to_vec(), unlisted: false, records: false, avoid: Avoid::default() }
         };
         let values = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let mut conditions = vec![
@@ -3833,7 +4728,7 @@ mod tests {
     /// weights no longer line up and every seed after it counts as the one before.
     #[test]
     fn two_seeds_of_one_record_are_one_with_both_their_weights() {
-        let like = Value::Like { of: vec!["al-a".into(), "al-b".into(), "tr-1".into()], count: 5, min: None, own: None, mode: None, fresh: false, weights: vec![1.0, 2.0, 4.0], unlisted: false, avoid: Avoid::default() };
+        let like = Value::Like { of: vec!["al-a".into(), "al-b".into(), "tr-1".into()], count: 5, min: None, own: None, mode: None, fresh: false, weights: vec![1.0, 2.0, 4.0], unlisted: false, records: false, avoid: Avoid::default() };
         let mut conditions = vec![Condition::new("like", false, like)];
         move_named(&mut conditions, &mut |id| id.starts_with("al-").then(|| "al-7".to_string()));
         assert!(matches!(&conditions[0].value, Value::Like { of, weights, .. } if *of == ["al-7", "tr-1"] && *weights == [3.0, 4.0]), "{:?}", conditions[0].value);
@@ -3854,6 +4749,53 @@ mod tests {
         assert!(!matches(&left(&["tr-1"]), &Facts { rel: "B/1.flac".into(), ..Facts::default() }, &w), "a file no track holds yet");
         assert_eq!(leaving_out(&["tr-1".to_string()], &[])[0].axis, LEFT_OUT);
         assert!(leaving_out(&[], &[]).is_empty(), "nothing left out asks nothing");
+    }
+
+    /// SCENARIOS-S3.1, the move followed at once: a song left out is left out by every id that is its track now, whichever the
+    /// facts' version reads; anything else as it is.
+    #[test]
+    fn a_left_out_song_follows_a_take_either_way() {
+        let moved = HashMap::from([(1, 2), (3, 2), (7, 8)]);
+        let mut both = following(&["tr-2".to_string()], &moved);
+        both.sort();
+        assert_eq!(both, ["tr-1", "tr-2", "tr-3"], "the facts still naming the ids that went");
+        let mut old = following(&["tr-1".to_string()], &moved);
+        old.sort();
+        assert_eq!(old, ["tr-1", "tr-2", "tr-3"], "a list still naming one that went");
+        assert_eq!(following(&["tr-5".to_string(), "al-1".to_string()], &moved), ["tr-5", "al-1"], "nothing taken: as it is");
+        assert!(following(&[], &moved).is_empty());
+        let membership = HashMap::new();
+        let w = World { membership: &membership, favourites: None, favourite_albums: None, uses: None, now: 0, fits: None };
+        let stale = Facts { rel: "A/1.flac".into(), track: Some(1), ..Facts::default() };
+        let out = &leaving_out(&following(&["tr-2".to_string()], &moved), &[])[0];
+        assert!(matches(out, &stale, &w), "the row the facts read by the id that went is the left-out track");
+    }
+
+    /// SCENARIOS-S3.1, the move followed at once: after a take the facts' version reads the track that went and the one that took it,
+    /// one track now: the one that went is superseded, and a crate leaving it out holds the track once.
+    #[test]
+    fn a_track_taken_is_read_once_from_the_one_that_took_it() {
+        let f = |rel: &str, track: i64| Facts { rel: rel.into(), track: Some(track), ..Facts::default() };
+        let files = [f("A/1.flac", 1), f("B/1.flac", 2), f("C/1.flac", 3)];
+        assert_eq!(superseded(&files, &HashMap::from([(1, 2), (5, 3)])), ["tr-1"], "a take of a track the version has no file of: none");
+        assert!(superseded(&files, &HashMap::from([(1, 9)])).is_empty(), "the one that took it not in the version yet: the one that went read");
+        assert!(superseded(&files, &HashMap::new()).is_empty());
+        let membership = HashMap::new();
+        let w = World { membership: &membership, favourites: None, favourite_albums: None, uses: None, now: 0, fits: None };
+        let once = leaving_out(&superseded(&files, &HashMap::from([(1, 2)])), &[]);
+        assert_eq!(select(files.iter(), &once, &w), ["B/1.flac", "C/1.flac"]);
+    }
+
+    /// `tests/vectors/library_keys.json`: each key names the folder written, or none.
+    #[test]
+    fn a_key_of_cratarrs_own_names_its_folder() {
+        let v: serde_json::Value = serde_json::from_str(include_str!("../tests/vectors/library_keys.json")).expect("library_keys.json");
+        let cases = v["cases"].as_array().expect("cases");
+        assert!(cases.len() >= 12, "the table's rows");
+        for c in cases {
+            let key = c["key"].as_str().expect("key");
+            assert_eq!(own_folder(key), c["folder"].as_i64(), "{key:?}");
+        }
     }
 
     #[test]
@@ -3878,10 +4820,11 @@ mod tests {
         let files = two_libraries();
         let alike = Alike::of(&files, &HashMap::new(), &HashMap::new());
         let (membership, off) = (HashMap::new(), HashSet::from([1]));
-        let view = View { files: &files, switched_off: &off, world: nobodys(&membership), by: &Weights::EQUAL, alike: || &alike };
-        let like = like_crate("like:tr-1", "Seed", vec!["tr-1".into()], 2).conditions;
-        assert_eq!(view.select(&like, false), ["seed.flac", "far.flac"], "the near one's library is off, so the two are these");
-        assert_eq!(view.select(&like, true), ["seed.flac", "near.flac"], "with every library the near one takes a place");
+        let view = View { files: &files, switched_off: &off, crate_off: no_rows(), world: nobodys(&membership), by: &Weights::EQUAL, alike: || &alike };
+        // SL1: the seed itself is left out (no record built), so one place shows which library's near one counts.
+        let like = like_crate("like:tr-1", "Seed", vec!["tr-1".into()], 1).conditions;
+        assert_eq!(view.select(&like, false), ["far.flac"], "the near one's library is off, so the one is this");
+        assert_eq!(view.select(&like, true), ["near.flac"], "with every library the near one takes the place");
     }
 
     #[test]
@@ -3893,6 +4836,7 @@ mod tests {
         let view = View {
             files: &files,
             switched_off: &off,
+            crate_off: no_rows(),
             world: nobodys(&membership),
             by: &Weights::EQUAL,
             alike: || {
@@ -3914,7 +4858,7 @@ mod tests {
         let alike = Alike::of(&files, &HashMap::new(), &HashMap::new());
         let index = Index::new(vec![Song { id: crate::ids::song(1), ..Song::default() }]).with_facts(&files);
         let is_it = |held: Option<&[f32]>| held.is_some_and(|h| std::ptr::eq(h, &*sound));
-        assert!(is_it(alike.lib.sound(0)), "the crates' library");
+        assert!(is_it(alike.lib().sound(0)), "the crates' library");
         assert!(is_it(index.like.sound(0)), "the radio's library");
         assert_eq!(Arc::strong_count(&sound), 4, "here, the facts and the two libraries: nothing else holds it");
     }
@@ -3924,16 +4868,202 @@ mod tests {
         let files = two_libraries();
         let alike = Alike::of(&files, &HashMap::new(), &HashMap::new());
         let (membership, off) = (HashMap::new(), HashSet::from([1]));
-        let view = View { files: &files, switched_off: &off, world: nobodys(&membership), by: &Weights::EQUAL, alike: || &alike };
+        let view = View { files: &files, switched_off: &off, crate_off: no_rows(), world: nobodys(&membership), by: &Weights::EQUAL, alike: || &alike };
         let like = like_crate("like:tr-1", "Seed", vec!["tr-1".into()], 2).conditions;
         let rock = Condition::new("genre", false, Value::AnyOf { values: vec!["Rock".into()] });
         let causes = [Cause { kind: Why::Filter, key: Some("genre".into()), label: "Genre".into(), at: 1..2 }];
         let keys = ["cratarr/Incoming".to_string()];
         let (lines, reasons, all, judged) = view.select_saying(&[like.clone(), vec![rock]].concat(), &causes, &keys, false);
         assert!(lines.is_empty() && judged.is_none());
-        let genre = Reason::new(Why::Filter, Some("genre".into()), "Genre", 2);
+        // SL1: the seed itself is left out (no record built), so lifting the genre brings back the one other switched on.
+        let genre = Reason::new(Why::Filter, Some("genre".into()), "Genre", 1);
         assert_eq!((reasons, all), (vec![genre, Reason::libraries_off(&keys, 0)], 2), "the closest picked again each time: no rock anywhere, so the library alone brings nothing");
         let (lines, reasons, all, _) = view.select_saying(&like, &[], &keys, false);
-        assert_eq!((lines.as_slice(), reasons, all), (["seed.flac".to_string(), "far.flac".to_string()].as_slice(), Vec::new(), 2), "what shows needs no reason");
+        assert_eq!((lines.as_slice(), reasons, all), (["far.flac".to_string()].as_slice(), Vec::new(), 1), "what shows needs no reason");
+    }
+
+    const MUSIC: i64 = 0;
+    const IN: i64 = 1;
+    const ARCHIVE: i64 = 2;
+
+    /// Dub tracks, each with copies in these folders.
+    fn dub(copies: &[&[i64]]) -> Vec<Facts> {
+        copies.iter().enumerate().map(|(i, folders)| Facts { rel: format!("dub/{i:02}.flac"), track: Some(i as i64 + 1), folders: folders.to_vec(), genres: vec!["Dub".into()], ..Facts::default() }).collect()
+    }
+
+    fn is_dub() -> Vec<Condition> {
+        vec![Condition::new("genre", false, Value::AnyOf { values: vec!["Dub".into()] })]
+    }
+
+    /// CR1 (R8): a crate draws from its own rows (`CrateDef.off`, the libraries it leaves out), then the account's switch narrows it.
+    /// Which copy plays stays the switch's (R9): no rule here is handed the crate's rows to pick a copy by.
+    #[test]
+    fn a_crate_draws_from_its_own_libraries() {
+        // (the track's copies, the crate's `off`, the switch's off, in the crate)
+        let table: [(&[i64], &[i64], &[i64], bool); 7] = [
+            (&[MUSIC, IN], &[], &[], true),
+            (&[MUSIC, IN], &[IN], &[IN], true),
+            (&[IN], &[MUSIC], &[], true),
+            (&[MUSIC, IN], &[MUSIC], &[], true),
+            (&[MUSIC, IN], &[MUSIC], &[IN], false),
+            (&[ARCHIVE], &[MUSIC, IN], &[ARCHIVE], false),
+            (&[MUSIC], &[MUSIC, IN, ARCHIVE], &[], false),
+        ];
+        let membership = HashMap::new();
+        for (copies, rows, switch, held) in table {
+            let (rows, switch): (HashSet<i64>, HashSet<i64>) = (rows.iter().copied().collect(), switch.iter().copied().collect());
+            assert_eq!(on_in(copies, &rows, &switch), held, "{copies:?}, the crate's off {rows:?}, switched off {switch:?}");
+            let files = dub(&[copies]);
+            let alike = Alike::of(&files, &membership, &HashMap::new());
+            let view = View { files: &files, switched_off: &switch, crate_off: &rows, world: nobodys(&membership), by: &Weights::EQUAL, alike: || &alike };
+            assert_eq!(view.select(&is_dub(), false).len(), usize::from(held), "{copies:?}, {rows:?}, {switch:?}: its lines");
+            // With every library switched on, the crate's own rows still hold.
+            let in_rows = copies.iter().any(|f| !rows.contains(f));
+            assert_eq!(view.select(&is_dub(), true).len(), usize::from(in_rows), "{copies:?}, {rows:?}: every library switched on");
+        }
+        let def: CrateDef = serde_json::from_str(r#"{"id":"c-1","name":"Night","conditions":[]}"#).unwrap();
+        assert!(def.off.is_empty(), "none: every library");
+        assert!(!serde_json::to_string(&def).unwrap().contains("off"), "and none is not written");
+    }
+
+    /// CR2's rule (R10): alice's Night leaves out IN, and her switch has MUSIC off. Night holds nothing, and what keeps it empty is
+    /// the switch alone, naming MUSIC: switching MUSIC on brings back MUSIC's 8, never IN's 3, which Night never holds. Her Dub,
+    /// with no rows, plays IN's alone meanwhile, and every match with MUSIC on.
+    #[test]
+    fn the_account_switch_narrows_a_crate() {
+        let mut copies: Vec<&[i64]> = vec![&[MUSIC][..]; 8];
+        copies.extend([&[IN][..]; 3]);
+        let files = dub(&copies);
+        let alike = Alike::of(&files, &HashMap::new(), &HashMap::new());
+        let membership = HashMap::new();
+        let (night, music_off, none) = (HashSet::from([IN]), HashSet::from([MUSIC]), HashSet::new());
+        let view = View { files: &files, switched_off: &music_off, crate_off: &night, world: nobodys(&membership), by: &Weights::EQUAL, alike: || &alike };
+        let keys = ["cratarr/0".to_string()];
+        let (lines, reasons, all, _) = view.select_saying(&is_dub(), &[], &keys, false);
+        assert!(lines.is_empty(), "MUSIC off: Night holds nothing, {lines:?}");
+        assert_eq!((reasons, all), (vec![Reason::libraries_off(&keys, 8)], 8), "the switch names MUSIC and brings back its 8");
+        let dub_crate = View { crate_off: no_rows(), ..view };
+        assert_eq!(dub_crate.select(&is_dub(), false).len(), 3, "Dub plays IN's alone");
+        let view = View { switched_off: &none, crate_off: &night, ..dub_crate };
+        assert_eq!(view.select(&is_dub(), false).len(), 8, "MUSIC on: Night's 8");
+        let dub_crate = View { crate_off: no_rows(), ..view };
+        assert_eq!(dub_crate.select(&is_dub(), false).len(), 11, "and Dub's every match");
+    }
+
+    /// SCENARIOS-S3.1, a2 (red first; Visuals' condition 1): an Alike split into its account-free core and an account's playlists
+    /// over it ranks and fits exactly as today's, made of the files and that account's playlists at once: two accounts whose
+    /// playlists differ (and one with none), the same order and the same scores to the bit, the same playlists' names.
+    #[test]
+    fn a_split_alike_ranks_and_fits_as_todays_for_each_account() {
+        let styles = ["dub", "techno", "house", "ambient"];
+        let files: Vec<Facts> = (0..12)
+            .map(|i: usize| Facts {
+                rel: format!("r{}/{i:02}.flac", i / 3),
+                lines: if i == 7 { vec!["copy/07.flac".into()] } else { Vec::new() },
+                track: Some(i as i64 + 1),
+                genres: vec![["Electronic", "Reggae", "1990s"][i % 3].into()],
+                styles: vec![styles[i % 4].into(), styles[(i / 2) % 4].into()],
+                year: Some(1990.0 + (i * 3 % 17) as f64),
+                bpm: Some(90.0 + (i * 7 % 50) as f64),
+                energy: Some((i * 13 % 100) as f64),
+                credits: vec![format!("k{}", i % 5).into()],
+                credit_names: vec![format!("Artist {}", i % 5).into()],
+                sound: (i % 6 != 5).then(|| Arc::from([((i as f32) * 0.7).cos(), ((i as f32) * 0.7).sin(), 0.3].as_slice())),
+                ..Facts::default()
+            })
+            .collect();
+        let listed = |pairs: &[(&str, &[&str])]| -> HashMap<String, Vec<String>> {
+            pairs.iter().map(|(line, lists)| (line.to_string(), lists.iter().map(|l| l.to_string()).collect())).collect()
+        };
+        let a = listed(&[("r0/00.flac", &["Late", "Dub"]), ("r0/01.flac", &["Late"]), ("r1/04.flac", &["Late"]), ("copy/07.flac", &["Dub"]), ("r3/10.flac", &["late "])]);
+        let b = listed(&[("r1/03.flac", &["Morning"]), ("r1/05.flac", &["Morning", "Run"]), ("r2/07.flac", &["Run"]), ("r2/08.flac", &["Run"]), ("r0/00.flac", &["Run"])]);
+        let none = HashMap::new();
+        let every: Vec<&Facts> = files.iter().collect();
+        let by = [Weights::EQUAL, Weights::ranked(&[crate::similarity::Signal::Playlists, crate::similarity::Signal::Sound])];
+        for (who, membership) in [("A", &a), ("B", &b), ("none", &none)] {
+            let (today, split) = (Alike::of_whole(&files, membership, &HashMap::new()), Alike::of(&files, membership, &HashMap::new()));
+            for seed in [&[0usize, 1][..], &[3], &[7, 10], &[5]] {
+                let set: Vec<(usize, f64)> = seed.iter().map(|&i| (i, 1.0)).collect();
+                let (pt, ps) = (today.profile(&set), split.profile(&set));
+                for w in &by {
+                    let fits = |x: &Alike, p: &crate::similarity::Profile| (0..files.len()).map(|i| x.fit(p, i, w).map(f64::to_bits)).collect::<Vec<_>>();
+                    assert_eq!(fits(&today, &pt), fits(&split, &ps), "{who}: the fits of {seed:?}");
+                    let other = today.profile(&[(2, 1.0), (9, 1.0)]);
+                    let other_split = split.profile(&[(2, 1.0), (9, 1.0)]);
+                    assert_eq!(today.compare(&pt, &other, w).map(f64::to_bits), split.compare(&ps, &other_split, w).map(f64::to_bits), "{who}: {seed:?} against another");
+                }
+            }
+            for seed in ["tr-1", "tr-4", "tr-8"] {
+                for w in &by {
+                    let ranked = |x: &Alike| closest_weighted(&[seed.to_string()], &[], LikeMode::Blend, x, &every, w).into_iter().map(|(f, s)| (f.rel.clone(), s.to_bits())).collect::<Vec<_>>();
+                    assert_eq!(ranked(&today), ranked(&split), "{who}: the ranking like {seed}");
+                }
+            }
+            let names = |x: &Alike| (0..8).map(|n| x.name(crate::similarity::Signal::Playlists, n).map(str::to_string)).collect::<Vec<_>>();
+            assert_eq!(names(&today), names(&split), "{who}: the playlists' names");
+            assert!((0..files.len()).all(|i| today.track(i).playlists == split.track(i).playlists), "{who}: each file's playlists");
+        }
+        // The two accounts differ: what makes the test tell anything.
+        let (ta, tb) = (Alike::of(&files, &a, &HashMap::new()), Alike::of(&files, &b, &HashMap::new()));
+        let p = ta.profile(&[(0, 1.0)]);
+        let q = tb.profile(&[(0, 1.0)]);
+        assert_ne!((0..12).map(|i| ta.fit(&p, i, &by[1]).map(f64::to_bits)).collect::<Vec<_>>(), (0..12).map(|i| tb.fit(&q, i, &by[1]).map(f64::to_bits)).collect::<Vec<_>>());
+    }
+
+    /// SCENARIOS-S3.1, a2 (Visuals' condition 4): an account's layer joins the core it was made over and no other, another facts
+    /// version's core refused.
+    #[test]
+    #[should_panic(expected = "an account's layer joined to a core it was not made over")]
+    fn a_layer_never_joins_another_versions_core() {
+        let files = vec![Facts { rel: "a.flac".into(), ..Facts::default() }];
+        let again = files.clone();
+        let (one, two) = (Arc::new(AlikeCore::of(&files, &HashMap::new())), Arc::new(AlikeCore::of(&again, &HashMap::new())));
+        let layer = Arc::new(AlikeLayer::of(&one, &files, &HashMap::new()));
+        let _ = Alike::join(two, layer);
+    }
+
+    /// 0.19.2 (the Filter's North Star (3), the owner 2026-12-07): a record of a list of records (a label's had and not had) is
+    /// judged one way: its own facts (its row's types, year, credit, labels) where it has no files, else its files', each with
+    /// what its own says that the file does not. A record without files answers a file condition truly: no FLAC of it is had,
+    /// it was never played. Red: judged on its files alone, a record without any passed nothing, its negations neither.
+    fn a_not_had_record() -> Facts {
+        Facts { year: Some(1994.0), release_types: word_list(["EP"]), labels: word_list(["Warp"]), label_ids: word_list(["la-3"]), credit_names: word_list(["Autechre"]), ..Facts::default() }
+    }
+
+    #[test]
+    fn a_record_without_files_answers_from_its_own_facts() {
+        let membership = HashMap::new();
+        let uses: HashMap<String, Use> = HashMap::new();
+        let w = World { membership: &membership, favourites: None, favourite_albums: None, uses: Some(&uses), now: 0, fits: None };
+        let own = a_not_had_record();
+        let facts = record_facts(&own, &[]);
+        let item: Vec<&Facts> = facts.iter().collect();
+        let holds = |c: Condition| passes(&item, &[c], &w);
+        let flac = |not: bool| Condition::new("quality", not, Value::AnyOf { values: vec!["lossless".into()] });
+        assert!(!holds(flac(false)), "no lossless copy of it is had");
+        assert!(holds(flac(true)), "so it is not lossless: the negation holds");
+        assert!(holds(Condition { quantifier: Quantifier::All, ..flac(true) }), "all of it not lossless, of none had");
+        assert!(holds(Condition::new("year", false, Value::Range { min: Some(1990.0), max: Some(1999.0) })), "its own year");
+        assert!(holds(Condition::new("type", false, Value::AnyOf { values: vec!["EP".into()] })), "its own type");
+        assert!(!holds(Condition::new("type", false, Value::AnyOf { values: vec!["Album".into()] })), "an EP is no album");
+        assert!(holds(Condition::new("label", false, Value::AnyOf { values: vec!["la-3".into()] })), "its own label");
+        assert!(!holds(Condition::new("plays", false, Value::Range { min: Some(1.0), max: None })), "never played");
+    }
+
+    #[test]
+    fn a_records_files_are_judged_with_what_its_own_says_they_lack() {
+        let membership = HashMap::new();
+        let w = World { membership: &membership, favourites: None, favourite_albums: None, uses: None, now: 0, fits: None };
+        let own = a_not_had_record();
+        let file = |rel: &str, quality: &str| Facts { rel: rel.into(), quality: Some(quality.into()), ..Facts::default() };
+        let (a, b) = (file("w/1.flac", "lossless"), file("w/2.mp3", "320"));
+        let facts = record_facts(&own, &[&a, &b]);
+        let item: Vec<&Facts> = facts.iter().collect();
+        assert_eq!(item.len(), 2, "its files, not its own beside them");
+        let lossless = Condition::new("quality", false, Value::AnyOf { values: vec!["lossless".into()] });
+        assert!(passes(&item, &[lossless.clone()], &w), "any of its files lossless");
+        assert!(!passes(&item, &[Condition { quantifier: Quantifier::All, ..lossless }], &w), "not all of them");
+        assert!(passes(&item, &[Condition::new("year", false, Value::Range { min: Some(1994.0), max: Some(1994.0) })], &w), "the year its own says, its files read without one");
+        assert!(passes(&item, &[Condition::new("type", false, Value::AnyOf { values: vec!["EP".into()] })], &w), "its own type on its files");
     }
 }

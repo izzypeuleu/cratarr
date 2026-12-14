@@ -5,7 +5,7 @@
   // directory never gives); their devices (each plays only on its own) and their sign-ins, each to end. Acts at once.
   // Their Spotify (decision 0073; the owner, 2026-10-27: each connects here): a row opening its own page
   // (`thing`: `spotify`, lib/settings/SpotifyPart).
-  import { changeOwnPassword, endMySession, removable, removeMyDevice, setAppPassword, type OwnDevice, type UserSession } from '../api';
+  import { changeOwnPassword, endMySession, removable, removeMyDevice, setAppPassword, type AccountDevice, type AccountSession } from '../api';
   import { downloads, inApp } from '../app.svelte';
   import MenuEntry from '../MenuEntry.svelte';
   import MenuSheet from '../MenuSheet.svelte';
@@ -73,7 +73,7 @@
     }
   }
 
-  async function end(s: UserSession) {
+  async function end(s: AccountSession) {
     try {
       await endMySession(s.id);
       await loadMe();
@@ -82,7 +82,8 @@
     }
   }
 
-  async function remove(d: OwnDevice) {
+
+  async function remove(d: AccountDevice) {
     try {
       await removeMyDevice(d.id);
       await loadMe();
@@ -114,9 +115,9 @@
   <Item name="Spotify" line={spotifyLine} onclick={() => openThing('account', 'spotify')} />
 </Group>
 
-{#if me.devices?.length}
+{#if me.devices?.length || me.name}
   <Group title="Devices">
-    {#each me.devices as d (d.id)}
+    {#each me.devices ?? [] as d (d.id)}
       <Item lead={d.online ? 'on' : 'off'} name={d.name} line={`${d.kind} · ${d.online ? 'online' : d.last_seen ? when(d.last_seen) : 'offline'}`}>
         {#if removable(d)}<button onclick={() => remove(d)}>Remove</button>{/if}
       </Item>

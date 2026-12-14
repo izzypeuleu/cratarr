@@ -30,6 +30,8 @@ const marginsOf = (el: Element) => {
 class Row {
   readonly entries = new Map<string, Entry>();
   private before: Set<string> | null = null;
+  /** Its last decision: the room it had, the pieces it counted, those it showed (`rowStateOf`, for the browser tests). */
+  last: { room: number; pieces: Piece[]; shown: string[] } | null = null;
   private raf = 0;
   private readonly seen: ResizeObserver;
   private readonly changed: MutationObserver;
@@ -99,6 +101,16 @@ class Row {
     const room = this.el.clientWidth - this.fixed(this.el, new Set(entries.map((e) => e.el)));
     const d = layoutRow(room, pieces, this.before);
     this.before = d.shown;
+    this.last = { room, pieces, shown: [...d.shown] };
+    // Only a piece this row holds is ever hidden by it: one marked gone that it no longer holds (its entry taken by another
+    // of its id, or never handed to it) shows as it is, whole.
+    const held = new Set(entries.map((e) => e.el));
+    for (const g of this.el.querySelectorAll<HTMLElement>(`[${GONE}]`)) {
+      if (held.has(g) || g.parentElement?.closest('[data-row]') !== this.el) continue;
+      g.removeAttribute(GONE);
+      g.style.width = '';
+      g.style.flex = '';
+    }
     for (const e of entries) {
       const on = d.shown.has(e.spec.id);
       if (on === e.el.hasAttribute(GONE)) {
@@ -155,16 +167,38 @@ export function rowPiece(spec: () => Omit<Spec, 'id'> & { id?: string }): Attach
     const s = spec();
     const id = s.id ?? own;
     const entry: Entry = { el, spec: { ...s, id } };
-    // No row yet: one may still be made around it (rowRoot takes it in); outside any, always shown whole.
+    let joined = row;
+    // No row yet: one may still be made around it (rowRoot takes it in), or it was attached before it was put in the
+    // document (a panel's part handed to App's row, which was made long before): looked for again once it is. Outside
+    // any, always shown whole.
     if (row) row.add(entry);
-    else waiting.add(entry);
+    else {
+      waiting.add(entry);
+      requestAnimationFrame(() => {
+        if (!waiting.has(entry) || !el.isConnected) return;
+        const now = el.parentElement?.closest('[data-row]');
+        const r = now ? rows.get(now) : undefined;
+        if (!r) return;
+        waiting.delete(entry);
+        joined = r;
+        r.add(entry);
+      });
+    }
     return () => {
       waiting.delete(entry);
       const host = el.parentElement?.closest('[data-row]');
-      (host ? rows.get(host) : row)?.remove(id, el);
+      (host ? rows.get(host) : joined)?.remove(id, el);
       el.removeAttribute(GONE);
       el.style.width = '';
       el.style.flex = '';
     };
   };
+}
+
+/** The row `el` is in, as it last decided (the browser tests': e2e/settings-crumb): its room, the pieces it counted, those
+ *  it showed, and the ids it holds. None outside a row. */
+export function rowStateOf(el: Element) {
+  const host = el.closest('[data-row]');
+  const row = host ? rows.get(host) : undefined;
+  return row ? { ...(row.last ?? { room: null, pieces: [], shown: [] }), held: [...row.entries.keys()] } : null;
 }

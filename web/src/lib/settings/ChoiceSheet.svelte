@@ -12,7 +12,8 @@
     onclose,
   }: {
     title: string;
-    options: { value: T; label: string }[];
+    /** Each choice; `line`: what it means, under its name (Basic or Advanced: what each shows). */
+    options: { value: T; label: string; line?: string | null }[];
     value: T;
     onchange: (v: T) => void;
     onclose: () => void;

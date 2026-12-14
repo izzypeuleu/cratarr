@@ -57,7 +57,9 @@ test('the part of an account reads as the rules crate wrote it, and goes by how 
   assert.equal(e.ownAt(), 1_800_000_000);
   assert.equal(e.takeWhole('own', vector('own.bin')), 'took');
   assert.equal(e.takeWhole('own', vector('whole.bin')), 'failed', 'bytes of another kind');
-  assert.equal(e.ownVersion(), 2);
+  // The version the rules crate writes, as its own file says it (after its 4-byte mark), never a number written here (PLAN §0 item 6).
+  const own = vector('own.bin');
+  assert.equal(e.ownVersion(), new DataView(own.buffer, own.byteOffset).getUint32(4, true));
   const every = 6 * 3_600_000;
   const now = 2 * every;
   assert.deepEqual(e.stepStale(held, 'free', 'unasked', null, now), { do: 'whole' });

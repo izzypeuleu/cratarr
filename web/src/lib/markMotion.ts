@@ -1,7 +1,8 @@
 // The mark in motion: Cratarr's loading sign, as the owner tuned it (handoffs/cratarr-mark-motion.html). A load is the
 // Reveal (nothing to the whole mark), then loop variations in shuffle-bag order until the load is done, then the Vanish
 // after the playing variation ends. Every loop variation starts and ends on the whole mark. Pure: frames are computed
-// from a variation and a time; lib/MarkLoader.svelte draws them.
+// from a variation and a time, and played in time by markClock on the frames it asks for (the page's, or a test's);
+// lib/MarkLoader.svelte draws them.
 //
 // Geometry: tools/brand/record.py's `full` (the record's square 30..78, centre 54,54, the mouth to the right).
 
@@ -182,5 +183,107 @@ export function shuffleBag(): () => VariantName {
       if (bag[0] === last) [bag[0], bag[bag.length - 1]] = [bag[bag.length - 1], bag[0]];
     }
     return (last = bag.shift()!);
+  };
+}
+
+/** Frames asked for: the page's requestAnimationFrame and its cancel (lib/MarkLoader), or a test's. */
+export type Frames = { request: (tick: (now: number) => void) => number; cancel: (id: number) => void };
+
+/** The mark in motion as time goes, each frame handed to `draw`: the Reveal, then loop variations (`next`) with a rest
+ *  between, and once made still, the Vanish after the one playing, then `done`. It moves only where it can be seen
+ *  (0.19.2: a long crate's foot, out of sight under its first page, drew the mark every frame for as long as its panel
+ *  was open, the app's processes near two cores busy): out of sight it asks for no frame, and seen again it goes on
+ *  where it stopped; made still out of sight it is done at once, as no one would see its Vanish. Not moving (a crate's
+ *  foot while no page of it is read), it plays no new variation: it rests on the whole mark after the one playing and
+ *  asks for no frame until it moves again. Nothing moves before it is told it is seen. */
+export function markClock(draw: (p: Paths) => void, done: () => void, frames: Frames, next: () => VariantName = shuffleBag()) {
+  let phase: 'start' | 'loop' | 'vanish' | 'done' = 'start';
+  let cur: VariantName | null = null;
+  let t0 = 0;
+  let restUntil = 0;
+  let asked = 0;
+  let inSight = false;
+  let moves = true;
+  let ending = false;
+  /** The last frame's time, and while it stands, the time it stopped at (it goes on from there). */
+  let last: number | null = null;
+  let stoppedAt: number | null = null;
+
+  const wants = () => inSight && phase !== 'done' && (cur !== null || phase === 'start' || ending || moves);
+  const end = () => {
+    phase = 'done';
+    done();
+  };
+  /** After a rest: the Reveal first; the Vanish once still; else, while it moves, the next variation. */
+  const begin = (now: number) => {
+    if (phase === 'start') [cur, phase] = ['reveal', 'loop'];
+    else if (ending) [cur, phase] = ['vanish', 'vanish'];
+    else if (moves) cur = next();
+    t0 = now;
+  };
+  const tick = (now: number) => {
+    asked = 0;
+    if (stoppedAt !== null) {
+      t0 += now - stoppedAt;
+      restUntil += now - stoppedAt;
+      stoppedAt = null;
+    }
+    last = now;
+    if (cur) {
+      const v = VARIANTS[cur];
+      const t = now - t0;
+      draw(paths(v.at(Math.min(t, v.T))));
+      if (t >= v.T) {
+        cur = null;
+        restUntil = now + GAP;
+        if (phase === 'vanish') return end();
+      }
+    } else if (now >= restUntil) begin(now);
+    if (wants()) asked = frames.request(tick);
+    else stoppedAt = now;
+  };
+  /** A frame asked for where it wants one; the one asked for taken back where it wants none. */
+  const ask = () => {
+    if (wants()) asked ||= frames.request(tick);
+    else if (asked) {
+      frames.cancel(asked);
+      asked = 0;
+      stoppedAt = last;
+    }
+  };
+  /** Done at once, drawn as nothing (made still where no one sees it). */
+  const vanished = () => {
+    if (asked) frames.cancel(asked);
+    asked = 0;
+    cur = null;
+    draw(NOTHING);
+    end();
+  };
+
+  return {
+    /** Whether it can be seen (lib/MarkLoader's IntersectionObserver). */
+    seen(v: boolean) {
+      inSight = v;
+      if (!v && ending && phase !== 'done') vanished();
+      else ask();
+    },
+    /** Whether what it waits for is under way (a crate's foot: a page of it read). */
+    move(v: boolean) {
+      moves = v;
+      ask();
+    },
+    /** What it waited for is in: its Vanish where it is seen, else done at once. */
+    still() {
+      if (ending) return;
+      ending = true;
+      if (!inSight && phase !== 'done') vanished();
+      else ask();
+    },
+    /** Gone with its mark: nothing asked, drawn or done any more. */
+    stop() {
+      if (asked) frames.cancel(asked);
+      asked = 0;
+      phase = 'done';
+    },
   };
 }

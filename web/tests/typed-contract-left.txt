@@ -1,0 +1,14 @@
+# The typed contract's ratchet (SCENARIOS-S3 T2): each hand copy of a server type in web/src, as "<file> <type>".
+# It only shrinks: a family generated from the server strikes its lines (tests/typed-contract.test.ts).
+lib/api.ts CrateLook
+lib/api.ts CrateOrder
+lib/api.ts Undo
+lib/api.ts CrateCover
+# Each server answer typed inline where it is asked for, as "<file> <the function that asks>()".
+lib/api.ts createCrate()
+lib/api.ts updateCrate()
+lib/api.ts deleteCrate()
+lib/api.ts previewCrate()
+lib/api.ts crateToPlaylist()
+lib/api.ts setCrateFavourites()
+lib/api.ts setCrateFavouriteAlbums()

@@ -1,10 +1,10 @@
 // The page's addresses (shared/addresses.json; the owner, 2026-11-02: "a completely coherent and robust architecture"):
 // the one place that reads or builds one. An address is `#/<page>`, then after `?` the panel's words (decision 0023:
-// what it views, on which tab) and the page's own (the Library's composer, Discover's Spotify playlist, Find's words,
-// Settings' answers from a sign-in elsewhere). Every page has one; none, or one no page has, is Home's (App writes it
+// what it views, on which tab) and the page's own (the Library's composer, Discover's Spotify playlist, Settings' answers
+// from a sign-in elsewhere). Find more music had one (#/find) until 0.19 folded it into global search: an old link opens Home. Every page has one; none, or one no page has, is Home's (App writes it
 // as Home's as it opens). Nothing else writes `#/` (tests/addresses.test.ts).
 
-export const PAGES = ['home', 'playlists', 'library', 'discover', 'crates', 'insights', 'health', 'settings', 'requests', 'downloads', 'find', 'local'] as const;
+export const PAGES = ['home', 'playlists', 'library', 'discover', 'crates', 'insights', 'health', 'settings', 'requests', 'downloads', 'local'] as const;
 export type PageId = (typeof PAGES)[number];
 export const HOME: PageId = 'home';
 
@@ -14,7 +14,6 @@ export const PANEL_WORDS = ['view', 'tab'] as const;
 export const PAGE_WORDS: Partial<Record<PageId, readonly string[]>> = {
   library: ['composer'],
   discover: ['spotify'],
-  find: ['q'],
   settings: ['scrobble', 'spotify_error'],
 };
 

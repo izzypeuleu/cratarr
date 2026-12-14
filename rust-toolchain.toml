@@ -1,0 +1,4 @@
+# The one Rust every build uses (0.19's crates' dependency gate, docs/versions/0.19.md): the release image's (the
+# Dockerfile's FROM rust:<version>) is this same version, which a server test checks.
+[toolchain]
+channel = "1.100.1"

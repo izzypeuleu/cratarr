@@ -46,6 +46,8 @@ export const laterKey = () => (typeof crypto !== 'undefined' && 'randomUUID' in 
 
 /** Called once what waited has been sent (lib/changes reads what changed meanwhile). */
 export const whenSent = new Set<() => void>();
+/** Told each change sent from the outbox that went through, with its path and its answer (TK5). */
+export const whenAnswered = new Set<(path: string, answer: unknown) => void>();
 
 /** A first try or the resending at work: one at a time, so a change is never sent twice at once. */
 let busy = false;
@@ -129,6 +131,11 @@ export async function sendLater() {
         continue;
       }
       if (outcome === 'refused') console.warn('A change made away was turned down', c.method, c.path, r?.status);
+      // What a change made away answers, to those that follow it (TK5: a tick's Undo, lib/undo).
+      else if (r?.ok && whenAnswered.size) {
+        const answer = await r.json().catch(() => null);
+        for (const f of whenAnswered) f(c.path, answer);
+      }
       await letGo(c.key);
       sent++;
     }

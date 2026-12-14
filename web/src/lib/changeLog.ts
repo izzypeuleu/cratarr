@@ -2,15 +2,16 @@
 // kinds the page shows (playlists, favourites, ratings, what is excluded), each to read again. A `since` older than the
 // log keeps answers `reset`: every kind is read again whole. The fetching and the reading again are lib/changes.
 
-export type Change = { rev: number; kind: string; id: string; op: 'changed' | 'deleted' };
-export type ChangesAnswer = { rev: number; changes?: Change[]; more?: boolean; reset?: boolean; index?: { rev: number; changed: boolean; reset?: boolean } };
+import type { Change } from './generated/Change';
+import type { Changes } from './generated/Changes';
+export type { Change, Changes };
 
 /** Per kind, the ids to read again, or 'all'. */
 export type Refresh = Map<string, Set<string> | 'all'>;
 
 /** One answer read into `into`: the rev to ask from next, and whether more waits behind it. Kinds not asked for are
  *  passed over. */
-export function readChanges(kinds: readonly string[], answer: ChangesAnswer, into: Refresh = new Map()): { rev: number; more: boolean; refresh: Refresh } {
+export function readChanges(kinds: readonly string[], answer: Changes, into: Refresh = new Map()): { rev: number; more: boolean; refresh: Refresh } {
   if (answer.reset) {
     for (const k of kinds) into.set(k, 'all');
     return { rev: answer.rev, more: false, refresh: into };

@@ -8,6 +8,16 @@
 // (the first moment of a cold start), nothing is left out by a search: the lists read again when it arrives.
 
 import type { Hit, TextMatcher } from './matcher';
+import type { SearchMatched } from './generated/SearchMatched';
+
+/** What an album on a shelf is found by in the filter (SCENARIOS-PF PF.5): whatever its line shows. Its artist and title, a
+ *  classical record's composers (0.10: "Brahms" finds Arrau's), and its performers, its byline ("Orkis" keeps Mutter / Orkis). */
+export const shelfWords = (a: {
+  artist?: string | null;
+  title: string;
+  composers?: { name: string }[] | null;
+  performers?: string[] | null;
+}): (string | null | undefined)[] => [a.artist, a.title, ...(a.composers ?? []).map((c) => c.name), ...(a.performers ?? [])];
 
 /** What a search found: what the panel opens (`subject`), how it shows, and why it is there (`matched`). */
 export type SearchResult = {
@@ -16,6 +26,8 @@ export type SearchResult = {
   title: string;
   sub?: string | null;
   cover?: string | null;
+  /** An artist's row: their one picture (PIC.2); its `cover` is that field's address alone. */
+  picture?: import('./generated/ArtistPicture').ArtistPicture;
   /** The artist, where a result needs it apart from its line (an album not in the library: to look it up; a track, 0.12). */
   artist?: string | null;
   /** A track's album, its id and its length (0.12): for its menu, apart from its line. */
@@ -38,10 +50,18 @@ export type SearchResult = {
 };
 /** Why a result is there: on its name, an artist, an album, a track, a tag…; the text that matched; how many (a
  *  playlist: its tracks that match). */
-export type Matched = { on: string; text: string; count?: number };
+export type Matched = SearchMatched;
 
 /** A text's words as search reads them: compatibility-decomposed (ﬁ, ＡＢＣ, Ⅳ), its marks dropped (é, ö, ç), case
  *  folded, everything but letters and numbers a gap. As SQLite's `unicode61 remove_diacritics 2` tokenizes. */
+/** A word's key (0.18.5, the rules crate's `genres::key`): its words as search reads them, an "and" or "n" between two words
+ *  dropped as "&" is, so "Drum n Bass", "Drum And Bass" and "Drum & Bass" are "drum bass". Held with the server's to
+ *  tests/fixtures/word-keys.json. */
+export function wordKey(word: string): string {
+  const ws = words(word);
+  return ws.filter((w, i) => !(i > 0 && i < ws.length - 1 && (w === 'and' || w === 'n'))).join(' ');
+}
+
 export function words(text: string | null | undefined): string[] {
   if (!text) return [];
   let ws = read.get(text);
@@ -88,6 +108,25 @@ export function match(query: string[], ...texts: (string | null | undefined)[]):
   }
   const hit = matcher.hit(query.join(' '), texted(texts));
   return hit ? fromHit(hit) : null;
+}
+
+/** The items a field's typing finds, in their order: one way to match words (plans.md, 0.19's changes; the three fields
+ *  that matched on their own: Find a word, the filter's words step, a module's search), through the one matcher as every
+ *  search (`matches`: separators, aliases, typos, trigram likeness). `text`: an item's text or texts, one name; `aliases`:
+ *  its other names (a genre's: `genreAliases`). Nothing typed: every item. */
+export function wordsFound<T>(typed: string, items: readonly T[], text: (t: T) => string | readonly string[], aliases?: (t: T) => readonly string[]): T[] {
+  const q = words(typed);
+  if (!q.length) return [...items];
+  return items.filter((t) => {
+    const own = text(t);
+    return matches(q, ...(typeof own === 'string' ? [own] : own), ...(aliases?.(t) ?? []));
+  });
+}
+
+/** A genre's other names, the built-in groups the server's search reads too (the rules crate's `aliases::genre`, from the
+ *  matcher's module); none before the matcher is in. */
+export function genreAliases(word: string): string[] {
+  return matcher?.genreAliases(word) ?? [];
 }
 
 /** How well `texts` match the query's words (`match`'s score); 0 where they do not. */

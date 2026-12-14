@@ -2,10 +2,13 @@
 // says it is not open), a guest known by the name they gave (a cookie of the server's, no account).
 import type { QueueTrack } from '../lib/generated/QueueTrack';
 
-/** A track as the guest sees it: as players hold it, with a cover the guest may load. */
-export type GuestTrack = QueueTrack & { cover?: string | null };
-export type GuestNow = { track: GuestTrack | null; playing?: boolean };
-export type GuestAsked = { id: string; track: GuestTrack; how: 'next' | 'last'; at: number; state?: 'pending' | 'accepted' | 'declined' };
+/** A track as the guest sees it, what plays, and the guest's own requests: the server's (serve/guest). */
+import type { GuestTrack } from '../lib/generated/GuestTrack';
+import type { GuestNow } from '../lib/generated/GuestNow';
+import type { GuestAsked } from '../lib/generated/GuestAsked';
+import type { GuestFound } from '../lib/generated/GuestFound';
+import type { QueueRequestAnswer } from '../lib/generated/QueueRequestAnswer';
+export type { GuestTrack, GuestNow, GuestAsked };
 
 export class GuestError extends Error {
   constructor(
@@ -33,6 +36,6 @@ const post = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'Cont
 
 export const hello = (name: string) => call<void>('/api/guest/hello', post({ name }));
 export const now = () => call<GuestNow>('/api/guest/now');
-export const search = (q: string) => call<{ tracks: GuestTrack[] }>(`/api/guest/search?${new URLSearchParams({ q })}`);
-export const ask = (track: QueueTrack, how: 'next' | 'last') => call<{ id: string; state: 'pending' | 'accepted' }>('/api/guest/queue-requests', post({ track, how }));
+export const search = (q: string) => call<GuestFound>(`/api/guest/search?${new URLSearchParams({ q })}`);
+export const ask = (track: QueueTrack, how: 'next' | 'last') => call<QueueRequestAnswer>('/api/guest/queue-requests', post({ track, how }));
 export const mine = () => call<GuestAsked[]>('/api/guest/queue-requests');

@@ -15,8 +15,8 @@ class PlaysTest {
     @Test
     fun theAccountIsWhatApiMeSays() {
         assertEquals("ann", Plays.accountOf(200, """{"name":"ann","admin":false}"""))
-        assertEquals("one user", "", Plays.accountOf(404, """{"error":"Signing in is off: there is one user."}"""))
-        assertNull("no one signed in", Plays.accountOf(404, """{"error":"No one is signed in."}"""))
+        assertEquals("one user", "", Plays.accountOf(404, """{"error":"Signing in is off: there is one user.","reason":"sign_in_off"}"""))
+        assertNull("no one signed in", Plays.accountOf(404, """{"error":"No one is signed in.","reason":"no_one_signed_in"}"""))
         assertNull(Plays.accountOf(401, null))
         assertNull(Plays.accountOf(200, "not json"))
     }
@@ -45,8 +45,8 @@ class PlaysTest {
         assertTrue(Plays.signedOut(401, null, cratarrs))
         assertFalse("a bare one is something on the way's", Plays.signedOut(401, null, null))
         assertFalse("and so is another's realm", Plays.signedOut(401, null, "Basic realm=\"proxy\""))
-        assertTrue(Plays.signedOut(404, """{"error":"No one is signed in."}""", null))
-        assertFalse("one user", Plays.signedOut(404, """{"error":"Signing in is off: there is one user."}""", null))
+        assertTrue(Plays.signedOut(404, """{"error":"No one is signed in.","reason":"no_one_signed_in"}""", null))
+        assertFalse("one user", Plays.signedOut(404, """{"error":"Signing in is off: there is one user.","reason":"sign_in_off"}""", null))
         assertFalse(Plays.signedOut(200, """{"name":"ann"}""", null))
         assertFalse("not reached", Plays.signedOut(502, null, null))
         assertFalse("the proxy's refusal, away from home: the account's things stay", Plays.signedOut(403, null, null))

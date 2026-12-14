@@ -2,9 +2,9 @@
  * Cratarr's sign-in (decision 0039): away from home the reverse proxy lets through only a signed-in device's requests,
  * signed in on Cratarr's own sign-in page, which the app shows in its WebView like any other page. The session is the
  * WebView's cookie, and the app's own requests (streams, downloads, Play On) carry it too; the app keeps no password.
- * A refusal (401: not signed in, or the session ended; 403: not let in) holds the app's requests to the public address
- * back for a while, until the session changes (the page signed in again): asking again and again would get the phone
- * banned as a prober (it was, by CrowdSec, 2026-10-16).
+ * A refusal (401: not signed in, or the session ended; a proxy's 403: not let in) holds the app's requests to the public
+ * address back for a while, until the session changes (the page signed in again): asking again and again would get the
+ * phone banned as a prober (it was, by CrowdSec, 2026-10-16). Cratarr's own 403, in its JSON, refuses that one request only.
  */
 package app.cratarr
 
@@ -21,6 +21,15 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+
+/** Whether an answer of [code] (its [contentType]) from an address of Cratarr's is a refusal that holds the app's requests back
+ *  and asks for a sign-in. */
+internal fun refusalHolds(code: Int, contentType: String?): Boolean = when (code) {
+    401 -> true
+    // Cratarr answers its own 403 in its JSON (one request refused, never the session); a proxy's is not.
+    403 -> contentType?.substringBefore(';')?.trim()?.equals("application/json", ignoreCase = true) != true
+    else -> false
+}
 
 object Net {
     private const val TAG = "CratarrNet"
@@ -89,13 +98,16 @@ object Net {
         return System.currentTimeMillis() + (REFUSED_MS - (SystemClock.elapsedRealtime() - at))
     }
 
-    /** A connection to [url], with the session where there is one; none while it would be refused again ([refused]),
-     *  unless [anyway] (Settings' test, which the owner asks for). */
-    fun open(context: Context, url: String, anyway: Boolean = false): HttpURLConnection {
+    /** A connection to [url], with the session where there is one, unless not [session] (the home address before it proved
+     *  itself, [Reach]); none while it would be refused again ([refused]), unless [anyway] (Settings' test, which the owner
+     *  asks for). */
+    fun open(context: Context, url: String, anyway: Boolean = false, session: Boolean = true): HttpURLConnection {
         if (!anyway && refused(context, url)) throw IOException("waiting: Cratarr refused the session")
         val c = URL(url).openConnection() as HttpURLConnection
-        cookie(url)?.let { c.setRequestProperty("Cookie", it) }
-        connection?.let { if (ours(Prefs(context), url)) c.setRequestProperty("X-Cratarr-Connection", it) }
+        if (session) {
+            cookie(url)?.let { c.setRequestProperty("Cookie", it) }
+            connection?.let { if (ours(Prefs(context), url)) c.setRequestProperty("X-Cratarr-Connection", it) }
+        }
         return c
     }
 
@@ -106,7 +118,7 @@ object Net {
         val url = c.url.toString()
         val origin = Prefs.originOf(url)
         if (origin != null && ours(Prefs(context), url)) {
-            if (code == 401 || code == 403) {
+            if (refusalHolds(code, c.contentType)) {
                 if (refusals[origin]?.first != session(url)) {
                     Log.w(TAG, "$origin refused the app ($code): waiting ${REFUSED_MS / 60_000} min")
                     LinkLog.add(

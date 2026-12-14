@@ -3,14 +3,18 @@
 // an album (`album:<server>/<id>`), or a label (`label:la-<n>`, lib/labelPage).
 // It is in the address as `?view=…` (repeated for each playlist) and `&tab=…` on whichever page shows (a reload brings
 // it back), and it stays viewed across pages: the navigation keeps it in its links (`keepViewed`).
-// The panel keeps its own history (its trail, below; the owner, 2026-11-02): beside the page, changing what it shows
-// leaves the page's history as it is, and the page's Back leaves the panel as it is; full screen, over the page, one
-// step of the page's history stands for the trail, so Back (the device's, the browser's) steps back through it.
+// The panel keeps its own history (its trail, below; the owner, 2026-11-02). One step of the page's history stands for the
+// trail, so Back (the device's, the browser's, Android's gesture in the app) steps back through it, closes the panel, and
+// only then moves the page: over the page and beside it alike (BACK, the owner 2026-11-20, in place of 2026-11-02's "the
+// page's Back leaves the beside panel as it is"). Beside the list a page keeps it by (Settings, Health on a roomy window), its
+// first level is the page's own part: Back walks what was opened over it, and then moves the page.
 
 import { leaveOnArrival } from './navStep.svelte';
 import { addressOf, HOME, hrefOf, ownWordsHere, pageHere, wordsIn, type PageId } from './addresses';
-import { prefs } from './prefs.svelte';
-import { LABEL } from './labelPage';
+import { prefs, type ListFilter } from './prefs.svelte';
+import { LABEL, labelAddress } from './labelPage';
+import type { Moved } from './panelMotion';
+import { shown } from './pageLog';
 
 export type Tab = 'tracks' | 'export' | 'repair' | 'sync';
 export const TABS: { tab: Tab; label: string }[] = [
@@ -21,15 +25,35 @@ export const TABS: { tab: Tab; label: string }[] = [
 ];
 const isTab = (t: string | null): t is Tab => TABS.some((x) => x.tab === t);
 
-/** An album in the address, and back. */
+/** An album in the address, and back. An id that names none (none, or a missing value's word written in: "undefined", "null";
+ *  production, 2026-12-10) is no album. */
 const ALBUM = 'album:';
 export const albumSubject = (source: string, id: string) => `${ALBUM}${source}/${id}`;
 export function albumOf(viewed: string | null): { source: string; id: string } | null {
   if (!viewed?.startsWith(ALBUM)) return null;
   const rest = viewed.slice(ALBUM.length);
   const at = rest.lastIndexOf('/');
-  return at > 0 && at < rest.length - 1 ? { source: rest.slice(0, at), id: rest.slice(at + 1) } : null;
+  const id = at > 0 ? rest.slice(at + 1) : '';
+  return id && id !== 'undefined' && id !== 'null' ? { source: rest.slice(0, at), id } : null;
 }
+
+/** The views the panel may open: a record's with no record never (0.19.2; production, 2026-12-10 00:32, viewed
+ *  `album:cratarr/undefined` and the server refused its three reads). Each refused is a page line naming its opener (`from`, a
+ *  stack's frames, or the address), so the next one says who made it. */
+function viewable(names: string[], from: () => string): string[] {
+  const kept = names.filter((n) => !n.startsWith(ALBUM) || albumOf(n));
+  for (const n of names) if (!kept.includes(n)) shown(`A record's view with no record was not opened: ${n}, from ${from()}`, 'panel');
+  return kept;
+}
+/** Who called: the stack's frames above the panel's own, each its function and its file's place (no address). */
+const opener = () =>
+  (new Error().stack ?? '')
+    .split('\n')
+    .slice(1)
+    .map((f) => f.trim().replace(/^at /, '').replace(/\(?[a-z]+:\/\/[^)\s]*\/([^/)\s]+)\)?/i, '($1)'))
+    .filter((f) => !/^(opener|viewable|step|swap)\b/.test(f))
+    .slice(0, 8)
+    .join(' < ');
 
 /** An artist in the address (`artist:<server>/<name>`, decided 2026-10-16), Cratarr's own by their id for life
  *  (`artist:cratarr/ar-<n>`, W10), else by name as the albums credit them; and all their tracks, most played first
@@ -140,7 +164,9 @@ export const panel = $state({
   again: 0,
   /** The track a link to `subject` came for (a track's Go to album, a track found by global search): its list scrolls
    *  to it and marks it (lib/reveal). `n` counts the links, so the same one again scrolls to it again. */
-  mark: null as { subject: string; track: string; n: number } | null,
+  /** What the panel was opened for (lib/reveal): one track (a track found, Go to album), or the words a set was found deep by
+   *  (search's deep find, plans.md 0.19: every track they match marked, the first in view); `n` a new ask. */
+  mark: null as { subject: string; track?: string; words?: string; n: number } | null,
 });
 
 const query = () => wordsIn();
@@ -155,9 +181,35 @@ function address(names: string[], tab: Tab) {
 }
 
 /** A level of the panel's own history: what it shows, on which tab, and how it was reached (`tab`: another tab over its
- *  tracks; `thing`: a step deeper, a thing's own page; else a view, a page's or the panel's own). */
-type Step = { names: string[]; tab: Tab; how: 'view' | 'tab' | 'thing'; place?: Place };
+ *  tracks; `thing`: a step deeper, a thing's own page; else a view, a page's or the panel's own). `n`: which open it is (a
+ *  list opened again is a new one); `filters`: its lists' filters as it was left (panelFilters). */
+type Step = { names: string[]; tab: Tab; how: 'view' | 'tab' | 'thing'; place?: Place; n?: number; filters?: Record<string, ListFilter> };
 let trail: Step[] = [];
+let opens = Date.now();
+/** A new level: `names` on `tab`; the same list as `was` (another tab of it, the same view again), the same open, with its filters. */
+function level(names: string[], tab: Tab, how: Step['how'], was?: Step): Step {
+  const same = !!was && names.join('\n') === was.names.join('\n');
+  return same ? { names, tab, how, n: was!.n, filters: was!.filters } : { names, tab, how, n: ++opens };
+}
+
+/** The panel's filters (0.19.2, the owner 2026-12-07: a panel's filter works on the panel, and is temporary), by kind of list
+ *  (lib/listFilter): the level shown's. A list opened starts with none; a level reached by Back has those it was left with,
+ *  riding with it as its place does. Never remembered past the panel's history. */
+export const panelFilters = $state<{ now: Record<string, ListFilter> }>({ now: {} });
+/** The open whose filters panelFilters holds. */
+let filtersOf: number | undefined;
+function filtersHere(t: Step | null) {
+  if (t?.n !== undefined && t.n === filtersOf) return;
+  filtersOf = t?.n;
+  panelFilters.now = reached === 'back' && t?.filters ? structuredClone(t.filters) : {};
+}
+/** The panel's filters changed: kept with the level shown (into the page's history too where a guard stands for the trail). */
+export function keepFilters() {
+  const t = trail.at(-1);
+  if (!t) return;
+  t.filters = $state.snapshot(panelFilters.now);
+  if (history.state?.panelGuard) history.replaceState({ ...history.state, trail }, '');
+}
 /** Where a step's list was left (F25): its scroll, and the row open in it where it has one. It rides with its step, into the page's
  *  history too where a guard stands for the trail (F25.5). */
 export type Place = { scroll: number; open?: string | null };
@@ -200,17 +252,32 @@ export function placeHere() {
 const steps = $state({ n: 0, how: 'view' as Step['how'] });
 /** How many levels the panel's history has: Back goes to the one before where there is more than one. */
 export const panelDepth = () => steps.n;
-/** Whether the panel shows beside the page (set by App): its history then is its own, out of the page's. */
-const layout = $state({ beside: false });
+/** What the panel views one level below what it views now (its first name), or none: where the viewed was opened from (the record
+ *  page's opener, lib/sheet/record `openerOf`). */
+export const viewedBelow = (): string | null => (trail.length > 1 ? (trail[trail.length - 2].names[0] ?? null) : null);
+/** Whether the panel shows beside the page, and whether it is a page's own beside its list (`split`), both set by App. */
+const layout = $state({ beside: false, split: false });
+/** Levels of the trail Back leaves alone: a split page's own part, which its page fills again (BACK). */
+const floor = () => (layout.beside && layout.split ? 1 : 0);
 /** A panel shows beside the page (not over it): the page's search is the one in sight. */
 export const panelBeside = () => layout.beside && panel.viewed !== null;
 /** A panel covers the page (full screen, over it): the page says nothing about itself meanwhile (decision 0095: a
  *  page's "nothing" over a panel pointed at a list out of sight). */
 export const pageCovered = () => !layout.beside && panel.viewed !== null;
-export function setBeside(beside: boolean) {
-  if (layout.beside === beside) return;
+export function setBeside(beside: boolean, split = false) {
+  if (layout.beside === beside && layout.split === split) return;
   layout.beside = beside;
+  layout.split = split;
   guard();
+}
+
+/** How the panel itself last came or went (BACK, lib/panelMotion): opened by a view's open, closed by Back or its ✕, and when;
+ *  none for anything else (a page gone to, a page's own part, a breadcrumb's page). Read as its motion starts. */
+const moved: Moved = { how: null, at: 0 };
+export const panelMoved = (): Moved => moved;
+function didMove(how: Moved['how']) {
+  moved.how = how;
+  moved.at = Date.now();
 }
 
 /** What follows the address with the panel, in the same step (App's page): a page and its panel change together, never
@@ -233,28 +300,40 @@ function show() {
   panel.tab = panel.selection.length ? t!.tab : 'tracks';
   steps.n = trail.length;
   steps.how = t?.how ?? 'view';
+  filtersHere(t);
   const st = history.state?.panelGuard ? { ...history.state, trail } : history.state;
   history.replaceState(st, '', t ? address(t.names, t.tab) : pageAddress());
   guard();
 }
 
-// Full screen, one step of the page's history (`panelGuard`, the trail with it) stands for the trail while it has a
-// level: Back takes it, and the panel goes back one level (another guard then for the rest); Back to it from a page
-// gone to over the panel (its Home) brings the trail back. Beside the page, none; one left from full
-// screen is taken back, quietly.
+// One step of the page's history (`panelGuard`, the trail with it) stands for the trail while it has a level Back may take: Back
+// takes it, and the panel goes back one level (another guard then for the rest), closing at the last; Back to it from a page
+// gone to over the panel (its Home) brings the trail back. Beside the page too (BACK): a tablet's Back walks its side panel
+// first, as a phone's does. A split page's own part takes none (`floor`); one left is taken back, quietly.
 let dropping: (() => void)[] | null = null;
 function guard() {
-  const want = !layout.beside && trail.length > 0;
+  const want = trail.length > floor();
   const has = !!history.state?.panelGuard;
   if (want && !has) {
     at = key();
     // Over the player's own step (App: the player over everything, which a panel opened from it leaves): in its place,
     // not on it, so the player closing takes no step back over the panel (the owner, 2026-11-03: Go to album from the
     // player closed the album it opened, and showed the page).
-    const { player, ...rest } = (history.state ?? {}) as Record<string, unknown>;
+    // The search a result was opened from stays on the step it was left on (lib/search/globalSearch rememberSearch), not this
+    // one: back to it, as the full player's closing, is to the panel as it was, never the search over it (the owner, testing
+    // 0.16.0).
+    const { player, search: _search, ...rest } = (history.state ?? {}) as Record<string, unknown>;
     const st = { ...rest, panelGuard: true, trail, pk: at };
     if (player) history.replaceState(st, '', location.href);
     else history.pushState(st, '', location.href);
+  }
+  else if (!want && has && history.state.overGuard) {
+    // A page's own step taken over the guard (a filter's pick, lib/listFilter; global search's Show all, lib/globalSearch): the
+    // panel closes on it, in place, the step kept;
+    // a key of its own, so Back from it to the guard below is a step the panel sees (the trail comes back, as it was).
+    const { panelGuard: _g, trail: _t, overGuard: _o, ...rest } = history.state as Record<string, unknown>;
+    at = key();
+    history.replaceState({ ...rest, pk: at }, '', location.href);
   }
   else if (!want && has && !dropping) {
     dropping = [];
@@ -271,9 +350,9 @@ function settled(then?: () => void) {
 /** The address as it is, read into the trail: its view the trail's one level (a reload, a link from outside). */
 function fromAddress() {
   const q = query();
-  const names = q.getAll('view');
+  const names = viewable(q.getAll('view').map(labelAddress), () => 'the address');
   const tab = q.get('tab');
-  trail = names.length ? [{ names, tab: isTab(tab) ? tab : 'tracks', how: 'view' }] : [];
+  trail = names.length ? [level(names, isTab(tab) ? tab : 'tracks', 'view')] : [];
 }
 
 // Each step of the page's history the panel has seen carries its own key (`pk`); one without is a link followed (an
@@ -293,12 +372,12 @@ function onAddress() {
     history.replaceState({ ...(history.state ?? {}), pk: at }, '', location.href);
     for (const f of alongside) f();
     const q = query();
-    const names = q.getAll('view');
+    const names = viewable(q.getAll('view').map(labelAddress), () => 'a link');
     const tab = isTab(q.get('tab')) ? (q.get('tab') as Tab) : 'tracks';
     const t = trail.at(-1);
     if (!names.length || !t || names.join('\n') !== t.names.join('\n') || tab !== t.tab) leave();
     if (!names.length) trail = [];
-    else if (!t || names.join('\n') !== t.names.join('\n') || tab !== t.tab) (trail = [...trail, { names, tab, how: 'view' }]), (reached = 'forward');
+    else if (!t || names.join('\n') !== t.names.join('\n') || tab !== t.tab) (trail = [...trail, level(names, tab, 'view', t)]), (reached = 'forward');
     show();
     return;
   }
@@ -310,16 +389,17 @@ function onAddress() {
     for (const f of then) f();
     return;
   }
-  if (!history.state.panelGuard && !layout.beside && trail.length) {
-    // Back over the guard: the panel's own Back, to the step before at its place (F25.5 (b)).
+  if (!history.state.panelGuard && trail.length > floor()) {
+    // Back over the guard: the panel's own Back, to the step before at its place (F25.5 (b)), or the panel closed (BACK).
     leave();
     trail = trail.slice(0, -1);
     reached = 'back';
+    if (!trail.length) didMove('close');
     show();
     return;
   }
   // Back to the guard from a page gone to over the panel: the trail comes back, its places with it (F25.5 (c)).
-  if (history.state.panelGuard && !layout.beside && !trail.length && Array.isArray(history.state.trail)) (trail = history.state.trail), (reached = 'back');
+  if (history.state.panelGuard && !trail.length && Array.isArray(history.state.trail)) (trail = history.state.trail), (reached = 'back');
   for (const f of alongside) f();
   show();
 }
@@ -330,17 +410,22 @@ history.replaceState({ ...(history.state ?? {}), pk: at }, '', location.href);
 fromAddress();
 show();
 
-/** A level onto the trail. */
-function step(names: string[], tab: Tab, how: Step['how'] = 'view') {
+/** A level onto the trail; the first opens the panel (its motion, BACK). */
+function step(asked: string[], tab: Tab, how: Step['how'] = 'view') {
+  const names = viewable(asked, opener);
+  if (!names.length) return;
   leave();
-  trail = [...trail, { names, tab, how }];
+  if (!trail.length) didMove('open');
+  trail = [...trail, level(names, tab, how, trail.at(-1))];
   reached = 'forward';
   show();
 }
 /** The trail's last level in its place (none: the first). */
-function swap(names: string[], tab: Tab, how: Step['how'] = 'view') {
+function swap(asked: string[], tab: Tab, how: Step['how'] = 'view') {
+  const names = viewable(asked, opener);
+  if (!names.length) return;
   leave();
-  trail = [...trail.slice(0, -1), { names, tab, how }];
+  trail = [...trail.slice(0, -1), level(names, tab, how, trail.at(-1))];
   reached = 'forward';
   show();
 }
@@ -390,6 +475,16 @@ export function viewFor(subject: string, track: string) {
   const n = (panel.mark?.n ?? 0) + 1;
   viewOver(subject);
   panel.mark = { subject, track, n };
+}
+
+/** A set found deep, by what it holds (a record, an artist, a playlist or a crate by its tracks; plans.md 0.19): opened
+ *  whole as a track found is, every track `words` match marked and the first scrolled to (lib/reveal), never narrowed to
+ *  them. `step`: opened as a page's own list opens it (a step of the panel's history), else over what is viewed. */
+export function viewFound(subject: string, words: string, step = false) {
+  const n = (panel.mark?.n ?? 0) + 1;
+  if (step) viewPlaylist(subject);
+  else viewOver(subject);
+  panel.mark = { subject, words, n };
 }
 
 /** One of the playlists' other views (Info, Export, Repair, Sync: from their menu, decided 2026-10-16). Over their
@@ -447,6 +542,7 @@ export const isStep = () => steps.how === 'thing' && steps.n > 1;
 export function closePlaylist(then?: () => void) {
   panel.playerTop = false;
   leave();
+  if (trail.length) didMove('close');
   trail = [];
   reached = 'forward';
   show();
@@ -461,6 +557,8 @@ export function upToPage(page: PageId) {
   closePlaylist(() => {
     if (pageHere() !== page) location.hash = hrefOf(page);
   });
+  // A page gone to: no panel's motion (BACK: page to page stays instant).
+  didMove(null);
 }
 
 /** A renamed playlist stays viewed under its new name; a deleted one leaves the selection. */
@@ -474,6 +572,23 @@ export function playlistDeleted(id: string) {
   const rest = panel.selection.filter((x) => x !== id);
   if (!rest.length) return backOne();
   swap(rest, panel.tab);
+}
+
+/** A crate deleted (0.18.12, as a playlist's delete closes its view): every level of the trail showing it (its view, its edit mode,
+ *  lib/crates' `crate:` and `crate-edit:`) taken out, with the builder it was saved from (0.19.2: `crate-new` right under one of
+ *  its views, its draft gone at the save), the panel on what is left, or closed where nothing is. */
+export function crateDeleted(id: string) {
+  const its = new Set([`crate:${id}`, `crate-edit:${id}`]);
+  const shows = (t: Step | undefined) => !!t?.names.some((n) => its.has(n));
+  const savedFrom = (t: Step, i: number) => t.names.includes('crate-new') && shows(trail[i + 1]);
+  const rest = trail.filter((t, i) => !shows(t) && !savedFrom(t, i));
+  if (rest.length === trail.length) return;
+  if (!rest.length) return closePlaylist();
+  const top = rest.at(-1) !== trail.at(-1);
+  if (top) leave();
+  trail = rest;
+  if (top) reached = 'back';
+  show();
 }
 
 /** A record the server answers under another id than asked: an old link opened through the map kept at the migration, as
@@ -491,6 +606,24 @@ export function artistMoved(source: string, from: string, to: string) {
   const moved = new Map([false, true].map((tracks) => [artistSubject(source, from, tracks), artistSubject(source, to, tracks)]));
   if (!panel.viewed || !moved.has(panel.viewed)) return;
   trail = trail.map((t) => ({ ...t, names: t.names.map((x) => moved.get(x) ?? x) }));
+  show();
+}
+
+/** Cratarr's own artist joined into another (SCENARIOS-DC3 LVA.3, told by the one cache, lib/cache.svelte): their page and their
+ *  tracks' re-keyed to the one they went into in every level of the panel's history, viewed or not, and so in the address. */
+export function artistJoined(from: string, to: string) {
+  const moved = new Map([false, true].map((tracks) => [artistSubject('cratarr', from, tracks), artistSubject('cratarr', to, tracks)]));
+  if (!trail.some((t) => t.names.some((x) => moved.has(x)))) return;
+  trail = trail.map((t) => ({ ...t, names: t.names.map((x) => moved.get(x) ?? x) }));
+  show();
+}
+
+/** A label joined into another (SCENARIOS-DC3 LVA.3's label row, MATCH.8 (e); told by the one cache, lib/cache.svelte): its page
+ *  re-keyed to the one it went into in every level of the panel's history, viewed or not, and so in the address. */
+export function labelJoined(from: string, to: string) {
+  const was = `${LABEL}${from}`;
+  if (!trail.some((t) => t.names.includes(was))) return;
+  trail = trail.map((t) => ({ ...t, names: t.names.map((x) => (x === was ? `${LABEL}${to}` : x)) }));
   show();
 }
 

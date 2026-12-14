@@ -4,7 +4,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { LIST_ORDERS, PLAYLIST_ORDERS, PLAYLIST_ORDER_OF, playlistBy } = await import('../src/lib/playlistOrder.ts');
+const { LIST_ORDERS, PLAYLIST_ORDERS, playlistBy } = await import('../src/lib/playlistOrder.ts');
+const { columnOrder } = await import('../src/lib/lists.ts');
 
 type P = { id: string; name: string; count: number; dead?: number };
 const p = (id: string, count = 1, dead = 0): P => ({ id, name: id, count, dead });
@@ -48,6 +49,6 @@ test('the others as before, turned round with the arrow', () => {
 });
 
 test('the table orders by Length, Last played and Missing; not by Genres, Changed or Unplayed', () => {
-  assert.deepEqual(Object.keys(PLAYLIST_ORDER_OF).sort(), ['lastPlayed', 'length', 'missing']);
-  for (const id of ['genres', 'changed', 'unplayed']) assert.equal(PLAYLIST_ORDER_OF[id], undefined);
+  for (const id of ['length', 'lastPlayed', 'missing']) assert.equal(columnOrder('playlists', id), id);
+  for (const id of ['genres', 'changed', 'unplayed']) assert.equal(columnOrder('playlists', id), undefined);
 });

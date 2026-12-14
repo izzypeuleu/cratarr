@@ -7,11 +7,13 @@ export const GB = 1e9;
 
 /** An account's room as the server says it (`/api/me`, `/api/users`): its size and what counts against it, in bytes, and
  *  whether it is full. None for an administrator, or where it could not be read. */
-export type Room = { size: number; used: number; full: boolean };
+import type { Room } from './generated/Room';
+export type { Room };
 
 /** The disk floor (`/api/settings/floor`): the floor in GB, the lowest free space where users' music lands in bytes (none where
- *  it cannot be read), and whether the server is short of space. */
-export type Floor = { gb: number; free: number | null; short: boolean };
+ *  it cannot be read), and whether the server is short of space; with none saved (PL4), `default` and its reason in the server's
+ *  words (`why`). */
+export type Floor = { gb: number; free: number | null; short: boolean; default?: boolean; why?: string };
 
 /** The decimals a room in GB is set with (OQ-R5: decimal GB; the panel's whole), at most to the byte. */
 function placesOf(gb: number): number {
@@ -40,8 +42,10 @@ export const gbOfRoom = (room: Room) => String(room.size / GB);
 /** Free space in words: TB from a thousand GB, else whole GB, cut down, never rounded up past the floor. */
 const freeText = (b: number) => (b >= 1e12 ? `${Math.floor(b / 1e11) / 10} TB` : `${Math.floor(b / GB)} GB`);
 
-/** The floor's row in Settings: its value, the free space in its line, warned while short; none with Cratarr out of reach. */
+/** The floor's row in Settings: its value, its line (where none is saved "Default" and the server's reason, PL4; the free space),
+ *  warned while short; none with Cratarr out of reach. */
 export function floorRow(f: Floor | null | undefined, away = false): { value: string; line: string | null; tone: 'warn' | null } | null {
   if (away || !f) return null;
-  return { value: `${f.gb} GB`, line: f.free === null ? null : `${freeText(f.free)} free`, tone: f.short ? 'warn' : null };
+  const parts = [...(f.default ? ['Default', f.why] : []), f.free === null ? null : `${freeText(f.free)} free`].filter((x): x is string => !!x);
+  return { value: `${f.gb} GB`, line: parts.join(' · ') || null, tone: f.short ? 'warn' : null };
 }

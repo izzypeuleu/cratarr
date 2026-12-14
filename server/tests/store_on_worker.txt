@@ -1,0 +1,35 @@
+# SCENARIOS-ST1.6: every call to a store's blocking method from an async fn, outside spawn_blocking, a crate's own blocking(…) and
+# Store's three calls (read / write / read_own), by file and function. Read by cratarr-domain's tests/store_on_worker.rs
+# (`no_store_lock_on_an_async_worker`). The count only falls: a new line fails, and a line gone fails until the list loses it. The
+# four stores moved in 0.18 (catalogue, library, userdata, sessions) are never listed; the lines left are 0.19's, which empties the list.
+# FILE | FUNCTION | STORE | COUNT
+crates/app/src/app/core/upgrade.rs | journal | journal | 1
+crates/base/src/app/follow.rs | apply | journal | 1
+crates/base/src/app/follow.rs | catch_up | journal | 2
+crates/base/src/app/follow.rs | undo | journal | 1
+crates/crates/src/app/crates.rs | follow_tracks | journal | 1
+crates/incoming/src/app/file_runs.rs | undo_on | journal | 1
+crates/incoming/src/app/incoming/replace.rs | finish_from_copy | journal | 1
+crates/incoming/src/app/incoming/replace.rs | replacing_from_copy | journal | 3
+crates/incoming/src/app/incoming/replace.rs | replacing | journal | 3
+crates/incoming/src/app/incoming/replace.rs | undo_from_copy | journal | 3
+crates/incoming/src/app/incoming/replace.rs | undo_replace | journal | 1
+crates/incoming/src/app/incoming.rs | carry_play_data | journal | 1
+crates/incoming/src/app/incoming.rs | catch_up | journal | 1
+crates/incoming/src/app/incoming.rs | copying | journal | 2
+crates/incoming/src/app/incoming.rs | delete_listed | journal | 2
+crates/incoming/src/app/incoming.rs | deliver_requests | journal | 1
+crates/incoming/src/app/incoming.rs | fate_of | journal | 1
+crates/incoming/src/app/incoming.rs | finish_copy | journal | 1
+crates/incoming/src/app/incoming.rs | finish_undos | journal | 2
+crates/incoming/src/app/incoming.rs | handle | journal | 3
+crates/incoming/src/app/incoming.rs | keep_fetching | journal | 1
+crates/incoming/src/app/incoming.rs | keep_moving | journal | 3
+crates/incoming/src/app/incoming.rs | purge_trash | journal | 1
+crates/incoming/src/app/incoming.rs | put_back_undo | journal | 1
+crates/incoming/src/app/incoming.rs | reconcile | journal | 4
+crates/incoming/src/app/incoming.rs | undo_copy | journal | 3
+crates/incoming/src/app/incoming.rs | undo_delete | journal | 1
+crates/incoming/src/app/incoming.rs | undo_keep | journal | 1
+crates/playlists/src/app/playlists.rs | undo | journal | 2
+crates/requests/src/app/requests.rs | reject | journal | 1

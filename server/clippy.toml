@@ -1,0 +1,19 @@
+# H5 (SCENARIOS-S3; the owner 2026-12-01: "No lock held across slow work"): no lock guard held across an `.await`.
+# Clippy's await_holding_lock covers std's and parking_lot's guards; this list gives await_holding_invalid_type tokio's, so a tokio
+# guard alive at an `.await` (a spawn_blocking hop is one) fails the lint. A hold kept on purpose carries, beside it:
+#   #[allow(clippy::await_holding_invalid_type, reason = "<why it is one at a time by design>")]
+# `rt.sh locks` runs these two lints alone over the workspace.
+await-holding-invalid-types = [
+    "tokio::sync::MutexGuard",
+    "tokio::sync::OwnedMutexGuard",
+    "tokio::sync::MappedMutexGuard",
+    "tokio::sync::RwLockReadGuard",
+    "tokio::sync::RwLockWriteGuard",
+    "tokio::sync::OwnedRwLockReadGuard",
+    "tokio::sync::OwnedRwLockWriteGuard",
+    "tokio::sync::RwLockMappedWriteGuard",
+]
+
+# Cognitive complexity per function (0.19, decision 0114: Sonar's definition and its default limit), scored by
+# clippy::cognitive_complexity in the Dockerfile's complexity-server stage alone; complexity.txt is its ratchet.
+cognitive-complexity-threshold = 15

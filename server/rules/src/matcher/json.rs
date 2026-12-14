@@ -335,10 +335,48 @@ pub fn hits(hits: &[Hit]) -> String {
     out
 }
 
+/// A list of strings as JSON (`["…", …]`), each escaped as [`parse`] reads it back: a quote, a backslash and the control
+/// characters (as `\uXXXX`). For the page's ask of a genre's other names (`matcher_genre_aliases`).
+pub fn strings<S: AsRef<str>>(list: &[S]) -> String {
+    let mut out = String::from("[");
+    for (k, s) in list.iter().enumerate() {
+        if k > 0 {
+            out.push(',');
+        }
+        out.push('"');
+        for c in s.as_ref().chars() {
+            match c {
+                '"' => out.push_str("\\\""),
+                '\\' => out.push_str("\\\\"),
+                c if (c as u32) < 0x20 => {
+                    out.push_str("\\u00");
+                    for d in [(c as u32) >> 4, (c as u32) & 0xf] {
+                        out.push(char::from_digit(d, 16).unwrap_or('0'));
+                    }
+                }
+                c => out.push(c),
+            }
+        }
+        out.push('"');
+    }
+    out.push(']');
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::matcher::{How, Index};
+
+    #[test]
+    fn a_list_of_strings_reads_back_as_written() {
+        let list = ["Drum 'n' Bass", "say \"hi\"", "back\\slash", "tab\there", "Bj\u{f6}rk"];
+        let v = parse(strings(&list).as_bytes()).expect("JSON");
+        let back: Vec<&str> = v.as_arr().expect("a list").iter().map(|x| x.as_str().expect("a string")).collect();
+        assert_eq!(back, list);
+        assert_eq!(strings::<&str>(&[]), "[]");
+        assert_eq!(strings(&crate::matcher::aliases::genre("Drum and Bass")), r#"["Drum & Bass","Drum 'n' Bass","DnB","D&B"]"#);
+    }
 
     #[test]
     fn the_pages_shapes_are_read() {

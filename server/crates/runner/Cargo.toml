@@ -1,0 +1,35 @@
+[package]
+name = "cratarr-runner"
+description = "Cratarr's job runner: its jobs as rows in the journal's file, their states and words, the resources they take turns on"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[features]
+# Test helpers and hooks, for the tests of the crates above: only dev-dependencies turn it on (SPLIT-PLAN 5.4).
+test-utils = ["cratarr-store/test-utils", "dep:ts-rs"]
+
+[dependencies]
+cratarr-store.workspace = true
+# What waits and why (SCENARIOS-RN2 RN2.3): the pure core's decisions (`cratarr_domain::waits`).
+cratarr-domain.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+# SE3: named directly, the re-export chain gone
+cratarr-core.workspace = true
+# The page's types: a job as its pages read it (test-utils only).
+ts-rs = { workspace = true, optional = true }
+
+[dev-dependencies]
+ts-rs.workspace = true
+cratarr-test-utils.workspace = true
+cratarr-store = { workspace = true, features = ["test-utils"] }
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

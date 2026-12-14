@@ -40,7 +40,6 @@
   import { hold } from './hold';
   import { albumSubject, viewPlaylist } from './panel.svelte';
   import { CRATE, crates, loadCrates, queueCrate } from './crates.svelte';
-  import HeartSheet from './HeartSheet.svelte';
   import { BANDCAMP } from './bandcampPreview';
   import { player } from './live.svelte';
   import { decelerate, reducedMotion, SHEET_IN, SHEET_OUT } from './motion';
@@ -51,6 +50,7 @@
   import { mine } from './mySettings.svelte';
   import { prefs } from './prefs.svelte';
   import { ACCEPTED_MS, requestsShown, stillComing, withRequests } from './queueRequests';
+  import { lockScroll } from './scrollLock';
 
   /** `screen`: over the whole window, as the other sheets (opened from the mini-player, the owner 2026-10-25: it was
    *  held inside the bar); else over the full player that holds it. */
@@ -219,7 +219,7 @@
   // Swipe left removes (this device; lib/swipe.ts): the row slides out, then the track leaves the queue. Remove shows
   // in the strip it uncovers (lib/SwipeBehind).
   const REMOVE = { icon: 'trash', label: 'Remove', danger: true } as const;
-  // A long press on the playing card's heart: Favourite and Exclude globally (lib/HeartSheet; no crate Excludes in the
+  // A long press on the playing card's heart: Favourite and Exclude globally (the one track sheet at its Feel step, TK1; no crate Excludes in the
   // Queue sheet, the owner).
   let heartMenu = $state(false);
   const removeSwiped = (i: number) => {
@@ -260,6 +260,10 @@
    *  stands in here, then as the queue's own entry says (`asked_by`). */
   const ASKER_STAYS = true;
   const timesQueued = (id: string) => np?.upcoming.filter((t) => t.id === id).length ?? 0;
+  // Open, the page behind stays still (lib/scrollLock).
+  $effect(() => {
+    if (np) return lockScroll();
+  });
 </script>
 
 <!-- A row's cover; held, its track plays until the finger lifts (lib/preview.svelte.ts), ringed meanwhile. -->
@@ -287,7 +291,7 @@
 <!-- Finamp's row heart (lib/RowHeart.svelte): a tap opens its playlists, a long-press makes it a favourite or not. -->
 {#snippet rowHeart(t: MenuTrack)}
   <!-- None for the device's own music (local mode, decision 0052). -->
-  {#if t.source !== 'device'}<RowHeart source={t.source} id={t.id} name={t.name} artist={t.artist} cover={t.album_id ? albumCoverUrl(t.source, t.album_id) : null} onopen={() => showMenu({ track: t, start: 'lists', queue: null })} />{/if}
+  {#if t.source !== 'device'}<RowHeart source={t.source} id={t.id} name={t.name} artist={t.artist} album={t.album_id} onopen={() => showMenu({ track: t, start: 'lists', queue: null })} />{/if}
 {/snippet}
 
 {#if np}
@@ -534,7 +538,8 @@
   <SubjectMenu subject={fromMenu} onclose={() => (fromMenu = null)} />
 {/if}
 {#if heartMenu && np}
-  <HeartSheet track={np} cover={src} favourite={{ on: favorite(), disabled: pending() || np.favorite === null, flip: toggleFavorite }} onclose={() => (heartMenu = false)} />
+  <!-- The one track sheet at its Feel step (TK1); no crate Excludes from the Queue sheet's heart (the owner). -->
+  <TrackMenu start="feel" onclose={() => (heartMenu = false)} />
 {/if}
 {#if switching}
   <QueuesSheet onclose={() => (switching = false)} />

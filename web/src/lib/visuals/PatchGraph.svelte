@@ -66,6 +66,7 @@
   import { MUSIC_SIGNALS, musicModuleFor, SIGNAL_OUT } from './music-signals';
   import { fits } from './ports';
   import { applyEdit } from './patch-edits';
+  import { wordsFound } from '../search';
   import {
     CABLE_OPACITY_MIN,
     cableOpacity,
@@ -781,10 +782,9 @@
 
   // The module browser: its search; where a module added goes (the view's centre, or right of the one picked).
   let query = $state('');
-  const music = $derived.by(() => {
-    const q = query.trim().toLowerCase();
-    return MUSIC_SIGNALS.filter((sg) => !q || sg.label.toLowerCase().includes(q) || 'music'.includes(q));
-  });
+  // Found as every search finds (lib/search's wordsFound: one way to match words, plans.md 0.19), each by its label and the
+  // word "Music" as one name, so "music" finds them all.
+  const music = $derived.by(() => wordsFound(query, MUSIC_SIGNALS, (sg) => [sg.label, 'Music']));
   let vp = { x: 0, y: 0, zoom: 1 };
   function addModule(type: string, knobs: Record<string, number>, base: string) {
     menu = null;
@@ -982,13 +982,13 @@
     </div>
   </MenuSheet>
 {:else if menu?.kind === 'browser'}
-  {@const q = query.trim().toLowerCase()}
+  {@const q = query.trim()}
   <MenuSheet label="Add a module" title="Add a module" onclose={() => (menu = null)} over>
     <div class="browser">
       <!-- svelte-ignore a11y_autofocus -->
       <input class="search" type="search" placeholder="Search" aria-label="Search modules" bind:value={query} autofocus={!coarse} />
       {#each CATEGORIES as cat (cat)}
-        {@const list = typesOf(cat, types).filter((t) => !q || labelOf(t).toLowerCase().includes(q))}
+        {@const list = wordsFound(query, typesOf(cat, types), labelOf)}
         {#if list.length || !q}
           {@const pinned = !!top?.pins.includes(categoryPin(cat))}
           <div class="section">

@@ -89,7 +89,7 @@
   // Asked again only when what it counts changes, not when its cut moves (lib/likeCurveAsk curveKey).
   const curveAsk = $derived.by((): CurveAsk | null => {
     const v = condition.value;
-    return v.kind === 'like' ? { of: v.of, within: within ?? [], without: hiddenLibraries(), fresh: !!v.fresh, weights: v.weights, own: !!v.own, mode: v.mode } : null;
+    return v.kind === 'like' ? { of: v.of, within: within ?? [], without: hiddenLibraries(), fresh: !!v.fresh, weights: v.weights, own: !!v.own, records: !!v.records, mode: v.mode ?? undefined } : null;
   });
   const curveAt = $derived(curveAsk && curveKey(curveAsk));
   $effect(() => {
@@ -120,8 +120,10 @@
     let s = '';
     if (v.kind === 'yes') s = 'yes';
     // Cut by how alike (a quick crate's, 0.11): its floor, the handle's while dragged.
-    else if (v.kind === 'like' && v.min !== undefined) s = `at least ${dragged !== null && curve ? minAt(curve, dragged) : v.min}% alike`;
+    else if (v.kind === 'like' && v.min != null) s = `at least ${dragged !== null && curve ? minAt(curve, dragged) : v.min}% alike`;
     else if (v.kind === 'like') s = `the closest ${dragged ?? v.count}`;
+    // Home's moment (made when asked for): the tracks nearest it, as a like's closest.
+    else if (v.kind === 'moment') s = `the closest ${v.count}`;
     // The Library's types (0.13): or within the release types, and across (lib/recordTypeRules).
     else if (v.kind === 'any_of' && axis?.key === 'type' && v.values.length) s = typesSaid(v.values, layerIn(axis), shown);
     else if (v.kind === 'any_of' || v.kind === 'all_of') {
@@ -283,9 +285,9 @@
           <div class="near">
             <LikeCurve
               curve={c}
-              count={l.min !== undefined ? cutAt(c, l.min, l.count) : l.count}
+              count={l.min != null ? cutAt(c, l.min, l.count) : l.count}
               onpreview={(n) => (dragged = n)}
-              onchange={(n) => change({ value: l.min !== undefined ? { ...l, min: minAt(c, n), count: countCut(c, n) } : { ...l, count: n } })}
+              onchange={(n) => change({ value: l.min != null ? { ...l, min: minAt(c, n), count: countCut(c, n) } : { ...l, count: n } })}
             />
           </div>
         {/if}

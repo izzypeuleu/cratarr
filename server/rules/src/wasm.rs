@@ -27,6 +27,135 @@ pub extern "C" fn brake_accel(v0: f64, to: f64, length: f64, t: f64) -> f64 {
     crate::brake::accel(v0, to, length, t)
 }
 
+// Levelling (SCENARIOS-TP18): plain numbers in and out. A dB not known is NaN; booleans are 0 or 1. The page compares the
+// neighbours' album ids itself (an id's equality, not a rule) and hands this the facts.
+#[cfg(feature = "wasm-brake")]
+fn level_of(track: f64, album: f64, album_wise: u32, typical: u32) -> crate::level::Level {
+    use crate::level::{Downs, Unknown};
+    let known = |x: f64| (!x.is_nan()).then_some(x);
+    let unknown = if typical != 0 { Unknown::Typical } else { Unknown::Untouched };
+    crate::level::level(Downs { track: known(track), album: known(album) }, album_wise != 0, unknown)
+}
+
+#[cfg(feature = "wasm-brake")]
+#[unsafe(no_mangle)]
+pub extern "C" fn level_factor(track: f64, album: f64, album_wise: u32, typical: u32) -> f64 {
+    level_of(track, album, album_wise, typical).factor
+}
+
+#[cfg(feature = "wasm-brake")]
+#[unsafe(no_mangle)]
+pub extern "C" fn level_shown_db(track: f64, album: f64, album_wise: u32, typical: u32) -> f64 {
+    level_of(track, album, album_wise, typical).shown_db
+}
+
+#[cfg(feature = "wasm-brake")]
+#[unsafe(no_mangle)]
+pub extern "C" fn level_known(track: f64, album: f64, album_wise: u32, typical: u32) -> u32 {
+    u32::from(level_of(track, album, album_wise, typical).known)
+}
+
+/// `has_album`: the playing track has an album; `prev_of`/`next_of`: that neighbour is there, of the same album id, and no lane's.
+#[cfg(feature = "wasm-brake")]
+#[unsafe(no_mangle)]
+pub extern "C" fn level_album_wise(has_album: u32, prev_of: u32, next_of: u32, shuffled: u32) -> u32 {
+    use crate::level::Neighbour;
+    let a = (has_album != 0).then_some("a");
+    let n = |of: u32| (of != 0).then_some(Neighbour { album: a, lane: false });
+    u32::from(crate::level::album_wise(a, n(prev_of), n(next_of), shuffled != 0))
+}
+
+#[cfg(feature = "wasm-brake")]
+#[unsafe(no_mangle)]
+pub extern "C" fn level_switch_ms() -> u32 {
+    crate::level::SWITCH_MS
+}
+
+// Where tracks added by hand go (decision 0033, amended): the queue's lanes as one byte each, written by the page into room it
+// asks for (`queue_alloc`) and frees after the call (`queue_free`, the same length). 0 the queue's own, 1 added by hand,
+// 2 Radio's, 3 Autoplay's, anything else a lane not known here.
+#[cfg(feature = "wasm-brake")]
+#[unsafe(no_mangle)]
+pub extern "C" fn queue_alloc(len: usize) -> *mut u8 {
+    Box::into_raw(vec![0u8; len].into_boxed_slice()) as *mut u8
+}
+
+/// # Safety
+/// `ptr` and `len` as `queue_alloc` gave them, once.
+#[cfg(feature = "wasm-brake")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn queue_free(ptr: *mut u8, len: usize) {
+    if !ptr.is_null() {
+        drop(unsafe { Box::from_raw(core::ptr::slice_from_raw_parts_mut(ptr, len)) });
+    }
+}
+
+/// The place [`crate::add_place`] gives: `current` the playing track's place, below 0 when nothing plays; `last` 1 for Add to
+/// queue, 0 for Play next.
+///
+/// # Safety
+/// `ptr` and `len` room from `queue_alloc`, its bytes written (or `len` 0).
+#[cfg(feature = "wasm-brake")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn add_place(ptr: *const u8, len: usize, current: i32, last: u32) -> u32 {
+    use crate::ByHand;
+    let by = if last != 0 { ByHand::Last } else { ByHand::Next };
+    crate::add_place(&lanes_of(ptr, len), usize::try_from(current).ok(), by) as u32
+}
+
+/// The most tracks a queue holds ([`crate::QUEUE_MOST`]): a Play over it lets the oldest played go.
+#[cfg(feature = "wasm-brake")]
+#[unsafe(no_mangle)]
+pub extern "C" fn queue_most() -> u32 {
+    crate::QUEUE_MOST as u32
+}
+
+/// Where a track tapped in the queue plays ([`crate::jump_place`]): `current` the playing track's place, below 0 when none.
+#[cfg(feature = "wasm-brake")]
+#[unsafe(no_mangle)]
+pub extern "C" fn jump_place(current: i32, target: u32, len: u32) -> u32 {
+    crate::jump_place(usize::try_from(current).ok(), target as usize, len as usize) as u32
+}
+
+/// The lanes the page wrote at `ptr`, one byte each.
+#[cfg(feature = "wasm-brake")]
+fn lanes_of(ptr: *const u8, len: usize) -> Vec<crate::Lane> {
+    use crate::Lane;
+    let bytes = if ptr.is_null() || len == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(ptr, len) } };
+    bytes
+        .iter()
+        .map(|b| match b {
+            0 => Lane::Own,
+            1 => Lane::Next,
+            2 => Lane::Radio,
+            3 => Lane::Autoplay,
+            _ => Lane::Other,
+        })
+        .collect()
+}
+
+/// The queue [`crate::play_now`] makes, as room the page frees (`queue_free(ptr, 4 × (2 + 2 × count))`): little-endian u32s,
+/// the count, the place that starts, then each track's place before and its lane (the bytes `queue_alloc`'s lanes use).
+///
+/// # Safety
+/// `ptr` and `len` room from `queue_alloc`, its bytes written (or `len` 0).
+#[cfg(feature = "wasm-brake")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn play_now(ptr: *const u8, len: usize, current: i32, added: u32, start: u32, most: u32) -> *mut u8 {
+    use crate::Lane;
+    let made = crate::play_now(&lanes_of(ptr, len), usize::try_from(current).ok(), added as usize, start as usize, most as usize);
+    let byte = |l: Lane| match l {
+        Lane::Own => 0u32,
+        Lane::Next => 1,
+        Lane::Radio => 2,
+        Lane::Autoplay => 3,
+        Lane::Other => 4,
+    };
+    let words = [made.order.len() as u32, made.at as u32].into_iter().chain(made.order.iter().flat_map(|p| [p.from as u32, byte(p.lane)]));
+    let bytes: Vec<u8> = words.flat_map(u32::to_le_bytes).collect();
+    Box::into_raw(bytes.into_boxed_slice()) as *mut u8
+}
+
 #[cfg(feature = "wasm-matcher")]
 mod matcher_exports {
     // The matcher (0.12: one matcher, the owner 2026-10-30): JSON over the module's memory, no bindings. The page asks for
@@ -106,6 +235,22 @@ mod matcher_exports {
             return core::ptr::null_mut();
         };
         let body = json::hits(&index.query(&q, limit));
+        let mut out = Vec::with_capacity(4 + body.len());
+        out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        out.extend_from_slice(body.as_bytes());
+        Box::into_raw(out.into_boxed_slice()) as *mut u8
+    }
+
+    /// A genre's other names (`aliases::genre`: the built-in groups the server's search reads too), for the page's searches of
+    /// words (one way to match words, 0.19): the word as UTF-8 in, a JSON list of strings out behind its length (as a query's
+    /// answer); an empty list for a word in no group, or bytes that are not UTF-8.
+    ///
+    /// # Safety
+    /// `ptr` holds `len` bytes.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn matcher_genre_aliases(ptr: *const u8, len: usize) -> *mut u8 {
+        let word = core::str::from_utf8(unsafe { input(ptr, len) }).unwrap_or("");
+        let body = json::strings(&crate::matcher::aliases::genre(word));
         let mut out = Vec::with_capacity(4 + body.len());
         out.extend_from_slice(&(body.len() as u32).to_le_bytes());
         out.extend_from_slice(body.as_bytes());
@@ -538,6 +683,188 @@ mod index_exports {
             None => s.anew_by_another(0),
         };
         u32::from(s.whole) | u32::from(s.stopped) << 1 | s.lost.min(255) << 8 | s.failed.min(255) << 16
+    }
+
+    /// A credit as one text (`names::credit_text`, NAMES.24's one formatter, CRED.27), from `{"entries": [{"name": …, "phrase": …}]}`
+    /// as JSON, each entry's phrase printed after it; null where it cannot be read.
+    ///
+    /// # Safety
+    /// `ptr` holds `len` bytes.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn credit_text(ptr: *const u8, len: usize) -> *mut u8 {
+        #[derive(serde::Deserialize)]
+        struct Entry {
+            name: String,
+            #[serde(default)]
+            phrase: Option<String>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Credit {
+            entries: Vec<Entry>,
+        }
+        let Ok(c) = serde_json::from_slice::<Credit>(unsafe { input(ptr, len) }) else { return core::ptr::null_mut() };
+        let entries: Vec<(&str, Option<&str>)> = c.entries.iter().map(|e| (e.name.as_str(), e.phrase.as_deref())).collect();
+        answer(crate::names::credit_text(&entries).as_bytes())
+    }
+
+    /// A track's title as shown beside its credit (`names::title_shown`, CRED.28), from `{"title": …, "featured": [names]}` as
+    /// JSON: the bracket naming a guest the credit features goes, every other part stays; null where it cannot be read.
+    ///
+    /// # Safety
+    /// `ptr` holds `len` bytes.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn title_shown(ptr: *const u8, len: usize) -> *mut u8 {
+        #[derive(serde::Deserialize)]
+        struct Asked {
+            title: String,
+            #[serde(default)]
+            featured: Vec<String>,
+        }
+        let Ok(a) = serde_json::from_slice::<Asked>(unsafe { input(ptr, len) }) else { return core::ptr::null_mut() };
+        let featured: Vec<&str> = a.featured.iter().map(String::as_str).collect();
+        answer(crate::names::title_shown(&a.title, &featured).as_bytes())
+    }
+
+    /// The one order (`lists::order`, LK5; LO1: the Library orders through it, as the device does), from `{"field": …, "down": …,
+    /// "items": [facts]}` as JSON (`lists::OrderAsked`): the items' places in their order as a JSON array; null where it cannot be
+    /// read or no list orders by the field.
+    ///
+    /// # Safety
+    /// `ptr` holds `len` bytes.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn order(ptr: *const u8, len: usize) -> *mut u8 {
+        let Ok(asked) = serde_json::from_slice::<crate::lists::OrderAsked>(unsafe { input(ptr, len) }) else { return core::ptr::null_mut() };
+        asked.answer().and_then(|places| serde_json::to_vec(&places).ok()).map_or(core::ptr::null_mut(), |json| answer(&json))
+    }
+
+    /// Whether a record (or a track) is on (`lists::record_on`, LC9), from `{"libraries": [keys] | null, "off": [keys]}` as JSON
+    /// (`lists::RecordOnAsked`): 1 on, 0 off, 2 where it cannot be read.
+    ///
+    /// # Safety
+    /// `ptr` holds `len` bytes.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn record_on(ptr: *const u8, len: usize) -> u32 {
+        serde_json::from_slice::<crate::lists::RecordOnAsked>(unsafe { input(ptr, len) }).map_or(2, |asked| u32::from(asked.answer()))
+    }
+
+    /// A device's copy of 0.17's filters as 0.18 keeps them (`lists::filters_018`, UG1): from the copy's `filters` (`{<key>:
+    /// {conditions, on}}`) as JSON, `{"filters": {<place>: {conditions, on}}, "dropped": [...]}`; null where it cannot be read. The
+    /// 0.18 page reads a 0.17 copy through it once, as the step moved the account's (one rule, T-DC1b-32).
+    ///
+    /// # Safety
+    /// `ptr` holds `len` bytes.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn filters_018(ptr: *const u8, len: usize) -> *mut u8 {
+        let Ok(old) = serde_json::from_slice::<std::collections::BTreeMap<String, crate::lists::Filter<serde_json::Value>>>(unsafe { input(ptr, len) }) else {
+            return core::ptr::null_mut();
+        };
+        serde_json::to_vec(&crate::lists::filters_018(old)).map_or(core::ptr::null_mut(), |json| answer(&json))
+    }
+
+    /// The page's two asks of the one order and the one record-on rule (LO1, LK5, LC9), through the exports as the page calls them:
+    /// the shared vectors' every case answered as `lists` answers it. Red first: neither was exported (the page kept its own four
+    /// collations and `recordOn`).
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use serde::Deserialize;
+
+        /// The page's call: its JSON written into room the module gave, the answer read back by its length and freed.
+        fn asked(json: &serde_json::Value, call: unsafe extern "C" fn(*const u8, usize) -> *mut u8) -> Option<serde_json::Value> {
+            let bytes = json.to_string().into_bytes();
+            let room = index_alloc(bytes.len());
+            unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), room, bytes.len()) };
+            let out = unsafe { call(room, bytes.len()) };
+            unsafe { index_free(room, bytes.len()) };
+            if out.is_null() {
+                return None;
+            }
+            let len = u32::from_le_bytes(unsafe { core::slice::from_raw_parts(out, 4) }.try_into().unwrap()) as usize;
+            let body = unsafe { core::slice::from_raw_parts(out.add(4), len) }.to_vec();
+            unsafe { index_free(out, 4 + len) };
+            Some(serde_json::from_slice(&body).unwrap())
+        }
+
+        fn on(json: &serde_json::Value) -> u32 {
+            let bytes = json.to_string().into_bytes();
+            let room = index_alloc(bytes.len());
+            unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), room, bytes.len()) };
+            let got = unsafe { record_on(room, bytes.len()) };
+            unsafe { index_free(room, bytes.len()) };
+            got
+        }
+
+        #[derive(Deserialize)]
+        struct Vectors {
+            cases: Vec<Case>,
+        }
+
+        #[derive(Deserialize)]
+        struct Case {
+            name: String,
+            items: Vec<serde_json::Value>,
+            orders: Vec<Order>,
+        }
+
+        #[derive(Deserialize)]
+        struct Order {
+            field: String,
+            down: bool,
+            ids: Vec<String>,
+        }
+
+        #[derive(Deserialize)]
+        struct OnCase {
+            name: String,
+            libraries: Option<Vec<String>>,
+            off: Vec<String>,
+            on: bool,
+        }
+
+        #[test]
+        fn the_page_asks_the_one_order_and_the_one_record_on_rule_through_the_wasm() {
+            let v: Vectors = serde_json::from_str(include_str!("../../../shared/order-vectors.json")).unwrap();
+            for case in &v.cases {
+                for o in &case.orders {
+                    let ask = serde_json::json!({ "field": o.field, "down": o.down, "items": case.items });
+                    let way = if o.down { "down" } else { "up" };
+                    let places = asked(&ask, order).unwrap_or_else(|| panic!("{} {} {way}: no answer from the export", case.name, o.field));
+                    let ids: Vec<&str> = places.as_array().unwrap().iter().map(|p| case.items[p.as_u64().unwrap() as usize]["id"].as_str().unwrap()).collect();
+                    assert_eq!(ids, o.ids, "{} {} {way}", case.name, o.field);
+                }
+            }
+            assert_eq!(asked(&serde_json::json!({ "field": "nonsense", "items": [] }), order), None, "an order no list has");
+            assert_eq!(asked(&serde_json::json!("not an ask"), order), None, "what cannot be read");
+            let cases: Vec<OnCase> = serde_json::from_str(include_str!("../tests/vectors/record_on.json")).unwrap();
+            for c in &cases {
+                assert_eq!(on(&serde_json::json!({ "libraries": c.libraries, "off": c.off })), u32::from(c.on), "{}", c.name);
+            }
+            assert_eq!(on(&serde_json::json!({ "off": [] })), 1, "LC9 (d): a list entry with no library at all is on");
+            assert_eq!(on(&serde_json::json!(7)), 2, "what cannot be read");
+        }
+
+        /// UG1's device half, the rules side: a device's 0.17 copy (the Given's, as `cratarr-prefs` and `PAGE_PREFS<who>` hold it)
+        /// read through the export lands where the step lands the account's: on its places, the stale `crate` dropped and named.
+        /// Red first: the copy came back as it was.
+        #[test]
+        fn a_017_filter_copy_is_read_into_018s_places_through_the_wasm() {
+            let copy = serde_json::json!({
+                "library": { "conditions": [{ "axis": "type", "not": false, "value": { "kind": "any_of", "values": ["album"] } }], "on": ["favourites", "here"] },
+                "playlists": { "conditions": [], "on": ["mine"] },
+                "playlist": { "conditions": [], "on": ["unplayed"] },
+                "discover": { "conditions": [], "on": ["no-monitored", "no-library-artists"] },
+                "spotify": { "conditions": [], "on": ["no-in", "no-partly"] },
+                "crate": { "conditions": [], "on": [] },
+            });
+            let got = asked(&copy, filters_018).expect("an answer from the export");
+            let places: Vec<&str> = got["filters"].as_object().unwrap().keys().map(String::as_str).collect();
+            assert_eq!(places, ["discover", "library", "playlist", "playlists", "spotify"], "{got}");
+            assert_eq!(got["filters"]["library"]["on"], serde_json::json!(["favourites", "here"]));
+            assert_eq!(got["dropped"], serde_json::json!([{ "key": "crate" }]), "the stale key named");
+            let old = serde_json::from_value(copy).unwrap();
+            assert_eq!(got, serde_json::to_value(crate::lists::filters_018::<serde_json::Value>(old)).unwrap(), "the step's own rule");
+            assert_eq!(asked(&serde_json::json!("not a copy"), filters_018), None, "what cannot be read");
+        }
     }
 }
 

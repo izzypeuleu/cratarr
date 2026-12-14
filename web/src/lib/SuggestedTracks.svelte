@@ -14,8 +14,11 @@
   import SectionHead from './SectionHead.svelte';
   import { toast } from './toast.svelte';
   import { undos, withUndo } from './undo.svelte';
+  import { OneAsk, wasAborted } from './viewAsks.svelte';
 
-  let { id, name, count }: { id: string; name: string; count: number } = $props();
+  // `count`: the playlist's, as its view's values give it (lib/viewAsks' `shownValues`): a pushed state with the same playlist asks
+  // nothing again (SCENARIOS-0181.8).
+  let { id, name, count }: { id: string; name: string; count: number | null } = $props();
 
   /** How many show at a time. */
   const SHOW = 10;
@@ -29,15 +32,21 @@
   /** Bumped when something is turned down or comes back: what it learned is read again. */
   let turned = $state(0);
 
+  /** One ask in flight (SCENARIOS-0181.6): a new one aborts the one before, and the panel gone, its ask too. */
+  const asks = new OneAsk();
+  $effect(() => () => asks.stop());
+
   async function load(at: number) {
     const [c, n] = [crate, count];
     try {
-      const r = await crateRows(c, at, SHOW, undefined, undefined, undefined, { without: withoutFor(c) });
+      const r = await crateRows(c, at, SHOW, undefined, undefined, undefined, { without: withoutFor(c) }, null, asks.next());
       if (c !== crate || n !== count) return;
       rows = r.rows.filter((x) => x.id && !x.missing);
       source = r.source;
       total = r.total;
-    } catch {
+    } catch (e) {
+      // Aborted by a newer ask: it shows nothing, and is no error.
+      if (wasAborted(e)) return;
       rows = [];
     }
   }

@@ -1,14 +1,14 @@
 <script lang="ts">
   // Requests (decision 0070; laid out as Downloads, Insights, Health and Settings, the owner 2026-10-24): an index of
   // its lists, each its icon, its name, how many in a line, and ›. A tap opens the list in the panel (lib/RequestsPanel):
-  // beside the index on a roomy window, where one is always open (App), its row tinted; over it on a phone. Waiting for
-  // an answer only for those who answer requests.
+  // beside the index on a roomy window, where one is always open (App), its row tinted; over it on a phone. No Queue
+  // (SD3: no request waits for anyone's yes).
   import { panelBeside } from './lib/glass.svelte';
   import Icon from './lib/Icon.svelte';
   import Notice from './lib/Notice.svelte';
   import PageLoading from './lib/PageLoading.svelte';
   import { panel, REQUESTS, requestsOf, viewPlaylist } from './lib/panel.svelte';
-  import { answersRequests, listsShown, loadRequests, lookAtLidarr, requests, type RequestsList } from './lib/requests.svelte';
+  import { listsShown, loadRequests, lookAtLidarr, requests, type RequestsList } from './lib/requests.svelte';
   import { me } from './lib/me.svelte';
   import { loadSoulseek, soulseek } from './lib/soulseek.svelte';
 
@@ -19,7 +19,7 @@
     return () => clearInterval(t);
   });
 
-  const lists = $derived(listsShown(answersRequests(), me.admin, requests.view?.fetchers ?? []));
+  const lists = $derived(listsShown(me.admin, requests.view?.fetchers ?? []));
   // Soulseek's line (decision 0099): how many found to tick, and fetching.
   $effect(() => {
     if (me.admin) void loadSoulseek();
@@ -29,7 +29,6 @@
   function line(id: RequestsList): string | null {
     const v = requests.view;
     if (!v) return null;
-    if (id === 'waiting') return v.waiting?.length ? count(v.waiting.length, 'request waits', 'requests wait') : 'None waiting';
     if (id === 'soulseek') {
       const items = soulseek.view?.items;
       if (!items) return null;

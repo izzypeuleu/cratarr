@@ -22,7 +22,7 @@ globalThis.fetch = (async (input: string, init?: RequestInit) => {
 }) as typeof fetch;
 
 /** A draft of a crate that is there, kept beside one for a new crate. */
-const OLD = { name: 'From before', conditions: [] };
+const OLD = { name: 'From before', conditions: [], off: [] };
 
 const { accountLearnt } = await import('../../src/lib/account.ts');
 const { fittedCopy, HOME_HEADER, homePicture, localCovers } = await import('../../src/lib/localCovers.svelte.ts');
@@ -44,7 +44,7 @@ test('a crate draft begun here reaches the account, the whole of them as one val
   keepDraft('cr-1', OLD);
   await changesGo();
   sent.length = 0;
-  const draft = { name: 'Late nights', conditions: [] };
+  const draft = { name: 'Late nights', conditions: [], off: [] };
   keepDraft(null, draft);
   assert.deepEqual(keptDraft(null), draft, 'kept here as it goes');
   await changesGo();
@@ -62,7 +62,8 @@ test('a draft Saved or Cancelled leaves the account too', async () => {
 test('a crate started from a genre or a grab is a draft like any other', async () => {
   sent.length = 0;
   startCrate('Grabbed', [], { words: 'dub' });
-  assert.deepEqual(keptDraft(null), { name: 'Grabbed', conditions: [], words: 'dub' });
+  // Its libraries left out: none, where its start said none (0.18.12: the editor binds them).
+  assert.deepEqual(keptDraft(null), { name: 'Grabbed', conditions: [], off: [], words: 'dub' });
   forgetDraft(null);
 });
 
@@ -86,7 +87,8 @@ test("another account's drafts and picture give way to the ones of the account s
   };
   accountLearnt('bo');
   await answered();
-  assert.deepEqual(keptDraft(null), { name: 'From the tablet', conditions: [] });
+  // One kept before its libraries were: none left out (0.18.12).
+  assert.deepEqual(keptDraft(null), { name: 'From the tablet', conditions: [], off: [] });
   assert.equal(keptDraft('cr-1'), null, "the last account's is not shown");
   assert.equal(homePicture.held, 'data:image/jpeg;base64,QUJD');
   assert.ok(localCovers[HOME_HEADER], 'and it shows here as one chosen here does');

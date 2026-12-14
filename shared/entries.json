@@ -1,0 +1,460 @@
+{
+  "about": "The record sheet's entries (SCENARIOS-DC1 RS23), written by cratarr-domain's tests: each one's name in the answers, its title with its blank ({type}, {name}, {library}), its icon and its group, in the menu's order.",
+  "entries": [
+    {
+      "name": "play",
+      "title": "Play",
+      "icon": "play",
+      "group": "play",
+      "away": true
+    },
+    {
+      "name": "resume",
+      "title": "Resume",
+      "icon": "resume",
+      "group": "play",
+      "away": false
+    },
+    {
+      "name": "shuffle",
+      "title": "Shuffle",
+      "icon": "shuffle",
+      "group": "play",
+      "away": true
+    },
+    {
+      "name": "play_next",
+      "title": "Play next",
+      "icon": "playNext",
+      "group": "play",
+      "away": true
+    },
+    {
+      "name": "add_to_queue",
+      "title": "Add to queue",
+      "icon": "listAdd",
+      "group": "play",
+      "away": true
+    },
+    {
+      "name": "start_radio",
+      "title": "Start radio",
+      "icon": "radio",
+      "group": "play",
+      "away": false
+    },
+    {
+      "name": "snippet",
+      "title": "Play snippet",
+      "icon": "play",
+      "group": "play",
+      "away": false
+    },
+    {
+      "name": "want",
+      "title": "Want",
+      "icon": "circlePlus",
+      "group": "want",
+      "away": false
+    },
+    {
+      "name": "requested",
+      "title": "Requested",
+      "icon": "inbox",
+      "group": "want",
+      "away": false
+    },
+    {
+      "name": "view",
+      "title": "View {type}",
+      "icon": "squareArrowOutUpRight",
+      "group": "go",
+      "away": true
+    },
+    {
+      "name": "go_record",
+      "title": "Go to {type}",
+      "icon": "disc",
+      "group": "go",
+      "away": true
+    },
+    {
+      "name": "go_artist",
+      "title": "Go to {name}",
+      "icon": "user",
+      "group": "go",
+      "away": true
+    },
+    {
+      "name": "go_genre",
+      "title": "Go to {name}",
+      "icon": "swatch",
+      "group": "go",
+      "away": true
+    },
+    {
+      "name": "go_label",
+      "title": "Go to {name}",
+      "icon": "disc",
+      "group": "go",
+      "away": false
+    },
+    {
+      "name": "sounds_like",
+      "title": "Sounds like this",
+      "icon": "music",
+      "group": "go",
+      "away": false
+    },
+    {
+      "name": "other_versions",
+      "title": "Other versions",
+      "icon": "stack",
+      "group": "go",
+      "away": false
+    },
+    {
+      "name": "favourite",
+      "title": "Favourite",
+      "icon": "heart",
+      "group": "feel",
+      "away": true
+    },
+    {
+      "name": "rating",
+      "title": "Rating",
+      "icon": "star",
+      "group": "feel",
+      "away": true
+    },
+    {
+      "name": "exclude_everywhere",
+      "title": "Exclude this track everywhere",
+      "icon": "ban",
+      "group": "feel",
+      "away": true
+    },
+    {
+      "name": "exclude_artist_everywhere",
+      "title": "Exclude {name} everywhere",
+      "icon": "ban",
+      "group": "feel",
+      "away": true
+    },
+    {
+      "name": "exclude_from_crate",
+      "title": "Exclude from {name}",
+      "icon": "crateOut",
+      "group": "feel",
+      "away": false
+    },
+    {
+      "name": "not_in_crate",
+      "title": "{name} not in this crate",
+      "icon": "crateOut",
+      "group": "feel",
+      "away": true
+    },
+    {
+      "name": "pin",
+      "title": "Pin to top",
+      "icon": "pin",
+      "group": "feel",
+      "away": false
+    },
+    {
+      "name": "out_everywhere",
+      "title": "Out everywhere",
+      "icon": "ban",
+      "group": "feel",
+      "away": false
+    },
+    {
+      "name": "take_back",
+      "title": "Take back",
+      "icon": "ban",
+      "group": "feel",
+      "away": false
+    },
+    {
+      "name": "add_to_playlist",
+      "title": "Add to playlist",
+      "icon": "playlists",
+      "group": "collect",
+      "away": true
+    },
+    {
+      "name": "copy_to_mine",
+      "title": "Copy to my playlists",
+      "icon": "copyCheck",
+      "group": "collect",
+      "away": false
+    },
+    {
+      "name": "save_as_playlist",
+      "title": "Save as playlist",
+      "icon": "intoBox",
+      "group": "collect",
+      "away": false
+    },
+    {
+      "name": "start_crate",
+      "title": "Start a crate from it",
+      "icon": "crates",
+      "group": "collect",
+      "away": false
+    },
+    {
+      "name": "grab_crate",
+      "title": "Grab a crate",
+      "icon": "crates",
+      "group": "collect",
+      "away": false
+    },
+    {
+      "name": "download",
+      "title": "Download…",
+      "icon": "arrowDownToLine",
+      "group": "take",
+      "away": false
+    },
+    {
+      "name": "sync",
+      "title": "Sync to this device",
+      "icon": "download",
+      "group": "take",
+      "away": false
+    },
+    {
+      "name": "remove_from_device",
+      "title": "Remove from this device",
+      "icon": "trash",
+      "group": "take",
+      "away": true
+    },
+    {
+      "name": "share",
+      "title": "Share",
+      "icon": "share",
+      "group": "take",
+      "away": false
+    },
+    {
+      "name": "shared_with_users",
+      "title": "Shared with other users",
+      "icon": "users",
+      "group": "take",
+      "away": false
+    },
+    {
+      "name": "sync_links",
+      "title": "Sync…",
+      "icon": "link",
+      "group": "take",
+      "away": false
+    },
+    {
+      "name": "info",
+      "title": "Info",
+      "icon": "info",
+      "group": "know",
+      "away": false
+    },
+    {
+      "name": "web_search",
+      "title": "Web search",
+      "icon": "search",
+      "group": "know",
+      "away": true
+    },
+    {
+      "name": "genius_search",
+      "title": "Genius search",
+      "icon": "search",
+      "group": "know",
+      "away": true
+    },
+    {
+      "name": "source",
+      "title": "{name}",
+      "icon": "externalLink",
+      "group": "know",
+      "away": true
+    },
+    {
+      "name": "edit",
+      "title": "Edit",
+      "icon": "pencil",
+      "group": "change",
+      "away": false
+    },
+    {
+      "name": "change_cover",
+      "title": "Change cover",
+      "icon": "image",
+      "group": "change",
+      "away": false
+    },
+    {
+      "name": "split_artist",
+      "title": "Split into artists",
+      "icon": "user",
+      "group": "change",
+      "away": false
+    },
+    {
+      "name": "change_artist",
+      "title": "Change artist",
+      "icon": "pencil",
+      "group": "change",
+      "away": false
+    },
+    {
+      "name": "reset_artists",
+      "title": "Reset artists",
+      "icon": "reset",
+      "group": "change",
+      "away": false
+    },
+    {
+      "name": "missing_tracks",
+      "title": "Missing tracks…",
+      "icon": "search",
+      "group": "change",
+      "away": false
+    },
+    {
+      "name": "rename",
+      "title": "Rename",
+      "icon": "pencil",
+      "group": "change",
+      "away": true
+    },
+    {
+      "name": "spoken_as",
+      "title": "Spoken as…",
+      "icon": "mic",
+      "group": "change",
+      "away": false
+    },
+    {
+      "name": "repair",
+      "title": "Repair…",
+      "icon": "repairs",
+      "group": "change",
+      "away": false
+    },
+    {
+      "name": "find_better_copy",
+      "title": "Find a better copy…",
+      "icon": "search",
+      "group": "change",
+      "away": false
+    },
+    {
+      "name": "rename_word",
+      "title": "Rename everywhere",
+      "icon": "pencil",
+      "group": "change",
+      "away": false
+    },
+    {
+      "name": "merge_word",
+      "title": "Merge into…",
+      "icon": "arrowRight",
+      "group": "change",
+      "away": false
+    },
+    {
+      "name": "play_from",
+      "title": "Play from {library}",
+      "icon": "play",
+      "group": "library",
+      "away": false
+    },
+    {
+      "name": "cancel_conversion",
+      "title": "Cancel conversion",
+      "icon": "close",
+      "group": "library",
+      "away": false
+    },
+    {
+      "name": "save_to",
+      "title": "Save to {library}",
+      "icon": "save",
+      "group": "library",
+      "away": false
+    },
+    {
+      "name": "move_to",
+      "title": "Move to {library}",
+      "icon": "intoBox",
+      "group": "library",
+      "away": false
+    },
+    {
+      "name": "add_to",
+      "title": "Add to {library}",
+      "icon": "plus",
+      "group": "library",
+      "away": false
+    },
+    {
+      "name": "replace_in",
+      "title": "Replace in {library}",
+      "icon": "swap",
+      "group": "library",
+      "away": false
+    },
+    {
+      "name": "use_this",
+      "title": "Use this",
+      "icon": "check",
+      "group": "library",
+      "away": false
+    },
+    {
+      "name": "delete",
+      "title": "Delete {type}",
+      "icon": "trash",
+      "group": "remove",
+      "away": false
+    },
+    {
+      "name": "delete_from",
+      "title": "Delete from {library}",
+      "icon": "trash",
+      "group": "remove",
+      "away": false
+    },
+    {
+      "name": "delete_arrival",
+      "title": "Delete",
+      "icon": "trash",
+      "group": "remove",
+      "away": false
+    },
+    {
+      "name": "remove_from_list",
+      "title": "Remove from {name}",
+      "icon": "trash",
+      "group": "remove",
+      "away": true
+    },
+    {
+      "name": "remove_word",
+      "title": "Remove everywhere",
+      "icon": "trash",
+      "group": "remove",
+      "away": false
+    },
+    {
+      "name": "remove_from_record",
+      "title": "Remove from this record",
+      "icon": "minus",
+      "group": "remove",
+      "away": false
+    }
+  ]
+}

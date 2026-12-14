@@ -1,9 +1,8 @@
 <script lang="ts">
   // A list of Requests in the panel (the owner, 2026-10-24: the page an index, as Downloads, Insights, Health and
   // Settings; the lists in panels): opened from the page's index, beside it on a roomy window (no ✕ there), over it on a
-  // phone. Its bar: where it is (Requests › Your requests). Waiting for an answer (those who answer requests): each
-  // answered from its row's menu, or many at once in the select mode every list has (the bar's icon starts it). Your
-  // requests: each with where it stands, a waiting one taken back from its menu, or many at once in Select (the owner,
+  // phone. Its bar: where it is (Requests › Your requests). No request waits for anyone's yes (AL02; SD3: no approval word).
+  // Your requests: each with where it stands, a waiting one taken back from its menu, or many at once in Select (the owner,
   // 2026-10-27: what one has, several have), over them one's room (AL01: a user's, none for an administrator or out of
   // reach). Monitor (the owner, 2026-10-26: not Lidarr's name, so another downloader fits): what it fetches now (how far),
   // then what it watches for and has not found yet.
@@ -31,17 +30,17 @@
   import { albumSubject, backOne, REQUESTS, upToPage, viewOver, viewPlaylist, viewSibling } from './panel.svelte';
   import { keepsPlace } from './keepsPlace';
   import Crumbs from './Crumbs.svelte';
-  import { answersRequests, decide, listsShown, loadRequests, lookAtLidarr, REQUESTS_LISTS, requests, takeBack, type RequestsList } from './requests.svelte';
+  import { answersRequests, listsShown, loadRequests, lookAtLidarr, REQUESTS_LISTS, requests, takeBack, type RequestsList } from './requests.svelte';
   import ChoiceList from './ChoiceList.svelte';
-  import { clearPlaced, dropSoulseek, fetchFound, loadSoulseek, searchSoulseekNow, soulseek } from './soulseek.svelte';
-  import { approvePayload, folderLine, GROUPS, itemLine, itemTone, recordOf, searchable, tickable, underWay, type SoulseekItem } from './soulseekRules';
+  import { dropSoulseek, fetchFound, letGoSoulseekTrack, loadSoulseek, searchSoulseekNow, soulseek, takeSoulseekTrack } from './soulseek.svelte';
+  import { approvePayload, folderLine, grouped, itemLine, itemTone, recordOf, searchable, tickable, trackLines, underWay, type SoulseekItem } from './soulseekRules';
+  import Section from './Section.svelte';
   import { fillOf, mayTakeBack, standing, standingTone } from './requestState';
   import { requestStory, storyAgainIn, tickOf } from './requestStory';
   import SelectBar from './SelectBar.svelte';
   import SelectSheet from './SelectSheet.svelte';
   import Group from './settings/Group.svelte';
   import Item from './settings/Item.svelte';
-  import ValueSheet from './settings/ValueSheet.svelte';
   import { when } from './settings/when';
 
   let { list, beside = false }: { list: RequestsList; beside?: boolean } = $props();
@@ -78,6 +77,10 @@
   let slskOpen = $state<SoulseekItem | null>(null);
   let fetching = $state(false);
   const slskItems = $derived(soulseek.view?.items ?? []);
+  // The pill's search: a record whose title or artist holds every word.
+  const slskShown = $derived(slskItems.filter((i) => matchesSearch(i.record.album, i.record.artist)));
+  // Done (placed) folded at first, as the list polls.
+  let slskDoneOpen = $state(false);
   const slskFound = $derived(slskItems.filter(tickable));
   const slskPayload = $derived(approvePayload(slskItems, slskTicks, slskPicks));
   // A tick kept only where it can still be (a record fetched or gone loses it).
@@ -172,35 +175,21 @@
     const id = s.soulseek?.id;
     if (id) void onSoulseek(s, () => soulseekNow(id), "It isn't being searched");
   }
-  let declining = $state<number[] | null>(null);
-  // Many approved at once ask first (lib/many; declining many asks already, for why).
-  function answer(ids: number[], approve: boolean, reason: string | null = null) {
-    const go = () => {
-      selecting = null;
-      decide(ids, approve, reason);
-    };
-    if (!approve) return go();
-    const n = plural(ids.length, 'request');
-    askIfMany(ids.length, { title: `Approve ${n}?`, label: `Approve ${n}`, icon: 'check' }, go);
-  }
-
-  // --- Select (everyone's waiting ones; one's own that can be taken back) ---
+  // --- Select (one's own that can be taken back) ---
   let selecting = $state<Set<number> | null>(null);
   let selectSheet = $state(false);
   // The pill's search (the owner, 2026-10-25): a request whose album, artist or asker holds every word.
   const found = (r: AlbumRequest) => matchesSearch(r.album, r.artist, r.user);
-  const waiting = $derived((view?.waiting ?? []).filter(found));
   const mine = $derived((view?.mine ?? []).filter(found));
   const seen = (a: { album: string; artist: string | null }) => matchesSearch(a.album, a.artist);
   // The page's words leaving none of the list (decision 0095): said from the magnifier, not the list's "None waiting".
   searchNone(() => {
-    if (list === 'waiting') return !waiting.length && { n: view?.waiting?.length ?? 0, one: 'request' };
     if (list === 'mine') return !mine.length && { n: view?.mine.length ?? 0, one: 'request' };
     const w = requests.watching;
     return !!w && !w.fetching.some(seen) && !w.looking.some(seen) && { n: w.fetching.length + w.looking.length, one: 'record' };
   }, 'panel');
   /** What Select can tick in this list. */
-  const selectable = $derived(list === 'waiting' ? waiting : list === 'mine' ? mine.filter(canTakeBack) : []);
+  const selectable = $derived(list === 'mine' ? mine.filter(canTakeBack) : []);
   const ticked = $derived(selecting ? selectable.filter((r) => selecting!.has(r.id)).map((r) => r.id) : []);
   function tick(id: number) {
     if (!selecting) return;
@@ -231,7 +220,9 @@
   // On a phone this panel's glass is App's (lib/glass, the owner 2026-10-25: one glass, page's and panel's): handed over,
   // its own bar not drawn, its list under the glass.
   const handed = $derived(glass.one && !beside);
-  const pill = () => (!beside ? { filter: false, view: false, search: 'requests' } : null);
+  // The top bar's glass, one rule on every page (plans.md 0.19): Select is the list's own button, in the pill's slot for it,
+  // never a glass of its own beside the pill; beside the page's list on a roomy window, where this panel has no pill, its bar's.
+  const pill = () => (!beside ? { filter: false, view: false, search: 'requests', extra: selectButton } : null);
   handGlass(() => handed, { left: glassLeft, pill, extra: glassExtra });
 </script>
 
@@ -241,15 +232,14 @@
     back={beside ? null : backOne}
     trail={beside ? [] : [{ label: 'Requests', go: () => upToPage('requests') }]}
     here={L.name}
-    siblings={beside ? null : { menuLabel: 'Requests shows', options: listsShown(answersRequests(), me.admin, view?.fetchers ?? []).map((l) => ({ id: l.id, label: l.name })), chosen: L.id, onchoose: (id) => viewSibling(REQUESTS + id) }}
+    siblings={beside ? null : { menuLabel: 'Requests shows', options: listsShown(me.admin, view?.fetchers ?? []).map((l) => ({ id: l.id, label: l.name })), chosen: L.id, onchoose: (id) => viewSibling(REQUESTS + id) }}
   />
 {/snippet}
+{#snippet selectButton()}
+  {#if selectable.length}<button class="own" aria-label="Select" title="Select" aria-pressed={!!selecting} onclick={() => (selecting = selecting ? null : new Set())}><Icon name="listChecks" size={22} /></button>{/if}
+{/snippet}
 {#snippet glassExtra()}
-  {#if selectable.length}
-    <span class="navpill"
-      ><button aria-label="Select" title="Select" aria-pressed={!!selecting} onclick={() => (selecting = selecting ? null : new Set())}><Icon name="listChecks" size={22} /></button></span
-    >
-  {/if}
+  {#if beside && selectable.length}<span class="navpill">{@render selectButton()}</span>{/if}
 {/snippet}
 
 {#snippet row(r: AlbumRequest, who: boolean, tickable: boolean)}
@@ -262,6 +252,19 @@
   {:else}
     <ReleaseRow cover={r.cover} title={r.album} line={line(r, who)} tone={tone(r)} fill={fill(r)} onclick={() => (opened = r)} />
   {/if}
+{/snippet}
+
+{#snippet slskRow(i: SoulseekItem)}
+  <ReleaseRow cover={recordOf(i) ? albumCoverUrl('cratarr', recordOf(i)!) : null} title={i.record.album} line={itemLine(i, undefined, slskItems)} tone={itemTone(i)} fill={i.state === 'fetching' ? i.percent / 100 : undefined} onclick={() => (slskOpen = i)}>
+    {#if tickable(i)}
+      {@const on = slskTicks.has(i.id)}
+      <button class="tick" class:on role="checkbox" aria-checked={on} aria-label={`Tick ${i.record.album}`} onclick={() => slskTick(i.id)}
+        ><ChoiceMark kind="several" on={on} /></button
+      >
+    {:else if searchable(i)}
+      <button onclick={() => void searchSoulseekNow(i.id)}>Search now</button>
+    {/if}
+  </ReleaseRow>
 {/snippet}
 
 <div class="view" class:handed>
@@ -277,11 +280,6 @@
       <Notice text={requests.error} onretry={loadRequests} away="Requests need Cratarr." />
     {:else if !view}
       <PageLoading />
-    {:else if list === 'waiting'}
-      {#if !view.fetchers.length}<p class="note">Approved requests need a fetcher, Lidarr or Soulseek: {#if me.admin}<a href={viewOn('settings', 'settings:connections')}>connect one</a>{:else}an administrator can connect one{/if}.</p>{/if}
-      <Group>
-        {#each waiting as r (r.id)}{@render row(r, true, true)}{:else}{#if !view.waiting?.length}<Item name="None waiting" />{/if}{/each}
-      </Group>
     {:else if list === 'soulseek'}
       {#if soulseek.error && !soulseek.view}
         <Notice text={soulseek.error} onretry={loadSoulseek} away="Soulseek needs Cratarr." />
@@ -292,39 +290,34 @@
           <!-- Nothing is searched until an Incoming library takes Soulseek's records (decision 0099). -->
           <p class="note">Soulseek's records need an Incoming library to come into: choose one in <a href={viewOn('settings', 'settings:libraries')}>Libraries</a>.</p>
         {/if}
-        {#if slskFound.length}
-          <Group>
-            <Item name={`${slskTicks.size} of ${slskFound.length} ticked`}>
-              <button onclick={() => (slskTicks = slskTicks.size === slskFound.length ? new Set() : new Set(slskFound.map((i) => i.id)))}
-                >{slskTicks.size === slskFound.length ? 'None' : 'Tick all found'}</button
-              >
-              <button class="primary" disabled={!slskPayload.length || fetching} aria-busy={fetching || undefined} onclick={() => void fetchTicked()}
-                >{slskPayload.length ? `Fetch ${slskPayload.length}` : 'Fetch'}</button
-              >
-            </Item>
-          </Group>
-        {/if}
-        {#each GROUPS as g (g.title)}
-          {@const these = slskItems.filter((i) => g.states.includes(i.state) && matchesSearch(i.record.album, i.record.artist))}
-          {#if these.length}
+        <!-- The owner's groups (lib/soulseekRules, 2026-11-20): Looking for it at the top; what Found's ticks fetch over Found;
+             Done folded at the end, kept as history (nothing is cleared). -->
+        {#each grouped(slskShown) as g (g.title)}
+          {#if g.title === 'Found' && slskFound.length}
+            <Group>
+              <Item name={`${slskTicks.size} of ${slskFound.length} ticked`}>
+                <button onclick={() => (slskTicks = slskTicks.size === slskFound.length ? new Set() : new Set(slskFound.map((i) => i.id)))}
+                  >{slskTicks.size === slskFound.length ? 'None' : 'Tick all found'}</button
+                >
+                <button class="primary" disabled={!slskPayload.length || fetching} aria-busy={fetching || undefined} onclick={() => void fetchTicked()}
+                  >{slskPayload.length ? `Fetch ${slskPayload.length}` : 'Fetch'}</button
+                >
+              </Item>
+            </Group>
+          {/if}
+          {#if g.folded}
+            <Section title={g.title} count={plural(g.items.length, 'record')} bind:open={slskDoneOpen}>
+              <Group>
+                {#each g.items as i (i.id)}{@render slskRow(i)}{/each}
+              </Group>
+            </Section>
+          {:else}
             <Group title={g.title}>
-              {#snippet tail()}{#if g.states.includes('placed')}<button class="tailact" onclick={() => void clearPlaced()}>Clear</button>{/if}{/snippet}
-              {#each these as i (i.id)}
-                <ReleaseRow cover={recordOf(i) ? albumCoverUrl('cratarr', recordOf(i)!) : null} title={i.record.album} line={itemLine(i, undefined, slskItems)} tone={itemTone(i)} fill={i.state === 'fetching' ? i.percent / 100 : undefined} onclick={() => (slskOpen = i)}>
-                  {#if tickable(i)}
-                    {@const on = slskTicks.has(i.id)}
-                    <button class="tick" class:on role="checkbox" aria-checked={on} aria-label={`Tick ${i.record.album}`} onclick={() => slskTick(i.id)}
-                      ><ChoiceMark kind="several" on={on} /></button
-                    >
-                  {:else if searchable(i)}
-                    <button onclick={() => void searchSoulseekNow(i.id)}>Search now</button>
-                  {/if}
-                </ReleaseRow>
-              {/each}
+              {#each g.items as i (i.id)}{@render slskRow(i)}{/each}
             </Group>
           {/if}
         {/each}
-        {#if !slskItems.length}<Group><Item name="Nothing asked for" line="Requests you approve come here" /></Group>{/if}
+        {#if !slskItems.length}<Group><Item name="Nothing asked for" /></Group>{/if}
       {/if}
     {:else if list === 'mine'}
       {#if roomSaid}<Group><Item name="Room" value={roomSaid} /></Group>{/if}
@@ -334,7 +327,7 @@
         {/each}
       </Group>
     {:else if !requests.watching}
-      {#if requests.watchError}<Notice text={requests.watchError} onretry={lookAtLidarr} away="Lidarr is asked through Cratarr." />{:else if view.fetchers.includes('lidarr')}<PageLoading />{:else}<p class="note">Lidarr is not connected: {#if me.admin}<a href={viewOn('settings', 'settings:connections/lidarr')}>connect it</a>{:else}an administrator can connect it{/if}.</p>{/if}
+      {#if requests.watchError}<Notice text={requests.watchError} onretry={lookAtLidarr} away="Lidarr needs Cratarr." />{:else if view.fetchers.includes('lidarr')}<PageLoading />{:else}<p class="note">Lidarr is not connected: {#if me.admin}<a href={viewOn('settings', 'settings:connections/lidarr')}>connect it</a>{:else}an administrator can connect it{/if}.</p>{/if}
     {:else}
       {@const w = requests.watching}
       {#if w.fetching.length}
@@ -355,12 +348,7 @@
 {#if selecting}
   <SelectBar label="Selected requests" count="{ticked.length}/{selectable.length}" onclose={() => (selecting = null)} every={{ all: !!selectable.length && ticked.length === selectable.length, onall: () => selectWhich('all'), onnone: () => selectWhich('none') }}>
     <button aria-label="Select which" title="Select…" onclick={() => (selectSheet = true)}><Icon name="listChecks" size={24} /></button>
-    {#if list === 'mine'}
-      <button aria-label="Take back" title="Take back" disabled={!ticked.length} onclick={takeBackTicked}><Icon name="undo" size={24} /></button>
-    {:else}
-      <button aria-label="Approve" title="Approve" disabled={!ticked.length} onclick={() => answer(ticked, true)}><Icon name="check" size={24} /></button>
-      <button aria-label="Decline" title="Decline" disabled={!ticked.length} onclick={() => (declining = ticked)}><Icon name="ban" size={24} /></button>
-    {/if}
+    <button aria-label="Take back" title="Take back" disabled={!ticked.length} onclick={takeBackTicked}><Icon name="undo" size={24} /></button>
   </SelectBar>
 {/if}
 {#if selectSheet}
@@ -375,7 +363,7 @@
     title={r.album}
     images={r.cover ? [r.cover] : []}
     chips={[r.artist, ...(r.year ? [String(r.year)] : [])]}
-    copy={`${r.artist} – ${r.album}`}
+    item={{ title: r.album, by: r.artist }}
     onclose={() => (opened = null)}
   >
     <!-- Its story (RQ01, lib/requestStory): where it stands, each fetcher's part, what was set aside, when it was asked and
@@ -397,11 +385,6 @@
       <Notice text={storyError} onretry={() => readStory(r.id, storyGen)} away="Requests need Cratarr." />
     {/if}
     <div role="menu">
-      <!-- Approve or decline one waiting (those who answer requests), from its row as before. -->
-      {#if answers && r.status === 'pending'}
-        <MenuEntry icon="check" label="Approve" onclick={() => (answer([r.id], true), (opened = null))} />
-        <MenuEntry icon="ban" label="Decline…" onclick={() => ((declining = [r.id]), (opened = null))} />
-      {/if}
       {#if st && story}
         {@const s = story}
         {#each st.actions as a (a)}
@@ -410,8 +393,7 @@
           {:else if a === 'searchNow'}
             <MenuEntry icon="search" label="Search now" onclick={() => searchStory(s)} />
           {:else if a === 'handOverAgain'}
-            <!-- Where the server says no fetcher has spoken of it (W5, G2). -->
-            <MenuEntry icon="check" label="Hand over again" onclick={() => (answer([r.id], true), (opened = null))} />
+            <!-- No route acts on it since `/api/requests/decide` went (SD3): DC2 run 8's, with the Soulseek item's actions. -->
           {:else if a === 'view'}
             <!-- Its record's page (W12), merges followed. -->
             <MenuEntry icon="squareArrowOutUpRight" label="View" onclick={() => ((opened = null), viewOver(albumSubject('cratarr', s.opens ?? '')))} />
@@ -441,6 +423,21 @@
         />
       </Group>
     {/if}
+    {#if trackLines(i).length}
+      <!-- Each track's standing (SKR3.2): held, taken by hand, or refused with its own reason; a refused copy kept waits for an
+           administrator's word (SKR3.3, SKR3.7), other copies still looked for meanwhile. -->
+      <Group title="Tracks">
+        {#each trackLines(i) as t (`${t.disc}-${t.position}`)}
+          <Item lead={t.state === 'held' || t.state === 'taken' ? 'on' : 'warn'} name={t.title} line={t.line} tone={t.state === 'waits' || t.state === 'refused' ? 'warn' : null} wrap />
+          {#if t.state === 'waits'}
+            <div role="menu">
+              <MenuEntry icon="check" label="Take this track anyway" onclick={() => void takeSoulseekTrack(i.id, t.disc, t.position)} />
+              <MenuEntry icon="search" label="Look for another copy" onclick={() => void letGoSoulseekTrack(i.id, t.disc, t.position)} />
+            </div>
+          {/if}
+        {/each}
+      </Group>
+    {/if}
     {#if i.set_aside.length}
       <Group title="Set aside">
         {#each i.set_aside as a (a.user + a.path)}
@@ -455,18 +452,6 @@
       <MenuEntry icon="trash" label="Out of the list" danger onclick={() => (void dropSoulseek(i.id), (slskOpen = null))} />
     </div>
   </MenuSheet>
-{/if}
-
-{#if declining}
-  {@const ids = declining}
-  <ValueSheet
-    title={ids.length === 1 ? 'Decline' : `Decline ${ids.length}`}
-    value=""
-    placeholder="Why (optional)"
-    saveLabel="Decline"
-    onsave={(why: string) => ((declining = null), answer(ids, false, why.trim() || null))}
-    onclose={() => (declining = null)}
-  />
 {/if}
 
 <style>
@@ -522,7 +507,8 @@
     box-shadow: var(--island-ring), 0 2px 12px rgb(0 0 0 / 0.3);
   }
 
-  .navpill button {
+  /* The list's own button (Select), in the pill or in its own glass beside the list: the pill's buttons' size. */
+  .own {
     display: grid;
     place-items: center;
     width: 44px;
@@ -535,7 +521,7 @@
     cursor: pointer;
   }
 
-  .navpill button[aria-pressed='true'] {
+  .own[aria-pressed='true'] {
     color: var(--accent);
   }
 
@@ -554,6 +540,11 @@
 
   .tick.on {
     color: var(--accent);
+  }
+
+  /* Done's rows under its folding heading (lib/Section), as a group's under its title. */
+  .scroll :global(.sect > .group) {
+    margin-top: 6px;
   }
 
   /* Its glass handed to App's row on a phone (lib/glass): the list starts under it, its first heading where the page's

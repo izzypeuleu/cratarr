@@ -1,18 +1,26 @@
-// A record and its copies, the page's rules, pure (docs/records-and-copies.md, "On the page"): whether a record shows,
+// A record and its copies, the page's rules, pure (docs/explanation/records-and-copies.md, "On the page"): whether a record shows,
 // the dots on its card, which copy plays, the lines in its panel, and what each copy allows. `on` says whether a library is switched on (lib/sources: `shownIn`), the
 // switches being the page's: one changed reaches the server later, and the list is not read again for it.
 //
 // A list says `copies`, or until the server folds its records (and for a server of another kind) the one `library`, or
 // neither: a list with no libraries (the device's, a server's in its mode, Discover).
-import type { AlbumCopy, AlbumsSource, KeepPreview, LibraryInfo, ListedAlbum, MoveSheet, ReplacePreview, ReplaceSheet } from './api';
-import { size } from './exportChoices';
+import type { AlbumCopy, AlbumsSource, KeepPreview, LibraryInfo, ListedAlbum, MoveTo, ReplaceBody, ReplacePreview } from './api';
 import { ENTRY_WORDS } from './menuTable';
 
-/** Whether a format loses nothing: here so a copy's line can say it, and the list's order by quality too (lib/pageView). */
-const LOSSLESS = new Set(['FLAC', 'ALAC', 'WAV', 'AIFF', 'APE', 'WV', 'WAVPACK', 'DSF', 'DFF']);
-export const isLossless = (format: string | null | undefined) => !!format && LOSSLESS.has(format.toUpperCase());
+/** The formats that lose nothing, as the catalogue names them; an MP4 by its bitrate (`isLossless`). */
+const LOSSLESS = new Set(['FLAC', 'WAV', 'AIFF', 'APE', 'WAVPACK']);
+/** Whether a file or a record loses nothing, the server's one rule (`words::lossless`, shared/quality.json): FLAC, WAV, AIFF,
+ *  APE and WavPack, and an MP4 at 500 kbps or more, which is ALAC. */
+export const isLossless = (format: string | null | undefined, kbps: number | null = null) => {
+  const f = format?.toUpperCase();
+  return !!f && (LOSSLESS.has(f) || (f === 'MP4' && kbps !== null && kbps >= 500));
+};
+/** A record's or a copy's quality as every line says it, the server's one wording (`words::quality`, shared/quality.json):
+ *  "FLAC", "MP3 320 kbps"; "Mixed formats" where its files differ, with no bitrate, as none is the whole record's. */
+export const quality = (a: { format: string | null; bitrate_kbps: number | null }) =>
+  !a.format ? 'Mixed formats' : isLossless(a.format, a.bitrate_kbps) || !a.bitrate_kbps ? a.format : `${a.format} ${a.bitrate_kbps} kbps`;
 
-export type Held = { library?: string; copies?: AlbumCopy[]; tracks?: number };
+export type Held = { library?: string | null; copies?: AlbumCopy[]; tracks?: number };
 export type Dot = { id: string; colour: string; name: string };
 type On = (library: string) => boolean;
 
@@ -41,16 +49,6 @@ export function dotsOf(a: Held, info: LibraryInfo[] | undefined, on: On): Dot[] 
   const home = info.find((l) => l.kind !== 'incoming')?.id;
   const keptElsewhere = shown.some((l) => l.kind !== 'incoming' && l.id !== home);
   return shown.flatMap(({ id, colour, name }) => (colour && (id !== home || keptElsewhere || allOff) ? { id, colour, name } : []));
-}
-
-/** The copy that plays, as the switches stand now. The server decides (`copy_for`) and lists the copies in its order
- *  for this viewer, off or not, so the first one on is it. One rule is the page's: nobody has checked an Incoming copy,
- *  so beside a kept one it never plays by itself, and it counts only where the server says it plays (a record only in
- *  Incoming). Null: none can, or the list names no copies, and the record's own `format` and `bitrate_kbps` are all
- *  there is. */
-export function copyPlaying(a: Held, info: LibraryInfo[] | undefined, on: On): AlbumCopy | null {
-  const incoming = (c: AlbumCopy) => info?.find((l) => l.id === c.library)?.kind === 'incoming';
-  return a.copies?.find((c) => on(c.library) && (c.plays || !incoming(c))) ?? null;
 }
 
 /** What one copy of a record allows (decision 0034): moves into the server's other used libraries, Replace for an
@@ -89,15 +87,19 @@ export const moveWords = (copying: boolean, adding: boolean) =>
 
 /** The record menu's sentences for a move of `title` from `from` into `to`, as its preview says it (T3: `copy` is the server's
  *  word, so what the server moves says Move): the question (`lead`, the folder, `tail`; `ask` whole), its button, the toast,
- *  and the Undo's toast. A copy leaves the album where it is, and its Undo takes the copy away. */
-export function moveSentences(p: { title: string; from: string; to: string; folder: string; files: number; copy: boolean; adding: boolean }) {
+ *  and the Undo's toast. A copy leaves the album where it is, and its Undo takes the copy away. `layout`: the one the plan names
+ *  where `to` neither saved nor follows one (SCENARIOS-DC2 PL1, the preview's), which the tap saves as its Names: said after the
+ *  question (`names`: its words and the layout apart, so the sheet can set the layout off). */
+export function moveSentences(p: { title: string; from: string; to: string; folder: string; files: number; copy: boolean; adding: boolean; layout?: string | null }) {
   const w = moveWords(p.copy, p.adding);
   const lead = `${w.verb} ${p.title} ${p.copy || p.adding ? 'to' : 'into'} ${p.to} as `;
   const tail = ` (${p.files} ${p.files === 1 ? 'file' : 'files'})?${p.copy ? ` The album stays in ${p.from}.` : ''}`;
+  const names = p.layout ? { lead: 'This saves ', layout: p.layout, tail: ` as ${p.to}'s Names.` } : null;
   return {
     lead,
     tail,
-    ask: `${lead}${p.folder}${tail}`,
+    names,
+    ask: `${lead}${p.folder}${tail}${names ? ` ${names.lead}${names.layout}${names.tail}` : ''}`,
     button: `${w.verb} to ${p.to}`,
     done: `${w.past} ${p.title} to ${p.to}.`,
     undone: p.copy ? `${p.title} is no longer in ${p.to}.` : `${p.title} is back in ${p.from}.`,
@@ -111,7 +113,7 @@ type Rights = Pick<AlbumCopy, 'deletable' | 'keepable' | 'keep_to' | 'against' |
 /** Each library's copy of a record, once: of two folders of one library `from` names the first. Another server's album comes
  *  with its one copy (C36). A list with no libraries (the device's, Discover's) names no copy and allows nothing. */
 function copiesIn(a: Listed): Rights[] {
-  if (!a.copies) return [{ library: a.library, deletable: false, keepable: false, keep_to: null }];
+  if (!a.copies) return [{ library: a.library ?? undefined, deletable: false, keepable: false, keep_to: null }];
   return a.copies.filter((c, i) => a.copies!.findIndex((x) => x.library === c.library) === i);
 }
 
@@ -159,15 +161,44 @@ export function offersOf(s: Offered, a: Listed, admin: boolean, jobOf: (library?
   });
 }
 
+/** One offer per copy, from the server's own actions for the record (SCENARIOS-SR: its Move to, Save to, Add to, Delete, Cancel
+ *  conversion, each naming its copy's library in `from` and its target in `to`), with the libraries `info` names: what the
+ *  several records' menu offers, nothing from the list's own fields. */
+export function offersFromActions(actions: import('./generated/ActionView').ActionView[], info: LibraryInfo[]): AlbumOffer[] {
+  const named = (id?: string) => info.find((l) => l.id === id) ?? null;
+  // One per copy, by its library, in the order the server names them; Cancel conversion names its job, not its copy.
+  const by = new Map<string, AlbumOffer>();
+  const of = (key: string, library?: string) => {
+    let o = by.get(key);
+    if (!o) {
+      const from = named(library);
+      o = { library, from, name: from?.name ?? library ?? 'Incoming', targets: [], replaceInto: [], deletable: false, job: null };
+      by.set(key, o);
+    }
+    return o;
+  };
+  for (const a of actions) {
+    const { from, to } = a.fields ?? {};
+    const target = named(to);
+    if (a.name === 'cancel_conversion') {
+      const job = Number(/\/jobs\/(\d+)\//.exec(a.href)?.[1]);
+      if (Number.isFinite(job)) of(`job:${job}`).job = job;
+    } else if ((a.name === 'move_to' || a.name === 'save_to' || a.name === 'add_to') && target) {
+      const o = of(`copy:${from}`, from);
+      if (!o.targets.includes(target)) o.targets.push(target);
+    } else if (a.name === 'replace_in' && target) {
+      of(`copy:${from}`, from).replaceInto.push(target);
+    } else if (a.name === 'delete' || a.name === 'delete_from' || a.name === 'delete_arrival') {
+      of(`copy:${from}`, from).deletable = true;
+    }
+  }
+  return [...by.values()];
+}
+
 /** An entry of a record's menu that takes a copy somewhere: saved (a copy), added, or moved (F33), its icon by that. */
 export type CopyEntry = { key: string; offer: AlbumOffer; to: LibraryInfo; label: string; verb: 'save' | 'add' | 'move' };
 
-/** A record of several copies names the copy each entry acts on (the owner, testing 0.16.0: on Drift, Music's MP3 and Your music's
- *  FLAC, "Move to lidarr-music" moved Music's copy where the FLAC was meant): every one of them, not only where two would read the
- *  same. Of one copy there is nothing to tell apart. */
-const named = (offers: AlbumOffer[], entries: CopyEntry[]) => (offers.length > 1 ? entries.map((e) => ({ ...e, label: `${e.label} from ${e.offer.name}` })) : entries);
 const free = (offers: AlbumOffer[]) => offers.filter((o) => o.job === null);
-const entry = (offer: AlbumOffer, to: LibraryInfo, label: string, verb: CopyEntry['verb'] = 'move'): CopyEntry => ({ key: `${offer.library}>${to.id}`, offer, to, label, verb });
 
 /** A move's verb into `to` (F33): a copy is saved, an Incoming one or one into own music added, between main libraries moved. */
 export const verbOf = (from: LibraryInfo | null, to: LibraryInfo): CopyEntry['verb'] => (copies(from, to) ? 'save' : adds(from, to) ? 'add' : 'move');
@@ -175,42 +206,26 @@ const VERB_WORD = { save: ENTRY_WORDS.saveTo, add: ENTRY_WORDS.addTo, move: ENTR
 /** A move's entry as the menus say it: "Save to OWN", "Add to Music", "Move to MORE", from the table. */
 export const moveLabel = (verb: CopyEntry['verb'], to: string) => `${VERB_WORD[verb]} ${to}`;
 
-/** Save to, Add to and Move to, each copy's targets in turn. */
-export const moveEntries = (offers: AlbumOffer[]) =>
-  named(
-    offers,
-    free(offers).flatMap((o) =>
-      o.targets.map((to) => {
-        const verb = verbOf(o.from, to);
-        return entry(o, to, moveLabel(verb, to.name), verb);
-      }),
-    ),
-  );
-
-/** Replace in, one per main library it can take a copy's place in. From someone's own music the record has that library's copy
- *  too, so the line names whose copy it is (the owner, 2026-11-17): "Replace in Music from Your music", "… from <name>'s music". */
-export const replaceEntries = (offers: AlbumOffer[]) => named(offers, free(offers).flatMap((o) => o.replaceInto.map((to) => entry(o, to, `Replace in ${to.name}`))));
-
 /** Replace's sheet for a copy from a library of `kind` (OQ-A, the owner 2026-11-17: "No, copy as it is"). From Incoming as ever:
- *  a cover to choose (`cover`), what Cratarr knew carried over if wanted (`carry`), and Lidarr named where it may fetch the album
+ *  a cover to choose (`cover`), and Lidarr named where it may fetch the album
  *  again as it leaves Incoming (`lidarr`). From someone's own music (RY01) the copy goes in as it is and stays where it is: none of
  *  these, and the tap says what the sheet showed (`shown`, OQ-G). */
 /** What a move's or Copy to's tap carries of its sheet (RF10, the owner's "writes nothing the sheet doesn't show"): the folder where
  *  the copy goes, how many files, and the copy's own folder, as its preview showed them; none without a preview that names both. */
-export function moveSheet(p: Pick<KeepPreview, 'folder' | 'files' | 'from_dir'> | null | undefined): MoveSheet | undefined {
+export function moveSheet(p: Pick<KeepPreview, 'folder' | 'files' | 'from_dir'> | null | undefined): Pick<MoveTo, 'folder' | 'files' | 'from_dir'> | undefined {
   return p?.folder && p.from_dir ? { folder: p.folder, files: p.files, from_dir: p.from_dir } : undefined;
 }
 
 /** What a Replace from someone's own music carries of its sheet (RY01, OQ-G; RF10): its folder, tracks, added and files, and the own
  *  copy's folder, so the tap takes the copy shown; none without a preview that names its folder. */
-export function replaceShown(p: Pick<ReplacePreview, 'folder' | 'tracks' | 'added' | 'files' | 'from_dir'> | null | undefined): ReplaceSheet | undefined {
+export function replaceShown(p: Pick<ReplacePreview, 'folder' | 'tracks' | 'added' | 'files' | 'from_dir'> | null | undefined): Pick<ReplaceBody, 'folder' | 'tracks' | 'added' | 'files' | 'from_dir'> | undefined {
   if (!p?.folder) return undefined;
   return { folder: p.folder, tracks: p.tracks, added: p.added, files: p.files, ...(p.from_dir ? { from_dir: p.from_dir } : {}) };
 }
 
 export function replaceSheet(kind: LibraryInfo['kind'] | undefined) {
   const own = kind === 'own';
-  return { cover: !own, carry: !own, lidarr: !own, shown: own };
+  return { cover: !own, lidarr: !own, shown: own };
 }
 
 /** A Replace's toast and its Undo's (RY02.4): of `title` into `to` (a library's name) from `fromName`. From Incoming the copy took
@@ -219,13 +234,6 @@ export function replaceSheet(kind: LibraryInfo['kind'] | undefined) {
 export function replacedWords(title: string, to: string, fromName: string, kind: LibraryInfo['kind'] | undefined) {
   return { done: `Replaced ${title} in ${to}.`, undone: kind === 'own' ? `${to}'s copy of ${title} is back.` : `${title} is back in ${fromName}.` };
 }
-
-/** Delete: a record of several copies names the one that goes, even where the viewer may delete only one of them, as
- *  "Delete EP" would read as the whole record. */
-export const deleteEntries = (offers: AlbumOffer[], word: string) =>
-  free(offers)
-    .filter((o) => o.deletable)
-    .map((offer) => ({ offer, label: offers.length > 1 ? `Delete from ${offer.name}` : `Delete ${word}` }));
 
 /** A ticked record with what each of its copies allows. */
 type Ticked = { offers: AlbumOffer[] };
@@ -292,77 +300,16 @@ export function withCopyMoved<A extends Copied>(a: A, from: string | undefined, 
   return led(a, a.copies.map((c, i) => (i === at ? { ...c, library: to } : c)));
 }
 
+/** The copy that plays as the switches stand now, for a card's format (`heardAs`) until the lists move (§9; DL2 took it off the
+ *  record's page): the first on in the server's order, an Incoming copy never by itself beside a kept one. */
+function copyPlaying(a: Held, info: LibraryInfo[] | undefined, on: On): AlbumCopy | null {
+  const incoming = (c: AlbumCopy) => info?.find((l) => l.id === c.library)?.kind === 'incoming';
+  return a.copies?.find((c) => on(c.library) && (c.plays || !incoming(c))) ?? null;
+}
+
 /** A record's card as the switches stand now: its format and bitrate are the copy that plays, and a switch thrown on the
  *  page moves that with no new list. */
 export function heardAs<A extends Copied>(a: A, info: LibraryInfo[] | undefined, on: On): A {
   const c = (a.copies?.length ?? 0) > 1 ? copyPlaying(a, info, on) : null;
   return c && (c.format !== a.format || c.kbps !== a.bitrate_kbps) ? { ...a, format: c.format, bitrate_kbps: c.kbps } : a;
-}
-
-/** A record's "Play from" entries: each other copy it can be heard from once, by its library's name. An Incoming copy
- *  counts, as this is how one waiting is heard; two folders of one library are one entry, as `from` names a library.
- *  Not a copy in a library off, which a stream never plays, nor the copy that plays, whose entry would only be Play
- *  again. None for a record of one copy, nor for a list that names no copies. */
-export function playFromEntries(a: Held, info: LibraryInfo[] | undefined, on: On) {
-  const held = new Set(a.copies?.map((c) => c.library));
-  if (held.size < 2) return [];
-  const playing = copyPlaying(a, info, on)?.library;
-  return [...held].filter((id) => on(id) && id !== playing).map((library) => ({ library, label: `Play from ${info?.find((l) => l.id === library)?.name ?? library}` }));
-}
-
-/** Whether the viewer may change what a record says (lib/RecordEdit): an administrator, or where it lies only in people's own
- *  music, the owner of the copy added first, which speaks for it. The server's rule is `copies::owned_by`; this one says what to
- *  offer. A copy of one's own of a record in a main library gives no say. */
-export function mayEdit(a: Held, info: LibraryInfo[] | undefined, admin: boolean): boolean {
-  if (admin) return true;
-  const copies = a.copies ?? [];
-  const of = (c: AlbumCopy) => info?.find((l) => l.id === c.library);
-  if (!copies.length || !copies.every((c) => of(c)?.kind === 'own')) return false;
-  const first = copies.reduce((x, y) => ((y.added ?? Infinity) < (x.added ?? Infinity) ? y : x));
-  return !!of(first)?.mine;
-}
-
-/** One copy's line in its record's panel. */
-export type CopyLine = {
-  name: string;
-  /** Its library's dot. Every line has it, whatever a card's dots leave out: a line goes by its library. */
-  colour: string | null;
-  /** "MP3 320", "FLAC". */
-  quality: string;
-  /** "92 MB"; null where the list says none. A copy short of the record's tracks, still arriving or for good: "3 of 10", as how
-   *  much of it is there says more than its bytes. */
-  size: string | null;
-  /** It is what Play would give. */
-  plays: boolean;
-  /** A tap's Play from, the menu's own entry for this copy: null where the menu has none. */
-  playFrom: ReturnType<typeof playFromEntries>[number] | null;
-};
-
-/** A lossy copy's bitrate tells it from another; a lossless one's says nothing of it. A copy with no one format is as a
- *  card says it. */
-const qualityOfCopy = (c: AlbumCopy) => (c.format ? [c.format, isLossless(c.format) ? null : c.kbps].filter(Boolean).join(' ') : 'Mixed formats');
-
-/** A record's copies, a line each in its panel, so that what tells them apart is said of each (the owner, 2026-11-06:
- *  "What's the difference!?!"): in the list's order, so the order they would play. None for a record of one copy, whose
- *  details say it, nor for a list that names no copies. A copy in a library off has no line, as it cannot be heard. The
- *  one left on by that keeps its line: the record's own quality is the server's, which can be the copy off. Two folders
- *  of one library are a line each, as they can differ, and the later one has no tap: `from` names the first. */
-export function copyLines(a: Held, info: LibraryInfo[] | undefined, on: On): CopyLine[] {
-  const copies = a.copies ?? [];
-  if (copies.length < 2) return [];
-  const playing = copyPlaying(a, info, on);
-  const entries = playFromEntries(a, info, on);
-  return copies.flatMap((c, i) => {
-    if (!on(c.library)) return [];
-    const library = info?.find((l) => l.id === c.library);
-    const first = copies.findIndex((x) => x.library === c.library) === i;
-    return {
-      name: library?.name ?? c.library,
-      colour: library?.colour ?? null,
-      quality: qualityOfCopy(c),
-      size: a.tracks && c.tracks < a.tracks ? `${c.tracks} of ${a.tracks}` : c.size ? size(c.size) : null,
-      plays: c === playing,
-      playFrom: first ? (entries.find((e) => e.library === c.library) ?? null) : null,
-    };
-  });
 }

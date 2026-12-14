@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const { albumChips, artistAsk, artistLabel, artistOpen, artistSource, artistTitle, isArtistId, movedTo } = await import('../src/lib/artistIds.ts');
+const { albumChips, artistAsk, artistLabel, artistOpen, artistSource, artistTitle, cardArtists, isArtistId, movedTo } = await import('../src/lib/artistIds.ts');
 
 test('an id is asked by id, a name by name, and an artist called like an id is no id', () => {
   assert.deepEqual(artistAsk('ar-12'), { id: 'ar-12' });
@@ -66,15 +66,21 @@ test("a record's chips: one per artist of its own credit, with ids, before the l
     { ask: 'ar-9', label: 'Kite Theory' },
   ]);
   // A record had, opened before the list loads, and after: two chips both times, never one then two.
-  assert.deepEqual(albumChips('Glass Harbour & Kite Theory', 'Glass Harbour & Kite Theory', two, ['Glass Harbour', 'Kite Theory']), albumChips('Glass Harbour & Kite Theory', 'Glass Harbour & Kite Theory', two, null));
+  assert.deepEqual(albumChips('Glass Harbour & Kite Theory', 'Glass Harbour & Kite Theory', two, two), albumChips('Glass Harbour & Kite Theory', 'Glass Harbour & Kite Theory', two, null));
   // The second of two of one name: their photo, their heart and their page, by their id, never the first's by the name.
-  assert.deepEqual(albumChips('Coma', 'Coma', [{ name: 'Coma', id: 'ar-77' }], ['Coma']), [{ ask: 'ar-77', label: 'Coma' }]);
+  assert.deepEqual(albumChips('Coma', 'Coma', [{ name: 'Coma', id: 'ar-77' }], [{ name: 'Coma', id: 'ar-77' }]), [{ ask: 'ar-77', label: 'Coma' }]);
   // One credited: the credit's whole line on the chip, as before.
   assert.deepEqual(albumChips('Glass Harbour feat. Ana', 'Glass Harbour', [{ name: 'Glass Harbour', id: 'ar-4' }], null), [{ ask: 'ar-4', label: 'Glass Harbour feat. Ana' }]);
 });
 
-test("without the view's credit (another server, the device, an answer before it): the list's names, else the main artist, by name", () => {
-  assert.deepEqual(albumChips('A & B', 'A & B', undefined, ['A', 'B']), [
+test("without the view's credit (another server, the device, an answer before it): the list's artists, else the main artist", () => {
+  // The library list's row names each artist with its id (3a-3, every row): the chips ask by it before the record's view answers.
+  assert.deepEqual(albumChips('A & B', 'A & B', undefined, [{ id: 'ar-1', name: 'A' }, { id: 'ar-2', name: 'B' }]), [
+    { ask: 'ar-1', label: 'A' },
+    { ask: 'ar-2', label: 'B' },
+  ]);
+  // Another server's ids, or none (the device): by name.
+  assert.deepEqual(albumChips('A & B', 'A & B', undefined, [{ id: '9f1c', name: 'A' }, { id: null, name: 'B' }]), [
     { ask: 'A', label: 'A' },
     { ask: 'B', label: 'B' },
   ]);
@@ -91,8 +97,37 @@ test("without the view's credit (another server, the device, an answer before it
 
 test("the record page's chips are these, over its view's credit; each asks for its photo and heart, and opens, by its own ask", () => {
   const src = readFileSync(new URL('../src/lib/PlaylistView.svelte', import.meta.url), 'utf8');
-  assert.match(src, /album && albumHead \? albumChips\(albumHead\.artist, mainArtist\(albumHead\.artist\), albumHead\.artists, listedHere\?\.a\.artists\) : \[\]/);
-  assert.match(src, /labels: r\.labels, artists: r\.artists, was_until/, "the view's credit kept with its head");
-  assert.match(src, /artistFavorite\(from, ask\)[\s\S]{0,200}getArtistAbout\(ask\)/);
+  assert.match(src, /album && albumHead \? albumChips\(albumHead\.artist, mainArtist\(albumHead\.artist\), albumHead\.artists, listedHere\?\.a\.artists, artistSource\(album\.source\) === 'cratarr'\) : \[\]/);
+  assert.match(src, /labels: r\.labels, artists: r\.artists, bandcamp/, "the view's credit kept with its head");
+  // Its photo by its own ask: by an id, that artist's one entry's (SCENARIOS-DC3 LVA.2); by a name, the artist store's.
+  assert.match(src, /artistFavorite\(from, ask\)[\s\S]{0,600}isArtistId\(ask\)\) stops\.push\(untrack\(\(\) => artists\.watch\(ask, [\s\S]{0,300}getArtistAbout\(ask\)/);
   assert.match(src, /onclick=\{\(\) => chip\.ask && goToArtist\(album\.source, chip\.ask\)\}/);
+});
+
+test("a Cratarr record's chips ask by id alone (SCENARIOS-CI CI.2, CI.3): one known only by a name is shown, unable", () => {
+  const line = 'Tara Clerkin & Memotone';
+  assert.deepEqual(albumChips(line, line, undefined, null, true), [{ ask: null, label: line }], 'never the line by name');
+  assert.deepEqual(albumChips(line, line, [], [], true), [{ ask: null, label: line }]);
+  assert.deepEqual(albumChips('A & B', 'A & B', [{ name: 'A', id: null }, { name: 'B', id: 'ar-3' }], null, true), [
+    { ask: null, label: 'A' },
+    { ask: 'ar-3', label: 'B' },
+  ]);
+  // Its read credited it: one button per credited artist, each by their id.
+  assert.deepEqual(albumChips(line, line, [{ name: 'Tara Clerkin', id: 'ar-9001' }, { name: 'Memotone', id: 'ar-2286' }], null, true), [
+    { ask: 'ar-9001', label: 'Tara Clerkin' },
+    { ask: 'ar-2286', label: 'Memotone' },
+  ]);
+});
+
+test("a Discover card's Go to (CI.2, CI.3): each credited artist here by id; one credited alone by their MusicBrainz id; never a name", () => {
+  const [tara, memotone] = ['4a1b0000-0000-4000-8000-000000000001', '4a1b0000-0000-4000-8000-000000000002'];
+  const line = 'Tara Clerkin & Memotone';
+  assert.deepEqual(cardArtists({ artist: line, credited: [{ mbid: tara }, { mbid: memotone, id: 'ar-2286', name: 'Memotone' }] }), [{ label: 'Memotone', open: { id: 'ar-2286' } }]);
+  assert.deepEqual(cardArtists({ artist: 'Tara Clerkin', credited: [{ mbid: tara }] }), [{ label: 'Tara Clerkin', open: { mbid: tara, name: 'Tara Clerkin' } }]);
+  assert.deepEqual(cardArtists({ artist: line, credited: [{ mbid: tara }, { mbid: memotone }] }), [], 'a shared credit nobody here holds: through the record');
+  assert.deepEqual(cardArtists({ artist: 'Air', artist_mbid: '5ec7' }), [{ label: 'Air', open: { mbid: '5ec7', name: 'Air' } }], 'a discography card (G7)');
+  assert.deepEqual(cardArtists({ artist: 'Air' }), [], 'a name alone opens nothing');
+  const discover = readFileSync(new URL('../src/Discover.svelte', import.meta.url), 'utf8');
+  assert.match(discover, /\{#each cardArtists\(a\) as x/);
+  assert.doesNotMatch(discover, /goToArtist\('cratarr', a\.artist\)/);
 });

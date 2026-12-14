@@ -1,0 +1,795 @@
+{
+  "about": "A service's hold (cratarr-domain hold.rs; SCENARIOS-RN2 RN2.4, TN.3): each case a source's waits (seconds: a hold's first, its cap, and its threshold of unreachability, `count` in a row within `within`) and its answers in turn, each `at` seconds after 1800000000, with the hold it sets (null: none). Written by `CRATARR_RULES_WRITE=1 cargo test -p cratarr-domain --test hold -- --ignored write`, only when the rule changes on purpose.",
+  "cases": [
+    {
+      "row": "two unreachable answers hold nothing; the third within the window holds its first",
+      "steps": [
+        {
+          "at": 0,
+          "heard": "unreachable",
+          "holds": null
+        },
+        {
+          "at": 10,
+          "heard": "unreachable",
+          "holds": null
+        },
+        {
+          "at": 30,
+          "heard": "unreachable",
+          "holds": {
+            "unreachable": true,
+            "wait": 5
+          }
+        }
+      ],
+      "waits": {
+        "count": 3,
+        "first": 5,
+        "most": 60,
+        "within": 120
+      }
+    },
+    {
+      "row": "each failed probe doubles the hold to its cap",
+      "steps": [
+        {
+          "at": 0,
+          "heard": "unreachable",
+          "holds": null
+        },
+        {
+          "at": 10,
+          "heard": "unreachable",
+          "holds": null
+        },
+        {
+          "at": 30,
+          "heard": "unreachable",
+          "holds": {
+            "unreachable": true,
+            "wait": 5
+          }
+        },
+        {
+          "at": 35,
+          "heard": "unreachable",
+          "holds": {
+            "unreachable": true,
+            "wait": 10
+          }
+        },
+        {
+          "at": 45,
+          "heard": "unreachable",
+          "holds": {
+            "unreachable": true,
+            "wait": 20
+          }
+        },
+        {
+          "at": 65,
+          "heard": "unreachable",
+          "holds": {
+            "unreachable": true,
+            "wait": 40
+          }
+        },
+        {
+          "at": 105,
+          "heard": "unreachable",
+          "holds": {
+            "unreachable": true,
+            "wait": 60
+          }
+        },
+        {
+          "at": 165,
+          "heard": "unreachable",
+          "holds": {
+            "unreachable": true,
+            "wait": 60
+          }
+        }
+      ],
+      "waits": {
+        "count": 3,
+        "first": 5,
+        "most": 60,
+        "within": 120
+      }
+    },
+    {
+      "row": "a probe answered ends the run: the next failure counts from one",
+      "steps": [
+        {
+          "at": 0,
+          "heard": "unreachable",
+          "holds": null
+        },
+        {
+          "at": 1,
+          "heard": "unreachable",
+          "holds": null
+        },
+        {
+          "at": 2,
+          "heard": "unreachable",
+          "holds": {
+            "unreachable": true,
+            "wait": 5
+          }
+        },
+        {
+          "at": 8,
+          "heard": "answered",
+          "holds": null
+        },
+        {
+          "at": 9,
+          "heard": "unreachable",
+          "holds": null
+        },
+        {
+          "at": 10,
+          "heard": "unreachable",
+          "holds": null
+        }
+      ],
+      "waits": {
+        "count": 3,
+        "first": 5,
+        "most": 60,
+        "within": 120
+      }
+    },
+    {
+      "row": "a failure past the window starts a new run",
+      "steps": [
+        {
+          "at": 0,
+          "heard": "unreachable",
+          "holds": null
+        },
+        {
+          "at": 10,
+          "heard": "unreachable",
+          "holds": null
+        },
+        {
+          "at": 131,
+          "heard": "unreachable",
+          "holds": null
+        },
+        {
+          "at": 140,
+          "heard": "unreachable",
+          "holds": null
+        },
+        {
+          "at": 150,
+          "heard": "unreachable",
+          "holds": {
+            "unreachable": true,
+            "wait": 5
+          }
+        }
+      ],
+      "waits": {
+        "count": 3,
+        "first": 5,
+        "most": 60,
+        "within": 120
+      }
+    },
+    {
+      "row": "a limit answer is an answer: it ends the unreachable run and holds for its limit",
+      "steps": [
+        {
+          "at": 0,
+          "heard": "unreachable",
+          "holds": null
+        },
+        {
+          "at": 1,
+          "heard": "unreachable",
+          "holds": null
+        },
+        {
+          "at": 2,
+          "heard": {
+            "limit": {
+              "said": null
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 5
+          }
+        },
+        {
+          "at": 8,
+          "heard": "unreachable",
+          "holds": null
+        },
+        {
+          "at": 9,
+          "heard": "unreachable",
+          "holds": null
+        }
+      ],
+      "waits": {
+        "count": 3,
+        "first": 5,
+        "most": 60,
+        "within": 120
+      }
+    },
+    {
+      "row": "limit answers in a row double, never counted as unreachable",
+      "steps": [
+        {
+          "at": 0,
+          "heard": {
+            "limit": {
+              "said": null
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 5
+          }
+        },
+        {
+          "at": 6,
+          "heard": {
+            "limit": {
+              "said": null
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 10
+          }
+        },
+        {
+          "at": 17,
+          "heard": {
+            "limit": {
+              "said": null
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 20
+          }
+        },
+        {
+          "at": 40,
+          "heard": {
+            "limit": {
+              "said": null
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 40
+          }
+        }
+      ],
+      "waits": {
+        "count": 3,
+        "first": 5,
+        "most": 60,
+        "within": 120
+      }
+    },
+    {
+      "row": "a limit's Retry-After holds for what it said, its run doubling on from it",
+      "steps": [
+        {
+          "at": 0,
+          "heard": {
+            "limit": {
+              "said": 30
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 30
+          }
+        },
+        {
+          "at": 31,
+          "heard": {
+            "limit": {
+              "said": null
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 60
+          }
+        }
+      ],
+      "waits": {
+        "count": 3,
+        "first": 60,
+        "most": 900,
+        "within": 120
+      }
+    },
+    {
+      "row": "unreachability leaves the limit's run alone: a limit answer after it holds its first",
+      "steps": [
+        {
+          "at": 0,
+          "heard": "unreachable",
+          "holds": null
+        },
+        {
+          "at": 1,
+          "heard": "unreachable",
+          "holds": null
+        },
+        {
+          "at": 2,
+          "heard": "unreachable",
+          "holds": {
+            "unreachable": true,
+            "wait": 5
+          }
+        },
+        {
+          "at": 8,
+          "heard": {
+            "limit": {
+              "said": null
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 5
+          }
+        }
+      ],
+      "waits": {
+        "count": 3,
+        "first": 5,
+        "most": 60,
+        "within": 120
+      }
+    },
+    {
+      "row": "a threshold of one still needs two: one failure never holds",
+      "steps": [
+        {
+          "at": 0,
+          "heard": "unreachable",
+          "holds": null
+        },
+        {
+          "at": 1,
+          "heard": "unreachable",
+          "holds": {
+            "unreachable": true,
+            "wait": 5
+          }
+        }
+      ],
+      "waits": {
+        "count": 1,
+        "first": 5,
+        "most": 60,
+        "within": 120
+      }
+    },
+    {
+      "row": "AcoustID unreachable: a minute doubling to a quarter hour",
+      "steps": [
+        {
+          "at": 0,
+          "heard": "unreachable",
+          "holds": null
+        },
+        {
+          "at": 5,
+          "heard": "unreachable",
+          "holds": null
+        },
+        {
+          "at": 9,
+          "heard": "unreachable",
+          "holds": {
+            "unreachable": true,
+            "wait": 60
+          }
+        },
+        {
+          "at": 70,
+          "heard": "unreachable",
+          "holds": {
+            "unreachable": true,
+            "wait": 120
+          }
+        },
+        {
+          "at": 200,
+          "heard": "unreachable",
+          "holds": {
+            "unreachable": true,
+            "wait": 240
+          }
+        },
+        {
+          "at": 450,
+          "heard": "unreachable",
+          "holds": {
+            "unreachable": true,
+            "wait": 480
+          }
+        },
+        {
+          "at": 940,
+          "heard": "unreachable",
+          "holds": {
+            "unreachable": true,
+            "wait": 900
+          }
+        }
+      ],
+      "waits": {
+        "count": 3,
+        "first": 60,
+        "most": 900,
+        "within": 120
+      }
+    },
+    {
+      "row": "an answer steps the limit's run down a rung, not back to its start",
+      "waits": {
+        "count": 3,
+        "first": 5,
+        "most": 60,
+        "within": 120
+      },
+      "steps": [
+        {
+          "at": 0,
+          "heard": {
+            "limit": {
+              "said": null
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 5
+          }
+        },
+        {
+          "at": 6,
+          "heard": {
+            "limit": {
+              "said": null
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 10
+          }
+        },
+        {
+          "at": 17,
+          "heard": {
+            "limit": {
+              "said": null
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 20
+          }
+        },
+        {
+          "at": 40,
+          "heard": "answered",
+          "holds": null
+        },
+        {
+          "at": 41,
+          "heard": {
+            "limit": {
+              "said": null
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 20
+          }
+        }
+      ]
+    },
+    {
+      "row": "answers in a row step it down to its first, then end it",
+      "waits": {
+        "count": 3,
+        "first": 5,
+        "most": 60,
+        "within": 120
+      },
+      "steps": [
+        {
+          "at": 0,
+          "heard": {
+            "limit": {
+              "said": null
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 5
+          }
+        },
+        {
+          "at": 6,
+          "heard": {
+            "limit": {
+              "said": null
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 10
+          }
+        },
+        {
+          "at": 17,
+          "heard": "answered",
+          "holds": null
+        },
+        {
+          "at": 18,
+          "heard": "answered",
+          "holds": null
+        },
+        {
+          "at": 19,
+          "heard": {
+            "limit": {
+              "said": null
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 5
+          }
+        }
+      ]
+    },
+    {
+      "row": "a Retry-After of a second in a row doubles from it to its cap",
+      "steps": [
+        {
+          "at": 0,
+          "heard": {
+            "limit": {
+              "said": 1
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 1
+          }
+        },
+        {
+          "at": 2,
+          "heard": {
+            "limit": {
+              "said": 1
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 2
+          }
+        },
+        {
+          "at": 5,
+          "heard": {
+            "limit": {
+              "said": 1
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 4
+          }
+        },
+        {
+          "at": 10,
+          "heard": {
+            "limit": {
+              "said": 1
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 8
+          }
+        },
+        {
+          "at": 19,
+          "heard": {
+            "limit": {
+              "said": 1
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 16
+          }
+        },
+        {
+          "at": 36,
+          "heard": {
+            "limit": {
+              "said": 1
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 32
+          }
+        },
+        {
+          "at": 69,
+          "heard": {
+            "limit": {
+              "said": 1
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 60
+          }
+        },
+        {
+          "at": 130,
+          "heard": {
+            "limit": {
+              "said": 1
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 60
+          }
+        },
+        {
+          "at": 191,
+          "heard": {
+            "limit": {
+              "said": 1
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 60
+          }
+        },
+        {
+          "at": 252,
+          "heard": {
+            "limit": {
+              "said": 1
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 60
+          }
+        }
+      ],
+      "waits": {
+        "count": 3,
+        "first": 5,
+        "most": 60,
+        "within": 120
+      }
+    },
+    {
+      "row": "a Retry-After above the cap holds what it said",
+      "steps": [
+        {
+          "at": 0,
+          "heard": {
+            "limit": {
+              "said": 120
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 120
+          }
+        },
+        {
+          "at": 121,
+          "heard": {
+            "limit": {
+              "said": null
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 60
+          }
+        }
+      ],
+      "waits": {
+        "count": 3,
+        "first": 5,
+        "most": 60,
+        "within": 120
+      }
+    },
+    {
+      "row": "a first of nothing holds nothing until a limit says how long",
+      "steps": [
+        {
+          "at": 0,
+          "heard": {
+            "limit": {
+              "said": null
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 0
+          }
+        },
+        {
+          "at": 1,
+          "heard": {
+            "limit": {
+              "said": null
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 0
+          }
+        },
+        {
+          "at": 2,
+          "heard": {
+            "limit": {
+              "said": 3
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 3
+          }
+        },
+        {
+          "at": 6,
+          "heard": {
+            "limit": {
+              "said": null
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 6
+          }
+        }
+      ],
+      "waits": {
+        "count": 3,
+        "first": 0,
+        "most": 60,
+        "within": 120
+      }
+    }
+  ]
+}

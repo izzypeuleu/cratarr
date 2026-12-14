@@ -3,8 +3,9 @@
  * Cratarr (`/api/track/{source}/{id}/gain`: its analysis, else its file's own tags): the album's while an album plays
  * in its own order (a quiet interlude stays quiet), the track's otherwise. Never past the track's peak (no clipping)
  * and never above full volume: the player can only lower. A track whose gain is not known gets a typical one, so it
- * does not stand out among levelled tracks. Applied as part of the player's volume, which Android applies as the
- * track plays: the change falls between the tracks.
+ * does not stand out among levelled tracks. The rule is the players' one (rules::level through the bridge, SCENARIOS-TP18):
+ * this file only asks for the gain and applies the answer. A level is decided at a track's start and held to its end
+ * (LV1): a change to the queue around it waits for the next track. Applied as part of the player's volume.
  */
 package app.cratarr
 
@@ -12,31 +13,112 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import android.util.LruCache
 import androidx.media3.common.Player
+import app.cratarr.rules.Level
+import app.cratarr.rules.LevelNeighbour
+import app.cratarr.rules.levelAlbumWise
+import app.cratarr.rules.levelSwitchMs
 import org.json.JSONObject
 import java.util.concurrent.Executors
-import kotlin.math.min
 import kotlin.math.pow
 
+/** A queue track's album, as the levelling rule takes it: none when it has none. */
+internal fun levelAlbumOf(track: JSONObject): String? = track.text("album_id").ifEmpty { null }
+
+/** A queue track as the levelling rule takes a neighbour: its album, and whether a lane put it there. */
+internal fun levelNeighbourOf(track: JSONObject) = LevelNeighbour(levelAlbumOf(track), track.text("lane").isNotEmpty())
+
 object Levelling {
-    /** A track's gain when nothing is known of it: about what a modern master needs. */
-    private const val UNKNOWN_DB = -6.0
+    /** The players' levelling rule (rules::level); the JVM tests answer from shared/rules.json's rows instead. */
+    interface Rules {
+        /** A track's level from the server's answer (`trackDown`/`albumDown`, null: not measured or not asked), decided at its start. */
+        fun level(trackDown: Double?, albumDown: Double?, albumWise: Boolean, typical: Boolean): Level
+
+        /** Whether the playing track's album plays in its own order. */
+        fun albumWise(album: String?, prev: LevelNeighbour?, next: LevelNeighbour?, shuffled: Boolean): Boolean
+
+        /** Levelling switched on or off: how long the level glides (ms). */
+        fun switchMs(): Long
+    }
+
+    /** The bridge's answers. */
+    object Bridge : Rules {
+        override fun level(trackDown: Double?, albumDown: Double?, albumWise: Boolean, typical: Boolean) =
+            app.cratarr.rules.level(trackDown, albumDown, albumWise, typical)
+
+        override fun albumWise(album: String?, prev: LevelNeighbour?, next: LevelNeighbour?, shuffled: Boolean) =
+            levelAlbumWise(album, prev, next, shuffled)
+
+        override fun switchMs() = levelSwitchMs().toLong()
+    }
+
+    /**
+     * What decides a level, apart from Android (its player, prefs and asks): [follow] runs it, the JVM tests take it.
+     * [decides] says whether a follow decides the level again: at a track's start, for a track not decided yet, or when the
+     * device's choice for unknown tracks changed; never within a track for a change to the queue around it (LV1).
+     */
+    internal class Decider(val rules: Rules) {
+        /** The track the level was decided for, and under which choice. Not its album order: that is read at its start only. */
+        private data class Held(val key: String, val typical: Boolean)
+        private var held: Held? = null
+
+        /** Gains answered, by track (`source/id`). */
+        val gains = Gains()
+
+        fun decides(key: String, albumWise: Boolean, typical: Boolean, started: Boolean): Boolean {
+            val now = Held(key, typical)
+            val again = started || held != now
+            held = now
+            // [albumWise] is the queue's now; it counts only where this decides (LV1: the queue changing mid-track waits).
+            return again
+        }
+
+        /** Whether the track decided for is still [key] under [typical] (an answer that comes late applies only then). */
+        fun still(key: String, typical: Boolean): Boolean = held?.let { it.key == key && it.typical == typical } == true
+
+        /** Levelling off, or a track levelling does not touch: the next one is decided anew. */
+        fun forget() {
+            held = null
+        }
+
+        /** The level from the server's answer: its `trackDown` and `albumDown`, a missing or null one not known (`{}`: the
+         *  ask failed, L9). */
+        fun level(answer: JSONObject, albumWise: Boolean, typical: Boolean): Level {
+            fun down(key: String) = if (answer.isNull(key)) null else answer.optDouble(key, Double.NaN).takeUnless { it.isNaN() }
+            return rules.level(down("trackDown"), down("albumDown"), albumWise, typical)
+        }
+    }
+
+    /** Gains answered, the latest [most] by use. A failed ask is never kept: the track is asked again at its next start (LV5). */
+    internal class Gains(private val most: Int = 1000) {
+        private val kept = object : LinkedHashMap<String, JSONObject>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, JSONObject>?) = size > most
+        }
+
+        operator fun get(key: String): JSONObject? = kept[key]
+
+        /** The server's answer for [key]; null: the ask failed, nothing kept. */
+        fun answered(key: String, answer: JSONObject?) {
+            if (answer != null) kept[key] = answer
+        }
+    }
+
+    private val decider = Decider(Bridge)
 
     /** The playing track's part of the volume (0 to 1). */
     @Volatile var factor = 1f
         private set
 
-    /** Switching levelling on or off is never a hard edge (0.9.12, the owner): the track goes to its new level over this,
-     *  even in dB. */
-    private const val RAMP_MS = 1_000L
+    /** Switching levelling on or off is never a hard edge (0.9.12, the owner): the track goes to its new level over the
+     *  rule's switch time, even in dB. */
+    private val switchMs by lazy { decider.rules.switchMs() }
     private var rampFrom = 1f
     private var rampTo = 1f
     private var rampAt = 0L
     private var rampApply: (() -> Unit)? = null
     private val ramper = object : Runnable {
         override fun run() {
-            val t = ((android.os.SystemClock.elapsedRealtime() - rampAt).toFloat() / RAMP_MS).coerceIn(0f, 1f)
+            val t = ((android.os.SystemClock.elapsedRealtime() - rampAt).toFloat() / switchMs).coerceIn(0f, 1f)
             val eased = ((1 - kotlin.math.cos(Math.PI * t)) / 2).toFloat()
             val db = db(rampFrom) + (db(rampTo) - db(rampFrom)) * eased
             factor = if (t >= 1f) rampTo else 10f.pow(db / 20f)
@@ -63,69 +145,63 @@ object Levelling {
         main.post(ramper)
     }
 
-    /** What that turns the track down by, in dB (0 or less; 0 when off): the page shows it (0.9.8). */
-    val appliedDb: Double
-        get() = if (factor >= 1f) 0.0 else Math.round(20.0 * kotlin.math.log10(factor.toDouble()) * 100.0) / 100.0
+    /** What the playing track is turned down by, in dB (0 or less; 0 when off), as the rule shows it (1 decimal, LV2): the
+     *  page shows it (0.9.8). */
+    @Volatile var appliedDb = 0.0
+        private set
 
-    private val gains = LruCache<String, JSONObject>(1000)
     private val asks = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
-    /** The track looked at last (its key), so a report does not ask again. */
-    private var following: String? = null
 
     fun on(context: Context): Boolean = Prefs(context).levelling
 
-    /** The playing track (or the setting) changed: its gain, then `apply` (main thread) to set the volume again. */
-    fun follow(context: Context, player: Player, server: String?, apply: () -> Unit, ramp: Boolean = false) {
-        val item = player.currentMediaItem
-        val track = item?.let(::trackOf)
+    /**
+     * The playing track, the queue around it or the setting changed: its level, then `apply` (main thread) to set the volume
+     * again. [started]: a track starts (another one, or the same again), so its level is decided anew; otherwise it holds
+     * (LV1), and only a track not decided yet or the device's choice changing decides.
+     */
+    fun follow(context: Context, player: Player, server: String?, apply: () -> Unit, ramp: Boolean = false, started: Boolean = false) {
+        val track = player.currentMediaItem?.let(::trackOf)
         // The device's own music (decision 0052) has no gain from Cratarr.
         if (!on(context) || track == null || track.optString("source") == DeviceMusic.SOURCE) {
-            following = null
+            decider.forget()
+            appliedDb = 0.0
             setFactor(1f, ramp, apply)
             return
         }
         val key = "${track.optString("source")}/${track.optString("id")}"
         val albumWise = inAlbumOrder(context, player)
         // A track not measured (0.9.8, the page's This device › Player): typical, or left as it is.
-        val unknownDb = if (Prefs(context).levelUnknown == Prefs.LEVEL_UNTOUCHED) 0.0 else UNKNOWN_DB
-        val want = "$key:$albumWise:$unknownDb"
-        if (want == following) return
-        following = want
-        val known = gains.get(key)
+        val typical = Prefs(context).levelUnknown != Prefs.LEVEL_UNTOUCHED
+        if (!decider.decides(key, albumWise, typical, started)) return
+        val known = decider.gains[key]
         if (known != null) {
-            set(known, albumWise, unknownDb, apply, ramp)
+            set(decider.level(known, albumWise, typical), apply, ramp)
             return
         }
         val base = server?.trimEnd('/') ?: return
         asks.execute {
             val g = ask(context, "$base/api/track/$key/gain")
             main.post {
-                if (g != null) gains.put(key, g)
-                // Still that track.
-                if (following == want) set(g ?: JSONObject(), albumWise, unknownDb, apply, ramp)
+                decider.gains.answered(key, g)
+                // Still that track: a failed ask plays it as a track not measured, and asks again at its next start (LV5).
+                if (decider.still(key, typical)) set(decider.level(g ?: JSONObject(), albumWise, typical), apply, ramp)
             }
         }
     }
 
-    private fun set(g: JSONObject, albumWise: Boolean, unknownDb: Double, apply: () -> Unit, ramp: Boolean) {
-        // The dB Cratarr says to turn it down by (0.9.8: the rule kept on the server, the page shows the same); a
-        // track not measured gets the device's choice.
-        fun down(key: String) = if (g.isNull(key)) Double.NaN else g.optDouble(key, Double.NaN)
-        val db = (if (albumWise) down("albumDown") else Double.NaN).takeUnless { it.isNaN() }
-            ?: down("trackDown").takeUnless { it.isNaN() } ?: unknownDb
-        val f = min(10.0.pow(db / 20.0), 1.0).toFloat()
-        setFactor(f, ramp, apply)
+    private fun set(level: Level, apply: () -> Unit, ramp: Boolean) {
+        appliedDb = level.shownDb
+        setFactor(level.factor.toFloat(), ramp, apply)
     }
 
-    /** An album plays in its own order: the queue's own tracks around the playing one are of its album, unshuffled. */
+    /** Whether the playing track's album plays in its own order, by the rule: its queue neighbours, unshuffled. */
     private fun inAlbumOrder(context: Context, player: Player): Boolean {
-        if (Prefs(context).shuffled) return false
+        fun at(j: Int) = if (j in 0 until player.mediaItemCount) trackOf(player.getMediaItemAt(j)) else null
+        fun neighbour(j: Int) = at(j)?.let(::levelNeighbourOf)
         val i = player.currentMediaItemIndex
-        val album = player.currentMediaItem?.let(::trackOf)?.optString("album_id")?.takeIf { it.isNotEmpty() } ?: return false
-        fun same(j: Int) = j in 0 until player.mediaItemCount &&
-            trackOf(player.getMediaItemAt(j))?.let { it.optString("album_id") == album && it.optString("lane").isEmpty() } == true
-        return same(i - 1) || same(i + 1)
+        val album = at(i)?.let(::levelAlbumOf)
+        return decider.rules.albumWise(album, neighbour(i - 1), neighbour(i + 1), Prefs(context).shuffled)
     }
 
     private fun ask(context: Context, url: String): JSONObject? = try {

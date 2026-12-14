@@ -1,12 +1,12 @@
 <script lang="ts">
   // What can be done for one Health item (F28.2): Health's row opened in place and a record's health sheet draw it alike, by one
   // when-table (lib/healthTools), in today's order. The sheets its tools open are its host's, which it is told of.
-  import type { HealthItem } from './api';
+  import { changeDrop, changeRetry, joinArtist, keepApart, missingAccept, missingGone, type HealthItem } from './api';
   import type { ReleaseTrack } from './replaceTrack';
   import { offers } from './capabilities.svelte';
   import { me } from './me.svelte';
   import { openFixes } from './fileRuns.svelte';
-  import { EVENTS, fullOf, itemTools, type ToolKind } from './healthTools';
+  import { EVENTS, fullOf, itemTools, joinsFor, type ToolKind } from './healthTools';
   import HealthEvents from './HealthEvents.svelte';
   import HealthIncoming from './HealthIncoming.svelte';
   import HealthMissing from './HealthMissing.svelte';
@@ -14,6 +14,9 @@
   import HealthRenumber from './HealthRenumber.svelte';
   import RecordReferences from './RecordReferences.svelte';
   import Item from './settings/Item.svelte';
+  import ConfirmSheet from './settings/ConfirmSheet.svelte';
+  import { toast } from './toast.svelte';
+  import { withUndo } from './undo.svelte';
 
   let {
     problem,
@@ -57,6 +60,58 @@
 
   const tools = $derived(itemTools(problem, x, { admin: me.admin, finds, renumber: offers('renumber'), fixable, here }));
   const has = (k: ToolKind) => tools.includes(k);
+  // Gone (LS05): asked once more, then let go; no word after, the row leaving says it.
+  let goneAsk = $state<'gone' | 'heldGone' | null>(null);
+  async function gone(kind: 'gone' | 'heldGone') {
+    try {
+      if (kind === 'gone') await missingGone([x.track!]);
+      else await missingAccept(x.folder!);
+      ongone();
+    } catch (e) {
+      toast.fail(e, kind === 'gone' ? "It wasn't let go" : "The library wasn't read again");
+    }
+  }
+  // A stuck change (SE1b): Try again runs its step now (failing again, its cause said); Drop, asked once more, undoes what it
+  // did where it can be. The row read again either way.
+  let dropAsk = $state(false);
+  async function take(drop: boolean) {
+    try {
+      await (drop ? changeDrop(x.drop!) : changeRetry(x.retry!));
+    } catch (e) {
+      toast.fail(e, drop ? "It wasn't dropped" : 'It failed again');
+    }
+    ongone();
+  }
+  // Artists perhaps one (class 1): Keep one, the others joined into it one by one; said with Undo for every join made, a
+  // failure said with what was joined before it. The row read again either way.
+  let joining = $state<string | null>(null);
+  async function keep(id: string, name: string) {
+    const undos: (string | undefined)[] = [];
+    joining = id;
+    try {
+      for (const [from, into] of joinsFor(x, id)) undos.push((await joinArtist(from, into)).undo);
+      withUndo(`Joined into ${name}`, undos, { after: () => ongone() });
+    } catch (e) {
+      if (undos.length) withUndo(`Partly joined into ${name}`, undos, { after: () => ongone() });
+      toast.fail(e, "They weren't joined");
+    } finally {
+      joining = null;
+    }
+    ongone();
+  }
+  // Or Keep apart: they are two, listed no more; Undo in the toast lists them again.
+  async function apart() {
+    joining = 'apart';
+    try {
+      const answer = await keepApart(x.artists!.map(([id]) => id));
+      withUndo('Kept apart', [answer.undo], { after: () => ongone() });
+    } catch (e) {
+      toast.fail(e, "They weren't kept apart");
+    } finally {
+      joining = null;
+    }
+    ongone();
+  }
   const clock = (ms: number | null) => (ms ? `${Math.floor(ms / 60000)}:${String(Math.round((ms / 1000) % 60)).padStart(2, '0')}` : '');
 </script>
 
@@ -64,6 +119,12 @@
   {#if has('playlistMissing')}<div class="tool"><HealthMissing playlist={x.playlist!} /></div>{/if}
   <!-- A track of Missing music: what it is now, by a person's word (lib/HealthReconnect). -->
   {#if has('reconnect')}<div class="tool"><HealthReconnect track={x.track!} title={x.title} ongone={ongone} /></div>{/if}
+  <!-- Gone for good (LS05): Missing music's track let go; a held library's files not found let go, its walk let through. -->
+  {#if has('gone')}<Item name="Gone" kind="danger" onclick={() => (goneAsk = 'gone')} />{/if}
+  {#if has('heldGone')}<Item name="They are gone" kind="danger" onclick={() => (goneAsk = 'heldGone')} />{/if}
+  <!-- A stuck change (SE1b): its step tried again now; the change dropped, what it did undone where it can be. -->
+  {#if has('retryChange')}<Item name="Try again" onclick={() => void take(false)} />{/if}
+  {#if has('dropChange')}<Item name="Drop" kind="danger" onclick={() => (dropAsk = true)} />{/if}
   {#if has('incoming')}<div class="tool"><HealthIncoming source={x.album![0]} album={x.album![1]} ongone={ongone} /></div>{/if}
   <!-- Track numbers off (unnumbered ones too), disc numbers: renumbered as a release has them (lib/HealthRenumber). -->
   {#if has('renumber')}<div class="tool"><HealthRenumber album={x.album![1]} title={x.title} ongone={ongone} /></div>{/if}
@@ -100,8 +161,31 @@
   {#if has('betterCopy')}<Item name="Find a better copy" onclick={() => onbetter({ source: x.album![0], album: x.album![1], track: x.track! })} />{/if}
   <!-- No cover: Change cover, straight on its choices. -->
   {#if has('changeCover')}<Item name="Change cover" onclick={() => oncover({ id: x.album![1], title: x.title })} />{/if}
+  <!-- Artists perhaps one: Keep each name, the others joined into it (MATCH.8's join, Undo in the toast). -->
+  {#if has('keepArtist')}
+    {#each x.artists ?? [] as [id, name] (id)}
+      <Item name={`Keep ${name}`} line="The others are joined into it" busy={joining === id} disabled={!!joining} onclick={() => void keep(id, name)} />
+    {/each}
+  {/if}
+  {#if has('keepApart')}
+    <Item name="Keep apart" line="They are different artists: listed no more" busy={joining === 'apart'} disabled={!!joining} onclick={() => void apart()} />
+  {/if}
   {#if has('goTo') && go}<Item name={go.label} onclick={go.go} />{/if}
 </div>
+{#if goneAsk === 'gone'}
+  <ConfirmSheet title={`Is ${x.title} gone?`} text="It leaves the library. Its plays stay, should its file come back." label="Gone" onconfirm={() => void gone('gone')} onclose={() => (goneAsk = null)} />
+{:else if goneAsk === 'heldGone'}
+  <ConfirmSheet
+    title={`Are they gone from ${x.title}?`}
+    text="What wasn't found there leaves the library. Their plays stay, should their files come back."
+    label="They are gone"
+    onconfirm={() => void gone('heldGone')}
+    onclose={() => (goneAsk = null)}
+  />
+{/if}
+{#if dropAsk}
+  <ConfirmSheet title={`Drop ${x.title}?`} text="What it did is undone where it can be." label="Drop" onconfirm={() => void take(true)} onclose={() => (dropAsk = false)} />
+{/if}
 
 <style>
   .opened {

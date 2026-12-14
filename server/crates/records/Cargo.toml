@@ -1,0 +1,55 @@
+[package]
+name = "cratarr-records"
+description = "Cratarr's records: discovery, references, labels, classical, Discogs, artists, works"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[features]
+# Test helpers and hooks, for the tests of the crates above: only dev-dependencies turn it on (SPLIT-PLAN 5.4).
+test-utils = ["cratarr-listening/test-utils", "cratarr-domain/ts", "dep:ts-rs"]
+
+[dependencies]
+cratarr-fetchers.workspace = true
+cratarr-listening.workspace = true
+cratarr-rules.workspace = true
+# MATCH.5, MATCH.6, MATCH.10: identity's one judgement of a Listed artist and labels' one key.
+cratarr-domain.workspace = true
+anyhow.workspace = true
+# The references' tests' stand-in servers (test-utils, for playing's tests too).
+axum.workspace = true
+image.workspace = true
+reqwest.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+# The page's types: the app's hold records' (test-utils only, as a dev-dependency today).
+ts-rs = { workspace = true, optional = true }
+# SE3: named directly, the re-export chain gone
+cratarr-base.workspace = true
+cratarr-outside.workspace = true
+cratarr-core.workspace = true
+cratarr-discography.workspace = true
+cratarr-media.workspace = true
+cratarr-runner.workspace = true
+cratarr-served.workspace = true
+cratarr-store.workspace = true
+cratarr-library.workspace = true
+
+[dev-dependencies]
+cratarr-test-utils.workspace = true
+cratarr-listening = { workspace = true, features = ["test-utils"] }
+# The App's fake outside (G4): `Fake`, `By::faked`, `acoustid::faked`.
+cratarr-outside = { workspace = true, features = ["test-utils"] }
+# An artist's picture is among the page's types a related artist carries.
+cratarr-domain = { workspace = true, features = ["ts"] }
+tokio = { workspace = true, features = ["test-util"] }
+ts-rs.workspace = true
+
+[lints]
+workspace = true

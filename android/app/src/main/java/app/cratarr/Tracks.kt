@@ -52,8 +52,11 @@ fun trackOf(item: MediaItem): JSONObject? = item.mediaMetadata.extras?.getString
     }
 }
 
-/** The copy a track of a Play from queue is heard from, a library's id; null: the one that plays for whoever asks. */
-fun copyNamed(t: JSONObject?): String? = t?.optString("from")?.takeIf { it.isNotEmpty() && it != "null" }
+/** The copy a track of a Play from queue is heard from, its library's folder id, bare ("3"); null: the one that plays for whoever
+ *  asks. A copy that names no folder of Cratarr's own (a 0.17 path held in a queue from before the update; LI10) is none: asked of
+ *  the rules as Cratarr's own library key (`own_folder("cratarr/<id>")`, digits only). */
+fun copyNamed(t: JSONObject?, rules: LibraryKeys.Rules = LibraryKeys.Bridge): String? =
+    t?.optString("from")?.takeIf { it.isNotEmpty() && it != "null" }?.takeIf { rules.ownFolder("cratarr/$it") != null }
 
 /** An item's copy, as [copyNamed]. */
 fun copyOf(item: MediaItem): String? = copyNamed(trackOf(item))

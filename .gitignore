@@ -18,3 +18,5 @@ config.local.*
 Thumbs.db
 .idea/
 .vscode/
+# The gate's reports (scripts/gate.sh), in its own checkout
+/.gate/

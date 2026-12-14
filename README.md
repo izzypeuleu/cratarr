@@ -182,7 +182,8 @@ from why things are as they are rather than from guessing:
 
 - [docs/decisions](docs/decisions): one decision per file, with dated amendments as it changed. "The owner" in them is
   the person who decides what Cratarr does; quotes are theirs.
-- [docs/architecture.md](docs/architecture.md): where things live in the code and how the parts talk.
+- [docs/README.md](docs/README.md): the documentation, by reader: using Cratarr, looking things up, understanding it.
+- [docs/explanation/architecture.md](docs/explanation/architecture.md): where things live in the code and how the parts talk.
 - [docs/ui-conventions.md](docs/ui-conventions.md): how pages look and behave.
 - [docs/plans.md](docs/plans.md): bigger ideas, not decided yet.
 - [CONTRIBUTING.md](CONTRIBUTING.md): building it, running it against your own music, and checking a change.

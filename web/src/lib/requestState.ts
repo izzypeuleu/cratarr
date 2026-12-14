@@ -1,25 +1,14 @@
 // A request's state as the server works it out (W5: one state every view reads, `requests::RequestState`), never worked out
 // again here from its status, its album or what Lidarr said. Pure.
 import { GB, roomLine } from './room';
+import type { RequestMark } from './generated/RequestMark';
 
-/** What Lidarr says of a request it was handed: looking, fetching (how far, 0 to 1), or stuck (Soulseek's turn). */
-export type LidarrWord = { state: 'looking' } | { state: 'fetching'; done: number } | { state: 'stuck' };
-/** What Soulseek says of a request's record: searched now, found and waiting for the tick, fetching (0 to 100), or waiting
- *  and stuck, each with why where it says. */
-export type SoulseekWord =
-  | { state: 'searching' }
-  | { state: 'found' }
-  | { state: 'fetching'; percent: number }
-  | { state: 'waiting'; why?: string }
-  | { state: 'stuck'; why?: string };
-/** Its status as kept first (waiting for approval, declined, taken back, rejected, delivered: done for its asker and closed),
- *  then how its record is held (done, arrived, partly there), then a Want that waits (its asker over their room, with the room's
- *  numbers in bytes, AL02; the server short of space, AL03), then what the fetchers say of one wanted. */
-export type RequestState =
-  | { state: 'waiting_for_approval' | 'declined' | 'cancelled' | 'rejected' | 'delivered' | 'arrived' | 'done' | 'waiting_for_space' }
-  | { state: 'waiting_for_room'; used: number; room: number }
-  | { state: 'partly_there'; has: number; of: number }
-  | { state: 'wanted'; lidarr?: LidarrWord; soulseek?: SoulseekWord };
+/** What Lidarr says of a request it was handed (looking, fetching how far, stuck: Soulseek's turn), what Soulseek says of its
+ *  record, and the request's one state: the server's (requests_base `RequestState`). */
+import type { LidarrWord } from './generated/LidarrWord';
+import type { SoulseekWord } from './generated/SoulseekWord';
+import type { RequestState } from './generated/RequestState';
+export type { LidarrWord, SoulseekWord, RequestState };
 
 /** Still open: asked for and not in the library yet, nor closed by an answer (a Want that waits is open, a delivered one is
  *  not). A closed one is wanted again by a new Want. */
@@ -54,10 +43,14 @@ export function fillOf(s: RequestState | null | undefined): number | null {
  *  space, for its album's release. */
 export const WAITS_FOR = { room: 'Waits for room', space: 'Waits: the server is short of space', release: 'Waits for its release' } as const;
 
+/** A Want under way with nothing more to say: the server's words for it (shared/request-states.json `on_its_way`; SD3: never an
+ *  approval word). */
+export const ON_ITS_WAY = 'On its way';
+
 /** Its state in words, as the Requests page says it: the server's state, never worked out again here. `said` says when. */
 export function standing(r: Asked, said: (t: number) => string): string {
   const s = r.state;
-  if (!s) return r.status === 'pending' ? `Waiting · ${said(r.at)}` : (r.fetched ?? 'Approved');
+  if (!s) return r.status === 'pending' ? `Waiting · ${said(r.at)}` : (r.fetched ?? ON_ITS_WAY);
   switch (s.state) {
     case 'waiting_for_approval':
       return `Waiting · ${said(r.at)}`;
@@ -91,7 +84,7 @@ export function standing(r: Asked, said: (t: number) => string): string {
       if (w?.state === 'found') return 'Found on Soulseek';
       if (w?.state === 'waiting') return w.why || 'Not found yet';
       if (w?.state === 'stuck') return w.why || 'Stuck';
-      return r.fetched ?? 'Approved';
+      return r.fetched ?? ON_ITS_WAY;
     }
   }
 }
@@ -113,7 +106,7 @@ export function cardStanding(r: Asked, said: (t: number) => string): string {
 
 /** A cover's mark for its request (lib/CoverStatus): coming (how far) once fetched or arriving, else wanted while open; none
  *  once in the library or closed. */
-export function markOfState(r: Asked | null | undefined): { state: 'wanted' | 'downloading'; done?: number | null } | null {
+export function markOfState(r: Asked | null | undefined): RequestMark | null {
   if (!r || !requestOpen(r)) return null;
   const s = r.state;
   if (s?.state === 'arrived' || s?.state === 'partly_there') return { state: 'downloading', done: 1 };

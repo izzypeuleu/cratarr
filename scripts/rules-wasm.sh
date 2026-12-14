@@ -12,7 +12,7 @@ docker run --rm -v "$(pwd):/src" -w /src/server -e CARGO_TARGET_DIR=/tmp/t "$ima
   set -e
   rustup target add wasm32-unknown-unknown >/dev/null
   build() {
-    cargo build -q -p cratarr-rules --no-default-features --features "$1" --target wasm32-unknown-unknown --profile wasm
+    cargo rustc -q -p cratarr-rules --lib --crate-type cdylib --no-default-features --features "$1" --target wasm32-unknown-unknown --profile wasm
     cp /tmp/t/wasm32-unknown-unknown/wasm/cratarr_rules.wasm "/src/web/src/lib/wasm/$2"
   }
   build wasm-brake rules.wasm

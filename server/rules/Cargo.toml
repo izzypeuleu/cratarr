@@ -4,10 +4,13 @@ version = "0.1.0"
 edition = "2024"
 description = "Cratarr's rules for what plays and in what order: pure, for the server and for players that play on their own"
 license = "AGPL-3.0-or-later"
+publish = false
 
 # The page loads it as WebAssembly (wasm32-unknown-unknown, `cdylib`: the brake's and the matcher's plain exports); the server links it.
 [lib]
-crate-type = ["rlib", "cdylib"]
+# An rlib for the server and rules-ffi; the page's wasm asks for its cdylib itself (scripts/rules-wasm.sh: `cargo rustc --crate-type
+# cdylib`), so no build for a target without dynamic libraries (the image's musl) drops one with a warning.
+crate-type = ["rlib"]
 
 # Pure (no I/O, no clock, no randomness of its own): builds for wasm32-unknown-unknown as it is.
 [features]
@@ -43,4 +46,10 @@ ts-rs = { version = "12.0.1", optional = true }
 unicode-normalization = { version = "0.1", optional = true }
 
 [dev-dependencies]
+# The holding's tests pair by it, and the shared vectors check it (PAIR01): beside the rules, not under them (the crate graph).
+cratarr-assign = { path = "assign" }
+cratarr-test-utils = { path = "../crates/test-utils" }
 serde_json = "1"
+
+[lints]
+workspace = true

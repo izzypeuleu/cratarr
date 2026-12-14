@@ -285,9 +285,10 @@ test('Repeat all goes round from a last track reached by Next', async () => {
 });
 
 test('Repeat all goes round from a last track reached by a tap', async () => {
-  await plays(track('a', 60), track('b', 40), track('c', 40));
+  // The last one is tapped as the next: one further on would be moved there first (SCENARIOS-HP HP2), not last.
+  await plays(track('a', 60), track('b', 40));
   setRepeat('all');
-  jump(2);
+  jump(1);
   await settle();
   await runFor(45);
   assert.equal(heard(), 'a');

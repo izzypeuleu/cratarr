@@ -3,7 +3,7 @@
 // added). A record says how much of the album the crate holds ("3 of 10 tracks"). Records or tracks is the crate's own
 // choice, remembered; the crates that are albums already (Home's New for you and Grave digging) start as records.
 // Pure: rows in, records out.
-import type { Condition } from './api';
+import type { Condition, RecordsAsked } from './api';
 import type { OrderField } from './pageView.svelte';
 
 export type CrateView = 'records' | 'tracks';
@@ -40,8 +40,24 @@ export const recordOrders = (crate: string | null | undefined, alike = ranksAlik
  *  2026-11-02, amending decision 0094: "Every crate"). */
 export const recordOrderOf = (crate: string | null | undefined, kept: { key: RecordOrder; down: boolean }) =>
   recordOrders(crate).some((f) => f.value === kept.key) ? kept : { key: 'bestMatch' as const, down: false };
-/** What its tracks are asked in, shown as records: Best match, or its own; the records then ordered here. */
+/** What its tracks are asked in, shown as records: Best match, or its own; the server then groups and orders the records. */
 export const tracksForRecords = (key: RecordOrder): 'bestMatch' | 'own' => (key === 'own' ? 'own' : 'bestMatch');
+/** The records' order the server is asked for (0.18.5): Best match and its own are the tracks' order. */
+export const recordsAsked = (key: RecordOrder): RecordsAsked => (key === 'own' || key === 'bestMatch' ? 'crate' : key);
+/** The server's records (0.18.5): `sizes`, how many rows each holds, the rows record by record; each record made of its rows
+ *  `shown` keeps (the page's search), none kept: not shown. The page never groups them by a key of its own: each is keyed by its
+ *  first row's place too, so two records the server keeps apart are two whatever their names. */
+export function recordsBySize<R extends RecordRow>(shown: readonly { r: R; i: number }[], sizes: readonly number[]): CrateRecord[] {
+  const at = new Map(shown.map((x) => [x.i, x]));
+  const out: CrateRecord[] = [];
+  let start = 0;
+  for (const n of sizes) {
+    const kept = Array.from({ length: n }, (_, k) => at.get(start + k)).filter((x) => x !== undefined);
+    if (kept.length) out.push(recordOf(`${start}:${recordKey(kept[0].r)}`, kept));
+    start += n;
+  }
+  return out;
+}
 const RECORD_FIELDS: OrderField<RecordOrder>[] = [
   { value: 'artist', label: 'Artist' },
   { value: 'title', label: 'Title' },
@@ -81,21 +97,26 @@ export const recordKey = (r: RecordRow) => (r.album_id ? `id:${r.album_id}` : `n
 
 /** The rows (each with its place in the crate, `i`) grouped by album, in the order the first of each comes. */
 export function recordsOf<R extends RecordRow>(rows: readonly { r: R; i: number }[]): CrateRecord[] {
-  const out = new Map<string, CrateRecord>();
-  for (const { r, i } of rows) {
-    const key = recordKey(r);
-    let rec = out.get(key);
-    if (!rec) {
-      rec = { key, albumId: r.album_id ?? null, title: r.album ?? '', artist: r.album_artist ?? r.artist, year: r.year ?? null, added: r.added ?? null, at: [], of: null, secs: 0 };
-      out.set(key, rec);
-    }
+  const out = new Map<string, { r: R; i: number }[]>();
+  for (const x of rows) {
+    const key = recordKey(x.r);
+    out.set(key, [...(out.get(key) ?? []), x]);
+  }
+  return [...out].map(([key, items]) => recordOf(key, items));
+}
+
+/** One record of its rows: the first's album, the earliest year, the latest added, their length. */
+function recordOf<R extends RecordRow>(key: string, items: readonly { r: R; i: number }[]): CrateRecord {
+  const { r } = items[0];
+  const rec: CrateRecord = { key, albumId: r.album_id ?? null, title: r.album ?? '', artist: r.album_artist ?? r.artist, year: null, added: null, at: [], of: null, secs: 0 };
+  for (const { r, i } of items) {
     rec.at.push(i);
     if (r.duration_secs) rec.secs += r.duration_secs;
     if (rec.of === null && typeof r.album_tracks === 'number' && r.album_tracks > 0) rec.of = r.album_tracks;
     if (r.year != null && (rec.year === null || r.year < rec.year)) rec.year = r.year;
     if (r.added != null && (rec.added === null || r.added > rec.added)) rec.added = r.added;
   }
-  return [...out.values()];
+  return rec;
 }
 
 const words = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true });

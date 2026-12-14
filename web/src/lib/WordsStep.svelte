@@ -24,6 +24,7 @@
   // meaning per kind): chosen among them, never typed. `reset`: back to what the words were before the hand.
   import Asking from './Asking.svelte';
   import MenuEntry from './MenuEntry.svelte';
+  import { genreAliases, wordsFound } from './search';
 
   let {
     kind,
@@ -43,10 +44,12 @@
   let find = $state('');
   readKnown();
 
+  // Found as every search finds (lib/search's wordsFound: one way to match words, plans.md 0.19), a genre or a style by its
+  // other names too.
   const chips = $derived.by(() => {
-    const q = find.trim().toLowerCase();
-    const rest = (knownOf.value?.[kind] ?? []).filter((g) => !chosen.includes(g) && (!q || g.toLowerCase().includes(q)));
-    return [...chosen, ...rest.slice(0, q ? 60 : 24)];
+    const aliased = kind === 'genre' || kind === 'style' ? genreAliases : undefined;
+    const rest = wordsFound(find, (knownOf.value?.[kind] ?? []).filter((g) => !chosen.includes(g)), (g) => g, aliased);
+    return [...chosen, ...rest.slice(0, find.trim() ? 60 : 24)];
   });
   const toggle = (g: string) => onchange(chosen.includes(g) ? chosen.filter((x) => x !== g) : [...chosen, g]);
   function add(e: KeyboardEvent) {

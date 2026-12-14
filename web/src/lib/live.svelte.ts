@@ -6,15 +6,18 @@
 // change at all as an error. Playlist taps made meanwhile wait (`queued`) and go to the track they were made on once
 // the server confirms it; otherwise they are dropped, never added to another track.
 import { untrack } from 'svelte';
-import { ApiError, getState, readPlaylists, setMember, type NowPlaying, type State } from './api';
-import { readsNow } from './deviceIndex.svelte';
+import { ApiError, getState, readPlaylists, setMember, type NowPlaying, type Playlist, type State } from './api';
+import { readsNow, whenReadsMove } from './deviceIndex.svelte';
 import { prefs } from './prefs.svelte';
 import { outputNow } from './outputNow.svelte';
 import { canPlayHere, local } from './localPlayer.svelte';
 import { panel } from './panel.svelte';
 import { remember } from './sources.svelte';
 import { toast } from './toast.svelte';
+import { withUndo } from './undo.svelte';
+import { tickWords } from './playlistUndo';
 import { on, open, close, stream } from './events.svelte';
+import { keepSaid } from './viewAsks.svelte';
 import { track } from './progress.svelte';
 import { reach } from './reach.svelte';
 
@@ -78,6 +81,26 @@ export const live = $state<{
  *  (`prefs.sidebar`, Maximise) or it was folded to the mini-player for now (`min`, not remembered). Otherwise the
  *  mini-player shows, and `full` opens the player over everything. */
 export const player = $state({ full: false, min: false, roomy: false });
+
+// The browser's (or the desktop window's) full screen, where the player took it: it was off before, so the player leaving its full
+// window, whichever way (its chevron, Esc, Back, beside the page), gives it back (0.19.2, the owner, 2026-12-08: leaving the
+// player's full screen puts back what was there; 0.19.0 left the window in full screen under the panel).
+let screenTaken = false;
+/** Full screen for the player (its button). */
+export function playerScreen() {
+  if (!document.fullscreenElement) screenTaken = true;
+  document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => (screenTaken = false));
+}
+/** The player's button left it: nothing to give back. */
+export function playerScreenLeft() {
+  screenTaken = false;
+  document.exitFullscreen().catch(() => {});
+}
+/** The player left its full window (App, as `player.full` goes false): the full screen it took, given back. */
+export function screenBack() {
+  if (screenTaken && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  screenTaken = false;
+}
 
 // Closing what is viewed (✕, Esc, Back) closes the panel (decision 0025, amending 0023's stack): the player does not
 // show in its place but folds to the mini-player, whose tap brings it back.
@@ -153,12 +176,18 @@ async function flush(view: State) {
     if (!p) continue;
     try {
       last = await setMember(id, !p.member, prefs.source || undefined);
+      // Its Undo (TK5).
+      withUndo(tickWords(p.name, !p.member), [last.undo]);
     } catch (e) {
       toast.fail(e, `Could not change ${p.name}`);
     }
   }
   if (last && !expecting) live.view = last;
 }
+
+// Reads moved (lib/deviceIndex): the playlists read again from where they now come, not at the shell's next poll, 30 s apart
+// out of reach (one offline mode: a page opened away answers from the device as soon as reads move to it).
+whenReadsMove.add(() => void refresh());
 
 /** Ask the server now (pages call it after an action that changed playlists; the shell's poll while the live channel
  *  is down). */
@@ -168,7 +197,9 @@ export async function refresh() {
   if (readsNow().from === 'device') {
     const playlists = await readPlaylists(prefs.source || undefined).catch(() => null);
     if (playlists) {
-      live.view = { now_playing: live.view?.now_playing ?? null, sources: live.view?.sources ?? [], playlists };
+      // What the device cannot say (a playlist's whole count, its dead) stays as Cratarr last said it: reads moving to the device
+      // and back ask nothing again for the playlist shown (SCENARIOS-0181.9).
+      live.view = { now_playing: live.view?.now_playing ?? null, sources: live.view?.sources ?? [], playlists: keepSaid(playlists, said) };
       live.error = null;
       return;
     }
@@ -197,7 +228,11 @@ export async function refresh() {
 let unreachable: string | null = null;
 
 /** A state from the server, by the live channel or asked for: settles a pending command, then shows it. */
+/** The playlists as Cratarr last said them (`take`): what the device's reads keep of them (SCENARIOS-0181.9). */
+let said: Playlist[] | null = null;
+
 function take(fresh: State) {
+  said = fresh.playlists;
   let view = fresh;
   {
     remember(view.sources);

@@ -32,15 +32,28 @@
   import Seg from './Seg.svelte';
   import SettingRow from './SettingRow.svelte';
   import SizeControl from './SizeControl.svelte';
+  import CardEditor from './CardEditor.svelte';
+  import { chooseMode, modeChosen, type ModeWhere } from './settings/basic.svelte';
 
   // `order`: the panel list's own order instead of a page's (`page` null). The Library's columns are its list's: its
   // records' (`kind`: a list of the device's, lib/layouts), or Classical's composers while they show.
   let { page = null, order = null, kind, onclose }: { page?: string | null; order?: ListOrder | null; kind?: LibraryList; onclose: () => void } = $props();
   const listKind = $derived<LibraryList>(kind ?? (page === 'library' && composersShown() ? 'composers' : 'albums'));
   const offered = $derived(COLUMNS[listKind].map((c) => c.id));
+  const layoutNow = $derived(libraryLayoutShown(listKind));
+  // Its Basic or Advanced: Settings' page's where it serves a page, the panel's where it serves the panel's list.
+  const where = $derived<ModeWhere>(page ? 'page' : 'panel');
 </script>
 
-<MenuSheet label="View" icon="sliders" title="View" {onclose}>
+<!-- Basic and Advanced: as Settings shows it on the page, or in the panel (the owner, 2026-12-07; each this device's, 2026-12-08),
+     through its one writer (lib/settings/basic's chooseMode, the pill's mode). -->
+<MenuSheet
+  label="View"
+  icon="sliders"
+  title="View"
+  {onclose}
+  end={{ icon: 'advanced', label: 'Advanced', on: modeChosen(where) === 'advanced', onclick: () => chooseMode(where, modeChosen(where) === 'advanced' ? 'basic' : 'advanced') }}
+>
   <div class="parts">
     {#if order}
       {#if order.view}
@@ -64,7 +77,7 @@
 
 {#snippet albums()}
   <SettingRow card label="Layout"><Seg label="Layout" options={libraryLayouts(listKind)} bind:value={() => libraryLayout(listKind), (v) => (prefs.albumLayout = v)} /></SettingRow>
-  {#if libraryLayoutShown(listKind) === 'table'}
+  {#if layoutNow === 'table'}
     <!-- A table has no sizes; its columns, as many as the page has room for, in the order dragged here (decision 0042). -->
     <ColumnOrder kind={listKind} shown={fit(listKind, pageView.width, (id) => offered.includes(id)).map((c) => c.id)} {offered} />
   {:else}
@@ -72,6 +85,12 @@
   {/if}
   <!-- Composers have no dates. -->
   {#if listKind !== 'composers'}<SettingRow card label="Dates"><Seg label="Dates" options={DATES} bind:value={prefs.relativeDates} /></SettingRow>{/if}
+  <!-- At Advanced, the record's card placed by hand (APP-2, lib/CardEditor): the row's or the tile's, the one shown. -->
+  {#if listKind === 'albums'}
+    {#if modeChosen(where) === 'advanced' && (layoutNow === 'rows' || layoutNow === 'grid')}
+      <CardEditor layout={layoutNow} />
+    {/if}
+  {/if}
 {/snippet}
 
 <style>

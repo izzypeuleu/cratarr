@@ -172,6 +172,13 @@ object Servers {
         return Uri.parse(streamUrl(s, track))
     }
 
+    /** A server's cover's stand-in address (`cratarr-server-cover://{server}/{cover}?size=`): what the media session
+     *  publishes, read by any app that controls media, so no sign-in is in it; the player's covers loader
+     *  ([DeviceMusic.Covers]) fetches the picture here ([cover]). */
+    const val COVER_SCHEME = "cratarr-server-cover"
+
+    fun coverUri(server: String, cover: String, size: Int): Uri = Uri.parse("$COVER_SCHEME://${Uri.encode(server)}/${Uri.encode(cover)}?size=$size")
+
     /** A server's track with its stream (its stand-in, stored whole where it was downloaded: the store's key is its
      *  media id) and its album's cover; null for any other. */
     fun located(context: Context, item: MediaItem): MediaItem? {
@@ -182,7 +189,7 @@ object Servers {
         val id = Uri.decode(item.mediaId.substring(slash + 1))
         val album = trackOf(item)?.optString("album_id")?.takeIf { it.isNotEmpty() && it != "null" }
         val b = item.buildUpon().setUri(streamUri(s.optString("id"), id)).setCustomCacheKey(item.mediaId)
-        album?.let { b.setMediaMetadata(item.mediaMetadata.buildUpon().setArtworkUri(Uri.parse(coverUrl(s, it, 600))).build()) }
+        album?.let { b.setMediaMetadata(item.mediaMetadata.buildUpon().setArtworkUri(coverUri(s.optString("id"), it, 600)).build()) }
         return b.build()
     }
 

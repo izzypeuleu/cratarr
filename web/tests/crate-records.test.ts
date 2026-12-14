@@ -100,3 +100,22 @@ test('a crate with a Sounds like opens on Most alike, its records and its tracks
   assert.deepEqual(recordOrders('like:tr-1@10').map((f) => f.label).slice(0, 2), ['Most alike', 'Artist'], 'Most alike its one order, no "Closest first"');
   assert.deepEqual(recordOrderOf('like:tr-1@10', { key: 'own', down: true }), { key: 'bestMatch', down: false }, 'a kept own order falls back to it');
 });
+
+// 0.18.5 (the owner 2026-12-02: "Server groups records"): the server groups and orders a crate's records; the page asks Best match
+// and its own as the tracks' order, a field by its name, and counts the records its rows hold.
+test("the records order the server is asked for, and its records made by the sizes it says", async () => {
+  const { recordsAsked, recordsBySize } = await import('../src/lib/crateRecords.ts');
+  assert.deepEqual((['bestMatch', 'own', 'artist', 'title', 'year', 'added', 'tracks', 'length'] as const).map(recordsAsked), ['crate', 'crate', 'artist', 'title', 'year', 'added', 'tracks', 'length']);
+  const row = (album_id: string | undefined, album: string, artist: string) => ({ album_id, album, artist });
+  // Two records as the server grouped them, the second's two rows spelled apart (the page's own key would split them).
+  const rows = [row('al-1', 'Origins', 'Skalpel'), row(undefined, 'Café', 'José'), row(undefined, 'Café (Remastered)', 'José'), row('al-2', 'Macro', 'Brijean')].map((r, i) => ({ r: { ...r, duration_secs: 60 }, i }));
+  const recs = recordsBySize(rows, [1, 2, 1]);
+  assert.deepEqual(recs.map((r) => [r.title, r.at, r.secs]), [['Origins', [0], 60], ['Café', [1, 2], 120], ['Macro', [3], 60]]);
+  // Keyed by place too: two records the server keeps apart are two, whatever the page's key makes of their names.
+  const twins = [row(undefined, 'Șase', 'Ana'), row(undefined, 'Şase', 'Ana')].map((r, i) => ({ r, i }));
+  const two = recordsBySize(twins, [1, 1]);
+  assert.equal(new Set(two.map((r) => r.key)).size, 2);
+  // The page's search keeps some rows: a record its rows, one with none not shown.
+  assert.deepEqual(recordsBySize([rows[0], rows[2]], [1, 2, 1]).map((r) => r.at), [[0], [2]]);
+  assert.deepEqual(recordsBySize([], []), []);
+});

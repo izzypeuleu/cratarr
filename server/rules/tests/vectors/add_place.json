@@ -16,7 +16,7 @@
   {
     "by": "last",
     "current": 1,
-    "expected": 4,
+    "expected": 5,
     "lanes": [
       "own",
       "own",
@@ -25,19 +25,97 @@
       "own",
       "autoplay"
     ],
-    "name": "add to queue: after those added by hand"
+    "name": "add to queue: after the queue's own, past those played next"
   },
   {
     "by": "last",
     "current": 0,
-    "expected": 1,
+    "expected": 4,
+    "lanes": [
+      "own",
+      "own",
+      "own",
+      "own",
+      "autoplay"
+    ],
+    "name": "add to queue with none added: after the album, ahead of Autoplay's tail"
+  },
+  {
+    "by": "last",
+    "current": 0,
+    "expected": 3,
     "lanes": [
       "own",
       "own",
       "own",
       "autoplay"
     ],
-    "name": "add to queue with none added"
+    "name": "add to queue with nothing after the album: at its end"
+  },
+  {
+    "by": "last",
+    "current": 0,
+    "expected": 5,
+    "lanes": [
+      "own",
+      "own",
+      "next",
+      "own",
+      "next"
+    ],
+    "name": "added to queue before: after them, in the order added"
+  },
+  {
+    "by": "last",
+    "current": 0,
+    "expected": 4,
+    "lanes": [
+      "own",
+      "radio",
+      "radio",
+      "radio",
+      "autoplay",
+      "autoplay"
+    ],
+    "name": "Radio's inserts still to come: after them"
+  },
+  {
+    "by": "last",
+    "current": 0,
+    "expected": 4,
+    "lanes": [
+      "own",
+      "own",
+      "other",
+      "own",
+      "autoplay"
+    ],
+    "name": "a lane the rules do not know: after it"
+  },
+  {
+    "by": "last",
+    "current": 1,
+    "expected": 2,
+    "lanes": [
+      "own",
+      "own",
+      "autoplay",
+      "autoplay"
+    ],
+    "name": "only Autoplay's tail to come: right after the playing one"
+  },
+  {
+    "by": "last",
+    "current": 3,
+    "expected": 4,
+    "lanes": [
+      "own",
+      "own",
+      "autoplay",
+      "autoplay",
+      "autoplay"
+    ],
+    "name": "Autoplay's track plays: right after it, ahead of the rest of its tail"
   },
   {
     "by": "next",
@@ -49,5 +127,16 @@
       "own"
     ],
     "name": "nothing plays: at the end"
+  },
+  {
+    "by": "last",
+    "current": null,
+    "expected": 3,
+    "lanes": [
+      "own",
+      "own",
+      "own"
+    ],
+    "name": "nothing plays, add to queue: at the end"
   }
 ]

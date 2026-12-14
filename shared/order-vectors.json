@@ -1,0 +1,333 @@
+{
+  "about": "The one order rule (SCENARIOS-DC1b LK5, T-DC1b-16; LO1): one collation (case and accents aside, numbers in number order, a leading \"The\" aside), unknowns last both ways, ties by artist, then title, then id (within an artist by year, then title), turned round with the rest. Each case's orders as `order(field, down, items)` answers them; read by cratarr-rules' tests and the page's.",
+  "cases": [
+    {
+      "name": "LK5",
+      "about": "LK5's five records, each order as the scenario has it.",
+      "items": [
+        {
+          "id": "al-1",
+          "artist": "The Bellwether",
+          "title": "Lanterns",
+          "year": 2001,
+          "added": 1800000000,
+          "length": 2400
+        },
+        {
+          "id": "al-2",
+          "artist": "Beckon",
+          "title": "2 Rivers",
+          "added": 1800000000,
+          "length": 1800
+        },
+        {
+          "id": "al-3",
+          "artist": "Beckon",
+          "title": "10,000 Nights",
+          "year": 1999,
+          "added": 1800000060,
+          "length": 3000
+        },
+        {
+          "id": "al-4",
+          "artist": "Émile Roux",
+          "title": "Été",
+          "year": 2004,
+          "added": 1800000120
+        },
+        {
+          "id": "al-5",
+          "artist": "Emil Rose",
+          "title": "Ether",
+          "year": 2004,
+          "added": 1800000120,
+          "length": 2000
+        }
+      ],
+      "orders": [
+        {
+          "field": "artist",
+          "down": false,
+          "ids": [
+            "al-3",
+            "al-2",
+            "al-1",
+            "al-5",
+            "al-4"
+          ],
+          "titles": [
+            "10,000 Nights",
+            "2 Rivers",
+            "Lanterns",
+            "Ether",
+            "Été"
+          ]
+        },
+        {
+          "field": "title",
+          "down": false,
+          "ids": [
+            "al-2",
+            "al-3",
+            "al-4",
+            "al-5",
+            "al-1"
+          ],
+          "titles": [
+            "2 Rivers",
+            "10,000 Nights",
+            "Été",
+            "Ether",
+            "Lanterns"
+          ]
+        },
+        {
+          "field": "year",
+          "down": false,
+          "ids": [
+            "al-3",
+            "al-1",
+            "al-5",
+            "al-4",
+            "al-2"
+          ],
+          "titles": [
+            "10,000 Nights",
+            "Lanterns",
+            "Ether",
+            "Été",
+            "2 Rivers"
+          ]
+        },
+        {
+          "field": "year",
+          "down": true,
+          "ids": [
+            "al-4",
+            "al-5",
+            "al-1",
+            "al-3",
+            "al-2"
+          ],
+          "titles": [
+            "Été",
+            "Ether",
+            "Lanterns",
+            "10,000 Nights",
+            "2 Rivers"
+          ]
+        },
+        {
+          "field": "added",
+          "down": false,
+          "ids": [
+            "al-2",
+            "al-1",
+            "al-3",
+            "al-5",
+            "al-4"
+          ],
+          "titles": [
+            "2 Rivers",
+            "Lanterns",
+            "10,000 Nights",
+            "Ether",
+            "Été"
+          ]
+        },
+        {
+          "field": "length",
+          "down": false,
+          "ids": [
+            "al-2",
+            "al-5",
+            "al-1",
+            "al-3",
+            "al-4"
+          ],
+          "titles": [
+            "2 Rivers",
+            "Ether",
+            "Lanterns",
+            "10,000 Nights",
+            "Été"
+          ]
+        },
+        {
+          "field": "length",
+          "down": true,
+          "ids": [
+            "al-3",
+            "al-1",
+            "al-5",
+            "al-2",
+            "al-4"
+          ],
+          "titles": [
+            "10,000 Nights",
+            "Lanterns",
+            "Ether",
+            "2 Rivers",
+            "Été"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "LO1",
+      "about": "The Library's own orders (pageView's ALBUM_ORDERS) on the same five, most first as each starts.",
+      "items": [
+        {
+          "id": "al-1",
+          "artist": "The Bellwether",
+          "title": "Lanterns",
+          "year": 2001,
+          "added": 1800000000,
+          "length": 2400,
+          "plays": 5,
+          "played": 1800000500,
+          "rating": 4,
+          "quality": 900,
+          "tracks": 9
+        },
+        {
+          "id": "al-2",
+          "artist": "Beckon",
+          "title": "2 Rivers",
+          "added": 1800000000,
+          "length": 1800,
+          "plays": 5,
+          "played": 1800000100,
+          "rating": 4,
+          "quality": 320,
+          "tracks": 7
+        },
+        {
+          "id": "al-3",
+          "artist": "Beckon",
+          "title": "10,000 Nights",
+          "year": 1999,
+          "added": 1800000060,
+          "length": 3000,
+          "plays": 2,
+          "played": 1800000300,
+          "rating": 5,
+          "quality": 900,
+          "tracks": 12
+        },
+        {
+          "id": "al-4",
+          "artist": "Émile Roux",
+          "title": "Été",
+          "year": 2004,
+          "added": 1800000120,
+          "tracks": 7
+        },
+        {
+          "id": "al-5",
+          "artist": "Emil Rose",
+          "title": "Ether",
+          "year": 2004,
+          "added": 1800000120,
+          "length": 2000,
+          "plays": 0,
+          "rating": 2,
+          "quality": 256,
+          "tracks": 7
+        }
+      ],
+      "orders": [
+        {
+          "field": "plays",
+          "down": true,
+          "ids": [
+            "al-1",
+            "al-2",
+            "al-3",
+            "al-5",
+            "al-4"
+          ],
+          "titles": [
+            "Lanterns",
+            "2 Rivers",
+            "10,000 Nights",
+            "Ether",
+            "Été"
+          ]
+        },
+        {
+          "field": "played",
+          "down": true,
+          "ids": [
+            "al-1",
+            "al-3",
+            "al-2",
+            "al-4",
+            "al-5"
+          ],
+          "titles": [
+            "Lanterns",
+            "10,000 Nights",
+            "2 Rivers",
+            "Été",
+            "Ether"
+          ]
+        },
+        {
+          "field": "rating",
+          "down": true,
+          "ids": [
+            "al-3",
+            "al-1",
+            "al-2",
+            "al-5",
+            "al-4"
+          ],
+          "titles": [
+            "10,000 Nights",
+            "Lanterns",
+            "2 Rivers",
+            "Ether",
+            "Été"
+          ]
+        },
+        {
+          "field": "quality",
+          "down": true,
+          "ids": [
+            "al-1",
+            "al-3",
+            "al-2",
+            "al-5",
+            "al-4"
+          ],
+          "titles": [
+            "Lanterns",
+            "10,000 Nights",
+            "2 Rivers",
+            "Ether",
+            "Été"
+          ]
+        },
+        {
+          "field": "tracks",
+          "down": true,
+          "ids": [
+            "al-3",
+            "al-1",
+            "al-4",
+            "al-5",
+            "al-2"
+          ],
+          "titles": [
+            "10,000 Nights",
+            "Lanterns",
+            "Été",
+            "Ether",
+            "2 Rivers"
+          ]
+        }
+      ]
+    }
+  ]
+}

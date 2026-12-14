@@ -30,11 +30,13 @@
   import SelectionMenu from './SelectionMenu.svelte';
   import { fromAction } from 'svelte/attachments';
   import { longpress } from './longpress';
+  import { readAtFoot } from './loader';
   import { albumSubject, viewOver } from './panel.svelte';
   import type { LocalTrack } from './localPlayer.svelte';
 
   let {
     conditions,
+    off = [],
     name,
     total = $bindable(null),
     views = 'quick',
@@ -43,6 +45,8 @@
     pick = null,
   }: {
     conditions: readonly Condition[];
+    /** The crate's own library rows being edited (SCENARIOS-DC1b CU20.1): counted first, then the switch. */
+    off?: readonly string[];
     /** Its name, for what plays. */
     name: string;
     /** How many it selects (the panel shows it under the name). */
@@ -62,7 +66,7 @@
   const PAGE = 50;
   let preview = $state<{ source: string; total: number; rows: PlaylistRow[] } | null>(null);
   let previewError = $state<string | null>(null);
-  const key = $derived(JSON.stringify(conditions));
+  const key = $derived(JSON.stringify([conditions, off]));
   $effect(() => {
     const k = key;
     if (!untrack(() => conditions.length)) {
@@ -73,7 +77,8 @@
     }
     let gone = false;
     const t = setTimeout(() => {
-      previewCrate(JSON.parse(k), PAGE, prefs.source || undefined, { without: hiddenLibraries() }).then(
+      const [c, rows] = JSON.parse(k);
+      previewCrate(c, PAGE, prefs.source || undefined, { without: hiddenLibraries(), off: rows }).then(
         (p) => {
           if (gone) return;
           preview = p;
@@ -95,29 +100,30 @@
   });
 
   let more = $state<HTMLElement>();
-  let loadingMore = false;
+  // A page of it read: its foot's mark moves only then (lib/MarkLoader's `moving`).
+  let loadingMore = $state(false);
+  // More as its foot comes near sight, and on while it still is after a page (lib/loader's readAtFoot).
   $effect(() => {
     const el = more;
     if (!el) return;
-    const seen = new IntersectionObserver(
-      async ([e]) => {
+    return readAtFoot(
+      el,
+      async () => {
         const p = preview;
-        if (!e.isIntersecting || loadingMore || !p || p.rows.length >= p.total) return;
+        if (!p || p.rows.length >= p.total) return false;
         const k = key;
-        loadingMore = true;
         try {
-          const next = await previewCrate(JSON.parse(k), PAGE, prefs.source || undefined, { without: hiddenLibraries() }, p.rows.length);
+          const [c, rows] = JSON.parse(k);
+          const next = await previewCrate(c, PAGE, prefs.source || undefined, { without: hiddenLibraries(), off: rows }, p.rows.length);
           if (key === k && preview === p) preview = { ...p, total: next.total, rows: [...p.rows, ...next.rows] };
+          return next.rows.length > 0;
         } catch (err) {
           if (key === k) previewError = err instanceof Error ? err.message : 'Unexpected error';
-        } finally {
-          loadingMore = false;
+          return false;
         }
       },
-      { rootMargin: '400px' },
+      { reading: (on) => (loadingMore = on), rootMargin: '400px' },
     );
-    seen.observe(el);
-    return () => seen.disconnect();
   });
 
   // Records or tracks, as a saved crate (lib/crateRecords): kept for this device as the crates' own views are.
@@ -177,7 +183,7 @@
   async function play(how: 'play' | 'shuffle') {
     starting = how;
     try {
-      const p = await previewCrate([...conditions], 500, prefs.source || undefined, { without: hiddenLibraries() });
+      const p = await previewCrate([...conditions], 500, prefs.source || undefined, { without: hiddenLibraries(), off });
       const playable = p.rows.filter((r) => r.id && !r.missing);
       const ids = spreadRecords(await matcherModule(), how === 'shuffle' ? shuffled(playable) : playable, (r) => recordKey(r)).map((r) => r.id!);
       if (ids.length) await playCollection({ kind: 'tracks', source: p.source, ids }, 'play', name);
@@ -232,6 +238,7 @@
     <RecordSheet
       source={src}
       title={rec.title || 'Unknown album'}
+      by={rec.artist}
       chips={[rec.artist ?? '', holdsLine(rec.at.length, rec.of)].filter(Boolean)}
       items={rec.at.map((i) => ({ r: preview!.rows[i], i }))}
       onmenu={openTrackMenu}
@@ -255,7 +262,7 @@
     {/if}
   {/if}
   {#if trackMenu}<TrackMenu track={trackMenu} onclose={() => (trackMenu = null)} />{/if}
-  {#if preview.rows.length < preview.total}<div class="loading" bind:this={more}><Asking size={40} now room="given" said={`Reading more tracks: ${preview.rows.length.toLocaleString()} of ${preview.total.toLocaleString()}`} /></div>{/if}
+  {#if preview.rows.length < preview.total}<div class="loading" bind:this={more}><Asking size={40} now room="given" moving={loadingMore} said={`Reading more tracks: ${preview.rows.length.toLocaleString()} of ${preview.total.toLocaleString()}`} /></div>{/if}
 {:else if conditions.length}
   <!-- Its first answer on its way: the one loading rule's spinner (the owner, 2026-10-31: a grabbed crate showed
        nothing, no spinner either). A later change keeps the list shown until its answer. -->

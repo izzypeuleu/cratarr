@@ -7,20 +7,32 @@ import { bestMatchLabel, ownOrderOf, ranksAlike } from './crateRecords';
 import { keepWhile, type Kept } from './keepWhile.svelte';
 import { matches } from './search';
 import { isLossless } from './copiesRule';
+import { orderKeysReading, ordersOf, placeOrdersOf, placeOwnOrder, switchRowsOf, type OrderField } from './lists';
 import { untrack } from 'svelte';
 import type { IconName } from './Icon.svelte';
-import type { AlbumLayout, CollectionOrder, ComposerOrder, CrateOrder, PanelKind } from './prefs.svelte';
+import type { AlbumLayout, PanelKind } from './prefs.svelte';
+import type { ArtistOrderKey } from './generated/ArtistOrderKey';
+import type { CrateOrderKey } from './generated/CrateOrderKey';
+import type { RecordOrderKey } from './generated/RecordOrderKey';
 
-/** A list's order field (decision 0060: one name per fact). `most`: it starts most (or newest, or best) first when
- *  chosen, a count or a date of how it was used; the list's arrow still turns it round. */
-export type OrderField<K extends string = string> = { value: K; label: string; most?: true };
+// A list's order fields, the one table's (lib/lists: pure, for the tests).
+export { ordersOf, type OrderField };
 
 /** The page's own button at the pill's end: a + where it makes something, or with things ticked their menu (⋮). */
 /** `progress`: a ring around the icon, 0 to 1, while work goes on (the Downloads page's sync, decision 0038). */
 /** The page's own button in its pill. `progress` (0 to 1; null while nothing runs): work it starts and shows, ringed on
  *  the button and unfolded in the pill after a tap (lib/ContentControls); `line`: what that work is at, said there,
  *  also once it ended; `level`: its bar then (0 to 1; full where none). */
-export type PageAction = { icon: IconName; label: string; run: () => void; progress?: number | null; line?: string | null; level?: number | null };
+export type PageAction = {
+  icon: IconName;
+  label: string;
+  run: () => void;
+  progress?: number | null;
+  line?: string | null;
+  level?: number | null;
+  /** Something new behind it, a dot on its corner (Settings' About: What's New not seen, UC03). */
+  dot?: boolean;
+};
 /** A page's mode, a button that stays lit while on, left of its own button (Playlists' Quick add, 0.9.18). */
 export type PageMode = { icon: IconName; label: string; on: boolean; toggle: () => void };
 
@@ -48,32 +60,17 @@ export const ALBUM_LAYOUTS = [
   { value: 'flow' as const, label: 'Flow', icon: 'albums' as const },
 ];
 
-// Each order ascending as named (A–Z, oldest first, fewest first); a list's arrow turns it round. Plays, Last played
-// and Rating (how you used them, decided 2026-10-16) start the other way round: most first; Quality best first.
-export const ALBUM_ORDERS: OrderField<CollectionOrder>[] = [
-  { value: 'artist', label: 'Artist' },
-  { value: 'title', label: 'Title' },
-  { value: 'year', label: 'Year' },
-  { value: 'added', label: 'Added' },
-  { value: 'plays', label: 'Plays', most: true },
-  { value: 'played', label: 'Last played', most: true },
-  { value: 'rating', label: 'Rating', most: true },
-  { value: 'quality', label: 'Quality', most: true },
-  { value: 'tracks', label: 'Tracks', most: true },
-  // Its length (0.10; the owner, 2026-10-30): the longest first.
-  { value: 'length', label: 'Length', most: true },
-];
-/** Classical's composers (lib/ComposerList): what the server says of them, their name and how many records. */
-export const COMPOSER_ORDERS: OrderField<ComposerOrder>[] = [
-  { value: 'name', label: 'Name' },
-  { value: 'records', label: 'Records', most: true },
-];
+// Each order ascending as named (A–Z, oldest first, fewest first); a list's arrow turns it round. Those the table says start down
+// (Plays, Last played, Rating, Quality, Tracks, Length) start the other way round: most first. The one table's (LK1).
+export const ALBUM_ORDERS: OrderField<RecordOrderKey>[] = ordersOf('record');
+/** Classical's composers (lib/ComposerList): an artist list's orders, their name and how many records. */
+export const COMPOSER_ORDERS: OrderField<ArtistOrderKey>[] = ordersOf('artist');
 /** The orders by how you used the albums (lib/albums albumUses): read when chosen. */
-export const USE_ORDERS: readonly CollectionOrder[] = ['plays', 'played', 'rating'];
+export const USE_ORDERS = orderKeysReading<RecordOrderKey>('record', 'use');
 export { isLossless };
 /** An album's quality, to order by: lossless above lossy, then its lowest bit rate (decision 0060). */
 export const qualityOf = (a: { format: string | null; bitrate_kbps: number | null }) =>
-  (isLossless(a.format) ? 100_000 : 0) + (a.bitrate_kbps ?? 0);
+  (isLossless(a.format, a.bitrate_kbps) ? 100_000 : 0) + (a.bitrate_kbps ?? 0);
 
 /** The Playlists page's layouts: its chips, or a table (decision 0042). */
 export const PLAYLIST_LAYOUTS = [
@@ -84,37 +81,24 @@ export const PLAYLIST_LAYOUTS = [
 // The playlists' orders and their order (lib/playlistOrder, pure for the tests).
 export { LIST_ORDERS, PLAYLIST_ORDERS, playlistBy } from './playlistOrder';
 
-export const CRATE_ORDERS: OrderField<CrateOrder>[] = [
-  { value: 'own', label: 'As made' },
-  { value: 'name', label: 'Name' },
-  { value: 'tracks', label: 'Tracks' },
-  { value: 'length', label: 'Length' },
-  { value: 'unplayed', label: 'Unplayed', most: true },
-  { value: 'newWeek', label: 'New this week', most: true },
-];
+/** The crates' orders: the Crates page's own first (As made), then a crate list's. */
+export const CRATE_ORDERS: OrderField<CrateOrderKey>[] = placeOrdersOf<CrateOrderKey>('crates');
 
 /** A list of tracks' fields (decision 0060): every list of tracks offers all its rows know. Its own order is named by
  *  what it is: Playlist order, Track number (an album), Newest album first (an artist); a crate's where it has one
  *  (lib/crateRecords ownOrderOf), after Best match, which a crate opens on (decision 0094, amended). Best match on every
  *  list of Cratarr's own (`taste`; decision 0094 #3): a crate's first, the others' after their own order. */
-export type TrackOrder = 'bestMatch' | 'own' | 'title' | 'artist' | 'albumArtist' | 'album' | 'year' | 'track' | 'length' | 'tempo' | 'plays' | 'lastPlayed' | 'added';
-export function trackOrders(kind: PanelKind, crate?: string | null, taste = true, alike = ranksAlike(crate)): OrderField<TrackOrder>[] {
-  const own = kind === 'crate' ? ownOrderOf(crate) : { playlist: 'Playlist order', album: 'Track number', artist: 'Newest album first' }[kind];
+import type { TrackOrderKey } from './generated/TrackOrderKey';
+export type { TrackOrderKey };
+export function trackOrders(kind: PanelKind, crate?: string | null, taste = true, alike = ranksAlike(crate)): OrderField<TrackOrderKey>[] {
+  const placeOf: Partial<Record<PanelKind, string>> = { playlist: 'playlist', album: 'album', artist: 'artist_tracks' };
+  const own = kind === 'crate' ? ownOrderOf(crate) : (placeOf[kind] ? (placeOwnOrder(placeOf[kind]!)?.word ?? null) : null);
   return [
     ...(kind === 'crate' ? [{ value: 'bestMatch' as const, label: bestMatchLabel(alike) }] : []),
     ...(own ? [{ value: 'own' as const, label: own }] : []),
     ...(kind !== 'crate' && taste ? [{ value: 'bestMatch' as const, label: 'Best match' }] : []),
-    { value: 'title', label: 'Title' },
-    { value: 'artist', label: 'Artist' },
-    { value: 'albumArtist', label: 'Album artist' },
-    ...(kind === 'album' ? [] : [{ value: 'album' as const, label: 'Album' }]),
-    { value: 'year', label: 'Year' },
-    ...(kind === 'album' ? [] : [{ value: 'track' as const, label: 'Track number' }]),
-    { value: 'length', label: 'Length' },
-    { value: 'tempo', label: 'Tempo' },
-    { value: 'plays', label: 'Plays', most: true },
-    { value: 'lastPlayed', label: 'Last played', most: true },
-    { value: 'added', label: 'Added', most: true },
+    // A list of tracks' orders, the one table's (LK1): an album's own tracks need no Album or Track number.
+    ...ordersOf<TrackOrderKey>('track').filter((o) => kind !== 'album' || (o.value !== 'album' && o.value !== 'track')),
   ];
 }
 
@@ -123,46 +107,32 @@ export function trackOrders(kind: PanelKind, crate?: string | null, taste = true
 /** A list's switch in its filter. `invert`: shown on while the key is not kept (a source to include, the key keeping it
  *  left out), so what is left out counts as the filter on. */
 export type ListSwitch = { key: string; label: string; incoming?: true; invert?: true; section?: string };
-const TRACK_SWITCHES: ListSwitch[] = [
-  { key: 'favourites', label: 'Favourites only' },
-  { key: 'unplayed', label: 'Unplayed only' },
-  { key: 'missing', label: 'Hide missing tracks' },
-];
+/** A kind's switches as the one table declares them (lib/lists, LK1); `device` false: without those only the device answers. */
+export const switchesOf = (kind: string, device = true): ListSwitch[] =>
+  switchRowsOf(kind, device).map((w) => ({ key: w.key, label: w.word, ...(w.invert ? { invert: true as const } : {}), ...(w.section ? { section: w.section } : {}) }));
+/** A playlist's tracks: the track kind's, but Available offline, which the page answers on the Library alone. */
+const TRACK_SWITCHES: ListSwitch[] = switchesOf('track', false);
 /** The switch only this device can answer: what it holds is no word of Cratarr's (lib/listFilter). */
 export const HERE = 'here';
 export const SWITCHES: Record<string, ListSwitch[]> = {
-  library: [
-    { key: 'favourites', label: 'Favourites only' },
-    { key: 'unplayed', label: 'Unplayed only' },
-    { key: 'topRated', label: '4 stars and up' },
-    { key: HERE, label: 'Available offline' },
-    // Not Lossless only, Upgrades waiting or Duplicates waiting (the owner, 2026-10-24: not filter options).
-  ],
-  playlists: [
-    { key: 'favourites', label: 'Favourites only' },
-    { key: 'mine', label: 'Mine only' },
-  ],
-  // In the panel a playlist's only (the owner, 2026-10-24): not an album's, a crate's or an artist's.
+  // Not Lossless only, Upgrades waiting or Duplicates waiting (the owner, 2026-10-24: not filter options).
+  library: switchesOf('record'),
+  playlists: switchesOf('playlist'),
+  // In the panel, every list's own (0.19.2, the owner 2026-12-07; 2026-10-24's "a playlist's only" ended): a list of tracks', a
+  // label's records' (the record kind's, Available offline not: what the device holds is the Library's).
   playlist: TRACK_SWITCHES,
+  album: TRACK_SWITCHES,
+  'label:had': switchesOf('record', false),
+  'label:not_had': switchesOf('record', false),
+  'artist:records': switchesOf('record', false),
+  'artist:appears': switchesOf('record', false),
+  'artist:missing': switchesOf('record', false),
   // The Library's Spotify lists (decision 0073; the owner, 2026-10-27): everything shows, marked; what to leave out.
-  spotify: [
-    { key: 'no-in', label: 'In the library', section: 'Leave out' },
-    { key: 'no-partly', label: 'Partly here', section: 'Leave out' },
-    { key: 'no-requested', label: 'Requested', section: 'Leave out' },
-  ],
+  spotify: switchesOf('spotify'),
   // The built-in crates (Home's and Unlisted, 0.9.3) hidden on asking (the owner, 2026-10-25).
-  crates: [{ key: 'no-built-in', label: 'Hide built-in crates' }],
+  crates: switchesOf('crate'),
   // Discover (the owner, 2026-10-24): its sources, each on unless left out; and the artists to leave out.
-  discover: [
-    { key: 'no-source:ListenBrainz', label: 'ListenBrainz', invert: true, section: 'Sources' },
-    { key: 'no-source:Last.fm', label: 'Last.fm', invert: true, section: 'Sources' },
-    { key: 'no-source:MusicBrainz', label: 'MusicBrainz', invert: true, section: 'Sources' },
-    { key: 'no-favourite-artists', label: 'Favourite artists', section: 'Leave out' },
-    { key: 'no-library-artists', label: 'Artists you have', section: 'Leave out' },
-    { key: 'no-unplayable', label: 'Unplayable', section: 'Leave out' },
-    // Monitored in Lidarr, or a request waiting or approved (the owner, 2026-10-26: a control of the filter).
-    { key: 'no-monitored', label: 'Monitored', section: 'Leave out' },
-  ],
+  discover: switchesOf('discover'),
 };
 
 /** View's Dates, on the album lists: how long ago, or the date. */
@@ -324,8 +294,6 @@ export const searchFor = (page: string) =>
           ? 'Search settings'
       : page === 'home'
         ? 'Search everything'
-      : page === 'find'
-        ? 'Search MusicBrainz'
         : null;
 
 /** The pages whose view settings the View sheet holds. */

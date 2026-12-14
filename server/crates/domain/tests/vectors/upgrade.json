@@ -1,0 +1,99 @@
+{
+  "about": "SCENARIOS-DC3 UPG.2-UPG.8 (and NAMES.13, NAMES.17 (a), F54.7): what 0.18's step makes of each name-keyed entry 0.17 kept, decided once in cratarr-domain's upgrade.rs. `library`: 0.17's library as the step reads it, each live track (its id, its record, its files' credits as tagged) and each live artist (its id, its names: shown, 0.17's, the files' spellings beside its id; its records). `hid`: an Out entry's or an \"Artist is\" condition's key and what it becomes (null: it matched nothing, it stays by name; else its artists with their records, and its own list, records matched whole and tracks of one matched in part). `traits`: Fit's dismissed artist trait by its name and the artists it stands for. `namesakes`: a seed's artist and every artist of its 0.17 name. `first`: a name and the artist 0.17 took it for (the key's lowest id). `discogs`: a facts row's Discogs id (null: asked, none) and the artists of its key with the Discogs id each holds, and where the row goes. `discogs_rows`: the step's rows together (each its Discogs id and its key's artists with theirs) and where each goes, one shown per artist. `within`: Autoplay's within by name, the playing track's credited artists with their names, the bare name's artist, and the artist it resolves to. `stamps`: stamps resolved to artists, and the one kept per artist.",
+  "library": {
+    "tracks": [
+      [11, 1, ["Jimi Hendrix"]],
+      [21, 2, ["Jimi Hendrix"]],
+      [22, 2, ["Jimi Hendrix"]],
+      [2101, 21, ["Salamanda"]],
+      [2102, 21, ["Salamanda"]],
+      [2201, 22, ["Salamanda"]],
+      [2501, 25, ["Caribou"]],
+      [2502, 25, ["Caribou"]],
+      [2601, 26, ["Manitoba"]],
+      [2602, 26, ["Manitoba"]],
+      [2801, 28, ["Kettel"]],
+      [2901, 29, ["Secede & Kettel"]],
+      [2902, 29, ["Secede & Kettel"]],
+      [4301, 43, ["Björk"]],
+      [4401, 44, ["Bjork"]],
+      [4501, 45, ["The Orb"]],
+      [4601, 46, ["Orb"]],
+      [3101, 31, ["Carlos Niño", "Carlos Niño & Miguel Atwood-Ferguson"]],
+      [3102, 31, ["Carlos Niño", "Carlos Niño & Miguel Atwood-Ferguson"]],
+      [3103, 31, ["Miguel Atwood-Ferguson", "Carlos Niño & Miguel Atwood-Ferguson"]],
+      [3301, 33, ["Carlos Niño"]],
+      [3401, 34, ["Air feat. Beck"]],
+      [3402, 34, ["Air"]],
+      [3501, 35, ["Beck"]]
+    ],
+    "artists": [
+      [201, ["Jimi Hendrix"], [1]],
+      [202, ["The Jimi Hendrix Experience", "Jimi Hendrix"], [2]],
+      [221, ["Salamanda"], [21]],
+      [222, ["Salamanda"], [22]],
+      [321, ["Caribou", "Manitoba"], [25, 26]],
+      [282, ["Secede"], [29]],
+      [283, ["Kettel"], [28, 29]],
+      [343, ["Björk"], [43]],
+      [344, ["Bjork"], [44]],
+      [341, ["The Orb"], [45]],
+      [342, ["Orb"], [46]],
+      [301, ["Carlos Niño"], [31, 33]],
+      [302, ["Miguel Atwood-Ferguson"], [31]],
+      [303, ["Carlos Niño & Miguel Atwood-Ferguson"], []],
+      [347, ["Air"], [34]],
+      [348, ["Beck"], [35]]
+    ]
+  },
+  "hid": [
+    { "case": "NAMES.13: the person and the group, all of whose records the files' text named", "key": "Jimi Hendrix", "artists": [[201, [1]], [202, [2]]], "records": [], "tracks": [] },
+    { "case": "UPG.4: both Salamandas, each all of whose records it matched", "key": "Salamanda", "artists": [[221, [21]], [222, [22]]], "records": [], "tracks": [] },
+    { "case": "UPG.2: a spelling of one artist's id that matched one of its records: its own list, Andorra never", "key": "Manitoba", "artists": [], "records": [26], "tracks": [] },
+    { "case": "UPG.4: Kettel, his own record and the one his credit shares, never Secede", "key": "Kettel", "artists": [[283, [28, 29]]], "records": [], "tracks": [] },
+    { "case": "UPG.2: Björk and Bjork, one loose key", "key": "Björk", "artists": [[343, [43]], [344, [44]]], "records": [], "tracks": [] },
+    { "case": "UPG.2: The Orb and Orb, one loose key", "key": "The Orb", "artists": [[341, [45]], [342, [46]]], "records": [], "tracks": [] },
+    { "case": "F54.7: a compound that is no record's artist: the record it matched, as its own list", "key": "Carlos Niño & Miguel Atwood-Ferguson", "artists": [], "records": [31], "tracks": [] },
+    { "case": "F54.7: a part matched both its records whole: the artist, nothing widened", "key": "Carlos Niño", "artists": [[301, [31, 33]]], "records": [], "tracks": [] },
+    { "case": "a featured artist: its own record and the one track featuring it, by its id", "key": "Beck", "artists": [[348, [35]]], "records": [], "tracks": [3401] },
+    { "case": "T-NAMES-8: a name nothing here holds stays by name", "key": "Low Tide Choir", "none": true }
+  ],
+  "traits": [
+    { "case": "UPG.4: every artist of the key, the person and the group", "name": "Jimi Hendrix", "artists": [201, 202] },
+    { "case": "a spelling beside an id is that artist's", "name": "manitoba", "artists": [321] },
+    { "case": "no artist of the name", "name": "Low Tide Choir", "artists": [] }
+  ],
+  "namesakes": [
+    { "case": "UPG.4: a seed of a namesake played both in 0.17", "names": [[221, "Salamanda"], [222, "Salamanda"], [231, "Kelpe"]], "of": 221, "artists": [221, 222] },
+    { "case": "one of its name", "names": [[221, "Salamanda"], [222, "Salamanda"], [231, "Kelpe"]], "of": 231, "artists": [231] }
+  ],
+  "first": [
+    { "case": "UPG.5: a name two artists had in 0.17: the key's first, its lowest id", "names": [[202, "Jimi Hendrix"], [201, "Jimi Hendrix"], [221, "Salamanda"]], "name": "jimi hendrix", "artist": 201 },
+    { "case": "no artist had it", "names": [[221, "Salamanda"]], "name": "Low Tide Choir", "artist": null }
+  ],
+  "discogs": [
+    { "case": "UPG.8: one artist of the key holds the row's id", "row": 105, "artists": [[305, 105]], "place": "shown", "on": [305] },
+    { "case": "the key's one artist, holding no Discogs id", "row": 77, "artists": [[500, null]], "place": "shown", "on": [500] },
+    { "case": "asked, none, on the key's one artist", "row": null, "artists": [[500, null]], "place": "shown", "on": [500] },
+    { "case": "UPG.8: two Salamandas, neither holding it", "row": 500, "artists": [[221, null], [222, null]], "place": "unshown", "on": [221, 222] },
+    { "case": "UPG.8: two Kelpes, one holding another id", "row": 231, "artists": [[231, null], [371, 371]], "place": "unshown", "on": [231, 371] },
+    { "case": "UPG.8: The Orb holds another id (AS.2)", "row": 4141, "artists": [[341, 41], [372, 90]], "place": "unshown", "on": [341, 372] },
+    { "case": "never an artist shown another's facts", "row": 77, "artists": [[500, 78]], "place": "unshown", "on": [500] },
+    { "case": "no artist of the key", "row": 9, "artists": [], "place": "left", "on": [] }
+  ],
+  "discogs_rows": [
+    { "case": "UPG.8: two keys of one artist (its 0.17 name's and its shown name's), both of its id: the first shown, the second kept unshown on it", "rows": [[41, [[341, 41]]], [41, [[341, 41]]]], "places": [{ "place": "shown", "on": [341] }, { "place": "unshown", "on": [341] }] },
+    { "case": "the key's one artist holding none, then a row of its held id: the second kept unshown, never over the first", "rows": [[77, [[500, null]]], [9, [[500, null]]]], "places": [{ "place": "shown", "on": [500] }, { "place": "unshown", "on": [500] }] },
+    { "case": "rows on different artists each shown; an unshown row leaves the artist free to show", "rows": [[500, [[221, null], [222, null]]], [105, [[305, 105]]], [77, [[221, null]]]], "places": [{ "place": "unshown", "on": [221, 222] }, { "place": "shown", "on": [305] }, { "place": "shown", "on": [221] }] }
+  ],
+  "within": [
+    { "case": "UPG.7: the playing track's artist whose 0.17 name it was", "name": "Jimi Hendrix", "playing": [[202, ["The Jimi Hendrix Experience", "Jimi Hendrix"]]], "bare": 201, "artist": 202 },
+    { "case": "nothing of that name plays: the bare name's", "name": "Jimi Hendrix", "playing": [[282, ["Secede"]]], "bare": 201, "artist": 201 },
+    { "case": "nothing plays", "name": "Jimi Hendrix", "playing": [], "bare": 201, "artist": 201 },
+    { "case": "two of the name play: the bare name's", "name": "Salamanda", "playing": [[221, ["Salamanda"]], [222, ["Salamanda"]]], "bare": 221, "artist": 221 },
+    { "case": "no artist of the name", "name": "Low Tide Choir", "playing": [], "bare": null, "artist": null }
+  ],
+  "stamps": [
+    { "case": "UPG.5: three keys of one artist, the latest kept", "stamps": [[202, 3000], [202, 1000], [202, 2000], [201, 500]], "kept": [[201, 500], [202, 3000]] }
+  ]
+}

@@ -71,7 +71,8 @@ object Kept {
         val who: String,
         val kind: String,
         val source: String,
-        val id: String,
+        /** Its id; an artist 0.17 kept by its name takes the one Cratarr resolves it to (UPG.6). */
+        var id: String,
         var name: String,
         val since: Long,
         var version: String?,
@@ -337,11 +338,13 @@ object Kept {
             val server = prefs.serverUrl?.trimEnd('/')
             val who = Who.current(app)
             // A list that cannot be read ends the pass here, before anything is removed or saved.
-            val items = loadItems(app)
+            var items: List<Item> = loadItems(app)
             holdBack(app, who)
             // Only the account signed in's items are asked after (its session asks); the others keep what they have.
             val ours = items.filter { it.who == who }
             if (server != null && ours.isNotEmpty()) ask(app, server, ours)
+            // One re-keyed to an item kept already is that one (UPG.6); its holds go to it below, its files staying.
+            items = KeptHolds.once(items, { it.who }, { it.key })
 
             // What is on the device now, and who holds it. A download nothing holds is left alone: it is one just added, its
             // hold on its way, or one told to go. Given to the one signed in, that one would see and keep another's.
@@ -358,10 +361,7 @@ object Kept {
             val tracks = mutableMapOf<String, JSONObject>()
             for (item in KeptHolds.inTurn(items, who, { it.who }, { it.since })) {
                 var over = 0
-                for (i in 0 until item.tracks.length()) {
-                    val t = item.tracks.optJSONObject(i) ?: continue
-                    val k = keyOf(t)
-                    if (Previews.isPreview(k)) continue
+                for ((k, t) in KeptHolds.heldOf(item.tracks, ::keyOf)) {
                     // Another account's item holds only what is here already: nothing is fetched for it now.
                     if (item.who != who && k !in downloads) continue
                     tracks[k] = t
@@ -433,6 +433,8 @@ object Kept {
 
     /** Asks Cratarr what each item holds now; an unchanged one keeps its tracks. Offline: all stay as they were. */
     private fun ask(app: Context, server: String, items: List<Item>) {
+        // LI10's one step, before the switch is first sent by ids: 0.17's path keys taken up from the server's copy.
+        LibraryKeys.takeUp(app, server)
         val body = JSONObject()
             .put("items", JSONArray(items.map { JSONObject().put("kind", it.kind).put("source", it.source).put("id", it.id) }))
             .put("versions", JSONObject().apply { for (i in items) i.version?.let { put(i.key, it) } })
@@ -459,6 +461,8 @@ object Kept {
         for (n in 0 until list.length()) {
             val a = list.optJSONObject(n) ?: continue
             val item = byKey[a.optString("key")] ?: continue
+            // Kept by a name that now names an artist (UPG.6): kept by its id from here on, the server's choice.
+            KeptHolds.resolvedId(item.kind, item.source, a.optString("resolved").takeIf { a.has("resolved") })?.let { item.id = it }
             if (a.has("version")) {
                 item.version = a.optString("version")
                 item.error = null
@@ -592,6 +596,13 @@ internal class KeptRoom(private val budget: Long, private var used: Long) {
 internal object KeptHolds {
     fun held(who: String, what: String) = "$who\t$what"
 
+    /** The tracks a kept item holds on this device, in its order, each by its key ([key]): every one Cratarr's answer lists but a
+     *  preview's. One the answer marks `hidden` (LC11: a playlist's track whose every copy lies in a library this device switched
+     *  off) is held too: it plays not, and its file stays, so the switch turned on again plays it with no new download. Never a
+     *  deletion the switch alone asked for. */
+    fun heldOf(tracks: JSONArray, key: (JSONObject) -> String): List<Pair<String, JSONObject>> =
+        (0 until tracks.length()).mapNotNull { i -> tracks.optJSONObject(i)?.let { key(it) to it } }.filterNot { Previews.isPreview(it.first) }
+
     fun whoOf(holder: String) = holder.substringBefore('\t')
 
     fun isManual(holder: String) = holder.substringAfter('\t') == Kept.MANUAL
@@ -660,6 +671,15 @@ internal object KeptHolds {
         }
         return holders.mapValues { (_, h) -> own(h) }.toMutableMap()
     }
+
+    /** The id an item kept by a name is kept by from now on (UPG.6, T-NAMES-6): the id of the key Cratarr's answer `resolved` it to
+     *  (`kind:source/id`), the server's choice, taken as it is. None where the answer names none, or names another kind or source. */
+    fun resolvedId(kind: String, source: String, resolved: String?): String? =
+        resolved?.takeIf { it.startsWith("$kind:$source/") }?.substringAfter("$kind:$source/")?.takeIf { it.isNotEmpty() }
+
+    /** Each account's items once by key, the first of them kept: an item re-keyed by [resolvedId] to one its account keeps already
+     *  is that one. Its holds go to the one kept at the pass's end ([afterPass]), its files staying. */
+    fun <T> once(items: List<T>, whose: (T) -> String, key: (T) -> String): List<T> = items.distinctBy { held(whose(it), key(it)) }
 
     /** After a pass: every account's own Downloads stay, the items' holds are what the budget gave ([wanted]). Those
      *  nothing holds now, out of [holders], for removing. */

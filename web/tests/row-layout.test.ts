@@ -62,6 +62,22 @@ test('what went comes back only with room to spare, so the row never flickers at
   assert.ok(layoutRow(just + RETURN, crumbs, before).shown.has('device'), 'with room to spare: back');
 });
 
+// The Settings crumb's bug (plans.md, 0.19's changes; the browser suite's e2e/settings-crumb): on a phone a part's name, once
+// gone, never came back, though the row had room for it cut. The cut aimed at the room exactly, and a piece coming back
+// asks for RETURN to spare beyond it, so it was cut and then let go again, every time.
+test('a cuttable piece that went comes back cut, with room to spare, wherever its least fits', () => {
+  const settings: Piece[] = [
+    { id: 'settings', width: 96, rank: 22 },
+    { id: 'server', width: 114, rank: 31 },
+    { id: 'here', width: 168, rank: 10, min: 48 },
+  ];
+  const d = layoutRow(140, settings, new Set());
+  assert.equal(ids(d), 'here', 'the part\'s name back, its group and place gone');
+  assert.equal(d.width.get('here'), 140 - RETURN, 'cut so it has its room to spare');
+  assert.ok(!layoutRow(48 + RETURN - 1, settings, new Set()).shown.has('here'), 'short of its least and the spare: still gone');
+  assert.ok(layoutRow(48 + RETURN, settings, new Set()).shown.has('here'), 'its least and the spare: back');
+});
+
 test('the open field gives way first, to its least, before the title is cut', () => {
   const row: Piece[] = [
     { id: 'title', width: 90, rank: 10, min: 48 },

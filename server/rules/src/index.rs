@@ -28,6 +28,9 @@ use crate::{ids, radio, similarity};
 
 #[cfg(any(test, feature = "device"))]
 pub mod device;
+/// What the index answers, as types (the page's, and a test's).
+#[cfg(any(test, feature = "ts"))]
+pub mod answers;
 pub mod find;
 pub mod own;
 mod read;
@@ -35,14 +38,18 @@ pub mod sync;
 
 /// What is written here, for the index and for changes to it. Raised by anything that changes a file's layout or what a row
 /// means, a column added too. A device holding another version refuses it and fetches the index whole, so a new version is
-/// this one line: there is nothing to migrate in a copy.
-pub const VERSION: u32 = 1;
+/// this one line: there is nothing to migrate in a copy. 2: a library's key is its catalogue folder's id for life (CU17's LI10). 3: a
+/// record carries its labels' ids (SCENARIOS-DC3 LBL.7, UPG.10), so a device leaves out and matches a label by id. 4: an artist
+/// carries its picture's versioned address (SCENARIOS-DC3 PIC.2, PIC.5), so a device shows the server's one picture field.
+pub const VERSION: u32 = 4;
 
 /// The same for the sounds, on their own: a column added to the index is no reason to fetch them again.
 pub const SOUNDS_VERSION: u32 = 1;
 
-/// The same for an account's marks.
-pub const MARKS_VERSION: u32 = 2;
+/// The same for an account's marks: 3 since a crate's rows came with them (CU19, CR7: `Kept.off`), so a device holding version 2
+/// fetches them whole; 4 since the labels put out everywhere came with them (`Own.labels_out`, LBL.7), so no device leaves out
+/// other tracks than the server.
+pub const MARKS_VERSION: u32 = 4;
 
 // --- Rows: what goes in, and what comes out when asked for ---
 
@@ -90,9 +97,12 @@ pub struct Artist {
     /// Every other way the files write the name: an artist seed finds its tracks through what the files say, and what makes two
     /// spellings one artist is the server's (`Index::artist_ids`).
     pub spelled: Vec<String>,
+    /// Its picture as the server shows it (SCENARIOS-DC3 PIC.2, PIC.5): the versioned address of the one picture field
+    /// (`/api/artists/ar-<n>/photo?v=<v>`); none: the stand-in, which has no address.
+    pub picture: Option<String>,
 }
 
-/// One folder's files of a record (docs/records-and-copies.md).
+/// One folder's files of a record (docs/explanation/records-and-copies.md).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RecordCopy {
     /// Its catalogue folder: its library.
@@ -131,6 +141,9 @@ pub struct Record {
     /// Where tracks were found missing, the whole release's count.
     pub whole_tracks: Option<u32>,
     pub copies: Vec<RecordCopy>,
+    /// Its labels by their ids for life (`la-<n>`'s numbers), as the catalogue ties them (LBL.7, UPG.10): each of its tracks' facts
+    /// says them (`Facts::label_ids`).
+    pub label_ids: Vec<i64>,
 }
 
 /// A track (`tr-<id>`) of a record.
@@ -147,7 +160,7 @@ pub struct Track {
     /// as it does there.
     pub artist_ids: Vec<i64>,
     /// What the crates read of it, as the server has it. Its `track` and `album` are this row's, its `sound` lies in [`Sounds`],
-    /// and `file_words` are the server's own, gone once read.
+    /// and `read_words` are the server's own, gone once read.
     pub facts: Facts,
 }
 
@@ -635,8 +648,8 @@ impl Text {
         (word.0 != 0).then(|| self.word(word).to_string())
     }
 
-    fn all(&self, words: &[Word]) -> Vec<String> {
-        words.iter().map(|w| self.word(*w).to_string()).collect()
+    fn all<T: for<'w> From<&'w str>>(&self, words: &[Word]) -> Vec<T> {
+        words.iter().map(|w| T::from(self.word(*w))).collect()
     }
 }
 
@@ -755,6 +768,8 @@ table! {
         name: Vec<Word>,
         sort: Text,
         spelled: Lists<Word>,
+        // The picture's address (PIC.5), empty for the stand-in.
+        picture: Text,
     }
 }
 
@@ -773,6 +788,7 @@ table! {
         genres: Lists<Word>,
         compilation: Vec<i64>,
         whole_tracks: Vec<i64>,
+        label_ids: Lists<i64>,
     }
 }
 
@@ -840,6 +856,10 @@ fn album_id(record: i64) -> String {
 
 fn artist_id(artist: i64) -> String {
     format!("{}{artist}", ids::ARTIST)
+}
+
+fn label_id(label: i64) -> String {
+    format!("{}{label}", crate::excluded_labels::LABEL)
 }
 
 /// Rows in the order of their ids, one an id.
@@ -948,8 +968,8 @@ impl Names {
         self.of(word.unwrap_or(""))
     }
 
-    fn all(&mut self, words: &[String]) -> Vec<Word> {
-        words.iter().map(|w| self.of(w)).collect()
+    fn all<S: AsRef<str>>(&mut self, words: &[S]) -> Vec<Word> {
+        words.iter().map(|w| self.of(w.as_ref())).collect()
     }
 }
 
@@ -990,6 +1010,7 @@ impl Builder {
         to.name.push(names.of(&row.name));
         to.sort.push(&row.sort);
         to.spelled.push(names.all(&row.spelled));
+        to.picture.push(row.picture.as_deref().unwrap_or(""));
     }
 
     /// A record and its copies.
@@ -1008,6 +1029,7 @@ impl Builder {
         to.genres.push(names.all(&row.genres));
         to.compilation.push(i64::from(row.compilation));
         to.whole_tracks.push(from_small(row.whole_tracks));
+        to.label_ids.push(row.label_ids.iter().copied());
         for copy in &row.copies {
             let to = &mut self.packed.copies;
             to.record.push(row.id);
@@ -1219,7 +1241,7 @@ impl Packed {
 
     fn artist_at(&self, row: usize) -> Artist {
         let (c, words) = (&self.artists, &self.words);
-        Artist { id: c.id[row], name: words.word(c.name[row]).to_string(), sort: c.sort.get(row).to_string(), spelled: words.all(c.spelled.of(row)) }
+        Artist { id: c.id[row], name: words.word(c.name[row]).to_string(), sort: c.sort.get(row).to_string(), spelled: words.all(c.spelled.of(row)), picture: Some(c.picture.get(row)).filter(|p| !p.is_empty()).map(str::to_string) }
     }
 
     fn copy_at(&self, row: usize) -> RecordCopy {
@@ -1256,6 +1278,7 @@ impl Packed {
             compilation: c.compilation[row] != 0,
             whole_tracks: to_small(c.whole_tracks[row]),
             copies: copies.map(|at| self.copy_at(at)).collect(),
+            label_ids: c.label_ids.of(row).to_vec(),
         }
     }
 
@@ -1289,7 +1312,9 @@ impl Packed {
             release_types: words.all(c.release_types.of(row)),
             album,
             labels: words.all(c.labels.of(row)),
-            file_words: None,
+            // Its record's, as the index's records carry them (LBL.7): the server's facts say the same ties.
+            label_ids: self.records.id.binary_search(&c.record[row]).map_or_else(|_| Vec::new(), |at| self.records.label_ids.of(at).iter().map(|l| Arc::from(label_id(*l))).collect()),
+            read_words: None,
         }
     }
 
@@ -1451,8 +1476,9 @@ impl Index {
         let (a, words) = (&self.packed.artists, &self.packed.words);
         let mut out = HashMap::new();
         for row in 0..a.id.len() {
+            // A name two artists share goes to the first (C55's, the lowest id), as the server's `crates::artist_ids` has it (NAMES.25).
             for name in std::iter::once(&a.name[row]).chain(a.spelled.of(row)) {
-                out.insert(words.word(*name).to_string(), artist_id(a.id[row]));
+                out.entry(words.word(*name).to_string()).or_insert_with(|| artist_id(a.id[row]));
             }
         }
         out
@@ -1912,11 +1938,11 @@ pub fn made_up(tracks: usize, seed: u64) -> (Rows, Vec<(i64, Vec<f32>)>) {
     let (records, people) = ((tracks * 10 / 108).max(1), (tracks * 10 / 86).max(2));
     let (genres, styles, tags, labels) = (names(&mut r, 300), names(&mut r, 150), names(&mut r, tracks / 12), names(&mut r, records / 3));
     let moods = similarity::MOODS.map(str::to_string);
-    let mut artists: Vec<Artist> = names(&mut r, people).into_iter().enumerate().map(|(n, name)| Artist { id: n as i64 * 2 + 1, sort: name.to_lowercase(), spelled: Vec::new(), name }).collect();
+    let mut artists: Vec<Artist> = names(&mut r, people).into_iter().enumerate().map(|(n, name)| Artist { id: n as i64 * 2 + 1, sort: name.to_lowercase(), spelled: Vec::new(), name, picture: None }).collect();
     for artist in artists.iter_mut().step_by(50) {
         artist.spelled.push(artist.name.to_uppercase());
     }
-    artists.push(Artist { id: people as i64 * 2 + 1, name: "Various Artists".into(), sort: "various artists".into(), spelled: Vec::new() });
+    artists.push(Artist { id: people as i64 * 2 + 1, name: "Various Artists".into(), sort: "various artists".into(), spelled: Vec::new(), picture: None });
     let libraries = vec![
         Library { id: 0, key: "music".into(), name: "Music".into(), kind: Kind::Main, order: 0, colour: None, owner: None },
         Library { id: 1, key: "own-music".into(), name: "Own music".into(), kind: Kind::Own, order: 1, colour: Some("#a040c0".into()), owner: Some("listener".into()) },
@@ -1978,7 +2004,9 @@ pub fn made_up(tracks: usize, seed: u64) -> (Rows, Vec<(i64, Vec<f32>)>) {
                 _ => artist.name.clone(),
             };
             let written = if compilation || credit == album_artist.name { vec![credit.clone()] } else { vec![credit.clone(), album_artist.name.clone()] };
-            let (credits, credit_names) = crate::excluded_artists::credited(&written);
+            // Its credited artists as the catalogue credits them (3a-3): by id, each by its one name.
+            let credited_here = if compilation || artist.id == album_artist.id { vec![artist] } else { vec![artist, album_artist] };
+            let (credits, credit_names): (Vec<String>, Vec<String>) = credited_here.iter().map(|a| (format!("{}{}", crate::ids::ARTIST, a.id), a.name.clone())).unzip();
             let is_heard = t % 10 != 7;
             let scores: [f32; 5] = [(); 5].map(|_| ((0.4 + 0.3 * r.unit() as f32) * 10_000.0).round() / 10_000.0);
             let file = format!("{number:02} - {title}.flac");
@@ -1987,29 +2015,30 @@ pub fn made_up(tracks: usize, seed: u64) -> (Rows, Vec<(i64, Vec<f32>)>) {
                 lines: second.iter().map(|other| line(*other, &file)).collect(),
                 folders: [Some(folder), second].into_iter().flatten().collect(),
                 born: Some(added + t as i64 % 60),
-                genres: kept_genres.clone(),
+                genres: crate::crates::word_list(&kept_genres),
                 year: Some(f64::from(year)),
                 bpm: Some(if t % 9 == 0 { 120.0 + r.below(4_000) as f64 / 100.0 } else { 70.0 + r.below(100) as f64 }),
                 four: is_heard.then(|| r.unit() as f32),
                 meter: is_heard.then(|| ["4/4", "4/4", "3/4", "6/8"][r.below(4)].to_string()),
                 energy: is_heard.then(|| (r.unit() * 100.0).round()),
                 danceability: is_heard.then(|| (r.unit() * 100.0).round()),
-                moods: if is_heard { some(&mut r, &moods, 2) } else { Vec::new() },
-                styles: if is_heard { some(&mut r, &styles, 3) } else { Vec::new() },
-                tags: kept_tags.clone(),
+                moods: if is_heard { crate::crates::word_list(some(&mut r, &moods, 2)) } else { Vec::new() },
+                styles: if is_heard { crate::crates::word_list(some(&mut r, &styles, 3)) } else { Vec::new() },
+                tags: crate::crates::word_list(&kept_tags),
                 track: Some(id),
                 sound: None,
-                artists: written,
-                credits,
-                credit_names,
+                artists: crate::crates::word_list(&written),
+                credits: crate::crates::word_list(&credits),
+                credit_names: crate::crates::word_list(&credit_names),
                 clap_moods: is_heard.then_some(scores),
                 length: Some((60_000 + r.below(400_000)) as f64 / 1000.0),
                 quality: Some(quality.to_string()),
                 key: (t % 3 != 0).then(|| format!("{} {}", ["A", "B", "C", "D", "E", "F", "G", "F#"][r.below(8)], ["major", "minor"][r.below(2)])),
-                release_types: types.clone(),
+                release_types: crate::crates::word_list(&types),
                 album: Some(Arc::from(album_id(record))),
-                labels: kept_labels.clone(),
-                file_words: None,
+                labels: crate::crates::word_list(&kept_labels),
+                label_ids: Vec::new(),
+                read_words: None,
             };
             let artist_ids = if compilation { vec![artist.id] } else { vec![artist.id, album_artist.id] };
             out.tracks.push(Track { id, record, disc: (t % 7 == 0).then_some(1), number: Some(number), title, artist: Some(credit), artist_ids, facts });
@@ -2032,6 +2061,7 @@ pub fn made_up(tracks: usize, seed: u64) -> (Rows, Vec<(i64, Vec<f32>)>) {
             compilation,
             whole_tracks: (n % 50 == 0).then_some((end - first) as u32 + 1),
             copies,
+            label_ids: Vec::new(),
         });
     }
     let named_here: HashSet<i64> = out.tracks.iter().flat_map(|t| &t.artist_ids).chain(out.records.iter().flat_map(|r| &r.artist_ids)).copied().collect();
@@ -2057,7 +2087,7 @@ mod tests {
     }
 
     fn artist(id: i64) -> Artist {
-        Artist { id, name: format!("Artist {id}"), sort: format!("artist {id}"), spelled: Vec::new() }
+        Artist { id, name: format!("Artist {id}"), sort: format!("artist {id}"), spelled: Vec::new(), picture: None }
     }
 
     fn record(id: i64, artist: i64, libraries: &[i64]) -> Record {
@@ -2086,7 +2116,7 @@ mod tests {
 
     /// A word only the track at `at` says.
     fn word_of(rows: &mut Rows, at: usize, word: &str) {
-        rows.tracks[at].facts.genres.push(word.to_string());
+        rows.tracks[at].facts.genres.push(word.into());
     }
 
     #[test]
@@ -2105,10 +2135,11 @@ mod tests {
     #[test]
     fn every_field_comes_back_as_it_went_in() {
         let words = |s: &[&str]| s.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        let shared = |s: &[&str]| crate::crates::word_list(s);
         let library = Library { id: 7, key: "seven".into(), name: "Seven".into(), kind: Kind::Own, order: 3, colour: Some("#123456".into()), owner: Some("someone".into()) };
         let other = Library { id: 9, kind: Kind::Incoming, ..library.clone() };
         let copy = RecordCopy { library: 7, dir: "A/B".into(), format: Some("FLAC".into()), min_kbps: Some(900), bits: Some(24), rate: Some(96_000), size: Some(1 << 40), added: Some(1_600_000_000), tracks: 12 };
-        let artist = Artist { id: 5, name: "Name".into(), sort: "sort of name".into(), spelled: words(&["NAME", "name!"]) };
+        let artist = Artist { id: 5, name: "Name".into(), sort: "sort of name".into(), spelled: words(&["NAME", "name!"]), picture: None };
         let record = Record {
             id: 6,
             title: "Títle".into(),
@@ -2124,35 +2155,37 @@ mod tests {
             compilation: true,
             whole_tracks: Some(13),
             copies: vec![copy.clone(), RecordCopy { library: 9, format: None, ..copy }],
+            label_ids: vec![301, 304],
         };
         let facts = Facts {
             rel: "A/B/01.flac".into(),
             lines: words(&["../other/A/B/01.flac", "../third/01.flac"]),
             folders: vec![7, 9],
             born: Some(1_700_000_123),
-            genres: words(&["Trip Hop"]),
+            genres: shared(&["Trip Hop"]),
             year: Some(1997.0),
             bpm: Some(127.53),
             four: Some(0.625),
             meter: Some("7/8".into()),
             energy: Some(61.0),
             danceability: Some(47.0),
-            moods: words(&["sad"]),
-            styles: words(&["dub techno", "drone"]),
-            tags: words(&["night"]),
+            moods: shared(&["sad"]),
+            styles: shared(&["dub techno", "drone"]),
+            tags: shared(&["night"]),
             track: Some(3),
             sound: None,
-            artists: words(&["Name feat. Other", "Album Artist"]),
-            credits: words(&["name", "other", "albumartist"]),
-            credit_names: words(&["Name", "Other", "Album Artist"]),
+            artists: shared(&["Name feat. Other", "Album Artist"]),
+            credits: shared(&["name", "other", "albumartist"]),
+            credit_names: shared(&["Name", "Other", "Album Artist"]),
             clap_moods: Some([0.51, 0.52, 0.53, 0.54, 0.55]),
             length: Some(212.345),
             quality: Some("Lossless".into()),
             key: Some("F# major".into()),
-            release_types: words(&["EP", "Live"]),
+            release_types: shared(&["EP", "Live"]),
             album: Some(Arc::from("al-6")),
-            labels: words(&["Warp"]),
-            file_words: None,
+            labels: shared(&["Warp"]),
+            label_ids: shared(&["la-301", "la-304"]),
+            read_words: None,
         };
         let track = Track { id: 3, record: 6, disc: Some(2), number: Some(11), title: "Tïtle".into(), artist: Some("Name feat. Other".into()), artist_ids: vec![5, 5], facts };
         let rows = Rows { libraries: vec![library, other], artists: vec![artist], records: vec![record], tracks: vec![track] };
@@ -2288,7 +2321,7 @@ mod tests {
                 (0 | 1, Some(at)) => {
                     let t = &mut rows.tracks[at];
                     t.title = format!("Retagged {new}");
-                    t.facts.genres = vec![format!("Genre {new}")];
+                    t.facts.genres = vec![format!("Genre {new}").into()];
                     t.facts.bpm = None;
                     tracks.insert(t.id);
                 }
@@ -2315,7 +2348,7 @@ mod tests {
                 }
                 // A record come in, by an artist never seen.
                 (5, _) => {
-                    let (who, folder) = (Artist { id: new, name: format!("New artist {new}"), sort: format!("new artist {new}"), spelled: Vec::new() }, rows.libraries[0].id);
+                    let (who, folder) = (Artist { id: new, name: format!("New artist {new}"), sort: format!("new artist {new}"), spelled: Vec::new(), picture: None }, rows.libraries[0].id);
                     let mut held = record(new, new, &[folder]);
                     held.artist = who.name.clone();
                     let mut t = fresh[r.below(fresh.len())].clone();
@@ -2437,7 +2470,7 @@ mod tests {
         rows.records[1].copies.remove(0);
         let set = Rows { tracks: vec![rows.tracks[0].clone()], records: vec![rows.records[1].clone()], ..Rows::default() };
         index.apply(&Changes::new(1, 2, &set, Gone::default())).unwrap();
-        assert_eq!(index.track(100).unwrap().facts.genres, ["Jazz"]);
+        assert_eq!(index.track(100).unwrap().facts.genres, [Arc::<str>::from("Jazz")]);
         assert_eq!(index.record(20).unwrap().copies, rows.records[1].copies);
         assert!(!index.packed.words.bytes.contains("Dub"), "a word nothing says is not kept");
         assert!(index == Index::build(2, &rows).unwrap());
@@ -2653,27 +2686,28 @@ mod tests {
         }
     }
 
-    /// Nothing but its sound says what a track is like here: a record's lie close, the two records far apart.
+    /// Nothing but its sound says what a track is like here: a record's lie close, records of two sounds far apart. (SL1: the
+    /// seed's own record is left out, so a third record shares its sound.)
     #[test]
     fn a_sounds_like_hears_the_sounds_kept_apart() {
         let rows = Rows {
             libraries: vec![library(0)],
             artists: vec![artist(1)],
-            records: vec![record(10, 1, &[0]), record(20, 1, &[0])],
-            tracks: (1..=8).map(|id| track(id, if id <= 4 { 10 } else { 20 }, 1, 0)).collect(),
+            records: vec![record(10, 1, &[0]), record(20, 1, &[0]), record(30, 1, &[0])],
+            tracks: (1..=12).map(|id| track(id, if id <= 4 { 10 } else if id <= 8 { 20 } else { 30 }, 1, 0)).collect(),
         };
         let near = |id: i64| 0.05 * id as f32;
-        let heard: Vec<(i64, Vec<f32>)> = (1..=8).map(|id| (id, if id <= 4 { vec![1.0, near(id), 0.0] } else { vec![0.0, near(id), 1.0] })).collect();
+        let heard: Vec<(i64, Vec<f32>)> = (1..=12).map(|id| (id, if id <= 4 { vec![1.0, near(id), 0.0] } else { vec![0.0, near(id), 1.0] })).collect();
         let index = built(&rows);
         let facts = index.facts(Some(&Sounds::build(1, &heard)));
         let (membership, off, by) = (HashMap::new(), HashSet::new(), Weights::EQUAL);
         let alike = Alike::of(&facts, &membership, &index.artist_ids());
         let world = World { membership: &membership, favourites: None, favourite_albums: None, uses: None, now: 0, fits: None };
-        let view = View { files: &facts, switched_off: &off, world, by: &by, alike: || &alike };
+        let view = View { files: &facts, switched_off: &off, crate_off: crate::crates::no_rows(), world, by: &by, alike: || &alike };
         let like = crate::crates::like_crate("like:tr-6", "Like", vec![ids::song(6)], 4);
         let mut lines = view.select(&like.conditions, false);
         lines.sort();
-        assert_eq!(lines, ["r20/5.flac", "r20/6.flac", "r20/7.flac", "r20/8.flac"]);
+        assert_eq!(lines, ["r30/10.flac", "r30/11.flac", "r30/12.flac", "r30/9.flac"]);
     }
 
     #[test]
@@ -2821,8 +2855,8 @@ mod tests {
         let (on_server, on_device) = (Alike::of(&server, &membership, &names), Alike::of(&device, &membership, &names));
         let world = || World { membership: &membership, favourites: None, favourite_albums: None, uses: None, now: 1_800_000_000, fits: None };
         let (a, b) = (
-            View { files: &server, switched_off: &off, world: world(), by, alike: || &on_server },
-            View { files: &device, switched_off: &off, world: world(), by, alike: || &on_device },
+            View { files: &server, switched_off: &off, crate_off: crate::crates::no_rows(), world: world(), by, alike: || &on_server },
+            View { files: &device, switched_off: &off, crate_off: crate::crates::no_rows(), world: world(), by, alike: || &on_device },
         );
         let list = |seed: i64| crate::crates::like_crate("like:x", "Like", vec![ids::song(seed)], crate::crates::LIKE_COUNT).conditions;
         seeds.iter().map(|seed| Closeness::of(&a.select(&list(*seed), false), &b.select(&list(*seed), false))).collect()
@@ -2975,12 +3009,13 @@ mod tests {
         let view = View {
             files: &facts,
             switched_off: &off,
+            crate_off: crate::crates::no_rows(),
             world: World { membership: &membership, favourites: None, favourite_albums: None, uses: None, now: 1_800_000_000, fits: None },
             by: &by,
             alike: || &alike,
         };
         let genre = facts.iter().flat_map(|f| &f.genres).next().unwrap().clone();
-        let words = [Condition::new("genre", false, Value::AnyOf { values: vec![genre] }), Condition::new("bpm", false, Value::Range { min: Some(100.0), max: Some(140.0) })];
+        let words = [Condition::new("genre", false, Value::AnyOf { values: vec![genre.to_string()] }), Condition::new("bpm", false, Value::Range { min: Some(100.0), max: Some(140.0) })];
         let held = timed("a crate of two conditions (budget on the slowest device: 300 ms)", || view.select(&words, false));
         println!("it holds {}", held.len());
         let seeds: Vec<String> = rows.tracks[..12].iter().map(|t| ids::song(t.id)).collect();

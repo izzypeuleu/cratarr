@@ -118,9 +118,9 @@ function tell(h: Hearing, ended: HeardEvent['ended'], counts: boolean) {
     ended,
     counts,
     heard_secs: Math.round(h.heard),
-    length_secs: h.length === null ? null : Math.round(h.length),
-    player: prefs.browserName || null,
-    context: keptHere.id ? `queue:${keptHere.id}` : null,
+    length_secs: h.length === null ? undefined : Math.round(h.length),
+    player: prefs.browserName || undefined,
+    context: keptHere.id ? `queue:${keptHere.id}` : undefined,
     ...(account === null ? {} : { account }),
   });
 }

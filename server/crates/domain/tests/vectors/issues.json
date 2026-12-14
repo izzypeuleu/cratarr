@@ -1,0 +1,4401 @@
+{
+  "about": "Each Health issue kind's one rule (cratarr-domain issues.rs; SCENARIOS-HS01 RI.1, RI.4, RI.5, RI.7, RI.9, HL.1; IS.10): what the database knows of a subject (`given`) and the issue the rule answers (`answer`, null for none). `no_genre` is given the genres the record shows, as `with_links` gave them (GEN.22). Written by `CRATARR_RULES_WRITE=1 cargo test -p cratarr-domain --test issues -- --ignored write`, only when a rule changes on purpose.",
+  "cases": [
+    {
+      "answer": null,
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-400",
+          "live": true,
+          "title": "Harbour Ledger"
+        },
+        "references": {
+          "checked_by_hand": false,
+          "copies": [],
+          "files_name_release": true,
+          "lastfm_words": false,
+          "lists": [],
+          "references": 0
+        }
+      },
+      "row": "al-400: its files name its MusicBrainz release",
+      "rule": "references_missing"
+    },
+    {
+      "answer": {
+        "detail": "It has references, but no kept list agrees with its files.",
+        "key": "library:references",
+        "level": "warning",
+        "line": "No list agrees yet",
+        "record": "al-401",
+        "title": "Quiet Engines"
+      },
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-401",
+          "live": true,
+          "title": "Quiet Engines"
+        },
+        "references": {
+          "checked_by_hand": false,
+          "copies": [
+            {
+              "files": [
+                {
+                  "disc": null,
+                  "ms": 201000,
+                  "number": 1,
+                  "title": "One"
+                },
+                {
+                  "disc": null,
+                  "ms": 202000,
+                  "number": 2,
+                  "title": "Two"
+                },
+                {
+                  "disc": null,
+                  "ms": 203000,
+                  "number": 3,
+                  "title": "Three"
+                },
+                {
+                  "disc": null,
+                  "ms": 204000,
+                  "number": 4,
+                  "title": "Four"
+                },
+                {
+                  "disc": null,
+                  "ms": 205000,
+                  "number": 5,
+                  "title": "Five"
+                },
+                {
+                  "disc": null,
+                  "ms": 206000,
+                  "number": 6,
+                  "title": "Six"
+                },
+                {
+                  "disc": null,
+                  "ms": 207000,
+                  "number": 7,
+                  "title": "Seven"
+                },
+                {
+                  "disc": null,
+                  "ms": 208000,
+                  "number": 8,
+                  "title": "Eight"
+                },
+                {
+                  "disc": null,
+                  "ms": 209000,
+                  "number": 9,
+                  "title": "Nine"
+                },
+                {
+                  "disc": null,
+                  "ms": 210000,
+                  "number": 10,
+                  "title": "Ten"
+                }
+              ],
+              "sure": true
+            }
+          ],
+          "files_name_release": false,
+          "lastfm_words": false,
+          "lists": [
+            {
+              "guessed": false,
+              "reference": {
+                "kind": "release",
+                "source": "discogs",
+                "value": "D401"
+              },
+              "tracks": [
+                {
+                  "disc": 1,
+                  "length_ms": 201000,
+                  "position": 1,
+                  "title": "One"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 202000,
+                  "position": 2,
+                  "title": "Two"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 203000,
+                  "position": 3,
+                  "title": "Three"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 204000,
+                  "position": 4,
+                  "title": "Four"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 205000,
+                  "position": 5,
+                  "title": "Five"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 206000,
+                  "position": 6,
+                  "title": "Six"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 207000,
+                  "position": 7,
+                  "title": "Seven"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 208000,
+                  "position": 8,
+                  "title": "Eight"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 209000,
+                  "position": 9,
+                  "title": "Nine"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 210000,
+                  "position": 10,
+                  "title": "Ten"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 211000,
+                  "position": 11,
+                  "title": "Eleven"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 212000,
+                  "position": 12,
+                  "title": "Twelve"
+                }
+              ]
+            }
+          ],
+          "references": 1
+        }
+      },
+      "row": "al-401: Discogs, its kept list of 12 against 10 files",
+      "rule": "references_missing"
+    },
+    {
+      "answer": {
+        "detail": "It has references, but no kept list agrees with its files.",
+        "key": "library:references",
+        "level": "warning",
+        "line": "No list agrees yet",
+        "record": "al-402",
+        "title": "Paper Coast"
+      },
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-402",
+          "live": true,
+          "title": "Paper Coast"
+        },
+        "references": {
+          "checked_by_hand": false,
+          "copies": [
+            {
+              "files": [
+                {
+                  "disc": null,
+                  "ms": 201000,
+                  "number": 1,
+                  "title": "One"
+                },
+                {
+                  "disc": null,
+                  "ms": 202000,
+                  "number": 2,
+                  "title": "Two"
+                },
+                {
+                  "disc": null,
+                  "ms": 203000,
+                  "number": 3,
+                  "title": "Three"
+                },
+                {
+                  "disc": null,
+                  "ms": 204000,
+                  "number": 4,
+                  "title": "Four"
+                },
+                {
+                  "disc": null,
+                  "ms": 205000,
+                  "number": 5,
+                  "title": "Five"
+                },
+                {
+                  "disc": null,
+                  "ms": 206000,
+                  "number": 6,
+                  "title": "Six"
+                },
+                {
+                  "disc": null,
+                  "ms": 207000,
+                  "number": 7,
+                  "title": "Seven"
+                },
+                {
+                  "disc": null,
+                  "ms": 208000,
+                  "number": 8,
+                  "title": "Eight"
+                },
+                {
+                  "disc": null,
+                  "ms": 209000,
+                  "number": 9,
+                  "title": "Nine"
+                },
+                {
+                  "disc": null,
+                  "ms": 210000,
+                  "number": 10,
+                  "title": "Ten"
+                }
+              ],
+              "sure": true
+            }
+          ],
+          "files_name_release": false,
+          "lastfm_words": false,
+          "lists": [],
+          "references": 1
+        }
+      },
+      "row": "al-402: Bandcamp, its list not read",
+      "rule": "references_missing"
+    },
+    {
+      "answer": {
+        "detail": "It has references, but no kept list agrees with its files.",
+        "key": "library:references",
+        "level": "warning",
+        "line": "No list agrees yet",
+        "record": "al-403",
+        "title": "Low Fields II"
+      },
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-403",
+          "live": true,
+          "title": "Low Fields II"
+        },
+        "references": {
+          "checked_by_hand": false,
+          "copies": [],
+          "files_name_release": false,
+          "lastfm_words": true,
+          "lists": [],
+          "references": 0
+        }
+      },
+      "row": "al-403: Last.fm's words kept, a failed re-ask or Last.fm off alike",
+      "rule": "references_missing"
+    },
+    {
+      "answer": {
+        "detail": "No source references it yet.",
+        "key": "library:references",
+        "level": "warning",
+        "line": "No reference yet",
+        "record": "al-403",
+        "title": "Low Fields II"
+      },
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-403",
+          "live": true,
+          "title": "Low Fields II"
+        },
+        "references": {
+          "checked_by_hand": false,
+          "copies": [],
+          "files_name_release": false,
+          "lastfm_words": false,
+          "lists": [],
+          "references": 0
+        }
+      },
+      "row": "al-403 (iii): Last.fm answered no words",
+      "rule": "references_missing"
+    },
+    {
+      "answer": {
+        "detail": "No source references it yet.",
+        "key": "library:references",
+        "level": "warning",
+        "line": "No reference yet",
+        "record": "al-404",
+        "title": "Untitled Shore II"
+      },
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-404",
+          "live": true,
+          "title": "Untitled Shore II"
+        },
+        "references": {
+          "checked_by_hand": false,
+          "copies": [
+            {
+              "files": [
+                {
+                  "disc": null,
+                  "ms": 201000,
+                  "number": 1,
+                  "title": "One"
+                },
+                {
+                  "disc": null,
+                  "ms": 202000,
+                  "number": 2,
+                  "title": "Two"
+                },
+                {
+                  "disc": null,
+                  "ms": 203000,
+                  "number": 3,
+                  "title": "Three"
+                },
+                {
+                  "disc": null,
+                  "ms": 204000,
+                  "number": 4,
+                  "title": "Four"
+                },
+                {
+                  "disc": null,
+                  "ms": 205000,
+                  "number": 5,
+                  "title": "Five"
+                },
+                {
+                  "disc": null,
+                  "ms": 206000,
+                  "number": 6,
+                  "title": "Six"
+                },
+                {
+                  "disc": null,
+                  "ms": 207000,
+                  "number": 7,
+                  "title": "Seven"
+                },
+                {
+                  "disc": null,
+                  "ms": 208000,
+                  "number": 8,
+                  "title": "Eight"
+                },
+                {
+                  "disc": null,
+                  "ms": 209000,
+                  "number": 9,
+                  "title": "Nine"
+                },
+                {
+                  "disc": null,
+                  "ms": 210000,
+                  "number": 10,
+                  "title": "Ten"
+                }
+              ],
+              "sure": true
+            }
+          ],
+          "files_name_release": false,
+          "lastfm_words": false,
+          "lists": [],
+          "references": 0
+        }
+      },
+      "row": "al-404: nothing references it",
+      "rule": "references_missing"
+    },
+    {
+      "answer": {
+        "detail": "No source references it yet.",
+        "key": "library:references",
+        "level": "warning",
+        "line": "No reference yet",
+        "record": "al-405",
+        "title": "Second Light"
+      },
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-405",
+          "live": true,
+          "title": "Second Light"
+        },
+        "references": {
+          "checked_by_hand": false,
+          "copies": [],
+          "files_name_release": false,
+          "lastfm_words": false,
+          "lists": [],
+          "references": 0
+        }
+      },
+      "row": "al-405: a fresh match by name, its list not read: a guess",
+      "rule": "references_missing"
+    },
+    {
+      "answer": null,
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-406",
+          "live": true,
+          "title": "Grey Pier"
+        },
+        "references": {
+          "checked_by_hand": true,
+          "copies": [],
+          "files_name_release": false,
+          "lastfm_words": false,
+          "lists": [],
+          "references": 0
+        }
+      },
+      "row": "al-406: checked by hand",
+      "rule": "references_missing"
+    },
+    {
+      "answer": {
+        "detail": "No source references it yet.",
+        "key": "library:references",
+        "level": "warning",
+        "line": "No reference yet",
+        "record": "al-407",
+        "title": "Field Recordings"
+      },
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-407",
+          "live": true,
+          "title": "Field Recordings"
+        },
+        "references": {
+          "checked_by_hand": false,
+          "copies": [
+            {
+              "files": [
+                {
+                  "disc": null,
+                  "ms": 201000,
+                  "number": 1,
+                  "title": "One"
+                },
+                {
+                  "disc": null,
+                  "ms": 202000,
+                  "number": 2,
+                  "title": "Two"
+                },
+                {
+                  "disc": null,
+                  "ms": 203000,
+                  "number": 3,
+                  "title": "Three"
+                },
+                {
+                  "disc": null,
+                  "ms": 204000,
+                  "number": 4,
+                  "title": "Four"
+                },
+                {
+                  "disc": null,
+                  "ms": 205000,
+                  "number": 5,
+                  "title": "Five"
+                },
+                {
+                  "disc": null,
+                  "ms": 206000,
+                  "number": 6,
+                  "title": "Six"
+                },
+                {
+                  "disc": null,
+                  "ms": 207000,
+                  "number": 7,
+                  "title": "Seven"
+                },
+                {
+                  "disc": null,
+                  "ms": 208000,
+                  "number": 8,
+                  "title": "Eight"
+                },
+                {
+                  "disc": null,
+                  "ms": 209000,
+                  "number": 9,
+                  "title": "Nine"
+                },
+                {
+                  "disc": null,
+                  "ms": 210000,
+                  "number": 10,
+                  "title": "Ten"
+                }
+              ],
+              "sure": true
+            }
+          ],
+          "files_name_release": false,
+          "lastfm_words": false,
+          "lists": [],
+          "references": 0
+        }
+      },
+      "row": "al-407 before (v): a carried guess, its list still to read",
+      "rule": "references_missing"
+    },
+    {
+      "answer": {
+        "detail": "It has references, but no kept list agrees with its files.",
+        "key": "library:references",
+        "level": "warning",
+        "line": "No list agrees yet",
+        "record": "al-407",
+        "title": "Field Recordings"
+      },
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-407",
+          "live": true,
+          "title": "Field Recordings"
+        },
+        "references": {
+          "checked_by_hand": false,
+          "copies": [
+            {
+              "files": [
+                {
+                  "disc": null,
+                  "ms": 201000,
+                  "number": 1,
+                  "title": "One"
+                },
+                {
+                  "disc": null,
+                  "ms": 202000,
+                  "number": 2,
+                  "title": "Two"
+                },
+                {
+                  "disc": null,
+                  "ms": 203000,
+                  "number": 3,
+                  "title": "Three"
+                },
+                {
+                  "disc": null,
+                  "ms": 209000,
+                  "number": 4,
+                  "title": "Four"
+                },
+                {
+                  "disc": null,
+                  "ms": 205000,
+                  "number": 5,
+                  "title": "Five"
+                },
+                {
+                  "disc": null,
+                  "ms": 206000,
+                  "number": 6,
+                  "title": "Six"
+                },
+                {
+                  "disc": null,
+                  "ms": 216000,
+                  "number": 7,
+                  "title": "Seven"
+                },
+                {
+                  "disc": null,
+                  "ms": 208000,
+                  "number": 8,
+                  "title": "Eight"
+                },
+                {
+                  "disc": null,
+                  "ms": 209000,
+                  "number": 9,
+                  "title": "Nine"
+                },
+                {
+                  "disc": null,
+                  "ms": 210000,
+                  "number": 10,
+                  "title": "Ten"
+                }
+              ],
+              "sure": true
+            }
+          ],
+          "files_name_release": false,
+          "lastfm_words": false,
+          "lists": [
+            {
+              "guessed": true,
+              "reference": {
+                "kind": "release",
+                "source": "musicbrainz",
+                "value": "R407"
+              },
+              "tracks": [
+                {
+                  "disc": 1,
+                  "length_ms": 201000,
+                  "position": 1,
+                  "title": "One"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 202000,
+                  "position": 2,
+                  "title": "Two"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 203000,
+                  "position": 3,
+                  "title": "Three"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 204000,
+                  "position": 4,
+                  "title": "Four"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 205000,
+                  "position": 5,
+                  "title": "Five"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 206000,
+                  "position": 6,
+                  "title": "Six"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 207000,
+                  "position": 7,
+                  "title": "Seven"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 208000,
+                  "position": 8,
+                  "title": "Eight"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 209000,
+                  "position": 9,
+                  "title": "Nine"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 210000,
+                  "position": 10,
+                  "title": "Ten"
+                }
+              ]
+            }
+          ],
+          "references": 0
+        }
+      },
+      "row": "al-407 after (v): its guessed list fails the pairing (tracks 4 and 7 off by 5 s and 9 s): not known whole",
+      "rule": "references_missing"
+    },
+    {
+      "answer": {
+        "detail": "It has references, but no kept list agrees with its files.",
+        "key": "library:references",
+        "level": "warning",
+        "line": "No list agrees yet",
+        "record": "al-407",
+        "title": "Field Recordings"
+      },
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-407",
+          "live": true,
+          "title": "Field Recordings"
+        },
+        "references": {
+          "checked_by_hand": false,
+          "copies": [
+            {
+              "files": [
+                {
+                  "disc": null,
+                  "ms": 201000,
+                  "number": 1,
+                  "title": "One"
+                },
+                {
+                  "disc": null,
+                  "ms": 202000,
+                  "number": 2,
+                  "title": "Two"
+                },
+                {
+                  "disc": null,
+                  "ms": 203000,
+                  "number": 3,
+                  "title": "Three"
+                },
+                {
+                  "disc": null,
+                  "ms": 209000,
+                  "number": 4,
+                  "title": "Four"
+                },
+                {
+                  "disc": null,
+                  "ms": 205000,
+                  "number": 5,
+                  "title": "Five"
+                },
+                {
+                  "disc": null,
+                  "ms": 206000,
+                  "number": 6,
+                  "title": "Six"
+                },
+                {
+                  "disc": null,
+                  "ms": 216000,
+                  "number": 7,
+                  "title": "Seven"
+                },
+                {
+                  "disc": null,
+                  "ms": 208000,
+                  "number": 8,
+                  "title": "Eight"
+                },
+                {
+                  "disc": null,
+                  "ms": 209000,
+                  "number": 9,
+                  "title": "Nine"
+                },
+                {
+                  "disc": null,
+                  "ms": 210000,
+                  "number": 10,
+                  "title": "Ten"
+                }
+              ],
+              "sure": true
+            }
+          ],
+          "files_name_release": false,
+          "lastfm_words": false,
+          "lists": [
+            {
+              "guessed": true,
+              "reference": {
+                "kind": "release",
+                "source": "musicbrainz",
+                "value": "R407"
+              },
+              "tracks": [
+                {
+                  "disc": 1,
+                  "length_ms": 201000,
+                  "position": 1,
+                  "title": "One"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 202000,
+                  "position": 2,
+                  "title": "Two"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 203000,
+                  "position": 3,
+                  "title": "Three"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 204000,
+                  "position": 4,
+                  "title": "Four"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 205000,
+                  "position": 5,
+                  "title": "Five"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 206000,
+                  "position": 6,
+                  "title": "Six"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 207000,
+                  "position": 7,
+                  "title": "Seven"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 208000,
+                  "position": 8,
+                  "title": "Eight"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 209000,
+                  "position": 9,
+                  "title": "Nine"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 210000,
+                  "position": 10,
+                  "title": "Ten"
+                }
+              ]
+            }
+          ],
+          "references": 1
+        }
+      },
+      "row": "al-407 confirmed by hand: a reference, its list still disagreeing",
+      "rule": "references_missing"
+    },
+    {
+      "answer": null,
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-425",
+          "live": true,
+          "title": "Field Recordings II"
+        },
+        "references": {
+          "checked_by_hand": false,
+          "copies": [
+            {
+              "files": [
+                {
+                  "disc": null,
+                  "ms": 201000,
+                  "number": 1,
+                  "title": "One"
+                },
+                {
+                  "disc": null,
+                  "ms": 204000,
+                  "number": 2,
+                  "title": "Two"
+                },
+                {
+                  "disc": null,
+                  "ms": 203000,
+                  "number": 3,
+                  "title": "Three"
+                },
+                {
+                  "disc": null,
+                  "ms": 204000,
+                  "number": 4,
+                  "title": "Four"
+                },
+                {
+                  "disc": null,
+                  "ms": 203500,
+                  "number": 5,
+                  "title": "Five"
+                },
+                {
+                  "disc": null,
+                  "ms": 206000,
+                  "number": 6,
+                  "title": "Six"
+                },
+                {
+                  "disc": null,
+                  "ms": 207000,
+                  "number": 7,
+                  "title": "Seven"
+                },
+                {
+                  "disc": null,
+                  "ms": 208000,
+                  "number": 8,
+                  "title": "Eight"
+                }
+              ],
+              "sure": true
+            }
+          ],
+          "files_name_release": false,
+          "lastfm_words": false,
+          "lists": [
+            {
+              "guessed": true,
+              "reference": {
+                "kind": "release",
+                "source": "musicbrainz",
+                "value": "R425"
+              },
+              "tracks": [
+                {
+                  "disc": 1,
+                  "length_ms": 201000,
+                  "position": 1,
+                  "title": "One"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 202000,
+                  "position": 2,
+                  "title": "Two"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 203000,
+                  "position": 3,
+                  "title": "Three"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 204000,
+                  "position": 4,
+                  "title": "Four"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 205000,
+                  "position": 5,
+                  "title": "Five"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 206000,
+                  "position": 6,
+                  "title": "Six"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 207000,
+                  "position": 7,
+                  "title": "Seven"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 208000,
+                  "position": 8,
+                  "title": "Eight"
+                }
+              ]
+            }
+          ],
+          "references": 0
+        }
+      },
+      "row": "al-425: a carried guess whose kept list pairs whole both ways within 2 s: a reference",
+      "rule": "references_missing"
+    },
+    {
+      "answer": {
+        "detail": "It has references, but no kept list agrees with its files.",
+        "key": "library:references",
+        "level": "warning",
+        "line": "No list agrees yet",
+        "record": "al-425",
+        "title": "Field Recordings II"
+      },
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-425",
+          "live": true,
+          "title": "Field Recordings II"
+        },
+        "references": {
+          "checked_by_hand": false,
+          "copies": [
+            {
+              "files": [
+                {
+                  "disc": null,
+                  "ms": 201000,
+                  "number": 1,
+                  "title": "One"
+                },
+                {
+                  "disc": null,
+                  "ms": 204001,
+                  "number": 2,
+                  "title": "Two"
+                },
+                {
+                  "disc": null,
+                  "ms": 203000,
+                  "number": 3,
+                  "title": "Three"
+                },
+                {
+                  "disc": null,
+                  "ms": 204000,
+                  "number": 4,
+                  "title": "Four"
+                },
+                {
+                  "disc": null,
+                  "ms": 205000,
+                  "number": 5,
+                  "title": "Five"
+                },
+                {
+                  "disc": null,
+                  "ms": 206000,
+                  "number": 6,
+                  "title": "Six"
+                },
+                {
+                  "disc": null,
+                  "ms": 207000,
+                  "number": 7,
+                  "title": "Seven"
+                },
+                {
+                  "disc": null,
+                  "ms": 208000,
+                  "number": 8,
+                  "title": "Eight"
+                }
+              ],
+              "sure": true
+            }
+          ],
+          "files_name_release": false,
+          "lastfm_words": false,
+          "lists": [
+            {
+              "guessed": true,
+              "reference": {
+                "kind": "release",
+                "source": "musicbrainz",
+                "value": "R425"
+              },
+              "tracks": [
+                {
+                  "disc": 1,
+                  "length_ms": 201000,
+                  "position": 1,
+                  "title": "One"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 202000,
+                  "position": 2,
+                  "title": "Two"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 203000,
+                  "position": 3,
+                  "title": "Three"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 204000,
+                  "position": 4,
+                  "title": "Four"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 205000,
+                  "position": 5,
+                  "title": "Five"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 206000,
+                  "position": 6,
+                  "title": "Six"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 207000,
+                  "position": 7,
+                  "title": "Seven"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 208000,
+                  "position": 8,
+                  "title": "Eight"
+                }
+              ]
+            }
+          ],
+          "references": 0
+        }
+      },
+      "row": "al-425's guard: 2 s and a millisecond is past the slack",
+      "rule": "references_missing"
+    },
+    {
+      "answer": {
+        "detail": "It has references, but no kept list agrees with its files.",
+        "key": "library:references",
+        "level": "warning",
+        "line": "No list agrees yet",
+        "record": "al-425",
+        "title": "Field Recordings II"
+      },
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-425",
+          "live": true,
+          "title": "Field Recordings II"
+        },
+        "references": {
+          "checked_by_hand": false,
+          "copies": [
+            {
+              "files": [
+                {
+                  "disc": null,
+                  "ms": 201000,
+                  "number": 1,
+                  "title": "One"
+                },
+                {
+                  "disc": null,
+                  "ms": 202000,
+                  "number": 2,
+                  "title": "Two"
+                },
+                {
+                  "disc": null,
+                  "ms": 203000,
+                  "number": 3,
+                  "title": "Three"
+                },
+                {
+                  "disc": null,
+                  "ms": 204000,
+                  "number": 4,
+                  "title": "Four"
+                },
+                {
+                  "disc": null,
+                  "ms": 205000,
+                  "number": 5,
+                  "title": "Five"
+                },
+                {
+                  "disc": null,
+                  "ms": 206000,
+                  "number": 6,
+                  "title": "Six"
+                },
+                {
+                  "disc": null,
+                  "ms": 207000,
+                  "number": 7,
+                  "title": "Seven"
+                },
+                {
+                  "disc": null,
+                  "ms": 208000,
+                  "number": 8,
+                  "title": "Eight"
+                },
+                {
+                  "disc": null,
+                  "ms": 209000,
+                  "number": 9,
+                  "title": "Nine"
+                }
+              ],
+              "sure": true
+            }
+          ],
+          "files_name_release": false,
+          "lastfm_words": false,
+          "lists": [
+            {
+              "guessed": true,
+              "reference": {
+                "kind": "release",
+                "source": "musicbrainz",
+                "value": "R425"
+              },
+              "tracks": [
+                {
+                  "disc": 1,
+                  "length_ms": 201000,
+                  "position": 1,
+                  "title": "One"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 202000,
+                  "position": 2,
+                  "title": "Two"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 203000,
+                  "position": 3,
+                  "title": "Three"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 204000,
+                  "position": 4,
+                  "title": "Four"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 205000,
+                  "position": 5,
+                  "title": "Five"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 206000,
+                  "position": 6,
+                  "title": "Six"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 207000,
+                  "position": 7,
+                  "title": "Seven"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 208000,
+                  "position": 8,
+                  "title": "Eight"
+                }
+              ]
+            }
+          ],
+          "references": 0
+        }
+      },
+      "row": "a guess pairs one way only: its 8 tracks with 9 files",
+      "rule": "references_missing"
+    },
+    {
+      "answer": {
+        "detail": "It has references, but no kept list agrees with its files.",
+        "key": "library:references",
+        "level": "warning",
+        "line": "No list agrees yet",
+        "record": "al-425",
+        "title": "Field Recordings II"
+      },
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-425",
+          "live": true,
+          "title": "Field Recordings II"
+        },
+        "references": {
+          "checked_by_hand": false,
+          "copies": [
+            {
+              "files": [
+                {
+                  "disc": null,
+                  "ms": 201000,
+                  "number": 1,
+                  "title": "One"
+                },
+                {
+                  "disc": null,
+                  "ms": 202000,
+                  "number": 2,
+                  "title": "Two"
+                },
+                {
+                  "disc": null,
+                  "ms": 203000,
+                  "number": 3,
+                  "title": "Three"
+                },
+                {
+                  "disc": null,
+                  "ms": 204000,
+                  "number": 4,
+                  "title": "Four"
+                },
+                {
+                  "disc": null,
+                  "ms": 205000,
+                  "number": 5,
+                  "title": "Five"
+                },
+                {
+                  "disc": null,
+                  "ms": 206000,
+                  "number": 6,
+                  "title": "Six"
+                },
+                {
+                  "disc": null,
+                  "ms": 207000,
+                  "number": 7,
+                  "title": "Seven"
+                },
+                {
+                  "disc": null,
+                  "ms": 208000,
+                  "number": 8,
+                  "title": "Eight"
+                }
+              ],
+              "sure": false
+            }
+          ],
+          "files_name_release": false,
+          "lastfm_words": false,
+          "lists": [
+            {
+              "guessed": true,
+              "reference": {
+                "kind": "release",
+                "source": "musicbrainz",
+                "value": "R425"
+              },
+              "tracks": [
+                {
+                  "disc": 1,
+                  "length_ms": 201000,
+                  "position": 1,
+                  "title": "One"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 202000,
+                  "position": 2,
+                  "title": "Two"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 203000,
+                  "position": 3,
+                  "title": "Three"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 204000,
+                  "position": 4,
+                  "title": "Four"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 205000,
+                  "position": 5,
+                  "title": "Five"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 206000,
+                  "position": 6,
+                  "title": "Six"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 207000,
+                  "position": 7,
+                  "title": "Seven"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 208000,
+                  "position": 8,
+                  "title": "Eight"
+                }
+              ]
+            }
+          ],
+          "references": 0
+        }
+      },
+      "row": "a guess is judged only against a sure copy (not Incoming's)",
+      "rule": "references_missing"
+    },
+    {
+      "answer": null,
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-408",
+          "live": true,
+          "title": "Signal Fires"
+        },
+        "references": {
+          "checked_by_hand": false,
+          "copies": [
+            {
+              "files": [
+                {
+                  "disc": null,
+                  "ms": 201000,
+                  "number": 1,
+                  "title": "One"
+                },
+                {
+                  "disc": null,
+                  "ms": 202000,
+                  "number": 2,
+                  "title": "Two"
+                },
+                {
+                  "disc": null,
+                  "ms": 203000,
+                  "number": 3,
+                  "title": "Three"
+                },
+                {
+                  "disc": null,
+                  "ms": 204000,
+                  "number": 4,
+                  "title": "Four"
+                },
+                {
+                  "disc": null,
+                  "ms": 205000,
+                  "number": 5,
+                  "title": "Five"
+                },
+                {
+                  "disc": null,
+                  "ms": 206000,
+                  "number": 6,
+                  "title": "Six"
+                },
+                {
+                  "disc": null,
+                  "ms": 207000,
+                  "number": 7,
+                  "title": "Seven"
+                },
+                {
+                  "disc": null,
+                  "ms": 208000,
+                  "number": 8,
+                  "title": "Eight"
+                },
+                {
+                  "disc": null,
+                  "ms": 209000,
+                  "number": 9,
+                  "title": "Nine"
+                },
+                {
+                  "disc": null,
+                  "ms": 210000,
+                  "number": 10,
+                  "title": "Ten"
+                }
+              ],
+              "sure": true
+            }
+          ],
+          "files_name_release": false,
+          "lastfm_words": false,
+          "lists": [
+            {
+              "guessed": false,
+              "reference": {
+                "kind": "release",
+                "source": "discogs",
+                "value": "D408"
+              },
+              "tracks": [
+                {
+                  "disc": 1,
+                  "length_ms": 201000,
+                  "position": 1,
+                  "title": "One"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 202000,
+                  "position": 2,
+                  "title": "Two"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 203000,
+                  "position": 3,
+                  "title": "Three"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 204000,
+                  "position": 4,
+                  "title": "Four"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 205000,
+                  "position": 5,
+                  "title": "Five"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 206000,
+                  "position": 6,
+                  "title": "Six"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 207000,
+                  "position": 7,
+                  "title": "Seven"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 208000,
+                  "position": 8,
+                  "title": "Eight"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 209000,
+                  "position": 9,
+                  "title": "Nine"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 210000,
+                  "position": 10,
+                  "title": "Ten"
+                }
+              ]
+            }
+          ],
+          "references": 1
+        }
+      },
+      "row": "al-408: Discogs, its kept list agreeing; Discogs switched off since",
+      "rule": "references_missing"
+    },
+    {
+      "answer": {
+        "detail": "No source references it yet.",
+        "key": "library:references",
+        "level": "warning",
+        "line": "No reference yet",
+        "record": "al-409",
+        "title": "Low Fields III"
+      },
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-409",
+          "live": true,
+          "title": "Low Fields III"
+        },
+        "references": {
+          "checked_by_hand": false,
+          "copies": [],
+          "files_name_release": false,
+          "lastfm_words": false,
+          "lists": [],
+          "references": 0
+        }
+      },
+      "row": "al-409: Last.fm answered no words, then failed",
+      "rule": "references_missing"
+    },
+    {
+      "answer": {
+        "detail": "It has references, but no kept list agrees with its files.",
+        "key": "library:references",
+        "level": "warning",
+        "line": "No list agrees yet",
+        "record": "al-409",
+        "title": "Low Fields III"
+      },
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-409",
+          "live": true,
+          "title": "Low Fields III"
+        },
+        "references": {
+          "checked_by_hand": false,
+          "copies": [],
+          "files_name_release": false,
+          "lastfm_words": true,
+          "lists": [],
+          "references": 0
+        }
+      },
+      "row": "al-409 (iv): Last.fm answers with \"dub\"",
+      "rule": "references_missing"
+    },
+    {
+      "answer": null,
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-419",
+          "live": true,
+          "title": "Twin Harbour"
+        },
+        "references": {
+          "checked_by_hand": false,
+          "copies": [
+            {
+              "files": [
+                {
+                  "disc": null,
+                  "ms": 201000,
+                  "number": 1,
+                  "title": "One"
+                },
+                {
+                  "disc": null,
+                  "ms": 202000,
+                  "number": 2,
+                  "title": "Two"
+                },
+                {
+                  "disc": null,
+                  "ms": 203000,
+                  "number": 3,
+                  "title": "Three"
+                },
+                {
+                  "disc": null,
+                  "ms": 204000,
+                  "number": 4,
+                  "title": "Four"
+                },
+                {
+                  "disc": null,
+                  "ms": 205000,
+                  "number": 5,
+                  "title": "Five"
+                },
+                {
+                  "disc": null,
+                  "ms": 206000,
+                  "number": 6,
+                  "title": "Six"
+                },
+                {
+                  "disc": null,
+                  "ms": 207000,
+                  "number": 7,
+                  "title": "Seven"
+                },
+                {
+                  "disc": null,
+                  "ms": 208000,
+                  "number": 8,
+                  "title": "Eight"
+                },
+                {
+                  "disc": null,
+                  "ms": 209000,
+                  "number": 9,
+                  "title": "Nine"
+                },
+                {
+                  "disc": null,
+                  "ms": 210000,
+                  "number": 10,
+                  "title": "Ten"
+                }
+              ],
+              "sure": true
+            }
+          ],
+          "files_name_release": false,
+          "lastfm_words": false,
+          "lists": [
+            {
+              "guessed": false,
+              "reference": {
+                "kind": "release",
+                "source": "musicbrainz",
+                "value": "G419"
+              },
+              "tracks": [
+                {
+                  "disc": 1,
+                  "length_ms": 201000,
+                  "position": 1,
+                  "title": "One"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 202000,
+                  "position": 2,
+                  "title": "Two"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 203000,
+                  "position": 3,
+                  "title": "Three"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 204000,
+                  "position": 4,
+                  "title": "Four"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 205000,
+                  "position": 5,
+                  "title": "Five"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 206000,
+                  "position": 6,
+                  "title": "Six"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 207000,
+                  "position": 7,
+                  "title": "Seven"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 208000,
+                  "position": 8,
+                  "title": "Eight"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 209000,
+                  "position": 9,
+                  "title": "Nine"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 210000,
+                  "position": 10,
+                  "title": "Ten"
+                }
+              ]
+            }
+          ],
+          "references": 1
+        }
+      },
+      "row": "al-419: group G419's kept list agrees with its files",
+      "rule": "references_missing"
+    },
+    {
+      "answer": {
+        "detail": "It has references, but no kept list agrees with its files.",
+        "key": "library:references",
+        "level": "warning",
+        "line": "No list agrees yet",
+        "record": "al-420",
+        "title": "Twin Harbour (Deluxe)"
+      },
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-420",
+          "live": true,
+          "title": "Twin Harbour (Deluxe)"
+        },
+        "references": {
+          "checked_by_hand": false,
+          "copies": [
+            {
+              "files": [
+                {
+                  "disc": null,
+                  "ms": 201000,
+                  "number": 1,
+                  "title": "One"
+                },
+                {
+                  "disc": null,
+                  "ms": 202000,
+                  "number": 2,
+                  "title": "Two"
+                },
+                {
+                  "disc": null,
+                  "ms": 203000,
+                  "number": 3,
+                  "title": "Three"
+                },
+                {
+                  "disc": null,
+                  "ms": 204000,
+                  "number": 4,
+                  "title": "Four"
+                },
+                {
+                  "disc": null,
+                  "ms": 205000,
+                  "number": 5,
+                  "title": "Five"
+                },
+                {
+                  "disc": null,
+                  "ms": 206000,
+                  "number": 6,
+                  "title": "Six"
+                },
+                {
+                  "disc": null,
+                  "ms": 207000,
+                  "number": 7,
+                  "title": "Seven"
+                },
+                {
+                  "disc": null,
+                  "ms": 208000,
+                  "number": 8,
+                  "title": "Eight"
+                },
+                {
+                  "disc": null,
+                  "ms": 209000,
+                  "number": 9,
+                  "title": "Nine"
+                },
+                {
+                  "disc": null,
+                  "ms": 210000,
+                  "number": 10,
+                  "title": "Ten"
+                },
+                {
+                  "disc": null,
+                  "ms": 211000,
+                  "number": 11,
+                  "title": "Eleven"
+                },
+                {
+                  "disc": null,
+                  "ms": 212000,
+                  "number": 12,
+                  "title": "Twelve"
+                }
+              ],
+              "sure": true
+            }
+          ],
+          "files_name_release": false,
+          "lastfm_words": false,
+          "lists": [
+            {
+              "guessed": false,
+              "reference": {
+                "kind": "release",
+                "source": "musicbrainz",
+                "value": "G419"
+              },
+              "tracks": [
+                {
+                  "disc": 1,
+                  "length_ms": 201000,
+                  "position": 1,
+                  "title": "One"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 202000,
+                  "position": 2,
+                  "title": "Two"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 203000,
+                  "position": 3,
+                  "title": "Three"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 204000,
+                  "position": 4,
+                  "title": "Four"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 205000,
+                  "position": 5,
+                  "title": "Five"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 206000,
+                  "position": 6,
+                  "title": "Six"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 207000,
+                  "position": 7,
+                  "title": "Seven"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 208000,
+                  "position": 8,
+                  "title": "Eight"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 209000,
+                  "position": 9,
+                  "title": "Nine"
+                },
+                {
+                  "disc": 1,
+                  "length_ms": 210000,
+                  "position": 10,
+                  "title": "Ten"
+                }
+              ]
+            }
+          ],
+          "references": 1
+        }
+      },
+      "row": "al-420: the same group; its 12 files agree with no kept list",
+      "rule": "references_missing"
+    },
+    {
+      "answer": {
+        "detail": "No source references it yet.",
+        "key": "library:references",
+        "level": "warning",
+        "line": "No reference yet",
+        "record": "al-421",
+        "title": "Kitchen Tapes"
+      },
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-421",
+          "live": true,
+          "title": "Kitchen Tapes"
+        },
+        "references": {
+          "checked_by_hand": false,
+          "copies": [],
+          "files_name_release": false,
+          "lastfm_words": false,
+          "lists": [],
+          "references": 0
+        }
+      },
+      "row": "al-421: nothing; held only in alice's own music",
+      "rule": "references_missing"
+    },
+    {
+      "answer": {
+        "detail": "No source references it yet.",
+        "key": "library:references",
+        "level": "warning",
+        "line": "No reference yet",
+        "record": "al-422",
+        "title": "Far Shelf"
+      },
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-422",
+          "live": true,
+          "title": "Far Shelf"
+        },
+        "references": {
+          "checked_by_hand": false,
+          "copies": [],
+          "files_name_release": false,
+          "lastfm_words": false,
+          "lists": [],
+          "references": 0
+        }
+      },
+      "row": "al-422: nothing; held only in MORE, switched off",
+      "rule": "references_missing"
+    },
+    {
+      "answer": null,
+      "given": {
+        "record": {
+          "had": false,
+          "id": "al-7",
+          "live": true,
+          "title": "Answered"
+        },
+        "references": {
+          "checked_by_hand": false,
+          "copies": [],
+          "files_name_release": false,
+          "lastfm_words": false,
+          "lists": [],
+          "references": 0
+        }
+      },
+      "row": "al-7: Answered, not had",
+      "rule": "references_missing"
+    },
+    {
+      "answer": null,
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-430",
+          "live": false,
+          "title": "Gone Record"
+        },
+        "references": {
+          "checked_by_hand": false,
+          "copies": [],
+          "files_name_release": false,
+          "lastfm_words": false,
+          "lists": [],
+          "references": 0
+        }
+      },
+      "row": "a retired or merged record",
+      "rule": "references_missing"
+    },
+    {
+      "answer": null,
+      "given": {
+        "genres": [
+          "Electronic"
+        ],
+        "record": {
+          "had": true,
+          "id": "al-410",
+          "live": true,
+          "title": "Answered EP"
+        }
+      },
+      "row": "al-410: Answered EP shows Electronic (IDM's link, Bandcamp's tag)",
+      "rule": "no_genre"
+    },
+    {
+      "answer": {
+        "detail": "It shows no genre.",
+        "key": "library:genre",
+        "level": "warning",
+        "line": "No genre",
+        "record": "al-411",
+        "title": "Bare Room"
+      },
+      "given": {
+        "genres": [],
+        "record": {
+          "had": true,
+          "id": "al-411",
+          "live": true,
+          "title": "Bare Room"
+        }
+      },
+      "row": "al-411: Bare Room shows no genre",
+      "rule": "no_genre"
+    },
+    {
+      "answer": null,
+      "given": {
+        "genres": [
+          "Electronic"
+        ],
+        "record": {
+          "had": true,
+          "id": "al-411",
+          "live": true,
+          "title": "Bare Room"
+        }
+      },
+      "row": "al-411 once root saves Electronic",
+      "rule": "no_genre"
+    },
+    {
+      "answer": {
+        "detail": "It shows no genre.",
+        "key": "library:genre",
+        "level": "warning",
+        "line": "No genre",
+        "record": "al-417",
+        "title": "Lone Style"
+      },
+      "given": {
+        "genres": [],
+        "record": {
+          "had": true,
+          "id": "al-417",
+          "live": true,
+          "title": "Lone Style"
+        }
+      },
+      "row": "al-417: Lone Style's Hauntology gives no genre",
+      "rule": "no_genre"
+    },
+    {
+      "answer": {
+        "detail": "It shows no genre.",
+        "key": "library:genre",
+        "level": "warning",
+        "line": "No genre",
+        "record": "al-417b",
+        "title": "Blend"
+      },
+      "given": {
+        "genres": [],
+        "record": {
+          "had": true,
+          "id": "al-417b",
+          "live": true,
+          "title": "Blend"
+        }
+      },
+      "row": "a record whose only style is linked to several genres (Dub) shows none",
+      "rule": "no_genre"
+    },
+    {
+      "answer": {
+        "detail": "It shows no genre.",
+        "key": "library:genre",
+        "level": "warning",
+        "line": "No genre",
+        "record": "al-417c",
+        "title": "Blank"
+      },
+      "given": {
+        "genres": [
+          " "
+        ],
+        "record": {
+          "had": true,
+          "id": "al-417c",
+          "live": true,
+          "title": "Blank"
+        }
+      },
+      "row": "a blank genre is none",
+      "rule": "no_genre"
+    },
+    {
+      "answer": null,
+      "given": {
+        "genres": [],
+        "record": {
+          "had": false,
+          "id": "al-7",
+          "live": true,
+          "title": "Answered"
+        }
+      },
+      "row": "a record not had",
+      "rule": "no_genre"
+    },
+    {
+      "answer": null,
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-412",
+          "live": true,
+          "title": "Undated"
+        },
+        "year": {
+          "value": 2011,
+          "versions": []
+        }
+      },
+      "row": "al-412: 2011 by MusicBrainz through its linked reference",
+      "rule": "no_year"
+    },
+    {
+      "answer": null,
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-415",
+          "live": true,
+          "title": "Two Years"
+        },
+        "year": {
+          "value": null,
+          "versions": [
+            {
+              "by": [
+                "musicbrainz"
+              ],
+              "value": 2014
+            },
+            {
+              "by": [
+                "discogs"
+              ],
+              "value": 2015
+            }
+          ]
+        }
+      },
+      "row": "Two Years: 2014 and 2015, versions none chosen",
+      "rule": "no_year"
+    },
+    {
+      "answer": {
+        "detail": "No source gives its year.",
+        "key": "library:year",
+        "level": "warning",
+        "line": "No year",
+        "record": "al-413",
+        "title": "Undated Too"
+      },
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-413",
+          "live": true,
+          "title": "Undated Too"
+        },
+        "year": {
+          "value": null,
+          "versions": []
+        }
+      },
+      "row": "al-413: no source gives a year",
+      "rule": "no_year"
+    },
+    {
+      "answer": null,
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-413",
+          "live": true,
+          "title": "Undated Too"
+        },
+        "year": {
+          "value": 2009,
+          "versions": []
+        }
+      },
+      "row": "al-413 once 2009 is set by the hand",
+      "rule": "no_year"
+    },
+    {
+      "answer": null,
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-400",
+          "live": true,
+          "title": "Harbour Ledger"
+        },
+        "year": {
+          "value": 2016,
+          "versions": []
+        }
+      },
+      "row": "a record its files date",
+      "rule": "no_year"
+    },
+    {
+      "answer": {
+        "detail": "It shows no picture.",
+        "key": "library:cover",
+        "level": "warning",
+        "line": "No cover",
+        "record": "al-414",
+        "title": "Blank Sleeve"
+      },
+      "given": {
+        "picture": {
+          "by": [],
+          "shows": "none"
+        },
+        "record": {
+          "had": true,
+          "id": "al-414",
+          "live": true,
+          "title": "Blank Sleeve"
+        }
+      },
+      "row": "al-414: no picture anywhere",
+      "rule": "no_cover"
+    },
+    {
+      "answer": null,
+      "given": {
+        "picture": {
+          "by": [
+            "hand"
+          ],
+          "shows": "kept"
+        },
+        "record": {
+          "had": true,
+          "id": "al-414",
+          "live": true,
+          "title": "Blank Sleeve"
+        }
+      },
+      "row": "al-414 once a cover is picked, kept in Cratarr's store",
+      "rule": "no_cover"
+    },
+    {
+      "answer": null,
+      "given": {
+        "picture": {
+          "by": [
+            "coverartarchive"
+          ],
+          "shows": "kept"
+        },
+        "record": {
+          "had": true,
+          "id": "al-414b",
+          "live": true,
+          "title": "Blank Sleeve II"
+        }
+      },
+      "row": "al-414b: the Cover Art Archive's front, by its reference",
+      "rule": "no_cover"
+    },
+    {
+      "answer": null,
+      "given": {
+        "picture": {
+          "by": [
+            "files@MUSIC"
+          ],
+          "shows": "files"
+        },
+        "record": {
+          "had": true,
+          "id": "al-410",
+          "live": true,
+          "title": "Answered EP"
+        }
+      },
+      "row": "al-410: a cover.jpg beside its files",
+      "rule": "no_cover"
+    },
+    {
+      "answer": {
+        "detail": "It credits no one.",
+        "key": "library:album-artist",
+        "level": "warning",
+        "line": "No artist",
+        "record": "al-418",
+        "title": "Nameless"
+      },
+      "given": {
+        "credited": [],
+        "record": {
+          "had": true,
+          "id": "al-418",
+          "live": true,
+          "title": "Nameless"
+        }
+      },
+      "row": "al-418: no ARTIST, ALBUMARTIST or reference credit",
+      "rule": "no_artist"
+    },
+    {
+      "answer": {
+        "detail": "It credits no one.",
+        "key": "library:album-artist",
+        "level": "warning",
+        "line": "No artist",
+        "record": "al-418",
+        "title": "Nameless"
+      },
+      "given": {
+        "credited": [
+          " "
+        ],
+        "record": {
+          "had": true,
+          "id": "al-418",
+          "live": true,
+          "title": "Nameless"
+        }
+      },
+      "row": "al-418 with a blank ARTIST",
+      "rule": "no_artist"
+    },
+    {
+      "answer": null,
+      "given": {
+        "credited": [
+          "Kelpe"
+        ],
+        "record": {
+          "had": true,
+          "id": "al-410",
+          "live": true,
+          "title": "Answered EP"
+        }
+      },
+      "row": "al-410: Kelpe",
+      "rule": "no_artist"
+    },
+    {
+      "answer": {
+        "detail": "Its files' own numbers leave these out.",
+        "key": "library:incomplete",
+        "level": "warning",
+        "line": "No list kept to judge it by",
+        "missing": [
+          "03"
+        ],
+        "record": "al-423",
+        "title": "Gap Rows"
+      },
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-423",
+          "live": true,
+          "title": "Gap Rows"
+        },
+        "tracks": {
+          "numbers": {
+            "numbers": [
+              [
+                null,
+                1
+              ],
+              [
+                null,
+                2
+              ],
+              [
+                null,
+                4
+              ]
+            ],
+            "totals": [
+              4,
+              4,
+              4
+            ]
+          }
+        }
+      },
+      "row": "al-423: files 01, 02, 04, each TRACKTOTAL 4: a gap item, 03",
+      "rule": "tracks_missing"
+    },
+    {
+      "answer": {
+        "detail": "Its files' own numbers leave these out.",
+        "key": "library:incomplete",
+        "level": "warning",
+        "line": "No list kept to judge it by",
+        "missing": [
+          "04",
+          "06"
+        ],
+        "record": "al-426",
+        "title": "Five Of Six"
+      },
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-426",
+          "live": true,
+          "title": "Five Of Six"
+        },
+        "tracks": {
+          "numbers": {
+            "numbers": [
+              [
+                null,
+                1
+              ],
+              [
+                null,
+                2
+              ],
+              [
+                null,
+                3
+              ],
+              [
+                null,
+                5
+              ]
+            ],
+            "totals": [
+              6,
+              6,
+              6,
+              6
+            ]
+          }
+        }
+      },
+      "row": "05/06: 06 is missing too",
+      "rule": "tracks_missing"
+    },
+    {
+      "answer": {
+        "detail": "Its files' own numbers leave these out.",
+        "key": "library:incomplete",
+        "level": "warning",
+        "line": "No list kept to judge it by",
+        "missing": [
+          "04",
+          "06"
+        ],
+        "record": "al-426",
+        "title": "Five Of Six"
+      },
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-426",
+          "live": true,
+          "title": "Five Of Six"
+        },
+        "tracks": {
+          "numbers": {
+            "numbers": [
+              [
+                null,
+                1
+              ],
+              [
+                null,
+                2
+              ],
+              [
+                null,
+                3
+              ],
+              [
+                null,
+                5
+              ]
+            ],
+            "totals": [
+              6,
+              6,
+              6,
+              12
+            ]
+          }
+        }
+      },
+      "row": "one track's slip is not the record's total",
+      "rule": "tracks_missing"
+    },
+    {
+      "answer": null,
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-427",
+          "live": true,
+          "title": "Whole"
+        },
+        "tracks": {
+          "numbers": {
+            "numbers": [
+              [
+                null,
+                1
+              ],
+              [
+                null,
+                2
+              ],
+              [
+                null,
+                3
+              ]
+            ],
+            "totals": [
+              3,
+              3,
+              3
+            ]
+          }
+        }
+      },
+      "row": "whole by its numbers",
+      "rule": "tracks_missing"
+    },
+    {
+      "answer": null,
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-404",
+          "live": true,
+          "title": "Untitled Shore II"
+        },
+        "tracks": {
+          "numbers": {
+            "numbers": [
+              [
+                null,
+                1
+              ],
+              [
+                null,
+                2
+              ],
+              [
+                null,
+                2
+              ],
+              [
+                null,
+                3
+              ]
+            ],
+            "totals": []
+          }
+        }
+      },
+      "row": "two tracks numbered 02: numbers off raise nothing (RI.7)",
+      "rule": "tracks_missing"
+    },
+    {
+      "answer": null,
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-428",
+          "live": true,
+          "title": "Two Discs"
+        },
+        "tracks": {
+          "numbers": {
+            "numbers": [
+              [
+                1,
+                1
+              ],
+              [
+                1,
+                3
+              ],
+              [
+                2,
+                1
+              ]
+            ],
+            "totals": [
+              3,
+              3,
+              3
+            ]
+          }
+        }
+      },
+      "row": "several discs: not the gap item's",
+      "rule": "tracks_missing"
+    },
+    {
+      "answer": null,
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-429",
+          "live": true,
+          "title": "Unnumbered"
+        },
+        "tracks": {
+          "numbers": {
+            "numbers": [
+              [
+                null,
+                null
+              ],
+              [
+                null,
+                null
+              ]
+            ],
+            "totals": [
+              6,
+              6
+            ]
+          }
+        }
+      },
+      "row": "numbered nowhere",
+      "rule": "tracks_missing"
+    },
+    {
+      "answer": {
+        "detail": "Tracks of the list that judges it have no file.",
+        "key": "library:incomplete",
+        "level": "warning",
+        "line": "9 of 10",
+        "missing": [
+          "07 · Low Water"
+        ],
+        "record": "al-416",
+        "title": "Tide Rows"
+      },
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-416",
+          "live": true,
+          "title": "Tide Rows"
+        },
+        "tracks": {
+          "judged": {
+            "has": 9,
+            "missing": [
+              "07 · Low Water"
+            ],
+            "of": 10
+          }
+        }
+      },
+      "row": "al-416: 9 of R416's 10, against the release (VR31)",
+      "rule": "tracks_missing"
+    },
+    {
+      "answer": {
+        "detail": "Tracks of the list that judges it have no file.",
+        "key": "library:incomplete",
+        "level": "warning",
+        "line": "3 of 4",
+        "missing": [
+          "03 · Three"
+        ],
+        "record": "al-423",
+        "title": "Gap Rows"
+      },
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-423",
+          "live": true,
+          "title": "Gap Rows"
+        },
+        "tracks": {
+          "judged": {
+            "has": 3,
+            "missing": [
+              "03 · Three"
+            ],
+            "of": 4
+          }
+        }
+      },
+      "row": "al-423 once a list is picked: judged against it",
+      "rule": "tracks_missing"
+    },
+    {
+      "answer": null,
+      "given": {
+        "record": {
+          "had": true,
+          "id": "al-400",
+          "live": true,
+          "title": "Harbour Ledger"
+        },
+        "tracks": {
+          "judged": {
+            "has": 10,
+            "missing": [],
+            "of": 10
+          }
+        }
+      },
+      "row": "al-400: whole against its release, two files numbered 04 (RI.7)",
+      "rule": "tracks_missing"
+    },
+    {
+      "answer": null,
+      "given": {
+        "record": {
+          "had": false,
+          "id": "al-7",
+          "live": true,
+          "title": "Answered"
+        },
+        "tracks": {
+          "numbers": {
+            "numbers": [
+              [
+                null,
+                1
+              ],
+              [
+                null,
+                3
+              ]
+            ],
+            "totals": []
+          }
+        }
+      },
+      "row": "a record not had",
+      "rule": "tracks_missing"
+    },
+    {
+      "answer": [],
+      "given": {
+        "credited": [
+          "Harbour"
+        ],
+        "genres": [
+          "Electronic"
+        ],
+        "picture": {
+          "by": [
+            "files@MUSIC"
+          ],
+          "shows": "files"
+        },
+        "record": {
+          "had": true,
+          "id": "al-400",
+          "live": true,
+          "title": "Harbour Ledger"
+        },
+        "references": {
+          "checked_by_hand": false,
+          "copies": [],
+          "files_name_release": true,
+          "lastfm_words": false,
+          "lists": [],
+          "references": 0
+        },
+        "tracks": {
+          "judged": {
+            "has": 10,
+            "missing": [],
+            "of": 10
+          }
+        },
+        "year": {
+          "value": 2016,
+          "versions": []
+        }
+      },
+      "row": "al-400: its list kept through R400, none picked, two files numbered 04: nothing",
+      "rule": "record_issues"
+    },
+    {
+      "answer": [],
+      "given": {
+        "credited": [
+          "Harbour"
+        ],
+        "genres": [
+          "Electronic"
+        ],
+        "picture": {
+          "by": [
+            "files@MUSIC"
+          ],
+          "shows": "files"
+        },
+        "record": {
+          "had": true,
+          "id": "al-431",
+          "live": true,
+          "title": "Lost Discs"
+        },
+        "references": {
+          "checked_by_hand": false,
+          "copies": [],
+          "files_name_release": true,
+          "lastfm_words": false,
+          "lists": [],
+          "references": 0
+        },
+        "tracks": {
+          "numbers": {
+            "numbers": [
+              [
+                null,
+                1
+              ],
+              [
+                null,
+                2
+              ],
+              [
+                null,
+                1
+              ],
+              [
+                null,
+                2
+              ]
+            ],
+            "totals": [
+              2,
+              2,
+              2,
+              2
+            ]
+          }
+        },
+        "year": {
+          "value": 2016,
+          "versions": []
+        }
+      },
+      "row": "a record that lost its disc numbers, its list kept, none picked: nothing",
+      "rule": "record_issues"
+    },
+    {
+      "answer": [
+        {
+          "detail": "No source references it yet.",
+          "key": "library:references",
+          "level": "warning",
+          "line": "No reference yet",
+          "record": "al-404",
+          "title": "Untitled Shore II"
+        }
+      ],
+      "given": {
+        "credited": [
+          "Harbour"
+        ],
+        "genres": [
+          "Electronic"
+        ],
+        "picture": {
+          "by": [
+            "files@MUSIC"
+          ],
+          "shows": "files"
+        },
+        "record": {
+          "had": true,
+          "id": "al-404",
+          "live": true,
+          "title": "Untitled Shore II"
+        },
+        "references": {
+          "checked_by_hand": false,
+          "copies": [],
+          "files_name_release": false,
+          "lastfm_words": false,
+          "lists": [],
+          "references": 0
+        },
+        "tracks": {
+          "numbers": {
+            "numbers": [
+              [
+                null,
+                1
+              ],
+              [
+                null,
+                2
+              ],
+              [
+                null,
+                2
+              ],
+              [
+                null,
+                3
+              ]
+            ],
+            "totals": []
+          }
+        },
+        "year": {
+          "value": 2016,
+          "versions": []
+        }
+      },
+      "row": "al-404: no list kept, two files numbered 02: References missing alone",
+      "rule": "record_issues"
+    },
+    {
+      "answer": [
+        {
+          "detail": "No source references it yet.",
+          "key": "library:references",
+          "level": "warning",
+          "line": "No reference yet",
+          "record": "al-423",
+          "title": "Gap Rows"
+        },
+        {
+          "detail": "Its files' own numbers leave these out.",
+          "key": "library:incomplete",
+          "level": "warning",
+          "line": "No list kept to judge it by",
+          "missing": [
+            "03"
+          ],
+          "record": "al-423",
+          "title": "Gap Rows"
+        }
+      ],
+      "given": {
+        "credited": [
+          "Harbour"
+        ],
+        "genres": [
+          "Electronic"
+        ],
+        "picture": {
+          "by": [
+            "files@MUSIC"
+          ],
+          "shows": "files"
+        },
+        "record": {
+          "had": true,
+          "id": "al-423",
+          "live": true,
+          "title": "Gap Rows"
+        },
+        "references": {
+          "checked_by_hand": false,
+          "copies": [],
+          "files_name_release": false,
+          "lastfm_words": false,
+          "lists": [],
+          "references": 0
+        },
+        "tracks": {
+          "numbers": {
+            "numbers": [
+              [
+                null,
+                1
+              ],
+              [
+                null,
+                2
+              ],
+              [
+                null,
+                4
+              ]
+            ],
+            "totals": [
+              4,
+              4,
+              4
+            ]
+          }
+        },
+        "year": {
+          "value": 2016,
+          "versions": []
+        }
+      },
+      "row": "al-423: References missing and Tracks missing, each its own",
+      "rule": "record_issues"
+    },
+    {
+      "answer": [
+        {
+          "detail": "No source references it yet.",
+          "key": "library:references",
+          "level": "warning",
+          "line": "No reference yet",
+          "record": "al-432",
+          "title": "Bare Everything"
+        },
+        {
+          "detail": "It shows no genre.",
+          "key": "library:genre",
+          "level": "warning",
+          "line": "No genre",
+          "record": "al-432",
+          "title": "Bare Everything"
+        },
+        {
+          "detail": "No source gives its year.",
+          "key": "library:year",
+          "level": "warning",
+          "line": "No year",
+          "record": "al-432",
+          "title": "Bare Everything"
+        },
+        {
+          "detail": "It shows no picture.",
+          "key": "library:cover",
+          "level": "warning",
+          "line": "No cover",
+          "record": "al-432",
+          "title": "Bare Everything"
+        },
+        {
+          "detail": "It credits no one.",
+          "key": "library:album-artist",
+          "level": "warning",
+          "line": "No artist",
+          "record": "al-432",
+          "title": "Bare Everything"
+        },
+        {
+          "detail": "Its files' own numbers leave these out.",
+          "key": "library:incomplete",
+          "level": "warning",
+          "line": "No list kept to judge it by",
+          "missing": [
+            "02"
+          ],
+          "record": "al-432",
+          "title": "Bare Everything"
+        }
+      ],
+      "given": {
+        "credited": [],
+        "genres": [],
+        "picture": {
+          "by": [],
+          "shows": "none"
+        },
+        "record": {
+          "had": true,
+          "id": "al-432",
+          "live": true,
+          "title": "Bare Everything"
+        },
+        "references": {
+          "checked_by_hand": false,
+          "copies": [],
+          "files_name_release": false,
+          "lastfm_words": false,
+          "lists": [],
+          "references": 0
+        },
+        "tracks": {
+          "numbers": {
+            "numbers": [
+              [
+                null,
+                1
+              ],
+              [
+                null,
+                3
+              ]
+            ],
+            "totals": []
+          }
+        },
+        "year": {
+          "value": null,
+          "versions": []
+        }
+      },
+      "row": "every kind at once, in Health's order",
+      "rule": "record_issues"
+    },
+    {
+      "answer": [],
+      "given": {
+        "credited": [
+          "Harbour"
+        ],
+        "genres": [],
+        "picture": {
+          "by": [
+            "files@MUSIC"
+          ],
+          "shows": "files"
+        },
+        "record": {
+          "had": false,
+          "id": "al-7",
+          "live": true,
+          "title": "Answered"
+        },
+        "references": {
+          "checked_by_hand": false,
+          "copies": [],
+          "files_name_release": false,
+          "lastfm_words": false,
+          "lists": [],
+          "references": 0
+        },
+        "tracks": {
+          "judged": {
+            "has": 10,
+            "missing": [],
+            "of": 10
+          }
+        },
+        "year": {
+          "value": 2016,
+          "versions": []
+        }
+      },
+      "row": "a record not had: nothing",
+      "rule": "record_issues"
+    },
+    {
+      "answer": {
+        "detail": "It retries by itself.",
+        "key": "connections",
+        "level": "info",
+        "line": "Not answering · operation timed out",
+        "service": "musicbrainz",
+        "since": 1800000000,
+        "title": "MusicBrainz"
+      },
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "MusicBrainz",
+          "name": "musicbrainz",
+          "on": true,
+          "trouble": {
+            "error": "operation timed out",
+            "failing": false,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "musicbrainz: a reach service fails once: its row, no level word",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": {
+        "detail": "It retries by itself.",
+        "key": "connections",
+        "level": "warning",
+        "line": "Failing · operation timed out",
+        "service": "musicbrainz",
+        "since": 1800000000,
+        "title": "MusicBrainz"
+      },
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "MusicBrainz",
+          "name": "musicbrainz",
+          "on": true,
+          "trouble": {
+            "error": "operation timed out",
+            "failing": true,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "musicbrainz: then \"failing\": a Warning",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": null,
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "MusicBrainz",
+          "name": "musicbrainz",
+          "on": false,
+          "trouble": {
+            "error": null,
+            "failing": true,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "musicbrainz: switched off: no row",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": null,
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "MusicBrainz",
+          "name": "musicbrainz",
+          "on": true,
+          "trouble": null
+        }
+      },
+      "row": "musicbrainz: answering: no row",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": {
+        "detail": "It retries by itself.",
+        "key": "connections",
+        "level": "info",
+        "line": "Not answering · operation timed out",
+        "service": "discogs",
+        "since": 1800000000,
+        "title": "Discogs"
+      },
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "Discogs",
+          "name": "discogs",
+          "on": true,
+          "trouble": {
+            "error": "operation timed out",
+            "failing": false,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "discogs: a reach service fails once: its row, no level word",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": {
+        "detail": "It retries by itself.",
+        "key": "connections",
+        "level": "warning",
+        "line": "Failing · operation timed out",
+        "service": "discogs",
+        "since": 1800000000,
+        "title": "Discogs"
+      },
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "Discogs",
+          "name": "discogs",
+          "on": true,
+          "trouble": {
+            "error": "operation timed out",
+            "failing": true,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "discogs: then \"failing\": a Warning",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": null,
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "Discogs",
+          "name": "discogs",
+          "on": false,
+          "trouble": {
+            "error": null,
+            "failing": true,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "discogs: switched off: no row",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": null,
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "Discogs",
+          "name": "discogs",
+          "on": true,
+          "trouble": null
+        }
+      },
+      "row": "discogs: answering: no row",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": {
+        "detail": "It retries by itself.",
+        "key": "connections",
+        "level": "info",
+        "line": "Not answering · operation timed out",
+        "service": "lastfm",
+        "since": 1800000000,
+        "title": "Last.fm"
+      },
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "Last.fm",
+          "name": "lastfm",
+          "on": true,
+          "trouble": {
+            "error": "operation timed out",
+            "failing": false,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "lastfm: a reach service fails once: its row, no level word",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": {
+        "detail": "It retries by itself.",
+        "key": "connections",
+        "level": "warning",
+        "line": "Failing · operation timed out",
+        "service": "lastfm",
+        "since": 1800000000,
+        "title": "Last.fm"
+      },
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "Last.fm",
+          "name": "lastfm",
+          "on": true,
+          "trouble": {
+            "error": "operation timed out",
+            "failing": true,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "lastfm: then \"failing\": a Warning",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": null,
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "Last.fm",
+          "name": "lastfm",
+          "on": false,
+          "trouble": {
+            "error": null,
+            "failing": true,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "lastfm: switched off: no row",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": null,
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "Last.fm",
+          "name": "lastfm",
+          "on": true,
+          "trouble": null
+        }
+      },
+      "row": "lastfm: answering: no row",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": {
+        "detail": "It retries by itself.",
+        "key": "connections",
+        "level": "info",
+        "line": "Not answering · operation timed out",
+        "service": "listenbrainz",
+        "since": 1800000000,
+        "title": "ListenBrainz"
+      },
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "ListenBrainz",
+          "name": "listenbrainz",
+          "on": true,
+          "trouble": {
+            "error": "operation timed out",
+            "failing": false,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "listenbrainz: a reach service fails once: its row, no level word",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": {
+        "detail": "It retries by itself.",
+        "key": "connections",
+        "level": "warning",
+        "line": "Failing · operation timed out",
+        "service": "listenbrainz",
+        "since": 1800000000,
+        "title": "ListenBrainz"
+      },
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "ListenBrainz",
+          "name": "listenbrainz",
+          "on": true,
+          "trouble": {
+            "error": "operation timed out",
+            "failing": true,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "listenbrainz: then \"failing\": a Warning",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": null,
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "ListenBrainz",
+          "name": "listenbrainz",
+          "on": false,
+          "trouble": {
+            "error": null,
+            "failing": true,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "listenbrainz: switched off: no row",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": null,
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "ListenBrainz",
+          "name": "listenbrainz",
+          "on": true,
+          "trouble": null
+        }
+      },
+      "row": "listenbrainz: answering: no row",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": {
+        "detail": "It retries by itself.",
+        "key": "connections",
+        "level": "info",
+        "line": "Not answering · operation timed out",
+        "service": "coverartarchive",
+        "since": 1800000000,
+        "title": "Cover Art Archive"
+      },
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "Cover Art Archive",
+          "name": "coverartarchive",
+          "on": true,
+          "trouble": {
+            "error": "operation timed out",
+            "failing": false,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "coverartarchive: a reach service fails once: its row, no level word",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": {
+        "detail": "It retries by itself.",
+        "key": "connections",
+        "level": "warning",
+        "line": "Failing · operation timed out",
+        "service": "coverartarchive",
+        "since": 1800000000,
+        "title": "Cover Art Archive"
+      },
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "Cover Art Archive",
+          "name": "coverartarchive",
+          "on": true,
+          "trouble": {
+            "error": "operation timed out",
+            "failing": true,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "coverartarchive: then \"failing\": a Warning",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": null,
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "Cover Art Archive",
+          "name": "coverartarchive",
+          "on": false,
+          "trouble": {
+            "error": null,
+            "failing": true,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "coverartarchive: switched off: no row",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": null,
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "Cover Art Archive",
+          "name": "coverartarchive",
+          "on": true,
+          "trouble": null
+        }
+      },
+      "row": "coverartarchive: answering: no row",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": {
+        "detail": "It retries by itself.",
+        "key": "connections",
+        "level": "info",
+        "line": "Not answering · operation timed out",
+        "service": "bandcamp",
+        "since": 1800000000,
+        "title": "Bandcamp"
+      },
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "Bandcamp",
+          "name": "bandcamp",
+          "on": true,
+          "trouble": {
+            "error": "operation timed out",
+            "failing": false,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "bandcamp: a reach service fails once: its row, no level word",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": {
+        "detail": "It retries by itself.",
+        "key": "connections",
+        "level": "warning",
+        "line": "Failing · operation timed out",
+        "service": "bandcamp",
+        "since": 1800000000,
+        "title": "Bandcamp"
+      },
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "Bandcamp",
+          "name": "bandcamp",
+          "on": true,
+          "trouble": {
+            "error": "operation timed out",
+            "failing": true,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "bandcamp: then \"failing\": a Warning",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": null,
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "Bandcamp",
+          "name": "bandcamp",
+          "on": false,
+          "trouble": {
+            "error": null,
+            "failing": true,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "bandcamp: switched off: no row",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": null,
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "Bandcamp",
+          "name": "bandcamp",
+          "on": true,
+          "trouble": null
+        }
+      },
+      "row": "bandcamp: answering: no row",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": {
+        "detail": "It retries by itself.",
+        "key": "connections",
+        "level": "info",
+        "line": "Not answering · operation timed out",
+        "service": "theaudiodb",
+        "since": 1800000000,
+        "title": "TheAudioDB"
+      },
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "TheAudioDB",
+          "name": "theaudiodb",
+          "on": true,
+          "trouble": {
+            "error": "operation timed out",
+            "failing": false,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "theaudiodb: a reach service fails once: its row, no level word",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": {
+        "detail": "It retries by itself.",
+        "key": "connections",
+        "level": "warning",
+        "line": "Failing · operation timed out",
+        "service": "theaudiodb",
+        "since": 1800000000,
+        "title": "TheAudioDB"
+      },
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "TheAudioDB",
+          "name": "theaudiodb",
+          "on": true,
+          "trouble": {
+            "error": "operation timed out",
+            "failing": true,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "theaudiodb: then \"failing\": a Warning",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": null,
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "TheAudioDB",
+          "name": "theaudiodb",
+          "on": false,
+          "trouble": {
+            "error": null,
+            "failing": true,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "theaudiodb: switched off: no row",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": null,
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "TheAudioDB",
+          "name": "theaudiodb",
+          "on": true,
+          "trouble": null
+        }
+      },
+      "row": "theaudiodb: answering: no row",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": {
+        "detail": "It retries by itself.",
+        "key": "connections",
+        "level": "info",
+        "line": "Not answering · operation timed out",
+        "service": "wikimedia",
+        "since": 1800000000,
+        "title": "Wikimedia"
+      },
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "Wikimedia",
+          "name": "wikimedia",
+          "on": true,
+          "trouble": {
+            "error": "operation timed out",
+            "failing": false,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "wikimedia: a reach service fails once: its row, no level word",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": {
+        "detail": "It retries by itself.",
+        "key": "connections",
+        "level": "warning",
+        "line": "Failing · operation timed out",
+        "service": "wikimedia",
+        "since": 1800000000,
+        "title": "Wikimedia"
+      },
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "Wikimedia",
+          "name": "wikimedia",
+          "on": true,
+          "trouble": {
+            "error": "operation timed out",
+            "failing": true,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "wikimedia: then \"failing\": a Warning",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": null,
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "Wikimedia",
+          "name": "wikimedia",
+          "on": false,
+          "trouble": {
+            "error": null,
+            "failing": true,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "wikimedia: switched off: no row",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": null,
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "Wikimedia",
+          "name": "wikimedia",
+          "on": true,
+          "trouble": null
+        }
+      },
+      "row": "wikimedia: answering: no row",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": {
+        "detail": "It retries by itself.",
+        "key": "connections",
+        "level": "info",
+        "line": "Not answering · operation timed out",
+        "service": "acoustid",
+        "since": 1800000000,
+        "title": "AcoustID"
+      },
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "AcoustID",
+          "name": "acoustid",
+          "on": true,
+          "trouble": {
+            "error": "operation timed out",
+            "failing": false,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "acoustid: a reach service fails once: its row, no level word",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": {
+        "detail": "It retries by itself.",
+        "key": "connections",
+        "level": "warning",
+        "line": "Failing · operation timed out",
+        "service": "acoustid",
+        "since": 1800000000,
+        "title": "AcoustID"
+      },
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "AcoustID",
+          "name": "acoustid",
+          "on": true,
+          "trouble": {
+            "error": "operation timed out",
+            "failing": true,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "acoustid: then \"failing\": a Warning",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": null,
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "AcoustID",
+          "name": "acoustid",
+          "on": false,
+          "trouble": {
+            "error": null,
+            "failing": true,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "acoustid: switched off: no row",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": null,
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "AcoustID",
+          "name": "acoustid",
+          "on": true,
+          "trouble": null
+        }
+      },
+      "row": "acoustid: answering: no row",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": {
+        "detail": "It retries by itself.",
+        "key": "connections",
+        "level": "info",
+        "line": "Not answering · operation timed out",
+        "service": "spotify",
+        "since": 1800000000,
+        "title": "Spotify"
+      },
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "Spotify",
+          "name": "spotify",
+          "on": true,
+          "trouble": {
+            "error": "operation timed out",
+            "failing": false,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "spotify: a reach service fails once: its row, no level word",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": {
+        "detail": "It retries by itself.",
+        "key": "connections",
+        "level": "warning",
+        "line": "Failing · operation timed out",
+        "service": "spotify",
+        "since": 1800000000,
+        "title": "Spotify"
+      },
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "Spotify",
+          "name": "spotify",
+          "on": true,
+          "trouble": {
+            "error": "operation timed out",
+            "failing": true,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "spotify: then \"failing\": a Warning",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": null,
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "Spotify",
+          "name": "spotify",
+          "on": false,
+          "trouble": {
+            "error": null,
+            "failing": true,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "spotify: switched off: no row",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": null,
+      "given": {
+        "service": {
+          "kind": "reach",
+          "label": "Spotify",
+          "name": "spotify",
+          "on": true,
+          "trouble": null
+        }
+      },
+      "row": "spotify: answering: no row",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": {
+        "detail": "It retries by itself.",
+        "key": "connections",
+        "level": "info",
+        "line": "Not answering · connection refused",
+        "service": "slskd",
+        "since": 1800000000,
+        "title": "slskd"
+      },
+      "given": {
+        "service": {
+          "kind": "fetcher",
+          "label": "slskd",
+          "name": "slskd",
+          "on": true,
+          "trouble": {
+            "error": "connection refused",
+            "failing": false,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "slskd: slskd refuses once: its row, by reach's rule (T-HS01-10)",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": {
+        "detail": "It retries by itself.",
+        "key": "connections",
+        "level": "warning",
+        "line": "Failing",
+        "service": "slskd",
+        "since": 1800000000,
+        "title": "slskd"
+      },
+      "given": {
+        "service": {
+          "kind": "fetcher",
+          "label": "slskd",
+          "name": "slskd",
+          "on": true,
+          "trouble": {
+            "error": null,
+            "failing": true,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "slskd: slskd failing",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": null,
+      "given": {
+        "service": {
+          "kind": "fetcher",
+          "label": "slskd",
+          "name": "slskd",
+          "on": false,
+          "trouble": {
+            "error": null,
+            "failing": true,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "slskd: slskd switched off",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": {
+        "detail": "Nothing is fetched through it until it answers.",
+        "key": "servers",
+        "level": "warning",
+        "line": "Can't be reached · 503",
+        "service": "lidarr",
+        "since": 1800000000,
+        "title": "Lidarr"
+      },
+      "given": {
+        "service": {
+          "kind": "lidarr",
+          "label": "Lidarr",
+          "name": "lidarr",
+          "on": true,
+          "trouble": {
+            "error": "503",
+            "failing": false,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "lidarr: Lidarr answers 503: one Warning row",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": {
+        "detail": "Nothing is fetched through it until it answers.",
+        "key": "servers",
+        "level": "warning",
+        "line": "Can't be reached · 503",
+        "service": "lidarr",
+        "since": 1800000000,
+        "title": "Lidarr"
+      },
+      "given": {
+        "service": {
+          "kind": "lidarr",
+          "label": "Lidarr",
+          "name": "lidarr",
+          "on": true,
+          "trouble": {
+            "error": "503",
+            "failing": true,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "lidarr: Lidarr down past an hour: the same one row",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": null,
+      "given": {
+        "service": {
+          "kind": "lidarr",
+          "label": "Lidarr",
+          "name": "lidarr",
+          "on": false,
+          "trouble": {
+            "error": null,
+            "failing": true,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "lidarr: Lidarr switched off",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": {
+        "detail": "Cratarr can't see its music.",
+        "key": "servers",
+        "level": "critical",
+        "line": "Can't be reached",
+        "service": "jellyfin",
+        "since": 1800000000,
+        "title": "Jellyfin"
+      },
+      "given": {
+        "service": {
+          "kind": "media_server",
+          "label": "Jellyfin",
+          "name": "jellyfin",
+          "on": true,
+          "trouble": {
+            "error": null,
+            "failing": false,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "jellyfin: Jellyfin on, not connected: Critical, as today",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": null,
+      "given": {
+        "service": {
+          "kind": "media_server",
+          "label": "Jellyfin",
+          "name": "jellyfin",
+          "on": false,
+          "trouble": {
+            "error": null,
+            "failing": false,
+            "since": 1800000000
+          }
+        }
+      },
+      "row": "jellyfin: Jellyfin switched off",
+      "rule": "service_in_trouble"
+    },
+    {
+      "answer": false,
+      "given": {
+        "failures": 1,
+        "now": 1800000000,
+        "since": 1800000000
+      },
+      "row": "its first unanswered request: not answering",
+      "rule": "failing"
+    },
+    {
+      "answer": false,
+      "given": {
+        "failures": 2,
+        "now": 1800000600,
+        "since": 1800000000
+      },
+      "row": "two over ten minutes: not answering",
+      "rule": "failing"
+    },
+    {
+      "answer": false,
+      "given": {
+        "failures": 3,
+        "now": 1800000010,
+        "since": 1800000000
+      },
+      "row": "three at once: a busy moment, not answering",
+      "rule": "failing"
+    },
+    {
+      "answer": false,
+      "given": {
+        "failures": 3,
+        "now": 1800000299,
+        "since": 1800000000
+      },
+      "row": "three over four minutes fifty-nine: not answering",
+      "rule": "failing"
+    },
+    {
+      "answer": true,
+      "given": {
+        "failures": 3,
+        "now": 1800000300,
+        "since": 1800000000
+      },
+      "row": "three over five minutes: failing",
+      "rule": "failing"
+    },
+    {
+      "answer": true,
+      "given": {
+        "failures": 10,
+        "now": 1800003600,
+        "since": 1800000000
+      },
+      "row": "ten over an hour: failing",
+      "rule": "failing"
+    },
+    {
+      "answer": false,
+      "given": {
+        "failures": 0,
+        "now": 1800003600,
+        "since": 1800000000
+      },
+      "row": "none: not in trouble",
+      "rule": "failing"
+    }
+  ]
+}

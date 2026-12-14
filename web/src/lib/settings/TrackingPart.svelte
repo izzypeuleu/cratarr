@@ -12,7 +12,7 @@
   import ListeningPart from './ListeningPart.svelte';
   import ChoiceRow from './ChoiceRow.svelte';
   import DeviceListening from './DeviceListening.svelte';
-  import { readWay, scrobbling, setWay, type Way } from '../scrobbles.svelte';
+  import { readWay, scrobbling, setWay, type ScrobbleWay } from '../scrobbles.svelte';
 
   let { thing = null }: { thing?: string | null } = $props();
 
@@ -22,11 +22,11 @@
   // device, with its own sign-ins, or through the server, signed in to once. A change asked once more, as it lets keys
   // go: to each device, the server sends what it holds, then forgets its keys; back, they are signed in to again there.
   void readWay();
-  const WAYS: { value: Way; label: string; line: string }[] = [
+  const WAYS: { value: ScrobbleWay; label: string; line: string }[] = [
     { value: 'device', label: 'Each device', line: "Each signs in itself; Cratarr's server sends nothing out" },
     { value: 'server', label: 'Through the server', line: 'Signed in to once, there, for all your devices' },
   ];
-  let switching = $state<Way | null>(null);
+  let switching = $state<ScrobbleWay | null>(null);
 </script>
 
 {#if thing}

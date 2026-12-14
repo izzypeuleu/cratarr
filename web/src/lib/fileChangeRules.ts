@@ -24,7 +24,7 @@ export const fromWords = (from: string) => (from.startsWith('set by') ? `(${from
 
 /** What a record's files lack, as its state line names it (F27.1): one field with its values ("release type album"), several by
  *  their names ("release type, date"); the names its plan's rows use (`fieldLabel`), lowercased. */
-export function lackWords(facts: readonly { field: string; values: string[] }[] | undefined): string {
+export function lackWords(facts: readonly { field: string; values: string[] }[] | null | undefined): string {
   if (!facts?.length) return '';
   if (facts.length === 1) return `${fieldLabel(facts[0].field).toLowerCase()} ${facts[0].values.join(', ')}`.trim();
   return facts.map((f) => fieldLabel(f.field).toLowerCase()).join(', ');

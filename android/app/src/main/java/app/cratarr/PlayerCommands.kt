@@ -56,7 +56,7 @@ class PlayerCommands(
             // only, as ever (its `entry` and `after` are for a player it drives), the tracks of the mode it plays.
             // `now` (the owner, 2026-11-02: one track plays now): the first added plays at once, the queue kept.
             "add" -> if (from == From.PAGE) {
-                val items = mediaItems(only(m.optJSONArray("tracks"), prefs.mode)).map(service::located)
+                val items = mediaItems(playable(m.optJSONArray("tracks"), prefs.mode).first).map(service::located)
                 val at = m.optInt("at", p.mediaItemCount).coerceIn(0, p.mediaItemCount)
                 p.addMediaItems(at, items)
                 if (m.optBoolean("now") && items.isNotEmpty()) playNow(at, from)
@@ -90,7 +90,7 @@ class PlayerCommands(
             // Everything after the playing track replaced (a shuffle turned on or off); the playing track plays on.
             "upcoming" -> {
                 if (m.has("shuffled")) prefs.shuffled = m.optBoolean("shuffled")
-                val tracks = if (from == From.PAGE) only(m.optJSONArray("tracks"), prefs.mode) else m.optJSONArray("tracks") ?: JSONArray()
+                val tracks = if (from == From.PAGE) playable(m.optJSONArray("tracks"), prefs.mode).first else m.optJSONArray("tracks") ?: JSONArray()
                 val items = mediaItems(tracks).map(service::located)
                 val after = (p.currentMediaItemIndex + 1).coerceAtMost(p.mediaItemCount)
                 p.replaceMediaItems(after, p.mediaItemCount, items)
@@ -114,21 +114,18 @@ class PlayerCommands(
                 startStop.pause { p.pause() }
             }
             "resume" -> resume(from)
-            "toggle" -> if (from == From.PAGE) {
-                // The page's, as the session shows the player (a ramp's way, not the track's); no `plain` here.
-                if (shown.playWhenReady && shown.playbackState != Player.STATE_ENDED) shown.pause() else resume(From.PAGE)
-            } else {
-                // `plain`: a page driving this player while it switches devices: at once, as a stop (the owner, 2026-10-27).
-                val plain = m.optBoolean("plain")
-                if (p.playWhenReady && p.playbackState != Player.STATE_ENDED) {
-                    if (plain) {
+            "toggle" -> {
+                // The page's as the session shows the player (a ramp's way, not the track's); Cratarr's as the player is.
+                val q = if (from == From.PAGE) shown else p
+                // `plain`: a page switching devices (SCENARIOS-PLAIN): at once, as a stop (the owner, 2026-10-27).
+                when (toggled(from, q.playWhenReady && q.playbackState != Player.STATE_ENDED, m.optBoolean("plain"))) {
+                    Toggled.PAUSE -> if (from == From.PAGE) shown.pause() else startStop.pause { p.pause() }
+                    Toggled.PAUSE_AT_ONCE -> {
                         startStop.reset()
                         p.pause()
-                    } else {
-                        startStop.pause { p.pause() }
                     }
-                } else {
-                    resume(From.PLAY_ON, plain = plain)
+                    Toggled.PLAY -> resume(from)
+                    Toggled.PLAY_AT_ONCE -> resume(from, plain = true)
                 }
             }
             "stop" -> if (from == From.PAGE) {
@@ -196,12 +193,12 @@ class PlayerCommands(
 
     /**
      * Plays: the page's through the session's player, wound up as Start and stop says (its prepare and an ended track's
-     * restart as a controller's were); Cratarr's wound up too, or ([plain]) at once, told to Play On as asked ([again]:
-     * once more, after Android refused it).
+     * restart as a controller's were); Cratarr's wound up too, told to Play On as asked ([again]: once more, after Android
+     * refused it). Either, [plain] (a switch between devices, SCENARIOS-PLAIN), at once.
      */
     fun resume(from: From, again: Boolean = false, plain: Boolean = false) {
         val p = player
-        if (from == From.PAGE) {
+        if (from == From.PAGE && !plain) {
             if (p.playbackState == Player.STATE_IDLE) shown.prepare()
             if (p.playbackState == Player.STATE_ENDED) shown.seekTo(p.currentMediaItemIndex, 0)
             shown.play()
@@ -209,7 +206,8 @@ class PlayerCommands(
         }
         if (p.playbackState == Player.STATE_IDLE) p.prepare()
         if (p.playbackState == Player.STATE_ENDED) p.seekTo(p.currentMediaItemIndex, 0)
-        link()?.asked(again)
+        // Play On's start, told to its link (Android may hold it back); the page's plain one has no link's part.
+        if (from == From.PLAY_ON) link()?.asked(again)
         if (plain) {
             startStop.reset()
             p.play()
@@ -240,7 +238,13 @@ class PlayerCommands(
     private fun play(m: JSONObject) {
         val p = player
         val items = mediaItems(m.optJSONArray("tracks") ?: JSONArray()).map(service::located)
-        if (items.isEmpty()) return
+        if (items.isEmpty()) {
+            // PF11: said, named as Cratarr names the queue.
+            LinkLog.add(service, "warn", "playon", "play did not start", "why" to "it has no tracks")
+            NotStarted.say("app", "it has no tracks", null, m.optString("queue_name").ifEmpty { null }, m.optString("queue_id").ifEmpty { null })
+            return
+        }
+        NotStarted.begin()
         p.setMediaItems(items, m.optInt("index", 0).coerceIn(0, items.size - 1), m.optLong("position_ms", 0))
         p.prepare()
         // A new play turns repeat one off; whether it comes shuffled counts for repeat all's next rounds; the radio
@@ -275,6 +279,15 @@ class PlayerCommands(
     private fun playFromPage(m: JSONObject) {
         val p = player
         val mode = prefs.mode
+        // What of it plays in this mode; none: said to the page (PF11), and nothing changed here.
+        val (tracks, why) = playable(m.optJSONArray("tracks"), mode)
+        if (why != null) {
+            val first = m.optJSONArray("tracks")?.optJSONObject(0)?.optString("id")?.takeIf { it.isNotEmpty() }
+            LinkLog.add(service, "warn", "playback", "play did not start", "why" to why, "track" to first)
+            NotStarted.say("app", why, first)
+            return
+        }
+        NotStarted.begin()
         Repeat.newPlay(service, p)
         prefs.shuffled = m.optBoolean("shuffle")
         if (mode == Prefs.MODE_CRATARR) {
@@ -284,7 +297,7 @@ class PlayerCommands(
         // A new queue starts forwards, the knob at R, any backwards play dropped (0.12.4: pure directions, the owner
         // 2026-10-31: the one moment the setting changes but by the user's turn; the page's the same).
         startStop.forwards()
-        p.setMediaItems(mediaItems(only(m.optJSONArray("tracks"), mode)).map(service::located), m.optInt("index", 0), m.optLong("position_ms", 0))
+        p.setMediaItems(mediaItems(tracks).map(service::located), m.optInt("index", 0), m.optLong("position_ms", 0))
         p.prepare()
         shown.playWhenReady = !m.optBoolean("paused")
     }
@@ -304,17 +317,17 @@ class PlayerCommands(
     private fun placed(m: JSONObject, entry: String, place: String): Int =
         m.optString(entry, null)?.let { placeOf(player, it) }?.takeIf { it >= 0 } ?: m.optInt(place, -1)
 
-    private companion object {
-        /** Only the tracks of [mode]: never both in one queue (decision 0052). */
-        fun only(tracks: JSONArray?, mode: String): JSONArray {
-            val out = JSONArray()
-            for (i in 0 until (tracks?.length() ?: 0)) {
-                val t = tracks?.optJSONObject(i) ?: continue
-                if (Prefs.modeOfSource(t.optString("source")) == mode) out.put(t)
-            }
-            return out
-        }
-    }
+}
+
+/** What a toggle does (SCENARIOS-PLAIN): pauses what plays, else plays; wound as Start and stop says, or at once. */
+internal enum class Toggled { PAUSE, PAUSE_AT_ONCE, PLAY, PLAY_AT_ONCE }
+
+/** A toggle from [from] to a player that [playing] or not, sent [plain] (a page switching devices) or not: plain at once
+ *  whoever sent it, the page in the app as Play On (one rule for every player, the owner 2026-12-05). */
+@Suppress("UNUSED_PARAMETER")
+internal fun toggled(from: PlayerCommands.From, playing: Boolean, plain: Boolean): Toggled = when {
+    playing -> if (plain) Toggled.PAUSE_AT_ONCE else Toggled.PAUSE
+    else -> if (plain) Toggled.PLAY_AT_ONCE else Toggled.PLAY
 }
 
 /**

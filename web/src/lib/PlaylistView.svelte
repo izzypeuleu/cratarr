@@ -25,9 +25,9 @@
   import {
     albumResume,
     wantAlbum,
-    getLabel,
     albumView,
     type AlbumView,
+    previewBandcamp,
     artistFavorite,
     artistView,
     type ArtistView,
@@ -41,15 +41,12 @@
     type Condition,
     type CrateLook,
     crateToPlaylist,
-    createCrate,
     createPlaylist,
-    deleteCrate,
     getCrate,
     artistPicks,
     crateLeftOut,
     appendTracks,
     leaveOutOfCrate,
-    updateCrate,
     editPlaylist,
     albumCoverUrl,
     playlistCovers,
@@ -59,7 +56,7 @@
     setTrackFavorite,
     setAlbumFavorite,
     getArtistAbout,
-    artistPhotoUrl,
+    favoriteLabel,
     type ListedAlbum,
     type ListBlocked,
     type ListReason,
@@ -83,7 +80,6 @@
     setFavouriteAlbums,
     setFavourites,
     EDIT_CRATE,
-    GENRE,
     FAVOURITE_ALBUMS,
     FAVOURITES,
     favouriteAlbumsOf,
@@ -96,25 +92,41 @@
     nameLike,
     seeded,
     viewLike,
+    draftOf,
     keptDraft,
     loadCrates,
+    resumable,
+    deleteOwnCrate,
+    saveOwnCrate,
     setCrateArt,
     startCrate,
-    viewGenre,
     type CrateDraft,
     withoutFor,
   } from './crates.svelte';
   import { DEVICE, deviceAlbumView, deviceArtistView } from './deviceMusic.svelte';
   import { deleteServerPlaylist, isServerSource, saveServerPlaylist, serverAlbumView, serverArtistView, serverPlaylistView, serverStar } from './serverMode.svelte';
-  import { albumIdOf, BANDCAMP } from './bandcampPreview';
-  import { albumRowSub, emptyPlace, keptRows, listCount, lookAgainAfter, notHadPage, type NotHadAction } from './recordNotHad';
+  import { BANDCAMP, previewPage, samePage } from './bandcampPreview';
+  import { givenOf, handedOn } from './handedOn';
+  import { panelFilterList } from './panelFilterList';
+  import { bandcampWant } from './bandcampWant.svelte';
+  import { albumRowSub, emptyPlace, keptRows, listCount, lookAgainAfter, opensOnView } from './recordPage';
+  import { getAlbumDiscogs, openAlbumView, openRecordById, pickCredit } from './api';
+  import type { BandcampCandidate } from './generated/BandcampCandidate';
+  import { recordOf } from './cache.svelte';
   import { artistLine } from './recordTypeRules';
   import Notice from './Notice.svelte';
-  import { albumChips, artistTitle, movedTo } from './artistIds';
-  import { labelCount, labelCovers, labelOf, labelRows, type LabelPageOf } from './labelPage';
-  import { editionLines } from './editions';
+  import { albumChips, artistSource, artistTitle, bandcampChips, candidateLine, isArtistId, movedTo } from './artistIds';
+  import * as artistKind from './artistCache';
+  // The page's one artist cache (LVA.2); its binding named apart from lib/panel's `artistOf`, which reads an address.
+  import { artistOf as artistEntityOf, artistPlace, artists } from './cache.svelte';
+  // The page's one label cache (D1).
+  import { labelEntityOf, labels } from './cache.svelte';
+  import { labelCovers, labelHeader, labelOf } from './labelPage';
+  import { LABEL_PLACE } from './labelCache';
   import { wantOf } from './wantPath';
   import LabelBody from './LabelBody.svelte';
+  import LabelSheet from './LabelSheet.svelte';
+  import HandCreditSheet from './HandCreditSheet.svelte';
   import RowHeart from './RowHeart.svelte';
   import type { ExcludeEntry } from './crates.svelte';
   import CrateEditor from './CrateEditor.svelte';
@@ -123,16 +135,19 @@
   import { Reorder } from './reorder.svelte';
   import { followCreate, followDelete, followRename, renameEverywhere } from './follow.svelte';
   import { undos, withUndo } from './undo.svelte';
-  import { isFavorite, isPlaylistFavorite, loadAlbumFavorites, loadFavorites, loadPlaylistFavorites, setArtistHeart, setFavorite, setPlaylistFavorites } from './favourites.svelte';
+  import { OneAsk, shownValues, wasAborted } from './viewAsks.svelte';
+  import { artistHeartOf, isFavorite, isPlaylistFavorite, keepArtistHeart, loadAlbumFavorites, loadFavorites, loadPlaylistFavorites, setArtistHeart, setFavorite, setPlaylistFavorites } from './favourites.svelte';
   import Icon, { type IconName } from './Icon.svelte';
   import NavigationControls from './NavigationControls.svelte';
   import { can, offers } from './capabilities.svelte';
   import { laterKey, waitingHere } from './later.svelte';
-  import { applyOps, opsFor, type PlaylistOp } from './playlistOps';
+  import { applyOps, opsFor, refusedSaid, type PlaylistOp } from './playlistOps';
   import { reach } from './reach.svelte';
   import ProgressRing from './ProgressRing.svelte';
   import { untilAudible } from './audible.svelte';
   import AlbumMenu from './AlbumMenu.svelte';
+  import RecordMenu, { opensRecord } from './sheet/Record.svelte';
+  import { openerOf, playRow, stateLine as recordStateLine, versionLines } from './sheet/record';
   import RecordProblemSheet from './RecordProblemSheet.svelte';
   import { sheetFor } from './healthTools';
   import { ICON_OF } from './menuTable';
@@ -147,11 +162,14 @@
   import MenuGroup from './MenuGroup.svelte';
   import { pickOf, playCollection } from './play.svelte';
   import { away, rowsAway } from './away.svelte';
-  import { addedOn, artistPictureId, goToArtist, library, libraryDots, listedAlbum, mainArtist, playListedAlbum, readLibrary, sayWantFailed } from './albums.svelte';
-  import { copyLines, librariesOf, type CopyLine } from './copiesRule';
+  import { pictureOf } from './artistPicture';
+  import { openDue } from './entityOpen';
+  import { addedOn, artistPictureId, goToArtist, openArtistHere, openArtistPage, library, libraryDots, listedAlbum, mainArtist, playListedAlbum, quality, readLibrary, sayWantFailed } from './albums.svelte';
+  import { librariesOf } from './copiesRule';
   import { shownIn } from './sources.svelte';
   import AlbumAbout from './AlbumAbout.svelte';
   import AlbumMore from './AlbumMore.svelte';
+  import { moreArtists } from './albumMore';
   import SimilarAlbums from './SimilarAlbums.svelte';
   import CoverFlow from './CoverFlow.svelte';
   import SimilarLists from './SimilarLists.svelte';
@@ -159,28 +177,29 @@
   import { glass, handGlass } from './glass.svelte';
   import { excludedArtists, loadCrateArtists, setNotInCrate } from './excludedArtists.svelte';
   import GlobalResults from './GlobalResults.svelte';
-  import { everywhere } from './globalSearch.svelte';
+  import { everywhere, homeLeavesSearch } from './globalSearch.svelte';
   import AvoidLine from './AvoidLine.svelte';
   import ListHead from './ListHead.svelte';
   import SectionHead from './SectionHead.svelte';
-  import { crateViewOf, holdsLine, orderRecords, ranksAlike, RECORD_COLUMNS, recordCell, recordKey, recordOrderOf, recordOrders, recordsOf, tracksForRecords, type CrateRecord, type RecordOrder } from './crateRecords';
+  import { crateViewOf, holdsLine, ranksAlike, RECORD_COLUMNS, recordCell, recordKey, recordOrderOf, recordOrders, recordsAsked, recordsBySize, recordsOf, tracksForRecords, type CrateRecord, type RecordOrder } from './crateRecords';
   import { insights, plural } from './insights.svelte';
   import { stateLine } from './fileChangeRules';
   import { openReview, undoRun } from './fileRuns.svelte';
-  import { refresh } from './live.svelte';
+  import { player, refresh } from './live.svelte';
   import { enqueue, type LocalTrack } from './localPlayer.svelte';
   import { inApp } from './app.svelte';
   import { isKept, setKept } from './kept.svelte';
   import { longpress } from './longpress';
   import { playlistsKnown, playPlaylistFrom, shownPlaylists, startPlaylists } from './output.svelte';
-  import { port } from './player/port.svelte';
+  import { choosePlayer, port } from './player/port.svelte';
   import { shuffled } from './shuffle';
   import { serverPlaylistOf } from './panel.svelte';
   import { keepsPlace } from './keepsPlace';
   import { whenChanged } from './dataChanged';
-  import { albumMoved, albumOf, albumSubject, artistMoved, artistOf, artistSubject, backOne, backToTracks, closePlaylist, goHome, NEW_PLAYLIST, panel, panelDepth, TABS, viewOver, viewPlaylist } from './panel.svelte';
+  import { albumMoved, albumOf, albumSubject, artistMoved, artistOf, artistSubject, backOne, backToTracks, closePlaylist, goHome, NEW_PLAYLIST, panel, panelDepth, TABS, viewedBelow, viewOver, viewPlaylist } from './panel.svelte';
   import { health, recordProblem } from './healthReport.svelte';
-  import { wordRows } from './wordRows';
+  import { listRows, wordRows } from './wordRows';
+  import WordRows from './WordRows.svelte';
   import { openRadio } from './radioAsk.svelte';
   import { reveal } from './reveal';
   import ArtistBody from './ArtistBody.svelte';
@@ -195,7 +214,7 @@
   import ListProfile from './ListProfile.svelte';
   import LikeCurve from './LikeCurve.svelte';
   import type { Cell } from './Row.svelte';
-  import { fit } from './columns.svelte';
+  import { columnOrder, fit } from './columns.svelte';
   import { headCells as headCellsOf, headSort, type Order } from './columnHead';
   import { fromAction } from 'svelte/attachments';
   import RepairTab from './RepairTab.svelte';
@@ -211,8 +230,8 @@
   import NothingPopover, { type NothingChip } from './NothingPopover.svelte';
   import { answers, pointAt, type Answer } from './attribution';
   import { lastOf } from './lastChange.svelte';
-  import { explainHidden, matchesSearch, pageView, searchLines, searchNone, trackOrders, type TrackOrder } from './pageView.svelte';
-  import { words } from './search';
+  import { explainHidden, matchesSearch, pageView, searchLines, searchNone, trackOrders, type TrackOrderKey } from './pageView.svelte';
+  import { matches, words } from './search';
   import { clockText, paused, playing } from './remote.svelte';
   import { on } from './events.svelte';
   import { swipe } from './swipe';
@@ -220,6 +239,7 @@
   import ExcludedSheet from './ExcludedSheet.svelte';
   import { toast } from './toast.svelte';
   import { groupByWork } from './works';
+  import { discHeads, sideHeads, type ListPlace } from './discHeads';
   import { me } from './me.svelte';
   import TrackMenu, { type MenuTrack } from './TrackMenu.svelte';
   import WorkMenu from './WorkMenu.svelte';
@@ -228,6 +248,7 @@
   import PageLoading from './PageLoading.svelte';
   import Asking from './Asking.svelte';
   import { keepWhile } from './keepWhile.svelte';
+  import { readAtFoot } from './loader';
   import type { PlayMode } from './api';
   import { flowOpened } from './backdrop.svelte';
 
@@ -262,6 +283,24 @@
   });
   /** The viewed album (an Incoming one, or a track's), when an album is viewed. */
   const album = $derived(albumOf(panel.viewed));
+  // Viewing a record's page is its open (0.18.4; RV12, RN2.2): what is due of it begins on the server as jobs (a library album's
+  // Discogs link too, which only the scheduled pass read before); once per view of it. What its read learns reaches the page by
+  // `changed`; where it answers its read's task, the page reads the record again when that ends.
+  let openedOnView = '';
+  $effect(() => {
+    const a = album;
+    if (!a || !opensOnView(a.source, a.id) || openedOnView === a.id) return;
+    openedOnView = a.id;
+    openRecordById(a.id).then(
+      async (r) => {
+        if (!r.task) return;
+        const { tasks } = await import('./tasks.svelte');
+        await tasks.ended(r.task);
+        if (untrack(() => album?.id) === a.id) saved++;
+      },
+      () => {},
+    );
+  });
   /** The viewed artist (their page), or all their tracks (`tracks`: their Top recommendations' ›), when an artist is viewed. */
   const artist = $derived(artistOf(panel.viewed));
   /** A server's playlist in its mode (decision 0098): its tracks as that server lists them; its name as it came. */
@@ -272,22 +311,68 @@
   /** A crate, an album or an artist: tracks without a playlist's file (no tabs, no editing, no statistics). */
   /** The viewed label (W11, lib/labelPage): its records by year, its name the title. */
   const label = $derived(labelOf(panel.viewed));
-  let labelHead = $state<LabelPageOf | null>(null);
+  /** A label's page has no tracks of its own: its records are its lists (lib/LabelBody). */
+  const labelTracks = () => Promise.resolve({ source: 'cratarr', rows: [] as PlaylistRow[], total: 0, genres: null });
+  /** Its one entity (D1, LBL.1), read through the one label cache and kept current by what the server tells (LVA.1). */
+  const labelShown = labelEntityOf(() => (label ? { id: label, place: LABEL_PLACE } : null));
+  const labelEntity = $derived(labelShown.shown?.entity ?? null);
+  /** Its entry answered (the label, its tombstone or a failure). */
+  const labelKnown = $derived(!!labelShown.shown && (!!labelShown.shown.entity || !!labelShown.shown.gone || (!!labelShown.shown.error && !labelShown.shown.fetching)));
   const plain = $derived(!!crate || !!album || !!artist || !!label || !!serverList || crateEditing || creating);
   /** What the artist's answer says besides their tracks: their albums, what they appear on, the heart. */
   let artistHead = $state<Pick<ArtistView, 'albums' | 'appears_on' | 'favorite' | 'mbid' | 'id' | 'name' | 'namesakes'> | null>(null);
+  /** Cratarr's own artist by their id (W10): their one entry of the page's cache (SCENARIOS-DC3 LVA.2), which their header, a
+   *  record's chip of them and every other view of them read, kept current by what the server tells (a rename, a photo picked). */
+  const artistById = $derived(!!artist && artist.source === 'cratarr' && isArtistId(artist.name));
+  const artistEntity = artistEntityOf(() => (artist && artist.source === 'cratarr' && isArtistId(artist.name) ? artist.name : null));
+  // REL.8 (LK.D3, LK.D4): the artist's open, once per opening, by every account but a key that only reads (lib/entityOpen): their
+  // reads begun as a job where due, followed, the artist read again at its end (albums openArtistHere).
+  let openedArtist: string | null = null;
+  $effect(() => {
+    const id = artist && artist.source === 'cratarr' && isArtistId(artist.name) ? artist.name : null;
+    if (!id) return void (openedArtist = null);
+    if (!openDue(openedArtist, id, artistEntity.shown?.entity?.actions ?? null)) return;
+    openedArtist = id;
+    void openArtistHere(id, (to) => (openedArtist = to));
+  });
+  /** What their header shows from it (ENT.1): their title, their picture, the tombstone's words where they are gone (ENT.4). */
+  const artistShown = $derived(artistKind.artistHead(artistEntity.shown));
+  /** Their entry answered (an artist, their tombstone or a failure): until then their header's picture waits. */
+  const artistEntityKnown = $derived.by(() => {
+    const s = artistEntity.shown;
+    return !artistById || (!!s && (!!s.entity || !!s.gone || (!!s.error && !s.fetching)));
+  });
   /** The artist's name as the server says it (they may be asked for by their id, W10), plain even with namesakes. */
-  const artistName = $derived(artist ? artistTitle(artist.name, artistHead?.name) : '');
+  const artistName = $derived(artist ? artistTitle(artist.name, artistShown.name ?? artistHead?.name) : '');
+  /** Their heart as last heard (LVA.2: told by the live channel, on every device of the account), else as their page read it;
+   *  undefined where the server keeps no favourite artists. */
+  const artistFav = $derived.by(() => {
+    const h = artistHead;
+    if (!artist || !h || h.favorite === undefined) return undefined;
+    return (h.id ? artistHeartOf(artist.source, h.id) : undefined) ?? h.favorite;
+  });
   /** What the album's tracks say of it: its name, artist and year; its files' format and weakest bitrate. */
   // The record's libraries, as dots before its details (0.9.3): where it lies, beside its year.
   const albumDots = $derived(album ? libraryDots(album.source, { id: album.id }) : []);
-  let albumHead = $state<Pick<AlbumView, 'title' | 'artist' | 'year' | 'format' | 'added' | 'played' | 'plays' | 'released' | 'label' | 'about' | 'credits' | 'tags' | 'links' | 'listeners' | 'words' | 'not_had' | 'have' | 'request' | 'labels' | 'artists' | 'was_until' | 'bandcamp' | 'looking' | 'no_list' | 'reading' | 'sources' | 'editions'> & { kbps: number | null } | null>(null);
-  /** A record not had (C54, lib/recordNotHad): its page from the catalogue, of an album the library has no copy of. */
-  const notHad = $derived(!!album && !!albumHead?.not_had);
-  /** What its page shows of it: no heart or Resume, its header's Want or Requested and its preview's play, its lines. */
-  const notHadShown = $derived(notHad && albumHead ? notHadPage(albumHead) : null);
+  let albumHead = $state<Pick<AlbumView, 'title' | 'artist' | 'year' | 'format' | 'added' | 'played' | 'plays' | 'released' | 'label' | 'about' | 'credits' | 'tags' | 'links' | 'listeners' | 'bandcamp_credit' | 'words' | 'labels' | 'artists' | 'bandcamp' | 'looking' | 'no_list' | 'reading'> & { kbps: number | null } | null>(null);
+  /** The record's one entity (RV9): the page's head and its sheet read one cache entry, from the place the page was opened from
+   *  (its sheet's own place: `from: 'page'`, its opener, the libraries switched off). None for another server's album or the
+   *  device's. */
+  const pageOpener = $derived(openerOf(viewedBelow(), pageHere(), pageView.query.trim() !== ''));
+  const head = recordOf(() =>
+    album && opensRecord(album.source) ? { id: album.id, place: { from: 'page', without: hiddenLibraries() ?? [], ...(pageOpener ? { opener: pageOpener } : {}) } } : null,
+  );
+  const headEntity = $derived(head.shown?.entity ?? null);
+  /** A record not had (C54): its page from the catalogue, of an album the library has no copy of; the entity's state says so. */
+  const notHad = $derived(!!album && headEntity?.state.is === 'not_had');
+  /** About's Sources row as the entity sends it (F7, F19; DL2 (a)): a link per source. */
+  const headSources = $derived(headEntity?.links.filter((l) => l.section === 'sources') ?? []);
+  /** Its state line under its title, the sheet's (RS2): its holding in the server's words, none where it is simply had. */
+  const headState = $derived(headEntity && headEntity.state.is !== 'had' ? recordStateLine(headEntity) : null);
   /** An album's or a crate's genres, most shared first, as its first page came (a playlist's are its Insights'). */
   let listGenres = $state<string[] | null>(null);
+  /** A crate's styles as its first page says them (0.18.5: its header's Style row). */
+  let listStyles = $state<string[] | null>(null);
   /** The selected playlists; several: Tracks shows a section per playlist (decision 0025). */
   const ids = $derived(panel.selection);
   const multi = $derived(ids.length > 1);
@@ -304,19 +389,22 @@
           : album
             ? (albumHead?.title ?? '')
             : label
-              ? (labelHead?.name ?? '')
+              ? (labelEntity?.properties?.title ?? '')
             : serverList
               ? (serverListName ?? '')
               : artist
               ? artist.tracks
                 ? 'All tracks'
-                : artistName
+                : (artistShown.title ?? artistName)
               : multi
               ? `${ids.length} playlists`
               : (shownPlaylists().find((x) => x.id === id)?.name ?? id),
   );
   const isPermanentCrate = $derived(!!crate && (crates.list?.find((c) => c.id === crate)?.permanent ?? true));
   const p = $derived(plain || multi ? null : (shownPlaylists().find((x) => x.id === id) ?? null));
+  /** Its values, each its own (SCENARIOS-0181.8): what asks Cratarr follows them, so a pushed state with the same playlist (a new
+   *  object) asks nothing again. */
+  const shownList = shownValues(() => p);
   /** The selected playlists, in the order ticked (for the menu, the counts). */
   const selected = $derived(ids.flatMap((x) => shownPlaylists().filter((y) => y.id === x)));
   const chosen = $derived(multi ? selected : []);
@@ -328,12 +416,35 @@
   /** A crate's size (its rows come in pages). */
   let total = $state(0);
   const PAGE = 200;
+  /** A crate shown as records (0.18.5): how many it holds, and how many rows each of those loaded holds (the server's, record
+   *  by record); a page asks this many records. */
+  let recordsTotal = $state<number | null>(null);
+  let recordSizes = $state<number[] | null>(null);
+  const RECORDS_PAGE = 60;
   // A crate changes as tracks are sorted into playlists (Unlisted) or hearted: asked for again when the playlists change.
   const listsKey = $derived(crate ? shownPlaylists().map((x) => x.count).join(',') : '');
   // An Incoming album changes as Lidarr adds to it (or it is kept or deleted elsewhere): asked for again when Incoming
   // changes.
   let incomingChanged = $state(0);
   $effect(() => on<{ area: string }>('changed', ({ area }) => (area === 'incoming' || area === 'collection') && album && incomingChanged++));
+  // A Bandcamp album's view (BCA.6): its open beside its GET begins its artist's lookup, with what the card that opened it handed
+  // on (BCA.9); read again when Cratarr says its page's lookup changed (`changed { area: 'bandcamp', page }`).
+  const bandcampOpened = $derived(album?.source === BANDCAMP ? album.id : null);
+  $effect(() => {
+    const id = bandcampOpened;
+    if (!id) return;
+    const a = { source: BANDCAMP, id };
+    untrack(() => void openAlbumView(a.source, a.id, givenOf(handedOn(albumSubject(a.source, a.id)))).catch(() => {}));
+  });
+  let bandcampChanged = $state(0);
+  $effect(() =>
+    on<{ area: string; page?: string }>(
+      'changed',
+      ({ area, page }) => area === 'bandcamp' && album?.source === BANDCAMP && (!page || samePage(page, previewPage(album.id) ?? '')) && bandcampChanged++,
+    ),
+  );
+  /** A Bandcamp credit's candidates, its chip's sheet (BCA.5): one tap opens that one. */
+  let bandcampCandidates = $state<readonly BandcampCandidate[] | null>(null);
   // A record's files written (lib/dataChanged: a fix's lengths, tags, numbers), or another copy picked, whose quality its
   // head says: its rows read again, as after a save.
   $effect(() => whenChanged(['files', 'words'], () => untrack(() => album || artist) && saved++));
@@ -368,11 +479,10 @@
   const listedHere = $derived(album ? listedAlbum(album.source, album.id) : null);
   // A record of several copies has a line each, with its details. The lines say where it lies, so the dots before the
   // details go with what they take from them.
-  const albumCopies = $derived(listedHere && albumHead ? copyLines(listedHere.a, listedHere.s.library_info, shownIn(listedHere.s.id)) : []);
-  const headDots = $derived(albumCopies.length ? [] : albumDots);
-  // Its editions where it has others (F12): a line each, as its copies have, each but its own opening its record.
-  const editionShown = $derived(album && albumHead ? editionLines(albumHead.editions, album.id, library.view?.sources.find((x) => x.id === album.source)?.library_info) : []);
-  const openEdition = (id: string) => album && viewOver(albumSubject(album.source, id));
+  // Its versions (RS4, RV9): a line per copy and edition, as the entity sends them; a copy's tap its Play from, an edition's its
+  // record; none on the one that plays.
+  const albumVersions = $derived(headEntity ? versionLines(headEntity) : []);
+  const headDots = $derived(albumVersions.length ? [] : albumDots);
   /** Another copy's line tapped: its Play from, as the record's menu does it. */
   function playCopy(library: string) {
     if (!listedHere) return;
@@ -391,7 +501,8 @@
     void saved;
     void undos.n;
     void healthAgain;
-    if (!a || offServer || !me.admin) return void (recordHealth = null);
+    // The server's to give or refuse (CN13): a viewer it gives none to sees no lines.
+    if (!a || offServer) return void (recordHealth = null);
     const key = `${a.source}/${a.id}`;
     if (untrack(() => recordHealth?.for) !== key) recordHealth = null;
     let gone = false;
@@ -422,7 +533,7 @@
   // their own panel's chip). One chip per credited artist, in the credit's order (the owner, 2026-11-19, F39: "This shows
   // two artists, but when I click on it, it goes to Nicola Conte"); each with their photo where the artist store has one,
   // never the album's own cover (F38). The record's own credit first, each by their id (lib/artistIds albumChips: M8, M9).
-  const albumChipsShown = $derived(album && albumHead ? albumChips(albumHead.artist, mainArtist(albumHead.artist), albumHead.artists, listedHere?.a.artists) : []);
+  const albumChipsShown = $derived(album && albumHead ? albumChips(albumHead.artist, mainArtist(albumHead.artist), albumHead.artists, listedHere?.a.artists, artistSource(album.source) === 'cratarr') : []);
   let byOf = $state<Record<string, { photo: string | null; favorite: boolean | null }>>({});
   // Read again only when who is credited changes, not each time the list's answer is made anew (a new array of the same
   // names restarted it before its answers came, F39).
@@ -438,22 +549,33 @@
     byOf = fresh;
     if (!from || !asks.length) return;
     let live = true;
+    const stops: (() => void)[] = [];
     // By their id where the credit has one: two artists of one name are two (M9).
     for (const ask of asks) {
       artistFavorite(from, ask).then(
-        (r) => live && byOf[ask] && (byOf[ask].favorite = r.favorite),
+        (r) => {
+          if (!live) return;
+          if (byOf[ask]) byOf[ask].favorite = r.favorite;
+          if (isArtistId(ask)) keepArtistHeart(from, ask, r.favorite);
+        },
         () => {},
       );
-      if (from === 'cratarr')
+      // Their picture by their id: their one entry's, as their page's header shows it (LVA.2: a photo picked shows on both).
+      // Watched outside this effect's reads: the first answer comes at once, and is written.
+      if (from === 'cratarr' && isArtistId(ask)) stops.push(untrack(() => artists.watch(ask, artistPlace(), (s) => live && byOf[ask] && (byOf[ask].photo = artistKind.artistHead(s).picture))));
+      else if (from === 'cratarr')
         getArtistAbout(ask).then(
-          (x) => live && byOf[ask] && x.photo && x.id && (byOf[ask].photo = artistPhotoUrl(x.id)),
+          (x) => live && byOf[ask] && (byOf[ask].photo = pictureOf(x.id === null ? null : x.picture)),
           () => {},
         );
     }
     return () => {
       live = false;
+      for (const stop of stops) stop();
     };
   });
+  /** A chip's heart: by their id as last heard (LVA.2), else as its read said. */
+  const chipFav = (ask: string | null, by: { favorite: boolean | null } | undefined) => (album && ask && isArtistId(ask) ? artistHeartOf(album.source, ask) : undefined) ?? by?.favorite;
 
   // Where the album comes from (its About): the server, and every library holding it as the Library's list names them.
   const provider = $derived.by(() => {
@@ -498,33 +620,41 @@
 
   // The rows: asked for when the playlist is viewed and again when it changes (its counts, from the shell's state).
   let rows = $state<PlaylistRow[] | null>(null);
+  /** The switch a playlist's rows were drawn with, as they said it (LC11): its edits name it. */
+  let rowsWithout = $state<string[]>([]);
   let source = $state('');
   let error = $state<string | null>(null);
   let shownFor = '';
   /** Bumped after a save: the rows are asked for again (a reorder changes no count), as after an undo or redo. */
   let saved = $state(0);
+  /** The rows' one ask in flight (SCENARIOS-0181.10): a new one aborts the one before, the page gone too. */
+  const rowsAsk = new OneAsk();
+  $effect(() => () => rowsAsk.stop());
   $effect(() => {
     const want = id;
-    void p?.count;
-    void p?.dead;
+    void shownList.count;
+    void shownList.dead;
     void saved;
     // An artist left out of this crate or taken back (0.10, decision 0083): its rows again.
     void excludedArtists.version;
     void undos.n;
     void listsKey;
     void incomingChanged;
+    void bandcampChanged;
     // A new playlist: nothing yet, not the list shown before (the owner, 2026-11-02: its header said the last one's
     // tracks, length and genres).
     if (want === NEW_PLAYLIST && shownFor !== want) {
       shownFor = want;
       rows = [];
       total = 0;
+      recordsTotal = null;
+      recordSizes = null;
       error = null;
       albumHead = null;
       filesState = null;
       artistHead = null;
-      labelHead = null;
       listGenres = null;
+      listStyles = null;
     }
     if (!want || multi || builderOf(want) || want === NEW_PLAYLIST) return;
     const c = crateOf(want);
@@ -551,40 +681,35 @@
       albumHead = null;
       filesState = null;
       artistHead = null;
-      labelHead = null;
       listGenres = null;
+      listStyles = null;
     }
-    // A crate keeps the pages it has (at least the first) when it is asked for again.
+    // A crate keeps the pages it has (at least the first) when it is asked for again. The ask before, if any, aborted (0181.10).
+    const signal = rowsAsk.next();
     const asked = c
-      ? crateRows(c, 0, Math.max(PAGE, untrack(() => rows?.length ?? 0)), prefs.source || undefined, fav, alb, look)
+      ? crateRows(c, 0, look.records ? Math.max(RECORDS_PAGE, untrack(() => recordSizes?.length ?? 0)) : Math.max(PAGE, untrack(() => rows?.length ?? 0)), prefs.source || undefined, fav, alb, look, null, signal)
       : a
         ? (a.source === DEVICE ? Promise.resolve(deviceAlbumView(a.id)) : isServerSource(a.source) ? serverAlbumView(a.source, a.id) : albumView(a.source, a.id)).then((r) => {
             if (want === id && r.id !== a.id) albumMoved(a.source, a.id, r.id);
             if (want === id) filesState = r.files_state ?? null;
             if (want === id)
-              albumHead = { title: r.title, artist: r.artist, year: r.year, format: r.format ?? null, kbps: r.bitrate_kbps ?? null, added: r.added, played: r.played, plays: r.plays, released: r.released, label: r.label, about: r.about, credits: r.credits, tags: r.tags, links: r.links, listeners: r.listeners, words: r.words, not_had: r.not_had, have: r.have, request: r.request, labels: r.labels, artists: r.artists, was_until: r.was_until, bandcamp: r.bandcamp, looking: r.looking, no_list: r.no_list, reading: r.reading, sources: r.sources, editions: r.editions };
-            // A record not had whose list is being read (C54, F1): asked again a little later, until the server has read it.
-            if (want === id && r.not_had) lookAgain(want, !!r.looking);
+              albumHead = { title: r.title, artist: r.artist, year: r.year, format: r.format ?? null, kbps: r.bitrate_kbps ?? null, added: r.added, played: r.played, plays: r.plays, released: r.released, label: r.label, about: r.about, credits: r.credits, tags: r.tags, links: r.links, listeners: r.listeners, bandcamp_credit: r.bandcamp_credit, words: r.words, labels: r.labels, artists: r.artists, bandcamp: r.bandcamp, looking: r.looking, no_list: r.no_list, reading: r.reading };
+            // A record not had whose list is being read (C54, F1): asked again a little later, until the server has read it (only a
+            // record not had's list is read so).
+            if (want === id) lookAgain(want, !!r.looking);
             // Its rows once shown stay while the server reads again (F6): never the loader again for it.
-            const kept = keptRows(r.rows, rowsFor === want ? rows : null, r);
+            const kept = keptRows(r.rows, rowsFor === want ? rows : null, { not_had: !!r.looking, looking: r.looking });
             return { ...r, rows: kept, total: kept.length };
           })
         : lb
-          ? // A label's page (W11): its records are its own list (lib/LabelBody), no tracks; its picture its records' covers.
-            getLabel(lb).then((p) => {
-              if (want === id) {
-                labelHead = p;
-                covers = labelCovers(labelRows(p));
-              }
-              return { source: 'cratarr', rows: [] as PlaylistRow[], total: 0, genres: null };
-            })
+          ? // A label's page (W11): its records are its own lists (lib/LabelBody, the one cache's entity), no tracks.
+            labelTracks()
         : ar
           ? (ar.source === DEVICE ? Promise.resolve(deviceArtistView(ar.name)) : isServerSource(ar.source) ? serverArtistView(ar.source, ar.name) : artistView(ar.source, ar.name, hiddenLibraries())).then((r) => {
               if (want === id) {
                 artistHead = { albums: r.albums, appears_on: r.appears_on, favorite: r.favorite, mbid: r.mbid, id: r.id, name: r.name, namesakes: r.namesakes };
-                // Their picture: their newest album's cover (Symfonium's, without an artist's photo).
-                const first = r.albums[0] ?? r.appears_on[0];
-                covers = first ? [albumCoverUrl(r.source, first.id)] : [];
+                // Their heart as read, for every heart of them (LVA.2).
+                keepArtistHeart(ar.source, r.id, r.favorite);
               }
               // Opened by name, the server says who that is (W10): the page moves to their id once its rows are in.
               return { ...r, total: r.rows.length, genres: null, movedTo: movedTo(ar.source, ar.name, r) };
@@ -597,7 +722,7 @@
                 }
                 return { ...r, genres: null };
               })
-          : playlistRows(want, prefs.source || undefined).then((r) => {
+          : playlistRows(want, prefs.source || undefined, signal).then((r) => {
               const shown = withWaiting(want, r.rows);
               return { ...r, rows: shown, total: shown.length, genres: null };
             });
@@ -610,6 +735,8 @@
         shownFor = key;
         error = null;
         if (!same) rows = r.rows;
+        // The switch they were drawn with (LC11): an edit of them names it.
+        rowsWithout = (r as { without?: string[] }).without ?? [];
         // Why nothing came (decision 0095): a crate's page says each cause that kept anything out.
         const said = r as { reasons?: ListReason[]; all_back?: number };
         reasons = c ? (said.reasons ?? []) : [];
@@ -617,7 +744,10 @@
         rowsFor = want;
         source = r.source;
         total = r.total;
+        recordsTotal = (r as { records?: number }).records ?? null;
+        recordSizes = (r as { record_sizes?: number[] }).record_sizes ?? null;
         listGenres = r.genres;
+        listStyles = (r as { styles?: string[] }).styles ?? null;
         if (r.source !== DEVICE && !isServerSource(r.source) && r.source !== BANDCAMP) loadFavorites(r.source, r.rows.flatMap((x) => (x.id ? [x.id] : [])));
         // An artist opened by name, by their id from now on (W10): the rows shown are theirs, so the page asked again stays as it is.
         const to = (r as { movedTo?: string | null }).movedTo;
@@ -629,7 +759,8 @@
         }
       },
       (e) => {
-        if (want !== id) return;
+        // Aborted by a newer ask: it shows nothing, and is no error.
+        if (wasAborted(e) || want !== id) return;
         if (waitingFor === key) waitingFor = null;
         error = e instanceof Error ? e.message : 'Unexpected error';
         rowsFor = want;
@@ -714,7 +845,7 @@
       multi ||
       crateEditing ||
       creating ||
-      (rowsFor === id && (error !== null || (!heroPending && (!album || albumHead !== null) && (!artist || artistHead !== null) && (!label || labelHead !== null)))),
+      (rowsFor === id && (error !== null || (!heroPending && (!album || albumHead !== null) && (!artist || artistHead !== null) && (!label || labelKnown)))),
   );
 
   // The covers: the playlist's first albums, four as a mosaic (decision 0021).
@@ -755,6 +886,10 @@
       () => want === id && (coversKnown = true),
     );
   });
+  // A label's picture is its one picture (LBL.1, LVA.4), the server's: after the covers' own reset above, and again as it changes.
+  $effect(() => {
+    if (label && labelEntity) covers = labelCovers(labelEntity);
+  });
 
   // An artist's photo, where the server's artist store has one (TheAudioDB's): the header shows it rather than an album
   // cover (the owner, 2026-10-23); a picture chosen on this device still comes first.
@@ -767,13 +902,14 @@
     artistPhoto = null;
     artistPhotoKnown = true;
     if (!ar || ar.tracks) return;
-    if (ar.source !== 'cratarr') return;
+    // By their id, their picture is their one entry's (artistShown, LVA.2).
+    if (ar.source !== 'cratarr' || isArtistId(ar.name)) return;
     artistPhotoKnown = false;
     let gone = false;
     getArtistAbout(ar.name).then(
       (a) => {
         if (gone) return;
-        if (a.photo && a.id) artistPhoto = artistPhotoUrl(a.id);
+        artistPhoto = pictureOf(a.id === null ? null : a.picture);
         artistPhotoKnown = true;
       },
       () => !gone && (artistPhotoKnown = true),
@@ -789,7 +925,9 @@
     }
     if (artist) {
       const own = localCovers[coverKey(artist.source, artistPictureId(artistName))];
-      return own ? [own] : artistPhoto ? [artistPhoto] : covers;
+      const photo = artistById ? artistShown.picture : artistPhoto;
+      // Their one picture, else the artist's stand-in: never a record's cover (PIC.2, DEL.2).
+      return own ? [own] : photo ? [photo] : [];
     }
     if (crate && seeded(crate)) return rowCovers;
     return crate ? crateArt(crate) : covers;
@@ -861,7 +999,7 @@ ${r.album_artist ?? r.artist ?? ''}`;
    *  its full size, empty; a crate's on the coverflow's canvas, which most become. */
   const heroPending = $derived.by(() => {
     if (crateEditing) return false;
-    if (artist) return !artistPhotoKnown || rows === null;
+    if (artist) return !artistPhotoKnown || !artistEntityKnown || rows === null;
     if (crate) return rows === null || (!seeded(crate) && !crates.list);
     return !coversKnown;
   });
@@ -906,7 +1044,7 @@ ${r.album_artist ?? r.artist ?? ''}`;
     // Where none was chosen, or this crate has not the one chosen: its own order; a crate's Best match ("Every crate").
     return s && sortFields.some((f) => f.value === s.key) ? s : { key: sortFields[0].value, down: false };
   });
-  const sortKey = $derived(sort.key as TrackOrder);
+  const sortKey = $derived(sort.key as TrackOrderKey);
   const sortDown = $derived(sort.down);
   function setSort(key: string, down: boolean) {
     if (topTracks) topSort = { key, down };
@@ -933,10 +1071,10 @@ ${r.album_artist ?? r.artist ?? ''}`;
     cols.length ? cols.map((c) => ({ ...c, text: cellText(c.id, r) })) : undefined;
   /** The list's head: its column names, Title and Length among them, a tap orders by one, a second turns it round,
    *  as every table's head (lib/columnHead). */
-  const trackNow = $derived<Order<TrackOrder>>({ key: sortKey, down: sortDown });
-  const setTrackOrder = (o: Order<TrackOrder>) => setSort(o.key, o.down);
-  const headCells = $derived<Cell[]>(headCellsOf(cols, (id) => id as TrackOrder, trackNow, sortFields, setTrackOrder));
-  const trackHeads = $derived({ title: headSort<TrackOrder>('title', trackNow, sortFields, setTrackOrder), count: headSort<TrackOrder>('length', trackNow, sortFields, setTrackOrder) });
+  const trackNow = $derived<Order<TrackOrderKey>>({ key: sortKey, down: sortDown });
+  const setTrackOrder = (o: Order<TrackOrderKey>) => setSort(o.key, o.down);
+  const headCells = $derived<Cell[]>(headCellsOf(cols, (id) => columnOrder<TrackOrderKey>('tracks', id), trackNow, sortFields, setTrackOrder));
+  const trackHeads = $derived({ title: headSort<TrackOrderKey>('title', trackNow, sortFields, setTrackOrder), count: headSort<TrackOrderKey>('length', trackNow, sortFields, setTrackOrder) });
   // The same order in the pill's View (lib/ViewSheet).
   const listOrder = $derived({
     fields: sortFields,
@@ -955,7 +1093,10 @@ ${r.album_artist ?? r.artist ?? ''}`;
   // Home's, a Sounds like's; one's own crate is a filter already, its conditions edited in it). A crate's conditions go
   // to the server with its rows (CrateLook.filter), 300 ms after the last change.
   const fixedCrate = $derived(!!crate && !crateEditing && !creating && !ownCrate);
-  const filterable = $derived(kind === 'playlist' || fixedCrate);
+  /** Music Cratarr holds, which its filter and profile can answer: not the device's own, a server's of its own, a Bandcamp preview. */
+  const heldHere = (source: string) => source !== DEVICE && !isServerSource(source) && source !== BANDCAMP;
+  // A label's panel has a funnel per list, at each list's heading (lib/LabelBody), none for the panel as a whole.
+  const filterable = $derived((kind === 'playlist' && !label) || fixedCrate);
   let crateFilter = $state<Condition[] | undefined>(undefined);
   $effect(() => {
     const now = fixedCrate ? $state.snapshot(conditionsFor('crate')) : undefined;
@@ -972,16 +1113,21 @@ ${r.album_artist ?? r.artist ?? ''}`;
   const crateLook = $derived<CrateLook>({
     without: withoutFor(crate),
     filter: crateFilter,
-    ...(recordsView ? { order: tracksForRecords(recordSort.key) } : { order: sortKey, down: sortDown }),
+    ...(recordsView ? { order: tracksForRecords(recordSort.key), records: recordsAsked(recordSort.key), down: recordSort.down } : { order: sortKey, down: sortDown }),
   });
   const lookKey = $derived(JSON.stringify(crateLook));
-  const pass = passing(() => kind, () =>
-    fixedCrate && crate && !multi
-      ? { list: { kind: 'crate', id: crate, favourites: favouritesOf(crate), favourite_albums: favouriteAlbumsOf(crate) }, source: prefs.source || undefined }
-      : filterable && !crate && !album && !artist && p && !multi
-        ? { list: { kind: 'playlist', id: p.id }, source: prefs.source || undefined }
-        : null,
+  /** The list this panel's Filter works on (lib/panelFilterList: the one rule), or none. */
+  const filterOn = $derived(
+    panelFilterList({
+      crate: fixedCrate && crate ? { id: crate, favourites: favouritesOf(crate), favourite_albums: favouriteAlbumsOf(crate) } : null,
+      album: !!album,
+      artist: artist && artistName ? { source: artist.source, name: artistName } : null,
+      playlist: kind === 'playlist' && p ? { id: p.id } : null,
+      multi,
+      source: prefs.source || undefined,
+    }),
   );
+  const pass = passing(() => kind, () => filterOn);
   const keeps = (r: PlaylistRow) => !pass.keys || pass.keys.has(r.entry);
   const ordered = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true });
   // Best match on a list the page orders itself (a playlist's, a record's, an artist's; decision 0094 #3): the
@@ -1058,7 +1204,7 @@ ${r.album_artist ?? r.artist ?? ''}`;
       };
       return { said: `${hiddenN.toLocaleString()} of ${plural(hiddenN + r.total, 'track')} hidden by`, chips: used.map(chipOf) };
     }
-    const b = filterable && p && !multi ? await filterBlocked('playlist', { kind: 'playlist', id: p.id }, prefs.source || undefined).catch(() => null) : null;
+    const b = filterOn && !crate ? await filterBlocked(kind, filterOn.list, filterOn.source).catch(() => null) : null;
     const causes = [...(b?.causes ?? []), ...(words ? [{ kind: 'search' as const, label: 'Search' }] : [])];
     const search = words ? causes.length - 1 : -1;
     const byKey = new Map<string, number[]>();
@@ -1081,7 +1227,8 @@ ${r.album_artist ?? r.artist ?? ''}`;
   // A crate as records or tracks (0.10; the owner, 2026-10-30: lib/crateRecords): its tracks grouped by album, in the
   // crate's order or an album order, each saying how much of its album the crate holds; a record opened shows its crate
   // tracks in a sheet (lib/RecordSheet). Playing the crate is as ever: its tracks in its order, whichever way it shows.
-  const records = $derived(recordsView && shown ? orderRecords(recordsOf(shown), recordSort.key, recordSort.down) : []);
+  // As the server grouped and ordered them (0.18.5): every page holds its records whole.
+  const records = $derived(recordsView && shown ? (recordSizes ? recordsBySize(shown, recordSizes) : recordsOf(shown)) : []);
   // As a table (the owner, 2026-10-30: one table head): the Library's records' columns as far as a record has them,
   // where the list has room (a crate's row is wider in front: its cover's 60 px and the rows' sides), and its head.
   const recordCols = $derived(recordsView ? fit('albums', listWidth - 28, (id) => id in RECORD_COLUMNS) : []);
@@ -1101,7 +1248,7 @@ ${r.album_artist ?? r.artist ?? ''}`;
    *  the crate's list in place). */
   let recordOpen = $state<string | null>(null);
   // Of the records view, or of the flow in the header (a crate's, a wide playlist's) whichever way the list shows.
-  const openRecord = $derived(recordOpen && shown ? (recordsOf(shown).find((r) => r.key === recordOpen) ?? null) : null);
+  const openRecord = $derived(recordOpen && shown ? ((recordsView ? records : recordsOf(shown)).find((r) => r.key === recordOpen) ?? null) : null);
   const recordShown = $derived(openRecord && shown ? shown.filter((x) => openRecord.at.includes(x.i)) : []);
   // Another list: no record open.
   $effect(() => {
@@ -1129,6 +1276,44 @@ ${r.album_artist ?? r.artist ?? ''}`;
   // Works and movements (0.12, decision 0086; the owner, 2026-10-30): an album in its own order shows its movements under
   // their work's heading, where the server knows works; sorted or filtered, as before.
   const workLines = $derived(album && !reshaped && can('works') === true && shown ? groupByWork(shownRows) : null);
+  // A record of more than one disc in its own order (0.19.1, the owner, 2026-12-08): a "Disc 2" heading where each disc starts and
+  // each track's number from 1 on its disc (lib/discHeads, the record's places); one disc, sorted or filtered, as before. The
+  // numbers from the whole record, the headings where a disc starts in what shows (a search may narrow it).
+  const discs = $derived(album && !reshaped && rows ? discHeads(rows) : null);
+  const discStarts = $derived(discs && shownRows.length ? (discHeads(shownRows)?.heads ?? null) : null);
+  // A vinyl record's sides (0.19.1, SCENARIOS-SD; the owner, 2026-12-08): "Disc 1 · Side A" (or "Side A" on one disc) where a
+  // side starts, from Discogs' list of the record (the About's read, AlbumDiscogs.list), where that list holds every row at its
+  // place (lib/discHeads sideHeads); else the discs' headings as above.
+  let albumList = $state<ListPlace[] | null>(null);
+  $effect(() => {
+    const a = album;
+    albumList = null;
+    if (!a) return;
+    let gone = false;
+    getAlbumDiscogs(a.source, a.id).then(
+      (d) => !gone && (albumList = d?.list ?? null),
+      () => {},
+    );
+    return () => (gone = true);
+  });
+  const sideStarts = $derived(album && !reshaped && albumList && shownRows.length ? sideHeads(shownRows, albumList) : null);
+  /** Each heading where it goes in what shows: a side's where the list names sides, else a disc's. */
+  const headings = $derived<Map<number, string> | null>(sideStarts ?? (discStarts ? new Map([...discStarts].map(([i, d]) => [i, `Disc ${d}`])) : null));
+  /** With works' headings: which line a disc's or side's heading goes before (a work's heading, else its first row), once each. */
+  const workDiscs = $derived.by(() => {
+    if (!headings || !workLines) return null;
+    const out = new Map<number, string>();
+    const done = new Set<number>();
+    workLines.forEach((l, j) => {
+      const first = l.kind === 'work' ? l.at[0] : l.at;
+      const d = headings.get(first);
+      if (d !== undefined && !done.has(first)) {
+        out.set(j, d);
+        done.add(first);
+      }
+    });
+    return out;
+  });
 
   // Select mode (Symfonium's): a long-press on a track or the header's icon starts it, a tap ticks a track, and a bar
   // over the list acts on the ticked ones. A tick is a row (its place), so a track that is there twice is ticked once.
@@ -1201,7 +1386,7 @@ ${r.album_artist ?? r.artist ?? ''}`;
     }));
 
   // Several playlists: each section's rows, asked for when it comes into view; a section folds.
-  let sections = $state<Record<string, { rows: PlaylistRow[]; source: string } | { error: string }>>({});
+  let sections = $state<Record<string, { rows: PlaylistRow[]; source: string; without: string[] } | { error: string }>>({});
   /** The tempos of what is viewed (decision 0041): the filter's spread. A selection counts its loaded sections. */
   const listTempos = $derived(
     multi ? Object.values(sections).flatMap((s) => ('rows' in s ? s.rows.map((r) => r.bpm) : [])) : (rows?.map((r) => r.bpm) ?? null),
@@ -1217,10 +1402,10 @@ ${r.album_artist ?? r.artist ?? ''}`;
    *  crates and artists with it (the owner, 2026-11-02: "Profile everywhere"); Settings › Display says how much shows. */
   const profileList = $derived.by((): { list: FilterList; source?: string } | null => {
     if (crate) return { list: { kind: 'crate', id: crate }, source: prefs.source || undefined };
-    const ours = (source: string) => source !== DEVICE && !isServerSource(source) && source !== BANDCAMP;
+    const ours = heldHere;
     if (album) return ours(album.source) ? { list: { kind: 'album', source: album.source, id: album.id } } : null;
     if (artist) return ours(artist.source) && artistName ? { list: { kind: 'artist', source: artist.source, name: artistName } } : null;
-    return p ? { list: { kind: 'playlist', id: p.id }, source: prefs.source || undefined } : null;
+    return shownList.id ? { list: { kind: 'playlist', id: shownList.id }, source: prefs.source || undefined } : null;
   });
   let profile = $state<ListProfileData | null>(null);
   /** While the profile (or a Sounds like crate's curve) is on its way: the header holds its place rather than showing
@@ -1228,6 +1413,9 @@ ${r.album_artist ?? r.artist ?? ''}`;
   let profileComing = $state(false);
   /** The list the profile is of. */
   let profileOf = '';
+  /** The profile's one ask in flight (SCENARIOS-0181.10): a new one aborts the one before, the page gone too. */
+  const profileAsk = new OneAsk();
+  $effect(() => () => profileAsk.stop());
   $effect(() => {
     const at = profileList;
     void saved;
@@ -1248,14 +1436,16 @@ ${r.album_artist ?? r.artist ?? ''}`;
     }
     if (untrack(() => profile) === null) profileComing = true;
     let gone = false;
-    filterList(at.list, [], at.source, at.list.kind === 'crate' ? withoutFor(at.list.id) : undefined).then(
+    // With the switch its list follows, whatever the list (SCENARIOS-DC1b LC8: an artist's profile counts what its list shows).
+    filterList(at.list, [], at.source, hiddenLibraries(), undefined, false, profileAsk.next()).then(
       (f) => {
         if (gone) return;
         profile = f.profile ?? null;
         profileComing = false;
       },
-      () => {
-        /* no profile without it */
+      (e) => {
+        // Aborted by a newer ask: no word of it. Otherwise no profile without it.
+        if (wasAborted(e)) return;
         if (!gone) profileComing = false;
       },
     );
@@ -1302,7 +1492,7 @@ ${r.album_artist ?? r.artist ?? ''}`;
       .then((d) => {
         nameLike(c, d.name);
         const v = d.conditions.find((x) => x.value.kind === 'like')?.value;
-        return v && v.kind === 'like' ? likeCurve({ of: v.of, within: d.conditions, without: hiddenLibraries(), fresh: v.fresh, weights: v.weights, own: v.own }, prefs.source || undefined) : null;
+        return v && v.kind === 'like' ? likeCurve({ of: v.of, within: d.conditions, without: hiddenLibraries(), fresh: v.fresh, weights: v.weights, own: v.own ?? undefined, records: v.records }, prefs.source || undefined) : null;
       })
       .then(
         (k) => {
@@ -1334,7 +1524,7 @@ ${r.album_artist ?? r.artist ?? ''}`;
     sectionsAsked.add(sid);
     playlistRows(sid, prefs.source || undefined).then(
       (r) => {
-        sections[sid] = { rows: r.rows, source: r.source };
+        sections[sid] = { rows: r.rows, source: r.source, without: r.without ?? [] };
         loadFavorites(r.source, r.rows.flatMap((x) => (x.id ? [x.id] : [])));
       },
       (e) => (sections[sid] = { error: e instanceof Error ? e.message : 'Unexpected error' }),
@@ -1368,14 +1558,20 @@ ${r.album_artist ?? r.artist ?? ''}`;
   });
   // Opened for one of its tracks (lib/reveal; a track's Go to album, a track found by global search, the player's
   // album): the list scrolls to it, in the middle, and marks it as the page marks what the panel shows.
-  const marked = $derived(panel.mark?.subject === id ? panel.mark.track : null);
+  // Found deep by its tracks (search's deep find, plans.md 0.19): every track the words match marked, the first in view, the
+  // list whole.
+  const marked = $derived(panel.mark?.subject === id ? (panel.mark.track ?? null) : null);
+  const markedBy = $derived(panel.mark?.subject === id && panel.mark.words ? words(panel.mark.words) : null);
+  const isMarked = (r: PlaylistRow) => !!r.id && (marked === r.id || (!!markedBy?.length && matches(markedBy, r.name ?? r.file, r.artist, r.album)));
   const listed = $derived(!!shown);
   $effect(() => {
     const m = panel.mark;
     if (!m || m.subject !== id || !listed) return;
     void m.n;
+    const first = m.track ?? untrack(() => (shown ?? []).find((x) => isMarked(x.r))?.r.id ?? null);
+    if (!first) return;
     const sc = scroller;
-    return reveal(() => sc?.querySelector(`[data-track="${CSS.escape(m.track)}"]`), { block: 'center' });
+    return reveal(() => sc?.querySelector(`[data-track="${CSS.escape(first)}"]`), { block: 'center' });
   });
 
   let menuOpen = $state(false);
@@ -1390,7 +1586,19 @@ ${r.album_artist ?? r.artist ?? ''}`;
   /** The menu opens at its entries, or at Delete's confirmation (the edit bar's trash). */
   let menuStart = $state<'menu' | 'delete'>('menu');
   /** `outs`: its list's Remove from (one's own playlist) or Exclude from (a crate: the track, its album). */
-  let trackMenu = $state<{ track: MenuTrack; start: 'menu' | 'lists' | 'versions'; outs?: { label: string; icon: IconName; run: () => void }[] } | null>(null);
+  /** `list`: the playlist it is opened in (its sheet's place, TK2); `line`: a line with no playable file, by its own id (TK8). */
+  /** `startHere`: the list it is opened from, played from this track (its Play from here, SCENARIOS-HP HP12). */
+  let trackMenu = $state<{ track: MenuTrack; start: 'menu' | 'lists' | 'versions'; outs?: { label: string; icon: IconName; run: () => void }[]; list?: string; line?: { playlist: string; entry: string }; startHere?: () => void } | null>(null);
+  /** A playlist's (its id `pl-…`), not a crate's, an album's or an artist's list. */
+  const isPlaylist = (list: string) => !crate && !album && !artist && list.startsWith('pl-');
+  /** A row's sheet: its track's, from its list; a line with no playable file its line's (SCENARIOS-DC1b TK8: every row has one). */
+  function rowMenu(r: PlaylistRow, src: string, out: (() => 'away') | null, name: string, listId: string, startHere?: () => void) {
+    const ok = !!r.id && !r.missing;
+    const list = isPlaylist(listId) ? listId : undefined;
+    if (ok) return void (trackMenu = { track: asTrack(r, src), start: 'menu', outs: menuOuts(out, name), list, startHere });
+    // Every playlist row carries its line's id (decision 0087; 0.17's keys moved to ids by UG3); a crate's rows have none and need none.
+    if (list && r.entry_id) trackMenu = { track: { ...asTrack(r, src), id: r.id ?? '' }, start: 'menu', outs: menuOuts(out, name), list, line: { playlist: listId, entry: r.entry_id } };
+  }
   /** A work's heading's menu (its movements here, in the album's order), and the work opened from it (0.12). */
   let workMenu = $state<{ mbid: string; title: string; ids: string[] } | null>(null);
   let workOpen = $state<{ mbid: string; title: string } | null>(null);
@@ -1416,7 +1624,11 @@ ${r.album_artist ?? r.artist ?? ''}`;
     // A label: nothing of its own to play; its records play on their own pages.
     if (label) return [];
     // A record not had: its Bandcamp preview's play where it has one (OQ14), and Want or Requested (W9).
-    if (notHadShown) return notHadShown.actions.map((k) => ({ key: k, ...NOT_HAD_ACTIONS[k], run: () => void notHadAct(k), disabled: k === 'want' && wanting }));
+    if (notHad && headEntity)
+      return playRow(headEntity).flatMap((a) => {
+        const k = NOT_HAD_KEYS[a.name];
+        return k ? [{ key: k, icon: a.icon as IconName, label: a.title, run: () => void notHadAct(k), disabled: k === 'want' && wanting }] : [];
+      });
     const play = (key: PlayMode, icon: IconName, label: string): BarAction => ({ key, icon, label, run: () => act(key), disabled: !canPlay });
     const list = [play('play', 'play', 'Play')];
     // Resume only where there is somewhere to resume from (the owner, 2026-11-02), not a dead button.
@@ -1429,25 +1641,25 @@ ${r.album_artist ?? r.artist ?? ''}`;
     // A crate as the radio's input (decision 0036): like it, from anywhere. Its Play as radio went (decision 0094, the
     // owner 2026-11-02): only this list, endlessly, is the radio sheet's Where.
     else if (crate && port().radio) list.push({ key: 'radio', icon: 'radio', label: 'Start radio', run: crateRadio, disabled: !canPlay });
+    // A Bandcamp album no record holds (the owner, 2026-12-07): Want, or Requested, beside its plays, the one its sheet's Discover
+    // group offers (lib/bandcampWant).
+    const w = bandcampWanted.entry;
+    if (w)
+      list.push(
+        w.asked
+          ? { key: 'requested', icon: 'inbox', label: 'Requested', run: () => void (location.hash = hrefOf('requests')), disabled: false }
+          : { key: 'want', icon: 'circlePlus', label: 'Want', run: () => void w.run(), disabled: !w.may },
+      );
     return list;
   });
-  const NOT_HAD_ACTIONS: Record<NotHadAction, { icon: IconName; label: string }> = {
-    play: { icon: 'play', label: 'Play' },
-    shuffle: { icon: 'shuffle', label: 'Shuffle' },
-    next: { icon: 'playNext', label: 'Play next' },
-    last: { icon: 'listAdd', label: 'Add to queue' },
-    want: { icon: 'circlePlus', label: 'Want' },
-    requested: { icon: 'inbox', label: 'Requested' },
-  };
-  let wanting = $state(false);
-  /** The header's Want or Requested, in its ⋮ menu too (F36). */
-  const menuWant = $derived(
-    notHadShown?.actions.includes('requested')
-      ? { requested: true, disabled: false, run: () => void notHadAct('requested') }
-      : notHadShown?.actions.includes('want')
-        ? { requested: false, disabled: wanting, run: () => void notHadAct('want') }
-        : null,
+  /** A Bandcamp album's Want, read from the one source its sheet's is (lib/bandcampWant); nothing for any other page. */
+  const bandcampWanted = bandcampWant(() =>
+    album?.source === BANDCAMP && albumHead ? { page: previewPage(album.id), artist: albumHead.artist ?? null, album: albumHead.title } : null,
   );
+  /** A record not had's header actions: the entity's names (its Play row, RV9), as the page runs them. */
+  type NotHadAction = 'play' | 'shuffle' | 'next' | 'last' | 'want' | 'requested';
+  const NOT_HAD_KEYS: Record<string, NotHadAction> = { play: 'play', shuffle: 'shuffle', play_next: 'next', add_to_queue: 'last', want: 'want', requested: 'requested' };
+  let wanting = $state(false);
   async function notHadAct(k: NotHadAction) {
     if (k === 'requested') return void (location.hash = hrefOf('requests'));
     if (k === 'want') return wantNotHad();
@@ -1468,17 +1680,15 @@ ${r.album_artist ?? r.artist ?? ''}`;
       wanting = false;
     }
   }
-  /** Its Bandcamp preview (OQ14, decision 0071): its album there, played through the Bandcamp source as that album's panel plays it. */
+  /** Its Bandcamp preview (OQ14, decision 0071): the server's preview of its page, played through the Bandcamp source; where it
+   *  refuses ("None of its tracks can be heard on Bandcamp."), its words are the toast's (CN4). */
   async function playPreview(how: 'play' | 'shuffle' | 'next' | 'last') {
     const page = albumHead?.bandcamp;
     if (!page) return;
     navigator.vibrate?.(8);
     try {
-      const v = await albumView(BANDCAMP, albumIdOf(page));
-      const list: LocalTrack[] = v.rows
-        .filter((x) => x.id && !x.missing)
-        .map((x) => ({ source: BANDCAMP, id: x.id!, name: x.name ?? x.file, artist: x.artist, album: x.album, album_id: x.album_id ?? null, duration_secs: x.duration_secs, addable: false }));
-      if (!list.length) throw new Error('none plays');
+      const p = await previewBandcamp(page);
+      const list: LocalTrack[] = p.tracks.map((t) => ({ ...t, addable: false }));
       await port().playTracks(list, how, title, BANDCAMP);
       if (how === 'next' || how === 'last') toast.show({ text: how === 'next' ? 'Plays next.' : 'Added to the queue.', tone: 'done' });
     } catch (e) {
@@ -1499,19 +1709,19 @@ ${r.album_artist ?? r.artist ?? ''}`;
     const menu = (label: string, open: () => void): EndAction => ({ key: 'menu', label, run: open });
     const heart = (on: boolean, run: () => void): EndAction => ({ key: 'heart', label: 'Favourite', run, on });
     if (crate) return [menu(`Menu of ${title}`, () => (crateMenuOpen = true))];
-    // A label: no heart, no menu.
-    if (label) return [];
+    // A label (LBL.2, LBL.6): its heart where its entity offers one, and its sheet.
+    if (label) return labelEntity ? [...(labelHeart !== null ? [heart(labelHeart, toggleLabelFavorite)] : []), menu(`Menu of ${title}`, () => (labelMenuOpen = true))] : [];
     // A Bandcamp album (decision 0071): no heart, its own menu (lib/BandcampAlbumMenu).
     if (album?.source === BANDCAMP) return [menu(`Menu of ${title}`, () => (bandcampMenuOpen = true))];
     // A server's album in its mode (decision 0098): its heart, its star there; no Cratarr menu. Its playlist: a menu
     // of what that server does with one (Delete).
     if (album && isServerSource(album.source)) return [heart(albumFav, toggleAlbumFavorite)];
     // A record not had: no heart (nothing of it is the library's), its menu.
-    if (notHadShown) return [...(notHadShown.heart ? [heart(albumFav, toggleAlbumFavorite)] : []), menu(`Menu of ${title}`, () => (albumMenuOpen = true))];
+    if (notHad) return [menu(`Menu of ${title}`, () => (albumMenuOpen = true))];
     if (serverList) return [menu(`Menu of ${title}`, () => (serverListMenu = true))];
     // The device's own music (local mode, decision 0052), an artist from Discover: no heart, no Cratarr menu.
     if (offServer) return [];
-    if (artist) return [...(artistHead?.favorite !== undefined ? [heart(artistHead.favorite, toggleArtistFavorite)] : []), menu(`Menu of ${artistName}`, () => (artistMenuOpen = true))];
+    if (artist) return [...(artistFav !== undefined ? [heart(artistFav, toggleArtistFavorite)] : []), menu(`Menu of ${artistName}`, () => (artistMenuOpen = true))];
     if (album) return [heart(albumFav, toggleAlbumFavorite), menu(`Menu of ${title}`, () => (albumMenuOpen = true))];
     return [heart(allFav, () => setPlaylistFavorites([...ids], !allFav)), menu(`Menu of ${title}`, () => (menuOpen = true))];
   });
@@ -1528,11 +1738,11 @@ ${r.album_artist ?? r.artist ?? ''}`;
     if (crate) return rows ? plural(total, 'track') : '';
     if (multi) return playlistsKnown() ? plural(chosenCount, 'track') : '';
     if (!rows) return '';
-    if (label) return labelHead ? labelCount(labelHead) : '';
+    if (label) return labelEntity ? labelHeader(labelEntity) : '';
     if (artist) return artistLine(artist.tracks ? null : (artistHead?.albums ?? []).map((a) => a.type), rows.length, length ? clockText(length) : null);
     const h = album ? albumHead : null;
-    // Each copy says its own where it has a line: here it would read as the record's.
-    const heard = albumCopies.length ? [] : [h?.format, h?.kbps ? `${h.kbps} kb/s` : null];
+    // Each copy says its own where it has a line: here it would read as the record's, in the one wording (lib/copiesRule).
+    const heard = albumVersions.length || !h || (!h.format && !h.kbps) ? [] : [quality({ format: h.format, bitrate_kbps: h.kbps })];
     const parts = album
       ? [length ? clockText(length) : null, h?.year, ...heard]
       : [plural(p?.count ?? rows.length, 'track'), length ? clockText(length) : null];
@@ -1543,6 +1753,10 @@ ${r.album_artist ?? r.artist ?? ''}`;
   // A record of Cratarr's own: its words a row per kind (decision 0097, lib/wordRows) in place of the genres' line.
   const recordWords = $derived(album && albumHead?.words ? wordRows(albumHead.words) : null);
   const shownGenres = $derived(multi || crateEditing ? [] : plain ? (listGenres ?? []) : (point?.genres ?? []));
+  const shownStyles = $derived(multi || crateEditing || !plain ? [] : (listStyles ?? []));
+  /** The header's words, one block on every page (lib/WordRows; 0.18.5, the owner: "One block everywhere"): a record's own as
+   *  its words say, else its list's genres and styles. */
+  const headRows = $derived(recordWords ?? listRows({ genre: shownGenres, style: shownStyles }));
 
   // As Symfonium's album screen: two floating pills over the cover (back and ✕; the filter and where it plays), and the
   // action bar at the cover's foot. It scrolls away with the rest (the owner, 2026-11-02: it stuck, and beside the page
@@ -1599,6 +1813,25 @@ ${r.album_artist ?? r.artist ?? ''}`;
   let albumMenuOpen = $state(false);
   let bandcampMenuOpen = $state(false);
   let artistMenuOpen = $state(false);
+  /** A record's artist by hand (MATCH.11, MATCH.12): its chip's long-press. The page reads no right (CN13): the server refuses one
+   *  who is no administrator in its words, until the record's entity offers the two as actions. */
+  let creditSheet = $state<{ record: string; artist: string; credit: string } | null>(null);
+  /** The label's sheet (LBL.2), from its own page. */
+  let labelMenuOpen = $state(false);
+  /** The viewer's heart on the label where its entity offers one (LBL.6), else none. */
+  const labelHeart = $derived(labelEntity?.actions.some((a) => a.name === 'favourite') ? !!labelEntity.properties?.favorite : null);
+  /** The label's heart, by its id; read again from the server either way (the live channel tells the account's other devices). */
+  async function toggleLabelFavorite() {
+    const id = label;
+    if (!id || labelHeart === null) return;
+    try {
+      await favoriteLabel(id, !labelHeart);
+    } catch (e) {
+      toast.fail(e, "The favourite didn't change");
+    } finally {
+      labels.after(id);
+    }
+  }
   async function resumeAlbum() {
     const at = resumeAt;
     const i = at ? playable.findIndex((r) => r.id === at.track) : -1;
@@ -1610,30 +1843,40 @@ ${r.album_artist ?? r.artist ?? ''}`;
       toast.fail(e, 'Could not start playing');
     }
   }
-  // A crate's next page, when the end of the list comes into view.
+  // A crate's next page, when the end of the list comes into view, and on while it still is after a page (lib/loader's
+  // readAtFoot).
   let more = $state<HTMLElement>();
-  let loadingMore = false;
+  // A page of it read: its foot's mark moves only then (lib/MarkLoader's `moving`).
+  let loadingMore = $state(false);
   $effect(() => {
     const el = more;
     const c = crate;
     if (!el || !c) return;
-    const seen = new IntersectionObserver(async ([e]) => {
-      if (!e.isIntersecting || loadingMore || !rows || rows.length >= total) return;
-      loadingMore = true;
-      try {
-        const r = await crateRows(c, rows.length, PAGE, prefs.source || undefined, favouritesOf(c), favouriteAlbumsOf(c), crateLook);
-        if (crate === c && rows) {
-          rows = [...rows, ...r.rows];
-          loadFavorites(r.source, r.rows.flatMap((x) => (x.id ? [x.id] : [])));
+    return readAtFoot(
+      el,
+      async () => {
+        if (!rows) return false;
+        // As records, paged by record (0.18.5).
+        const asRecords = !!crateLook.records;
+        const had = asRecords ? (recordSizes?.length ?? 0) : rows.length;
+        if (had >= (asRecords ? (recordsTotal ?? 0) : total)) return false;
+        // What the page was asked for: a page that comes back after the list changed (another order, read again) is not added.
+        const asked = lookKey;
+        try {
+          const r = await crateRows(c, had, asRecords ? RECORDS_PAGE : PAGE, prefs.source || undefined, favouritesOf(c), favouriteAlbumsOf(c), crateLook);
+          if (crate === c && rows && lookKey === asked && (asRecords ? (recordSizes?.length ?? 0) : rows.length) === had) {
+            rows = [...rows, ...r.rows];
+            if (asRecords) recordSizes = [...(recordSizes ?? []), ...(r.record_sizes ?? [])];
+            loadFavorites(r.source, r.rows.flatMap((x) => (x.id ? [x.id] : [])));
+          }
+          return r.rows.length > 0;
+        } catch (err) {
+          toast.fail(err, 'More tracks could not be loaded');
+          return false;
         }
-      } catch (err) {
-        toast.fail(err, 'More tracks could not be loaded');
-      } finally {
-        loadingMore = false;
-      }
-    });
-    seen.observe(el);
-    return () => seen.disconnect();
+      },
+      { reading: (on) => (loadingMore = on) },
+    );
   });
 
   /** A Play or a Shuffle under way: its button the ring until the music can be heard (the owner, 2026-10-26), then the
@@ -1677,13 +1920,16 @@ ${r.album_artist ?? r.artist ?? ''}`;
   // The artist's heart: shows the change at once, back as it was when the server refuses.
   async function toggleArtistFavorite() {
     const h = artistHead;
-    if (!artist || !h || h.favorite === undefined) return;
-    const on = !h.favorite;
+    const was = artistFav;
+    if (!artist || !h || was === undefined) return;
+    const on = !was;
     h.favorite = on;
+    keepArtistHeart(artist.source, h.id, on);
     try {
       await setArtistHeart(artist.source, artistName, on, h.id);
     } catch (e) {
-      h.favorite = !on;
+      h.favorite = was;
+      keepArtistHeart(artist.source, h.id, was);
       toast.fail(e, "The favourite didn't change");
     }
   }
@@ -1783,14 +2029,28 @@ ${r.album_artist ?? r.artist ?? ''}`;
     }
   }
 
+  /** A row's tap: its track alone, now, the queue kept, as a track's Play now (decision 0033 amended; SCENARIOS-HP HP11).
+   *  The list from it is its menu's Play from here (`playFrom`). */
+  async function playAlone(name: string, src: string, r: PlaylistRow) {
+    if (!r.id || r.missing) return;
+    navigator.vibrate?.(8);
+    if (!port().holdsQueue) return choosePlayer();
+    const t = tracksOf([r], src)[0];
+    try {
+      await port().playTracks([t], 'now', name, src);
+    } catch (e) {
+      toast.fail(e, 'Could not start playing');
+    }
+  }
+
   async function playFrom(name: string, src: string, list: PlaylistRow[], r: PlaylistRow) {
     if (!r.id || r.missing) return;
     navigator.vibrate?.(8);
     const ok = list.filter((x) => x.id && !x.missing);
     try {
-      // The device's own music: its rules here (decision 0059). The server's library: the server's choice from the
-      // tapped track (500 at most): the whole crate, album, artist or playlist in its order; a sorted view or several
-      // lists, what shows, in the order it shows (a queue's order is what is seen).
+      // Play from here (the track's menu, SCENARIOS-HP HP12). The device's own music: its rules here (decision 0059). The
+      // server's library: the server's choice from this track on (500 at most): the crate, album, artist or playlist in
+      // its order; a sorted view or several lists, what shows, in the order it shows (a queue's order is what is seen).
       if (offServer) return await playPlaylistFrom(name, src, tracksOf(ok, src), ok.indexOf(r));
       const c = crate;
       if (c && !crateEditing) return await playCollection({ kind: 'crate', id: c }, 'play', name, r.id, crateLook);
@@ -1977,6 +2237,7 @@ ${r.album_artist ?? r.artist ?? ''}`;
   function outOfPlaylist(list: string, rs: PlaylistRow[]) {
     const s = sections[list];
     const before = leaving[list] ?? (multi ? (s && 'rows' in s ? s.rows : null) : rows);
+    const drawnWithout = multi ? (s && 'rows' in s ? s.without : []) : rowsWithout;
     if (!before) return 'away' as const;
     const after = before.filter((x) => !rs.includes(x));
     if (reach.away && opsReady(before)) {
@@ -1990,7 +2251,12 @@ ${r.album_artist ?? r.artist ?? ''}`;
           laterKey,
         ),
       ).then(
-        () => saved++,
+        // What Cratarr refused of it is said (SCENARIOS-RO RO1); the rest stands.
+        (a) => {
+          const said = refusedSaid(a.refused);
+          if (said) toast.show({ text: said, tone: 'error' });
+          saved++;
+        },
         (e) => toast.fail(e, "It wasn't taken out"),
       );
       return 'away' as const;
@@ -2004,6 +2270,7 @@ ${r.album_artist ?? r.artist ?? ''}`;
           list,
           before.map((x) => x.entry),
           after.map((x) => x.entry),
+          drawnWithout,
         );
         withUndo(`Removed from ${playlistName(list)}.`, [undo]);
       })
@@ -2050,8 +2317,8 @@ ${r.album_artist ?? r.artist ?? ''}`;
    *  as it is read (`crateRead` counts the reads, the builder made anew each), so a reload starts from its conditions. */
   let crateStart = $state<Pick<CrateDraft, 'sentence' | 'words'>>({});
   let crateRead = $state(0);
-  /** Delete: a second tap on the trash confirms (Undo follows). */
-  let crateDeleteArmed = $state(false);
+  /** Delete asked from the edit bar: it asks first (0.18.12), as a playlist's does. */
+  let crateDeleting = $state(false);
   const forgetPicked = () => {
     if (crateImage && crateImage !== 'remove') URL.revokeObjectURL(crateImage.url);
     crateImage = null;
@@ -2074,10 +2341,10 @@ ${r.album_artist ?? r.artist ?? ''}`;
     void panel.again;
     crateDraft = null;
     crateTotal = null;
-    crateDeleteArmed = false;
+    crateDeleting = false;
     untrack(forgetPicked);
     if (!b) return;
-    const kept = keptDraft(b.id);
+    const kept = resumable(b.id, keptDraft(b.id));
     if (kept) {
       const { sentence, words, ...draft } = kept;
       crateStart = { sentence, words };
@@ -2087,10 +2354,12 @@ ${r.album_artist ?? r.artist ?? ''}`;
       return void (crateDraft = draft);
     }
     crateStart = {};
-    if (!b.id) return void (crateDraft = { name: '', conditions: [] });
+    // A new crate draws from everything (2026-11-07): none of its rows off.
+    if (!b.id) return void (crateDraft = { name: '', conditions: [], off: [] });
     const which = b.id;
     getCrate(which).then(
-      (c) => builder?.id === which && (crateDraft = { name: c.name, conditions: c.conditions, names: c.names ?? {} }),
+      // The rev it was read at goes with the draft, so its save says it (SCENARIOS-CS CS1).
+      (c) => builder?.id === which && (crateDraft = draftOf(c)),
       (e) => (error = e instanceof Error ? e.message : 'Unexpected error'),
     );
   });
@@ -2113,12 +2382,12 @@ ${r.album_artist ?? r.artist ?? ''}`;
     if (!b || !d || !name || crateSaving) return;
     crateSaving = true;
     try {
-      const saved = b.id ? await updateCrate(b.id, name, d.conditions) : await createCrate(name, d.conditions);
+      // Saved with its library rows (SCENARIOS-DC1b CU20.1) and the rev its editor read, in the list at once (0.18.12).
+      const saved = await saveOwnCrate(b.id, name, d.conditions, d.off, d.rev);
       withUndo(b.id ? `Saved ${name}.` : `Created ${name}.`, [saved.undo], { after: () => followCrate(saved.id) });
       const img = crateImage;
       if (img) await setCrateArt(saved.id, img === 'remove' ? null : img.file).catch((e) => toast.fail(e, "The crate's picture wasn't saved"));
       forgetDraft(b.id);
-      await loadCrates();
       viewPlaylist(CRATE + saved.id);
     } catch (e) {
       toast.fail(e, "The crate wasn't saved");
@@ -2132,21 +2401,6 @@ ${r.album_artist ?? r.artist ?? ''}`;
     forgetDraft(b.id);
     if (b.id) viewPlaylist(CRATE + b.id);
     else closePlaylist();
-  }
-  async function deleteOwnCrate() {
-    const c = builder?.id;
-    if (!c) return;
-    if (!crateDeleteArmed) return void (crateDeleteArmed = true);
-    const name = crateDraft?.name.trim() || crateName(c);
-    try {
-      const { undo } = await deleteCrate(c);
-      withUndo(`Deleted ${name}.`, [undo], { after: () => followCrate(c) });
-      forgetDraft(c);
-      await loadCrates();
-      backOne();
-    } catch (e) {
-      toast.fail(e, "The crate wasn't deleted");
-    }
   }
 
   // The pencil beside the name in edit mode: the caret goes to the name's end, as a tap on the name puts it there.
@@ -2230,8 +2484,8 @@ ${r.album_artist ?? r.artist ?? ''}`;
     const [from, to, renamed] = [id, newName, nameChanged];
     const tokens: (string | null)[] = [];
     try {
-      if (tracksChanged && reach.away && opsReady(rows))
-        await playlistOps(
+      if (tracksChanged && reach.away && opsReady(rows)) {
+        const { refused } = await playlistOps(
           id,
           opsFor(
             rows.map((r) => r.entry_id ?? ''),
@@ -2240,6 +2494,10 @@ ${r.album_artist ?? r.artist ?? ''}`;
             laterKey,
           ),
         );
+        // What Cratarr refused of it is said (SCENARIOS-RO RO1); the rest stands.
+        const said = refusedSaid(refused);
+        if (said) toast.show({ text: said, tone: 'error' });
+      }
       else if (tracksChanged)
         tokens.push(
           (
@@ -2247,6 +2505,7 @@ ${r.album_artist ?? r.artist ?? ''}`;
               id,
               rows.map((r) => r.entry),
               editing.rows.map((x) => x.r.entry),
+              rowsWithout,
             )
           ).undo,
         );
@@ -2284,10 +2543,11 @@ ${r.album_artist ?? r.artist ?? ''}`;
     }
   }
 
-  // Esc closes it (when no sheet of its own is open; in edit mode Cancel is the way out).
+  // Esc closes it (when no sheet of its own is open; in edit mode Cancel is the way out). Never while the player is over everything,
+  // nor an Esc the player took: that one closes the player only, the panel as it was (0.19.2, the owner, 2026-12-08).
   $effect(() => {
     const esc = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || menuOpen || crateMenuOpen || trackMenu || editing || crateEditing || making || sortOpen || albumMenuOpen || bandcampMenuOpen || artistMenuOpen) return;
+      if (e.key !== 'Escape' || e.defaultPrevented || player.full || menuOpen || crateMenuOpen || trackMenu || editing || crateEditing || making || sortOpen || albumMenuOpen || bandcampMenuOpen || artistMenuOpen || labelMenuOpen) return;
       if (selecting) selecting = null;
       else if (other) backToTracks();
       else closePlaylist();
@@ -2366,11 +2626,10 @@ ${r.album_artist ?? r.artist ?? ''}`;
         {#if builder?.id}
           <button
             class="icon on-glass"
-            class:destructive={crateDeleteArmed}
-            aria-label={crateDeleteArmed ? `Tap again to delete ${title}` : `Delete ${title}`}
+            aria-label={`Delete ${title}`}
             title="Delete"
             disabled={crateSaving}
-            onclick={deleteOwnCrate}><Icon name="trash" size={22} /></button
+            onclick={() => (crateDeleting = true)}><Icon name="trash" size={22} /></button
           >
         {/if}
         <button class="icon on-glass" aria-label="Cancel" title="Cancel" onclick={cancelCrate} disabled={crateSaving}><Icon name="reset" size={22} /></button>
@@ -2411,6 +2670,16 @@ ${r.album_artist ?? r.artist ?? ''}`;
     onclose={() => (serverListDeleting = false)}
   />
 {/if}
+{#if crateDeleting && builder?.id}
+  {@const c = builder.id}
+  <!-- Asked first, then every view of it closed (lib/crates deleteOwnCrate), as a playlist's delete. -->
+  <ConfirmSheet
+    title={`Delete ${title}?`}
+    label="Delete"
+    onconfirm={() => void deleteOwnCrate(c).catch((e) => toast.fail(e, "The crate wasn't deleted"))}
+    onclose={() => (crateDeleting = false)}
+  />
+{/if}
 {#snippet endButton(e: EndAction, size: number, glass = false)}<button class="icon" class:on-glass={glass} class:fav={e.on} aria-pressed={e.key === 'heart' ? e.on : undefined} aria-label={e.label} onclick={e.run}
     ><Icon name={e.key === 'heart' ? 'heart' : 'moreVert'} {size} /></button
   >{/snippet}
@@ -2421,7 +2690,7 @@ ${r.album_artist ?? r.artist ?? ''}`;
 {#snippet leave()}
   {#if full}
     <button aria-label="Back" title="Back" onclick={() => (canGoBack ? backOne() : closePlaylist())}><Icon name="back" size={22} /></button>
-    <button aria-label="Home" title="Home" onclick={goHome}><Icon name="home" size={22} /></button>
+    <button aria-label="Home" title="Home" onclick={() => (homeLeavesSearch(), goHome())}><Icon name="home" size={22} /></button>
   {:else}
     {#if canGoBack}<button aria-label="Back" title="Back" onclick={() => backOne()}><Icon name="back" size={22} /></button>{/if}
     <button aria-label={closeLabel} title="Close" onclick={() => closePlaylist()}><Icon name="close" size={22} /></button>
@@ -2444,7 +2713,7 @@ ${r.album_artist ?? r.artist ?? ''}`;
     <div class="bar sub">
       <span class="navpill"
         ><button aria-label="Back to the tracks" title="Back" onclick={backToTracks}><Icon name="back" size={22} /></button
-        >{#if full}<button aria-label="Home" title="Home" onclick={goHome}><Icon name="home" size={22} /></button>{/if}</span
+        >{#if full}<button aria-label="Home" title="Home" onclick={() => (homeLeavesSearch(), goHome())}><Icon name="home" size={22} /></button>{/if}</span
       >
       <div class="subtitle">
         <h2>{TABS.find((t) => t.tab === tab)?.label}</h2>
@@ -2486,6 +2755,7 @@ ${r.album_artist ?? r.artist ?? ''}`;
         class:mosaic={!heroPending && heroShown.length === 4 && !flowing}
         class:bare={!heroPending && !heroShown.length && !flowing}
         class:flowing={flowing || (heroPending && !!crate) || oneWide}
+        data-held-backdrop
         bind:clientWidth={heroW}
         bind:clientHeight={heroH}
       >
@@ -2501,7 +2771,7 @@ ${r.album_artist ?? r.artist ?? ''}`;
                bar (the owner, 2026-10-26: at least twice the size it had). -->
           <CoverFlow covers={heroShown} top={8} foot={40} whole />
         {:else}
-          {#each heroShown as c, i (i)}<Cover src={c} lazy={false} whole />{:else}{#if !crateEditing}<Cover src={null} />{/if}{/each}
+          {#each heroShown as c, i (i)}<Cover src={c} lazy={false} whole />{:else}{#if !crateEditing}<Cover src={null} artist={!!artist} />{/if}{/each}
         {/if}
         {#if crateEditing}
           <!-- The crate's own picture, set or removed with Save. -->
@@ -2610,30 +2880,16 @@ ${r.album_artist ?? r.artist ?? ''}`;
             <h2>{title}</h2>
           {/if}
           {#if details}<p class="details">{#each headDots as dot (dot.id)}<i class="dot" style:background={dot.colour} role="img" aria-label={dot.name}></i>{/each}{details}</p>{/if}
-          <!-- A record's copies, a line each (lib/copiesRule): what plays marked, a tap on another its Play from. -->
-          {#if albumCopies.length}
+          <!-- Its versions (RS4, RV9): a line per copy and edition as the entity sends them; what plays marked, a copy's tap its
+               Play from, an edition's its record. -->
+          {#if albumVersions.length}
             <div class="details copies">
-              {#snippet line(c: CopyLine)}
-                <span class="copy-name"><i class="dot" style:background={c.colour}></i>{c.name}</span>
-                <span class="copy-quality">{c.quality}</span>
-                <span class="copy-size">{c.size}</span>
-                <span class="copy-plays">{c.plays ? 'plays' : ''}</span>
-              {/snippet}
-              {#each albumCopies as c, i (i)}
-                {#if c.playFrom}
-                  {@const from = c.playFrom.library}
-                  <button class="copy" title={c.playFrom.label} onclick={() => playCopy(from)}>{@render line(c)}</button>
-                {:else}
-                  <p class="copy">{@render line(c)}</p>
-                {/if}
-              {/each}
-            </div>
-          {/if}
-          <!-- Its editions (F12): each with its tracks and copies, each but its own opening its record. -->
-          {#if editionShown.length}
-            <div class="details copies">
-              {#each editionShown as e (e.album)}
-                {#if e.here}<p class="copy"><span class="copy-name">{e.text}</span></p>{:else}<button class="copy" onclick={() => openEdition(e.album)}><span class="copy-name">{e.text}</span></button>{/if}
+              {#each albumVersions as v (v.key)}
+                {@const tap = v.play}
+                {@const open = v.open}
+                {#if tap}<button class="copy" title={tap.title} onclick={() => playCopy(tap.fields?.from ?? '')}><span class="copy-name">{v.text}</span></button>
+                {:else if open}<button class="copy" onclick={() => viewOver(open)}><span class="copy-name">{v.text}</span></button>
+                {:else}<p class="copy"><span class="copy-name">{v.text}</span></p>{/if}
               {/each}
             </div>
           {/if}
@@ -2652,30 +2908,39 @@ ${r.album_artist ?? r.artist ?? ''}`;
               >{#if l.progress !== null}<span class="files-meter"><i style:width={`${l.progress * 100}%`}></i></span>{/if}</button
             >
           {/if}
-          <!-- A record not had (W9): the record the library has it as, which a tap opens; where its request stands (the server's
-               state, W12), a tap to Requests; until when it was in Music (OQ16). -->
-          {#if notHadShown}
-            {#each notHadShown.lines as l (l.kind)}
-              {#if l.kind === 'have'}{@const to = l.record}<button class="details left-out" onclick={() => viewOver(albumSubject('cratarr', to))}><Icon name={ICON_OF.album} size={14} /><span>{l.text}</span></button>
-              {:else if l.kind === 'request'}<button class="details left-out" onclick={() => (location.hash = hrefOf('requests'))}><Icon name="inbox" size={14} /><span>{l.text}</span></button>
-              {:else}<span class="details left-out"><Icon name="clock" size={14} /><span>{l.text}</span></span>{/if}
-            {/each}
-          {/if}
+          <!-- Its state (RS2, RV9): its holding in the server's words, as its sheet's head says it. -->
+          {#if headState}<span class="details left-out"><Icon name="clock" size={14} /><span>{headState}</span></span>{/if}
           <!-- Its missing tracks over it, to look for (the owner, 2026-11-01: it opened Health's whole list, a U-turn);
                where they can't be looked for here, only said. -->
-          {#if album && me.admin && !offServer && !notHad}
+          {#if album && healthLines.length && !offServer && !notHad}
             {#each healthLines as l (l.key)}
               <button class="details left-out" class:warn={l.urgent} onclick={() => openRecordProblem(l)}
                 ><Icon name={l.key === 'library:incomplete' ? 'search' : 'bang'} size={14} /><span>{lineText(l)}</span></button
               >
             {/each}
           {:else if album && listedHere?.a.whole_tracks}<span class="details left-out"><Icon name="search" size={14} /><span>{listedHere.a.tracks} of {plural(listedHere.a.whole_tracks, 'track')}</span></span>{/if}
-          {#if album && albumChipsShown.length}
+          {#if album && albumHead && album.source === BANDCAMP}
+            <span class="by">
+              {#each bandcampChips(albumHead.bandcamp_credit, albumHead.artist ?? '', handedOn(albumSubject(album.source, album.id))) as chip, i (i)}
+                <button
+                  class="chip"
+                  disabled={!chip.open && !chip.candidates}
+                  title={chip.why ?? undefined}
+                  onclick={() => (chip.open ? void openArtistPage(chip.open) : chip.candidates && (bandcampCandidates = chip.candidates))}
+                  ><span class="chip-art"><Cover src={null} artist /></span><span>{chip.label}</span></button
+                >
+              {/each}
+            </span>
+          {:else if album && albumChipsShown.length}
             <span class="by">
               {#each albumChipsShown as chip, i (i)}
                 {@const by = chip.ask ? byOf[chip.ask] : undefined}
-                <button class="chip" disabled={!chip.ask} onclick={() => chip.ask && goToArtist(album.source, chip.ask)}
-                  >{#if by?.photo}<span class="chip-art"><Cover src={by.photo} /></span>{/if}<span>{chip.label}</span>{#if by?.favorite}<i class="liked" role="img" aria-label="Favourite"
+                <button
+                  class="chip"
+                  disabled={!chip.ask}
+                  onclick={() => chip.ask && goToArtist(album.source, chip.ask)}
+                  use:longpress={() => album.source === 'cratarr' && chip.ask && isArtistId(chip.ask) && (creditSheet = { record: album.id, artist: chip.ask, credit: chip.label })}
+                  ><span class="chip-art"><Cover src={by?.photo ?? null} artist /></span><span>{chip.label}</span>{#if chipFav(chip.ask, by)}<i class="liked" role="img" aria-label="Favourite"
                       ><Icon name="heart" size={16} /></i
                     >{/if}</button
                 >
@@ -2683,15 +2948,13 @@ ${r.album_artist ?? r.artist ?? ''}`;
             </span>
           {:else if artist?.tracks}
             <button class="chip" onclick={() => viewOver(artistSubject(artist.source, artist.name))}
-              >{#if heroArt[0]}<span class="chip-art"><Cover src={heroArt[0]} /></span>{/if}<span>{artistName}</span>{#if artistHead?.favorite}<i class="liked" role="img" aria-label="Favourite"
+              ><span class="chip-art"><Cover src={heroArt[0] ?? null} artist /></span><span>{artistName}</span>{#if artistFav}<i class="liked" role="img" aria-label="Favourite"
                   ><Icon name="heart" size={16} /></i
                 >{/if}</button
             >
           {/if}
           <!-- A genre opens in the panel (its own crate). -->
-          {#if recordWords}
-            {#each recordWords as row (row.kind)}<p class="genres"><span class="row-head">{row.label}</span>{#each row.words as w (w)}<button onclick={() => viewOver(`${CRATE}${row.kind}:${w}`)} use:longpress={() => ((badgeMenu = `${CRATE}${row.kind}:${w}`), (badgeFrom = album ? { album: album.id, words: row.words } : null))}>{w}</button>{/each}</p>{/each}
-          {:else if shownGenres.length}<p class="genres">{#each shownGenres as g (g)}<button onclick={() => viewGenre(g)} use:longpress={() => (badgeMenu = CRATE + GENRE + g)}>{g}</button>{/each}</p>{/if}
+          {#if headRows.length}<WordRows rows={headRows} onhold={(s, row) => ((badgeMenu = s), (badgeFrom = album && recordWords ? { album: album.id, words: row.words } : null))} />{/if}
           <!-- A playlist's or a crate's telling artists (its profile's), each opening the artist, headed "Typical artists";
                not an album's or an artist's own, whose header names them. -->
           {#if shownArtists.length}<p class="genres"><span class="row-head">Typical artists</span>{#each shownArtists as a (a)}<button onclick={() => goToArtist(source || 'cratarr', a)}>{a}</button>{/each}</p>{/if}
@@ -2709,7 +2972,7 @@ ${r.album_artist ?? r.artist ?? ''}`;
         {#if (shownProfile || (like && curve?.alike.length)) && !multi}
           <div class="head-spread" class:artist-head={!!artist && !artist.tracks}>
             {#if like && curve?.alike.length}<LikeCurve curve={curve.alike} count={like.count} onpreview={(n) => (preview = n)} onchange={(n) => viewLike(like.item, n)} />{/if}
-            {#if shownProfile}<ListProfile data={shownProfile} windows={profileWindows} />{/if}
+            {#if shownProfile}<ListProfile data={shownProfile} windows={profileWindows} styles={!headRows.some((r) => r.kind === 'style')} />{/if}
           </div>
         {:else if (prefs.profile && profileComing) || curveComing}
           <div class="head-spread waiting" class:artist-head={!!artist && !artist.tracks} aria-hidden="true"></div>
@@ -2752,7 +3015,7 @@ ${r.album_artist ?? r.artist ?? ''}`;
     {:else if crateEditing}
       {#if crateDraft}
         {#key crateRead}
-          <CrateEditor bind:conditions={crateDraft.conditions} bind:total={crateTotal} names={crateDraft.names ?? {}} crate={builder?.id ?? null} name={crateDraft.name} sentence={crateStart.sentence ?? null} words={crateStart.words ?? ''} bind:named={crateNamed} />
+          <CrateEditor bind:conditions={crateDraft.conditions} bind:off={crateDraft.off} bind:total={crateTotal} names={crateDraft.names ?? {}} crate={builder?.id ?? null} name={crateDraft.name} sentence={crateStart.sentence ?? null} words={crateStart.words ?? ''} bind:named={crateNamed} />
         {/key}
       {:else if error}
         <p class="error" role="alert">{error}</p>
@@ -2805,14 +3068,22 @@ ${r.album_artist ?? r.artist ?? ''}`;
 
     {#if tab !== 'tracks' || multi || editing || crateEditing}
       <!-- another tab, the sections, or the edit list: above -->
+    {:else if artist && artistShown.gone}
+      <Notice text={artistShown.gone} />
+      <!-- An artist forgotten, where their page is open: their tombstone's words (LVA.3, ENT.4), as a record gone says its own. -->
+    {:else if label && labelShown.shown?.gone}
+      <Notice text={labelShown.shown.gone} />
+      <!-- A label forgotten, or never given, where its page is open: the server's words (LBL.9). -->
+    {:else if label && !labelEntity && labelShown.shown?.error && !labelShown.shown.fetching}
+      <Notice text={labelShown.shown.error instanceof Error ? labelShown.shown.error.message : String(labelShown.shown.error)} onretry={() => labels.refused(label)} away="This label needs Cratarr." />
     {:else if error && (album || label)}
       <!-- Out of reach, a record this device holds nothing of (a record not had among them, PR01), or a label: it needs Cratarr. -->
       <Notice text={error} onretry={() => saved++} away={label ? 'This label needs Cratarr.' : 'This record needs Cratarr.'} />
     {:else if error}
       <p class="error" role="alert">{error}</p>
-    {:else if label && labelHead}
+    {:else if label && labelEntity}
       <!-- A label's page (W11): its records by year, each opening its record. -->
-      <LabelBody page={labelHead} onpage={(p) => (labelHead = p)} searching={own} />
+      <LabelBody entity={labelEntity} searching={own} />
     {:else if artist && !artist.tracks && rows && artistHead}
       <!-- An artist's page (Symfonium's): their albums, what they appear on, their most played. -->
       <ArtistBody
@@ -2821,6 +3092,8 @@ ${r.album_artist ?? r.artist ?? ''}`;
         id={artistHead.id ?? null}
         mbid={artistHead.mbid ?? null}
         searching={own}
+        judged={heldHere(artist.source)}
+        relations={artistEntity.shown?.entity?.properties?.relations ?? []}
         albums={artistHead.albums}
         appearsOn={artistHead.appears_on}
         top={topRows.length ? topList : undefined}
@@ -2841,7 +3114,7 @@ ${r.album_artist ?? r.artist ?? ''}`;
       {:else}
         <!-- A record not had whose list is read: the standard loader saying what it reads (F6), holding no page, so its header,
              Want and About show at once and only its track list waits (PB1); else why it has none (F1). -->
-        {@const place = emptyPlace(notHad && albumHead ? albumHead : {})}
+        {@const place = emptyPlace(notHad && albumHead ? { ...albumHead, not_had: true } : {})}
         {#if 'reading' in place}<PageLoading held={false}><p class="opening">{place.reading}</p></PageLoading>{:else}<p class="empty">{place.line}</p>{/if}
         {#if notHad}{@render albumFoot()}{/if}
       {/if}
@@ -2854,7 +3127,7 @@ ${r.album_artist ?? r.artist ?? ''}`;
           fields={recordFields}
           bind:value={() => recordSort.key, (v) => (prefs.crateRecordSort = { key: v as RecordOrder, down: recordSort.down })}
           bind:down={() => recordSort.down, (d) => (prefs.crateRecordSort = { key: recordSort.key, down: d })}
-          count={plural(records.length, 'record')}
+          count={plural(recordsTotal ?? records.length, 'record')}
           oncount={() => crate && setCrateView(crate, 'tracks')}
           countLabel="Show as tracks"
           selecting={!!selecting}
@@ -2880,17 +3153,17 @@ ${r.album_artist ?? r.artist ?? ''}`;
       <ol class="rows" class:numbered={!!album} class:selecting={!!selecting} bind:clientWidth={listWidth}>
         {#if workLines && shown}
           {@const at = shown}
-          {#each workLines as l (l.kind === 'work' ? `work ${l.at[0]}` : at[l.at].i)}{#if l.kind === 'work'}{@render workHead(l.work, l.rows)}{:else}{@render albumRow(l.row, at[l.at].i, shownRows, l.movement)}{/if}{/each}
+          {#each workLines as l, j (l.kind === 'work' ? `work ${l.at[0]}` : at[l.at].i)}{#if workDiscs?.has(j)}{@render discHead(workDiscs.get(j) ?? '')}{/if}{#if l.kind === 'work'}{@render workHead(l.work, l.rows)}{:else}{@render albumRow(l.row, at[l.at].i, shownRows, l.movement, discs?.numbers[at[l.at].i] ?? null)}{/if}{/each}
         {:else}
-        {#each shown as x (x.i)}{#if album}{@render albumRow(x.r, x.i, shownRows)}{:else}{@render trackRow(x.r, source, title, shownRows, x.i)}{/if}{/each}
+        {#each shown as x, k (x.i)}{#if album}{#if headings?.has(k)}{@render discHead(headings.get(k) ?? '')}{/if}{@render albumRow(x.r, x.i, shownRows, null, discs?.numbers[x.i] ?? null)}{:else}{@render trackRow(x.r, source, title, shownRows, x.i)}{/if}{/each}
         {/if}
       </ol>
       {/if}
-      {#if crate && rows.length < total}<div class="loading" bind:this={more}><Asking size={40} now room="given" said={`Reading more tracks: ${rows.length.toLocaleString()} of ${total.toLocaleString()}`} /></div>{/if}
+      {#if crate && rows.length < total}<div class="loading" bind:this={more}><Asking size={40} now room="given" moving={loadingMore} said={`Reading more tracks: ${rows.length.toLocaleString()} of ${total.toLocaleString()}`} /></div>{/if}
       <!-- Each list's own kind of similar ones at its foot (the owner, 2026-10-23); a crate's once all its rows are in. -->
       <!-- One's own playlist: tracks to add to it (lib/SuggestedTracks; the owner, 2026-10-23). -->
       {#if !own}
-      {#if p && !multi && p.mine !== false}<SuggestedTracks id={p.id} name={p.name} count={p.count} />{/if}
+      {#if p && !multi && p.mine !== false}<SuggestedTracks id={p.id} name={p.name} count={shownList.count} />{/if}
       {#if p && !multi}<SimilarLists kind="playlist" id={p.id} />{/if}
       {#if crate && !seeded(crate) && !crateEditing && rows.length >= total}<SimilarLists kind="crate" id={crate} />{/if}
       {/if}
@@ -2925,14 +3198,15 @@ ${r.album_artist ?? r.artist ?? ''}`;
     <!-- As Symfonium's album: the artist's other albums, the similar ones, then About; seen through a search, its
          About only. -->
     {#if !own}
-      {@const by = listedHere?.a.artists?.[0] ?? mainArtist(albumHead.artist)}
-      {#if by}<AlbumMore source={album.source} album={album.id} artist={by} />{/if}
+      <!-- One row per artist chip, in the chips' order, each leaving out what a row above shows (MORE, lib/albumMore). -->
+      {@const by = moreArtists(albumChipsShown, listedHere?.a.artists?.[0]?.name ?? mainArtist(albumHead.artist))}
+      {#each by as artist, i (artist.ask ?? artist.label)}<AlbumMore source={album.source} album={album.id} {artist} above={by.slice(0, i)} />{/each}
       {#if !notHad}<SimilarAlbums source={album.source} album={album.id} />{/if}
     {/if}
     {#if notHad}
-      <AlbumAbout source={album.source} album={album.id} genres={listGenres ?? []} year={albumHead.year} provider={null} more={albumHead} labels={albumHead.labels ?? []} sources={albumHead.sources ?? []} onsaved={() => saved++} />
+      <AlbumAbout source={album.source} album={album.id} genres={listGenres ?? []} words={albumHead.words} year={albumHead.year} provider={null} more={albumHead} labels={albumHead.labels ?? []} sources={headSources} again={saved} onsaved={() => saved++} />
     {:else}
-      <AlbumAbout source={album.source} album={album.id} genres={listGenres ?? []} year={albumHead.year} added={albumHead.added} played={albumHead.played} plays={albumHead.plays} provider={provider} labels={albumHead.labels ?? []} sources={albumHead.sources ?? []} onsaved={() => saved++} />
+      <AlbumAbout source={album.source} album={album.id} genres={listGenres ?? []} words={albumHead.words} year={albumHead.year} added={albumHead.added} played={albumHead.played} plays={albumHead.plays} provider={provider} labels={albumHead.labels ?? []} sources={headSources} again={saved} onsaved={() => saved++} />
     {/if}
   {/if}
   {#if album && albumHead && album.source === BANDCAMP}
@@ -2986,18 +3260,20 @@ ${r.album_artist ?? r.artist ?? ''}`;
     <Row
       size="large"
       title={r.name ?? r.file}
-      active={ok && !selecting && marked === r.id}
+      active={ok && !selecting && isMarked(r)}
       count={r.duration_secs ? clockText(r.duration_secs) : undefined}
       cells={columns ? cellsOf(r) : undefined}
       off={!ok || awayDim(r, src)}
       disabled={!ok}
-      onclick={() => (selecting && i !== null ? tick(i) : playFrom(name, src, list, r))}
+      onclick={() => (selecting && i !== null ? tick(i) : playAlone(name, src, r))}
       attach={fromAction(swipe, () => ({ enabled: !selecting, right: ok ? () => playNext(r, src) : null, left: out }))}
       attachMain={fromAction(longpress, () => () => {
-        if (!ok || (onDevice && !isServerSource(src))) return;
-        // In select mode it asks what to tick; else the track's menu (decision 0058: Select is the header's).
-        if (selecting && i !== null) selectSheet = true;
-        else trackMenu = { track: asTrack(r, src), start: 'menu', outs: menuOuts(out, name) };
+        if (onDevice && !isServerSource(src)) return;
+        // In select mode it asks what to tick; else the track's menu (decision 0058: Select is the header's), a line with no
+        // playable file its line's (TK8).
+        if (selecting && i !== null) selectSheet = ok;
+        else if (ok) trackMenu = { track: asTrack(r, src), start: 'menu', outs: menuOuts(out, name), list: isPlaylist(listId) ? listId : undefined, startHere: () => playFrom(name, src, list, r) };
+        else rowMenu(r, src, out, name, listId);
       })}
     >
       {#snippet lead()}{@render cover(r, src, here)}{/snippet}
@@ -3005,7 +3281,7 @@ ${r.album_artist ?? r.artist ?? ''}`;
       {#snippet sub()}
         {#if r.missing}Missing file{:else if !r.id}Not matched yet{:else if artist}{#if !(columns && shows('album'))}<span class="artist">{r.album ?? ''}</span>{/if}{#if r.year && !(columns && shows('year'))}<span class="album">{r.year}</span>{/if}{:else}<span class="artist">{r.artist ?? ''}</span>{#if r.album && !(columns && shows('album'))}<span class="album">{r.album}</span>{/if}{/if}
       {/snippet}
-      {#snippet action()}{#if ok}{@render rowEnd(r, src, i, out, name)}{/if}{/snippet}
+      {#snippet action()}{#if ok}{@render rowEnd(r, src, i, out, name, listId, () => playFrom(name, src, list, r))}{:else if isPlaylist(listId) && !selecting}<button class="tool" aria-label={`Menu of ${r.name ?? r.file}`} onclick={() => rowMenu(r, src, out, name, listId)}><Icon name="moreVert" size={22} /></button>{/if}{/snippet}
     </Row>
   </li>
 {/snippet}
@@ -3014,7 +3290,7 @@ ${r.album_artist ?? r.artist ?? ''}`;
      not for the device's own music) and ⋮ (its menu, Symfonium's), or in select mode in its tick. -->
 {#snippet endSpace()}<span class="end-space" class:ticking={!!selecting}></span>{/snippet}
 
-{#snippet rowEnd(r: PlaylistRow, src: string, i: number | null, out: (() => 'away') | null = null, list = '')}
+{#snippet rowEnd(r: PlaylistRow, src: string, i: number | null, out: (() => 'away') | null = null, list = '', listId = '', startHere: (() => void) | undefined = undefined)}
   {#if suggestsFor && !selecting && r.id}
     <!-- A playlist's suggestions (lib/SuggestedTracks): turned down, or added to it. -->
     <button class="tool" aria-label="Not for {suggestsFor.name}" onclick={() => suggestion(r, src, false)}><Icon name="close" size={20} /></button>
@@ -3025,18 +3301,18 @@ ${r.album_artist ?? r.artist ?? ''}`;
     >
   {:else if isServerSource(src)}
     <!-- A server's track (decision 0098): its menu, with its heart and that server's playlists. -->
-    <button class="tool" aria-label={`Menu of ${r.name ?? r.file}`} onclick={() => (trackMenu = { track: asTrack(r, src), start: 'menu' })}><Icon name="moreVert" size={22} /></button>
+    <button class="tool" aria-label={`Menu of ${r.name ?? r.file}`} onclick={() => (trackMenu = { track: asTrack(r, src), start: 'menu', startHere })}><Icon name="moreVert" size={22} /></button>
   {:else if !offServer}
     <RowHeart
       source={src}
       id={r.id!}
       name={r.name ?? r.file}
       artist={r.artist}
-      cover={coverUrl({ source: src, id: r.id!, album_id: r.album_id })}
+      album={r.album_id ?? null}
       outs={crateExcludes(out, r)}
       onopen={() => (trackMenu = { track: asTrack(r, src), start: 'lists' })}
     />
-    <button class="tool" aria-label={`Menu of ${r.name ?? r.file}`} onclick={() => (trackMenu = { track: asTrack(r, src), start: 'menu', outs: menuOuts(out, list) })}
+    <button class="tool" aria-label={`Menu of ${r.name ?? r.file}`} onclick={() => rowMenu(r, src, out, list, listId, startHere)}
       ><Icon name="moreVert" size={22} /></button
     >
   {/if}
@@ -3055,7 +3331,11 @@ ${r.album_artist ?? r.artist ?? ''}`;
 {/snippet}
 
 <!-- `movement`: the track is a movement under its work's heading, named by its movement only. -->
-{#snippet albumRow(r: PlaylistRow, i: number, list: PlaylistRow[], movement: string | null = null)}
+{#snippet discHead(label: string)}
+  <li class="disc-head"><span class="disc-title">{label}</span></li>
+{/snippet}
+
+{#snippet albumRow(r: PlaylistRow, i: number, list: PlaylistRow[], movement: string | null = null, n: number | null = null)}
   {@const ok = !!r.id && !r.missing}
   {@const here = ok && !!np && np.id === r.id}
   <li class:now={here} class:ticked={!!selecting && selecting.has(i)} class:movement={movement !== null} data-track={r.id || undefined}>
@@ -3063,19 +3343,19 @@ ${r.album_artist ?? r.artist ?? ''}`;
     <Row
       size="large"
       title={movement ?? r.name ?? r.file}
-      active={ok && !selecting && marked === r.id}
+      active={ok && !selecting && isMarked(r)}
       sub={albumRowSub(r, notHad, albumHead?.artist)}
       count={r.duration_secs ? clockText(r.duration_secs) : undefined}
       off={!ok}
       disabled={!ok}
-      onclick={() => (selecting ? tick(i) : playFrom(title, source, list, r))}
+      onclick={() => (selecting ? tick(i) : playAlone(title, source, r))}
       attach={fromAction(swipe, () => ({ enabled: ok && !selecting, right: () => playNext(r, source) }))}
       attachMain={fromAction(longpress, () => () => ok && !onDevice && (selecting ? (selectSheet = true) : startSelect(i)))}
     >
       {#snippet lead()}
-        <span class="num">{#if here}<span class="dots" role="img" aria-label="Playing"><PlayingDots still={paused()} /></span>{:else}{i + 1}{/if}</span>
+        <span class="num">{#if here}<span class="dots" role="img" aria-label="Playing"><PlayingDots still={paused()} /></span>{:else}{n ?? i + 1}{/if}</span>
       {/snippet}
-      {#snippet action()}{#if ok}{@render rowEnd(r, source, i)}{/if}{/snippet}
+      {#snippet action()}{#if ok}{@render rowEnd(r, source, i, null, title, id, () => playFrom(title, source, list, r))}{/if}{/snippet}
     </Row>
   </li>
 {/snippet}
@@ -3155,6 +3435,7 @@ ${r.album_artist ?? r.artist ?? ''}`;
   <RecordSheet
     {source}
     title={rec.title || 'Unknown album'}
+    by={rec.artist}
     chips={[rec.artist ?? '', holdsLine(rec.at.length, albumTotal(rec))].filter(Boolean)}
     items={recordShown}
     onmenu={(r) => (trackMenu = { track: asTrack(r, source), start: 'menu', outs: menuOuts(null, title) })}
@@ -3183,7 +3464,16 @@ ${r.album_artist ?? r.artist ?? ''}`;
   <CrateMenu id={crate} onclose={() => (crateMenuOpen = false)} onsave={() => (making = { name: '', saving: false })} />
 {/if}
 {#if trackMenu}
-  <TrackMenu track={trackMenu.track} start={trackMenu.start} outs={trackMenu.outs} crate={crateEditing ? null : crate} onclose={() => (trackMenu = null)} />
+  <TrackMenu
+    track={trackMenu.track}
+    start={trackMenu.start}
+    outs={trackMenu.outs}
+    crate={crateEditing ? null : crate}
+    opened={trackMenu.list ? { from: 'playlist', in: trackMenu.list } : album ? { from: 'library' } : null}
+    line={trackMenu.line ?? null}
+    startHere={trackMenu.startHere ?? null}
+    onclose={() => (trackMenu = null)}
+  />
 {/if}
 {#if workMenu}{@const w = workMenu}<WorkMenu mbid={w.mbid} title={w.title} ids={w.ids} onopen={() => (workOpen = { mbid: w.mbid, title: w.title })} onclose={() => (workMenu = null)} />{/if}
 {#if workOpen}<WorkSheet mbid={workOpen.mbid} title={workOpen.title} onclose={() => (workOpen = null)} />{/if}
@@ -3201,16 +3491,42 @@ ${r.album_artist ?? r.artist ?? ''}`;
     cover={heroArt[0] ?? null}
     albums={artistHead?.albums.length ?? 0}
     tracks={tracksOf(playable)}
-    favorite={artistHead?.favorite}
+    favorite={artistFav}
     ontogglefavorite={toggleArtistFavorite}
     onact={(mode) => act(mode)}
     onradio={port().radio && artist.source === 'cratarr' ? artistRadio : undefined}
     onclose={() => (artistMenuOpen = false)}
   />
 {/if}
+{#if creditSheet}
+  <HandCreditSheet {...creditSheet} onclose={() => (creditSheet = null)} />
+{/if}
+{#if labelMenuOpen && label}
+  <LabelSheet id={label} from="label" onclose={() => (labelMenuOpen = false)} />
+{/if}
 {#if flowMenu}
   {@const m = flowMenu}
-  <AlbumMenu {source} album={m} onclose={() => (flowMenu = null)} />
+  {#if opensRecord(source)}<RecordMenu id={m.id} from="crate" title={m.title} credit={m.artist} onclose={() => (flowMenu = null)} />
+  {:else}<AlbumMenu {source} album={m} onclose={() => (flowMenu = null)} />{/if}
+{/if}
+{#if bandcampCandidates}
+  <!-- A Bandcamp credit's name shared on MusicBrainz (BCA.5): which artist it is, one tap keeping that one for every account
+       (BCA.8) and opening them by their id. -->
+  <MenuSheet label="Which artist" title="Which artist is it?" onclose={() => (bandcampCandidates = null)}>
+    {#each bandcampCandidates as c (c.mbid)}
+      <MenuEntry
+        icon="user"
+        label={candidateLine(c)}
+        onclick={() => {
+          bandcampCandidates = null;
+          if (album)
+            pickCredit(previewPage(album.id) ?? '', c.mbid)
+              .then(() => openArtistPage({ mbid: c.mbid, name: c.name }))
+              .catch((e) => toast.fail(e, "It couldn't be chosen"));
+        }}
+      />
+    {/each}
+  </MenuSheet>
 {/if}
 {#if bandcampMenuOpen && album && albumHead}
   <BandcampAlbumMenu album={{ id: album.id, title: albumHead.title, artist: albumHead.artist }} tracks={tracksOf((rows ?? []).filter((r) => r.id && !r.missing), BANDCAMP)} onclose={() => (bandcampMenuOpen = false)} />
@@ -3229,18 +3545,17 @@ ${r.album_artist ?? r.artist ?? ''}`;
   />
 {/if}
 {#if albumMenuOpen && album}
-  <AlbumMenu
+  {#if opensRecord(album.source)}<RecordMenu id={album.id} from="page" opener={openerOf(viewedBelow(), pageHere(), pageView.query.trim() !== '')} {title} credit={albumHead?.artist ?? null} onresumegone={() => (resumeAt = null)} onclose={() => (albumMenuOpen = false)} />
+  {:else}<AlbumMenu
     source={album.source}
     album={listedHere?.a ?? { id: album.id, title, artist: albumHead?.artist ?? null }}
     cover={covers[0] ?? null}
     tracks={rows ? tracksOf(playable) : null}
     genres={listGenres}
     viewable={false}
-    {notHad}
-    want={menuWant}
     onresumegone={() => (resumeAt = null)}
     onclose={() => (albumMenuOpen = false)}
-  />
+  />{/if}
 {/if}
 
 
@@ -4046,6 +4361,21 @@ ${r.album_artist ?? r.artist ?? ''}`;
   }
 
   /* A work's heading over its movements (0.12, decision 0086), its movements set in under it. */
+  /* A disc's heading on a record of several (0.19.1): small, as the works' heading, above its first track. */
+  .rows li.disc-head {
+    display: flex;
+    align-items: flex-end;
+    height: 40px;
+    contain-intrinsic-size: auto 40px;
+    padding: 12px 0 4px 12px;
+  }
+  .disc-title {
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+
   .rows li.work-head {
     display: flex;
     align-items: center;
@@ -4174,20 +4504,5 @@ ${r.album_artist ?? r.artist ?? ''}`;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-
-  .copy-quality {
-    flex: none;
-    min-width: 4.4em;
-  }
-
-  .copy-size {
-    flex: none;
-    min-width: 3.4em;
-  }
-
-  .copy-plays {
-    flex: none;
-    min-width: 2.4em;
   }
 </style>

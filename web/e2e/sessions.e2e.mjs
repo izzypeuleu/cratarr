@@ -9,6 +9,9 @@ const PREFS = '/src/lib/prefs.svelte.ts';
 const ACCOUNT = '/src/lib/account.ts';
 const settled = () => new Promise((r) => setTimeout(r, 1200));
 /** When each of `who`'s preferences last changed here, as this device's copy says. */
+/** Whether Cratarr holds a session for this browser, asked from outside the page with its cookies: a sign-out moves the page itself
+ *  (lib/signOut's `location.assign`), and a read inside it can be cut by that move ("Failed to fetch", 0.18.11's real-server run). */
+const meStatus = async (page) => (await page.request.get(`${PAGE}/api/me`)).status();
 const changed = async (page, who) => JSON.parse((await storage(page))[`cratarr-prefs-account@${who}`] ?? '{}').changed ?? {};
 
 let d;
@@ -132,7 +135,7 @@ test('a sign-out that did not reach Cratarr: the next open is not hers, and the 
   const s = await storage(d.page);
   assert.equal(s['cratarr-who'], 'null');
   assert.equal(s['cratarr-sign-out-owed'], undefined);
-  const me = await d.page.evaluate(async () => (await fetch('/api/me')).status);
+  const me = await meStatus(d.page);
   assert.equal(me, 401, 'and it is over');
 });
 
@@ -148,12 +151,12 @@ test('owed, its session then ended some other way: the sign-in page settles it, 
   await signIn(d.page, 'bob', '/signin');
   await d.page.reload();
   await d.page.waitForLoadState('load');
-  assert.equal(await d.page.evaluate(async () => (await fetch('/api/me')).status), 200);
+  assert.equal(await meStatus(d.page), 200);
   await signOut(d.page);
 });
 
 test('a sign-out that reached Cratarr ends the session it held', async () => {
   await signIn(d.page, 'ann', '/signin');
   await signOut(d.page);
-  assert.equal(await d.page.evaluate(async () => (await fetch('/api/me')).status), 401);
+  assert.equal(await meStatus(d.page), 401);
 });

@@ -3,9 +3,12 @@
 // belong to. Pure: the pages draw what this says.
 
 /** A work as a composer's page lists it (GET /api/composers/{key}/works). */
-export type WorkListed = { work: string; title: string; key?: string | null; catalogue?: string | null; parts: number; recordings: number };
-/** A work named on an album's track: its own work (a movement, say) and the work that holds it, where known. */
-export type TrackWork = { mbid: string; title: string; parent?: { mbid: string; title: string } | null; part_number?: number | null };
+import type { ComposerWork as WorkListed } from './generated/ComposerWork';
+export type { WorkListed };
+/** A work named on an album's track: its own work (a movement, say) and the work that holds it, where known (the server's RowWork). */
+import type { RowWork } from './generated/RowWork';
+export type { RowWork as TrackWork };
+import type { RowWork as TrackWork } from './generated/RowWork';
 
 /** A composer's works as their page shows them (the owner: "works first"): the most recorded first, then by title. */
 export function worksInOrder<T extends Pick<WorkListed, 'title' | 'recordings'>>(list: readonly T[]): T[] {
@@ -72,7 +75,8 @@ function after(title: string, work: string): string | null {
 /** A movement's name under its work's heading (the owner: "named by movement only"): the track's title without the
  *  work's name, else its part's title without it, else the track's title as it is. */
 export function movementLabel(track: string, work: string, part?: string | null): string {
-  return after(track, work) ?? (part ? after(part, work) : null) ?? track;
+  // SCENARIOS-MN MN.2 (decision 0110): the part the track is linked to names it, never the tag, where it has one.
+  return part ? (after(part, work) ?? part) : (after(track, work) ?? track);
 }
 
 /** One line of an album as grouped: a work's heading (its movements' places in the list), or a track; a track under a

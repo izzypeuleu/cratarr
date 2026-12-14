@@ -1,6 +1,7 @@
 # 0107: Pictures are facts, with one picker for every kind
 
-- Status: accepted (the owner, 2026-11-19, by question); built in 0.18 with the core's artists and labels
+- Status: accepted (the owner, 2026-11-19, by question); not built: 0.18 kept one photo per artist, and the picker comes in 0.20
+  with the artist panel (the owner, 2026-12-03, by question)
 - Date: 2026-11-19
 - Builds on: 0104 (the domain core), 0105 (no source ranks above another), the cover rules of the record pages
 

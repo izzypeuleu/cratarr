@@ -1,0 +1,1256 @@
+{
+  "about": "A label's decisions, each one rule (cratarr-domain label.rs; SCENARIOS-DC3 LBL.3, LBL.4, LBL.5, LBL.7, LBL.8, LBL.9, MATCH.8 (e), UPG.10, RLB.1-.4, A17.1-.3): what is given (`given`) and the rule's answer (`answer`). `now` is 1800000000. Written by `CRATARR_RULES_WRITE=1 cargo test -p cratarr-domain --test label_rules -- --ignored write`, only when a rule changes on purpose.",
+  "due": [
+    {
+      "answer": true,
+      "case": "(c) alice's open: never read",
+      "given": {
+        "list": {
+          "failed_at": null,
+          "on": true,
+          "read_at": null,
+          "reading": false,
+          "reads_on": false
+        },
+        "more": false
+      }
+    },
+    {
+      "answer": false,
+      "case": "(c) carol's open: read a minute ago",
+      "given": {
+        "list": {
+          "failed_at": null,
+          "on": true,
+          "read_at": 1799999940,
+          "reading": false,
+          "reads_on": true
+        },
+        "more": false
+      }
+    },
+    {
+      "answer": true,
+      "case": "(c) More: read a minute ago, it reads on",
+      "given": {
+        "list": {
+          "failed_at": null,
+          "on": true,
+          "read_at": 1799999940,
+          "reading": false,
+          "reads_on": true
+        },
+        "more": true
+      }
+    },
+    {
+      "answer": false,
+      "case": "More where it reads on no more",
+      "given": {
+        "list": {
+          "failed_at": null,
+          "on": true,
+          "read_at": 1799999940,
+          "reading": false,
+          "reads_on": false
+        },
+        "more": true
+      }
+    },
+    {
+      "answer": true,
+      "case": "(e) 31 days on",
+      "given": {
+        "list": {
+          "failed_at": null,
+          "on": true,
+          "read_at": 1797321600,
+          "reading": false,
+          "reads_on": false
+        },
+        "more": false
+      }
+    },
+    {
+      "answer": false,
+      "case": "thirty days to the second: still fresh",
+      "given": {
+        "list": {
+          "failed_at": null,
+          "on": true,
+          "read_at": 1797408000,
+          "reading": false,
+          "reads_on": false
+        },
+        "more": false
+      }
+    },
+    {
+      "answer": false,
+      "case": "(e) MusicBrainz off",
+      "given": {
+        "list": {
+          "failed_at": null,
+          "on": false,
+          "read_at": null,
+          "reading": false,
+          "reads_on": false
+        },
+        "more": false
+      }
+    },
+    {
+      "answer": false,
+      "case": "being read now",
+      "given": {
+        "list": {
+          "failed_at": null,
+          "on": true,
+          "read_at": null,
+          "reading": true,
+          "reads_on": false
+        },
+        "more": false
+      }
+    },
+    {
+      "answer": false,
+      "case": "Z8: failed ten minutes ago",
+      "given": {
+        "list": {
+          "failed_at": 1799999400,
+          "on": true,
+          "read_at": null,
+          "reading": false,
+          "reads_on": false
+        },
+        "more": false
+      }
+    },
+    {
+      "answer": true,
+      "case": "Z8: failed sixteen minutes ago",
+      "given": {
+        "list": {
+          "failed_at": 1799999040,
+          "on": true,
+          "read_at": null,
+          "reading": false,
+          "reads_on": false
+        },
+        "more": false
+      }
+    }
+  ],
+  "forgotten": [
+    {
+      "answer": true,
+      "case": "la-308: kept by nothing, a day on",
+      "given": {
+        "bare_since": null,
+        "born": 1799827200,
+        "protected": false,
+        "tied": false
+      }
+    },
+    {
+      "answer": false,
+      "case": "made an hour ago",
+      "given": {
+        "bare_since": null,
+        "born": 1799996400,
+        "protected": false,
+        "tied": false
+      }
+    },
+    {
+      "answer": false,
+      "case": "its last tie went an hour ago",
+      "given": {
+        "bare_since": 1799996400,
+        "born": 1799222400,
+        "protected": false,
+        "tied": false
+      }
+    },
+    {
+      "answer": true,
+      "case": "its last tie went two days ago",
+      "given": {
+        "bare_since": 1799827200,
+        "born": 1799222400,
+        "protected": false,
+        "tied": false
+      }
+    },
+    {
+      "answer": false,
+      "case": "a record tied",
+      "given": {
+        "bare_since": null,
+        "born": 1799222400,
+        "protected": false,
+        "tied": true
+      }
+    },
+    {
+      "answer": false,
+      "case": "a heart names it",
+      "given": {
+        "bare_since": null,
+        "born": 1799222400,
+        "protected": true,
+        "tied": false
+      }
+    },
+    {
+      "answer": true,
+      "case": "a day to the second",
+      "given": {
+        "bare_since": null,
+        "born": 1799913600,
+        "protected": false,
+        "tied": false
+      }
+    }
+  ],
+  "found": [
+    {
+      "answer": "keep",
+      "case": "RLB.4 (c): Warp holds no Discogs id; the link names dc:L23",
+      "given": {
+        "found": "23",
+        "held": null,
+        "how": "link",
+        "source": "discogs"
+      }
+    },
+    {
+      "answer": "keep",
+      "case": "the link names the one held",
+      "given": {
+        "found": "4",
+        "held": "4",
+        "how": "link",
+        "source": "discogs"
+      }
+    },
+    {
+      "answer": {
+        "differs": {
+          "by": "musicbrainz"
+        }
+      },
+      "case": "A17.3: dc:L4 kept meanwhile; the link names dc:L4x",
+      "given": {
+        "found": "44",
+        "held": "4",
+        "how": "link",
+        "source": "discogs"
+      }
+    },
+    {
+      "answer": {
+        "differs": {
+          "by": "musicbrainz"
+        }
+      },
+      "case": "a search names another MusicBrainz id than the one held",
+      "given": {
+        "found": "mb-b",
+        "held": "mb-a",
+        "how": "search",
+        "source": "musicbrainz"
+      }
+    }
+  ],
+  "go_by_reference": [
+    {
+      "answer": [],
+      "case": "al-331: Discogs' Warp Records dc:L23, held by la-301, tied",
+      "given": {
+        "facts": [
+          {
+            "holder": 301,
+            "id": "23",
+            "name": "Warp Records",
+            "source": "discogs"
+          }
+        ],
+        "tied": [
+          [
+            301,
+            "Warp"
+          ]
+        ]
+      }
+    },
+    {
+      "answer": [],
+      "case": "Warp Records no label holds, Warp tied: one label by bare key",
+      "given": {
+        "facts": [
+          {
+            "holder": null,
+            "id": "23",
+            "name": "Warp Records",
+            "source": "discogs"
+          }
+        ],
+        "tied": [
+          [
+            301,
+            "Warp"
+          ]
+        ]
+      }
+    },
+    {
+      "answer": [
+        [
+          "discogs",
+          "9",
+          "Mo Wax"
+        ]
+      ],
+      "case": "al-361: Mo Wax dc:L9, no row",
+      "given": {
+        "facts": [
+          {
+            "holder": null,
+            "id": "9",
+            "name": "Mo Wax",
+            "source": "discogs"
+          }
+        ],
+        "tied": []
+      }
+    },
+    {
+      "answer": [
+        [
+          "discogs",
+          "9",
+          "Mo Wax"
+        ]
+      ],
+      "case": "Mo Wax at Discogs and at MusicBrainz: one Go to",
+      "given": {
+        "facts": [
+          {
+            "holder": null,
+            "id": "9",
+            "name": "Mo Wax",
+            "source": "discogs"
+          },
+          {
+            "holder": null,
+            "id": "mb-mw",
+            "name": "Mo Wax",
+            "source": "musicbrainz"
+          }
+        ],
+        "tied": []
+      }
+    },
+    {
+      "answer": [],
+      "case": "al-351: Not On Label",
+      "given": {
+        "facts": [
+          {
+            "holder": null,
+            "id": "1818",
+            "name": "Not On Label",
+            "source": "discogs"
+          }
+        ],
+        "tied": []
+      }
+    },
+    {
+      "answer": [],
+      "case": "a label holding the reference tied under another name",
+      "given": {
+        "facts": [
+          {
+            "holder": 7,
+            "id": "mb-x",
+            "name": "Exotic",
+            "source": "musicbrainz"
+          }
+        ],
+        "tied": [
+          [
+            7,
+            "Other Name"
+          ]
+        ]
+      }
+    }
+  ],
+  "joined": [
+    {
+      "answer": {
+        "heart": 10,
+        "out": 11
+      },
+      "case": "LBL.8 (c): carol's heart and Out entry on la-306 alone move to la-301",
+      "given": {
+        "from": {
+          "heart": 10,
+          "out": 11
+        },
+        "into": {
+          "heart": null,
+          "out": null
+        }
+      }
+    },
+    {
+      "answer": {
+        "heart": 30,
+        "out": null
+      },
+      "case": "her heart on both: the union, its stamp the later",
+      "given": {
+        "from": {
+          "heart": 30,
+          "out": null
+        },
+        "into": {
+          "heart": 20,
+          "out": null
+        }
+      }
+    },
+    {
+      "answer": {
+        "heart": 30,
+        "out": null
+      },
+      "case": "the later on the one remaining",
+      "given": {
+        "from": {
+          "heart": 20,
+          "out": null
+        },
+        "into": {
+          "heart": 30,
+          "out": null
+        }
+      }
+    },
+    {
+      "answer": {
+        "heart": null,
+        "out": 9
+      },
+      "case": "out on both: the remaining one's entry stays",
+      "given": {
+        "from": {
+          "heart": null,
+          "out": 5
+        },
+        "into": {
+          "heart": null,
+          "out": 9
+        }
+      }
+    },
+    {
+      "answer": {
+        "heart": 3,
+        "out": 4
+      },
+      "case": "out on the remaining one alone",
+      "given": {
+        "from": {
+          "heart": null,
+          "out": null
+        },
+        "into": {
+          "heart": 3,
+          "out": 4
+        }
+      }
+    },
+    {
+      "answer": {
+        "heart": null,
+        "out": null
+      },
+      "case": "nothing kept of either",
+      "given": {
+        "from": {
+          "heart": null,
+          "out": null
+        },
+        "into": {
+          "heart": null,
+          "out": null
+        }
+      }
+    }
+  ],
+  "known": [
+    {
+      "answer": {
+        "facts": 4,
+        "searchable": true
+      },
+      "case": "A17.1: Leaving Records, dc:L4 in two albums' facts",
+      "given": {
+        "ids": [
+          4
+        ],
+        "marked": false,
+        "name": "Leaving Records",
+        "shared": false
+      }
+    },
+    {
+      "answer": {
+        "facts": null,
+        "searchable": true
+      },
+      "case": "RLB.4 (a): Warp, no facts",
+      "given": {
+        "ids": [],
+        "marked": false,
+        "name": "Warp",
+        "shared": false
+      }
+    },
+    {
+      "answer": {
+        "facts": null,
+        "searchable": true
+      },
+      "case": "A17.2 (1): two Discogs ids for one bare name",
+      "given": {
+        "ids": [
+          8001,
+          8011
+        ],
+        "marked": false,
+        "name": "Two Ids",
+        "shared": false
+      }
+    },
+    {
+      "answer": {
+        "facts": null,
+        "searchable": false
+      },
+      "case": "A17.2 (2): namesake-marked (\"Bleep (2)\"): never searched by its name",
+      "given": {
+        "ids": [],
+        "marked": true,
+        "name": "Bleep",
+        "shared": false
+      }
+    },
+    {
+      "answer": {
+        "facts": null,
+        "searchable": true
+      },
+      "case": "A17.2 (4): facts kept before C46, no id",
+      "given": {
+        "ids": [],
+        "marked": false,
+        "name": "Blue Note",
+        "shared": false
+      }
+    },
+    {
+      "answer": {
+        "facts": null,
+        "searchable": false
+      },
+      "case": "A17.2 (6), L11: two labels here of the bare name, one id in the facts",
+      "given": {
+        "ids": [
+          8200
+        ],
+        "marked": false,
+        "name": "Orbit",
+        "shared": true
+      }
+    },
+    {
+      "answer": {
+        "facts": null,
+        "searchable": false
+      },
+      "case": "RLB.4 (d): the Orbits, no facts",
+      "given": {
+        "ids": [],
+        "marked": false,
+        "name": "Orbit",
+        "shared": true
+      }
+    }
+  ],
+  "labels_by": [
+    {
+      "answer": [
+        "discogs",
+        "musicbrainz"
+      ],
+      "case": "RLB.3 (a): one tie both answers name",
+      "given": [
+        "musicbrainz,discogs"
+      ]
+    },
+    {
+      "answer": [
+        "files",
+        "listing"
+      ],
+      "case": "its files' and a listing's",
+      "given": [
+        "files",
+        "listing",
+        "files"
+      ]
+    },
+    {
+      "answer": [],
+      "case": "no tie",
+      "given": []
+    }
+  ],
+  "listed_rows": [
+    {
+      "answer": [
+        {
+          "sub": "",
+          "subject": "label-open:discogs/9",
+          "title": "Mo Wax"
+        }
+      ],
+      "case": "\"mo wax\": dc:L9, no label holds it",
+      "given": [
+        {
+          "held": false,
+          "id": "9",
+          "in_set": true,
+          "name": "Mo Wax",
+          "source": "discogs"
+        }
+      ]
+    },
+    {
+      "answer": [
+        {
+          "sub": "",
+          "subject": "label-open:discogs/9",
+          "title": "Mo Wax"
+        }
+      ],
+      "case": "named by two records' facts: once",
+      "given": [
+        {
+          "held": false,
+          "id": "9",
+          "in_set": true,
+          "name": "Mo Wax",
+          "source": "discogs"
+        },
+        {
+          "held": false,
+          "id": "9",
+          "in_set": true,
+          "name": "Mo Wax",
+          "source": "discogs"
+        }
+      ]
+    },
+    {
+      "answer": [],
+      "case": "a label here holds it: the label's row stands for it",
+      "given": [
+        {
+          "held": true,
+          "id": "23",
+          "in_set": true,
+          "name": "Warp",
+          "source": "discogs"
+        }
+      ]
+    },
+    {
+      "answer": [],
+      "case": "its record not in her set",
+      "given": [
+        {
+          "held": false,
+          "id": "mb-mw",
+          "in_set": false,
+          "name": "Mo Wax",
+          "source": "musicbrainz"
+        }
+      ]
+    }
+  ],
+  "next_number": [
+    {
+      "answer": 1,
+      "case": "a bare key's first",
+      "given": {
+        "given": null,
+        "held": null
+      }
+    },
+    {
+      "answer": 2,
+      "case": "la-303 after la-302",
+      "given": {
+        "given": 1,
+        "held": 1
+      }
+    },
+    {
+      "answer": 3,
+      "case": "the step: numbered before the given were kept",
+      "given": {
+        "given": null,
+        "held": 2
+      }
+    },
+    {
+      "answer": 4,
+      "case": "after a join or a forget: never given again",
+      "given": {
+        "given": 3,
+        "held": 1
+      }
+    }
+  ],
+  "now": 1800000000,
+  "put_out": [
+    {
+      "answer": {
+        "Ok": 301
+      },
+      "case": "LBL.7: bob puts Warp out from its sheet",
+      "given": {
+        "asked": "la-301",
+        "stands": "known"
+      }
+    },
+    {
+      "answer": {
+        "Ok": 301
+      },
+      "case": "MATCH.8 (e): la-306, joined into la-301, put out: the label it went into",
+      "given": {
+        "asked": "la-306",
+        "stands": {
+          "merged": {
+            "into": 301
+          }
+        }
+      }
+    },
+    {
+      "answer": {
+        "Err": "A label is put out by its id: open it first"
+      },
+      "case": "LBL.7's Never: a label's name",
+      "given": {
+        "asked": "Warp",
+        "stands": "known"
+      }
+    },
+    {
+      "answer": {
+        "Err": "A label is put out by its id: open it first"
+      },
+      "case": "LBL.2's Never: a Listed label, its reference only (no id yet)",
+      "given": {
+        "asked": "label-open:discogs/23",
+        "stands": "known"
+      }
+    },
+    {
+      "answer": {
+        "Err": "That label is gone"
+      },
+      "case": "LBL.9: a forgotten label",
+      "given": {
+        "asked": "la-308",
+        "stands": "gone"
+      }
+    },
+    {
+      "answer": {
+        "Err": "A label is put out by its id: open it first"
+      },
+      "case": "no id",
+      "given": {
+        "asked": "la-",
+        "stands": "known"
+      }
+    }
+  ],
+  "search_rows": [
+    {
+      "answer": [
+        [
+          0,
+          {
+            "sub": "2 albums",
+            "subject": "label:la-301",
+            "title": "Warp"
+          }
+        ]
+      ],
+      "case": "\"warp\"",
+      "given": {
+        "labels": [
+          {
+            "id": 301,
+            "in_set": 2,
+            "key": "warp",
+            "name": "Warp",
+            "number": 1,
+            "tied": 2,
+            "wanted": true
+          },
+          {
+            "id": 302,
+            "in_set": 1,
+            "key": "ninja tune",
+            "name": "Ninja Tune",
+            "number": 1,
+            "tied": 1,
+            "wanted": false
+          },
+          {
+            "id": 303,
+            "in_set": 0,
+            "key": "ninja tune",
+            "name": "Ninja Tune",
+            "number": 2,
+            "tied": 0,
+            "wanted": false
+          },
+          {
+            "id": 304,
+            "in_set": 0,
+            "key": "leaving",
+            "name": "Leaving Records",
+            "number": 1,
+            "tied": 1,
+            "wanted": false
+          }
+        ],
+        "q": "warp"
+      }
+    },
+    {
+      "answer": [
+        [
+          0,
+          {
+            "sub": "2 albums",
+            "subject": "label:la-301",
+            "title": "Warp"
+          }
+        ]
+      ],
+      "case": "\"warp records\": one bare key",
+      "given": {
+        "labels": [
+          {
+            "id": 301,
+            "in_set": 2,
+            "key": "warp",
+            "name": "Warp",
+            "number": 1,
+            "tied": 2,
+            "wanted": true
+          },
+          {
+            "id": 302,
+            "in_set": 1,
+            "key": "ninja tune",
+            "name": "Ninja Tune",
+            "number": 1,
+            "tied": 1,
+            "wanted": false
+          },
+          {
+            "id": 303,
+            "in_set": 0,
+            "key": "ninja tune",
+            "name": "Ninja Tune",
+            "number": 2,
+            "tied": 0,
+            "wanted": false
+          },
+          {
+            "id": 304,
+            "in_set": 0,
+            "key": "leaving",
+            "name": "Leaving Records",
+            "number": 1,
+            "tied": 1,
+            "wanted": false
+          }
+        ],
+        "q": "warp records"
+      }
+    },
+    {
+      "answer": [
+        [
+          1,
+          {
+            "sub": "1 album",
+            "subject": "label:la-302",
+            "title": "Ninja Tune (1)"
+          }
+        ],
+        [
+          2,
+          {
+            "sub": "0 albums",
+            "subject": "label:la-303",
+            "title": "Ninja Tune (2)"
+          }
+        ]
+      ],
+      "case": "\"ninja\": two of one name, numbered",
+      "given": {
+        "labels": [
+          {
+            "id": 301,
+            "in_set": 2,
+            "key": "warp",
+            "name": "Warp",
+            "number": 1,
+            "tied": 2,
+            "wanted": false
+          },
+          {
+            "id": 302,
+            "in_set": 1,
+            "key": "ninja tune",
+            "name": "Ninja Tune",
+            "number": 1,
+            "tied": 1,
+            "wanted": true
+          },
+          {
+            "id": 303,
+            "in_set": 0,
+            "key": "ninja tune",
+            "name": "Ninja Tune",
+            "number": 2,
+            "tied": 0,
+            "wanted": true
+          },
+          {
+            "id": 304,
+            "in_set": 0,
+            "key": "leaving",
+            "name": "Leaving Records",
+            "number": 1,
+            "tied": 1,
+            "wanted": false
+          }
+        ],
+        "q": "ninja"
+      }
+    },
+    {
+      "answer": [],
+      "case": "\"leaving\": nothing of it in her set",
+      "given": {
+        "labels": [
+          {
+            "id": 301,
+            "in_set": 2,
+            "key": "warp",
+            "name": "Warp",
+            "number": 1,
+            "tied": 2,
+            "wanted": false
+          },
+          {
+            "id": 302,
+            "in_set": 1,
+            "key": "ninja tune",
+            "name": "Ninja Tune",
+            "number": 1,
+            "tied": 1,
+            "wanted": false
+          },
+          {
+            "id": 303,
+            "in_set": 0,
+            "key": "ninja tune",
+            "name": "Ninja Tune",
+            "number": 2,
+            "tied": 0,
+            "wanted": false
+          },
+          {
+            "id": 304,
+            "in_set": 0,
+            "key": "leaving",
+            "name": "Leaving Records",
+            "number": 1,
+            "tied": 1,
+            "wanted": true
+          }
+        ],
+        "q": "leaving"
+      }
+    },
+    {
+      "answer": [],
+      "case": "\"blue note\": no label of it",
+      "given": {
+        "labels": [
+          {
+            "id": 301,
+            "in_set": 2,
+            "key": "warp",
+            "name": "Warp",
+            "number": 1,
+            "tied": 2,
+            "wanted": false
+          },
+          {
+            "id": 302,
+            "in_set": 1,
+            "key": "ninja tune",
+            "name": "Ninja Tune",
+            "number": 1,
+            "tied": 1,
+            "wanted": false
+          },
+          {
+            "id": 303,
+            "in_set": 0,
+            "key": "ninja tune",
+            "name": "Ninja Tune",
+            "number": 2,
+            "tied": 0,
+            "wanted": false
+          },
+          {
+            "id": 304,
+            "in_set": 0,
+            "key": "leaving",
+            "name": "Leaving Records",
+            "number": 1,
+            "tied": 1,
+            "wanted": false
+          }
+        ],
+        "q": "blue note"
+      }
+    }
+  ],
+  "tie": [
+    {
+      "answer": "made",
+      "case": "RLB.1: Macadam Mambo, no label holds mb:lab-mm, none of its name",
+      "given": {
+        "holder": null,
+        "name": "Macadam Mambo",
+        "namesake": false,
+        "of_name": []
+      }
+    },
+    {
+      "answer": {
+        "holder": 305
+      },
+      "case": "RLB.3 (a): Macadam Mambo, la-305 holds dc:L71",
+      "given": {
+        "holder": 305,
+        "name": "Macadam Mambo",
+        "namesake": false,
+        "of_name": []
+      }
+    },
+    {
+      "answer": {
+        "joins": 1
+      },
+      "case": "RLB.2 (1): Label A by dc:LA, the one Label A holding no Discogs id",
+      "given": {
+        "holder": null,
+        "name": "Label A",
+        "namesake": false,
+        "of_name": [
+          [
+            1,
+            false
+          ]
+        ]
+      }
+    },
+    {
+      "answer": "made",
+      "case": "PB3: the one label of its name holds another id at that source",
+      "given": {
+        "holder": null,
+        "name": "Label A",
+        "namesake": false,
+        "of_name": [
+          [
+            1,
+            true
+          ]
+        ]
+      }
+    },
+    {
+      "answer": "made",
+      "case": "X8: two labels share the bare name",
+      "given": {
+        "holder": null,
+        "name": "Ninja Tune",
+        "namesake": false,
+        "of_name": [
+          [
+            302,
+            false
+          ],
+          [
+            303,
+            false
+          ]
+        ]
+      }
+    },
+    {
+      "answer": {
+        "holder": 303
+      },
+      "case": "RLB.3 (b): Ninja Tune (2) dc:L2, held by la-303, never la-302 by the name",
+      "given": {
+        "holder": 303,
+        "name": "Ninja Tune",
+        "namesake": true,
+        "of_name": [
+          [
+            302,
+            false
+          ]
+        ]
+      }
+    },
+    {
+      "answer": "made",
+      "case": "L4: a namesake-marked name no label holds joins none by it",
+      "given": {
+        "holder": null,
+        "name": "Ninja Tune",
+        "namesake": true,
+        "of_name": [
+          [
+            302,
+            false
+          ]
+        ]
+      }
+    },
+    {
+      "answer": "none",
+      "case": "RLB.3 (c): Discogs' Not On Label",
+      "given": {
+        "holder": null,
+        "name": "Not On Label",
+        "namesake": false,
+        "of_name": []
+      }
+    },
+    {
+      "answer": "none",
+      "case": "L12: Not On Label (Self-released)",
+      "given": {
+        "holder": null,
+        "name": "Not On Label (Self-released)",
+        "namesake": false,
+        "of_name": []
+      }
+    },
+    {
+      "answer": "none",
+      "case": "RLB.3 (c): MusicBrainz's [no label]",
+      "given": {
+        "holder": null,
+        "name": "[no label]",
+        "namesake": false,
+        "of_name": []
+      }
+    },
+    {
+      "answer": "none",
+      "case": "no name",
+      "given": {
+        "holder": null,
+        "name": "  ",
+        "namesake": false,
+        "of_name": []
+      }
+    }
+  ],
+  "word": [
+    {
+      "answer": {
+        "condition": {
+          "labels": [
+            301
+          ]
+        },
+        "one_label": 301
+      },
+      "case": "\"Warp Records\": la-301 by its bare key",
+      "given": [
+        301
+      ]
+    },
+    {
+      "answer": {
+        "condition": {
+          "labels": [
+            302,
+            303
+          ]
+        },
+        "one_label": null
+      },
+      "case": "\"Ninja Tune\": both la-302 and la-303",
+      "given": [
+        302,
+        303
+      ]
+    },
+    {
+      "answer": {
+        "condition": "name",
+        "one_label": null
+      },
+      "case": "\"Mo Wax\": no label row (dc:L9 in the facts): by name, none made",
+      "given": []
+    },
+    {
+      "answer": {
+        "condition": "name",
+        "one_label": null
+      },
+      "case": "\"Blue Note\": no row, no id: by name",
+      "given": []
+    }
+  ]
+}

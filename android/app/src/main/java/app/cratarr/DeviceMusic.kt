@@ -11,6 +11,7 @@ import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
@@ -142,8 +143,8 @@ object DeviceMusic {
     }
 
     /**
-     * Covers for the player's notification and lock screen: the device's own albums from Android, every other picture
-     * as before ([other]).
+     * Covers for the player's notification and lock screen: the device's own albums from Android, a server's from its
+     * stand-in ([Servers.coverUri], fetched with the sign-in kept here), every other picture as before ([other]).
      */
     @UnstableApi
     class Covers(private val context: Context, private val other: BitmapLoader) : BitmapLoader {
@@ -154,9 +155,20 @@ object DeviceMusic {
         override fun decodeBitmap(data: ByteArray): ListenableFuture<Bitmap> = other.decodeBitmap(data)
 
         override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> {
+            if (uri.scheme == Servers.COVER_SCHEME) return serverCover(uri)
             val album = uri.takeIf { it.authority == MediaStore.AUTHORITY && it.pathSegments.contains("albums") }?.lastPathSegment
                 ?: return other.loadBitmap(uri)
             return reading.submit<Bitmap> { coverBitmap(context, album, 512) ?: error("no cover for album $album") }
+        }
+
+        private fun serverCover(uri: Uri): ListenableFuture<Bitmap> {
+            val server = Uri.decode(uri.host ?: "")
+            val cover = Uri.decode(uri.path?.removePrefix("/") ?: "")
+            val size = uri.getQueryParameter("size")?.toIntOrNull() ?: 600
+            return reading.submit<Bitmap> {
+                val bytes = Servers.cover(context, server, cover, size)?.second ?: error("no cover $cover on $server")
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: error("cover $cover on $server is no picture")
+            }
         }
     }
 }

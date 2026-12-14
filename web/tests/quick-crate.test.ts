@@ -99,7 +99,8 @@ test('the conditions: each kind one row, any of them; the years one span; by an 
   ];
   assert.deepEqual(conditionsOf(chips), [
     { axis: 'genre', not: false, value: { kind: 'any_of', values: ['Jazz', 'Funk'] } },
-    { axis: 'artist', not: false, value: { kind: 'any_of', values: ['Air'] } },
+    // By its id, as the picker writes it (UPG.4; changed by design: by its name before 0.18's step).
+    { axis: 'artist', not: false, value: { kind: 'any_of', values: ['ar-a'] } },
     { axis: 'album', not: false, value: { kind: 'any_of', values: ['al-kind'] } },
     { axis: 'year', not: false, value: { kind: 'range', min: 1970, max: 1985 } },
     { axis: 'like', not: false, value: { kind: 'like', of: ['ar-b'], count: LIKE_MOST, min: CLOSE } },
@@ -599,7 +600,7 @@ test('the crate card shows only for a crate of two kinds that holds a track, onc
 
 test("the crate card leads the search of the pages that list music or crates, not Home's or the finders'", () => {
   for (const p of ['library', 'playlists', 'downloads', 'discover', 'requests', 'crates']) assert.equal(crateCardOn(p), true, p);
-  for (const p of ['home', 'find', 'settings', 'insights', 'health', 'local-albums']) assert.equal(crateCardOn(p), false, p);
+  for (const p of ['home', 'settings', 'insights', 'health', 'local-albums']) assert.equal(crateCardOn(p), false, p);
 });
 
 test('a line read onto a crate: new terms as chips, a term already in it once, the joins and what read as nothing', () => {
@@ -740,4 +741,38 @@ test("a tempo the sentence cannot say as typed stays the conditions': not whole,
   assert.equal(tempoSaid(15, 21), null, 'about 18: no tempo');
   const twice = [bpm(120, 130), bpm(90, 100)];
   assert.deepEqual(chipsOf(twice).rest, [twice[1]], 'a second row of one kind');
+});
+
+// SL1 (b) (SCENARIOS-SIM.md SL1 (b)): a crate's Sounds like that leaves out its seeds' records keeps that through its head's chips,
+// so the head's curve and the crate saved from it ask as the crate's own Like does.
+test("SL1 (b): a Sounds like's records, left out, stay so through its chips and back", () => {
+  const like = { axis: 'like', not: false, value: { kind: 'like', of: ['al-d'], count: 48, min: 60, records: true } };
+  const read = chipsOf([like], { 'al-d': { name: 'Dots and Loops', kind: 'album' } });
+  assert.deepEqual(conditionsOf(read.chips, read.min, read.modes, read.count), [like], 'read back as it was');
+  const plain = { axis: 'like', not: false, value: { kind: 'like', of: ['al-d'], count: 48, min: 60 } };
+  const kept = chipsOf([plain], { 'al-d': { name: 'Dots and Loops', kind: 'album' } });
+  assert.deepEqual(conditionsOf(kept.chips, kept.min, kept.modes, kept.count), [plain], 'none where the Like has none');
+});
+
+// UPG.4 (SCENARIOS-DC3.md UPG.4; UPG-REPORT's page halves): after the step a crate's "Artist is" holds artists by id (`ar-221`, or an
+// own list's `al-<n>`), "kept by artist and shown by name ('Salamanda (1)', 'Salamanda (2)')" from the crate's `names`; the page's
+// drafts hold ids too, and the picker writes the artist's id (the server resolves a name only where a crate is saved). Red first:
+// the chips showed the ids as written, and a picked artist was written by its name.
+test("UPG.4: an Artist is by id shows by name and is written back by id; a picked artist is written by its id", () => {
+  const rows = [{ axis: 'artist', not: false, value: { kind: 'any_of', values: ['ar-221', 'ar-222'] } }];
+  const names = { 'ar-221': { name: 'Salamanda (1)', kind: 'artist' }, 'ar-222': { name: 'Salamanda (2)', kind: 'artist' } } as const;
+  const read = chipsOf(rows, names);
+  assert.deepEqual(
+    read.chips.map((c: { reading: { label: string } }) => c.reading.label),
+    ['Salamanda (1)', 'Salamanda (2)'],
+    'shown by name',
+  );
+  assert.deepEqual(conditionsOf(read.chips), rows, 'kept by artist');
+  const air = { term: 'Air', reading: { kind: 'artist', value: 'Air', label: 'Air', id: 'ar-a' }, others: [], how: 'by', own: false };
+  assert.deepEqual(conditionsOf([air] as never), [{ axis: 'artist', not: false, value: { kind: 'any_of', values: ['ar-a'] } }], 'picked: by its id');
+  const named = { term: 'Air', reading: { kind: 'artist', value: 'Air', label: 'Air' }, others: [], how: 'by', own: false };
+  assert.deepEqual(conditionsOf([named] as never), [{ axis: 'artist', not: false, value: { kind: 'any_of', values: ['Air'] } }], 'no id known: its name');
+  const left = chipsOf([{ axis: 'artist', not: true, value: { kind: 'any_of', values: ['ar-283'] } }], { 'ar-283': { name: 'Kettel', kind: 'artist' } });
+  assert.equal(left.chips[0].reading.label, 'Kettel', '"not Kettel" by name');
+  assert.deepEqual(conditionsOf(left.chips), [{ axis: 'artist', not: true, value: { kind: 'any_of', values: ['ar-283'] } }]);
 });

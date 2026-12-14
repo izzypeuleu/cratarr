@@ -3,6 +3,7 @@
 // found one can be ticked, and none is ticked until the owner ticks it; Add sends the ticked ones, each with the copy
 // picked for it (the chosen one unless another was).
 import { copyLine, type Candidate, type Intake, type IntakeItem, type IntakeState } from './replaceTrack';
+import { againIn } from './soulseekRules';
 
 /** States still under way: the list is asked again while any is. */
 const UNDER_WAY: ReadonlySet<IntakeState> = new Set(['queued', 'searching', 'approved', 'fetching', 'checking']);
@@ -11,21 +12,12 @@ const OVER: ReadonlySet<IntakeState> = new Set(['failed', 'added', 'refused']);
 /** Where Search now is offered: not found, or gone wrong (0.15: the server looks for it again at once). */
 export const searchable = (item: IntakeItem) => item.state === 'none' || item.state === 'failed' || item.state === 'refused';
 
-/** When it is looked for again, said as a wait from `now` (epoch s): "in 4 hours", "tomorrow", "in 6 days"; none when
- *  due. */
-export function againIn(due: number | undefined, now: number): string | null {
-  if (!due || due <= now) return null;
-  const h = Math.round((due - now) / 3600);
-  if (h < 1) return 'again within the hour';
-  if (h < 20) return `again in ${h} hour${h === 1 ? '' : 's'}`;
-  const d = Math.round(h / 24);
-  return d <= 1 ? 'again tomorrow' : `again in ${d} days`;
-}
 const setAside = (item: IntakeItem) => (item.set_aside?.length ? `${item.set_aside.length} set aside` : null);
 
 /** The copy that goes in for an item: the one picked for it while it is among its candidates, else the chosen one. */
-export function copyOf(item: IntakeItem, picked: string | undefined): Candidate | null {
-  const of = (id: string | null | undefined) => (id ? (item.candidates.find((c) => c.id === id) ?? null) : null);
+export function copyOf(item: IntakeItem, picked: number | undefined): Candidate | null {
+  // Copies are numbered from 0, the first the best (slskd::candidates): 0 is a copy, not none.
+  const of = (id: number | null | undefined) => (id == null ? null : (item.candidates.find((c) => c.id === id) ?? null));
   return of(picked) ?? of(item.chosen);
 }
 
@@ -36,7 +28,7 @@ export const tickable = (item: IntakeItem) => item.state === 'found' && item.can
 export const foundIds = (items: readonly IntakeItem[]) => items.filter(tickable).map((i) => i.id);
 
 /** Its row's line: the copy that would go in where found, else where it stands. */
-export function itemLine(item: IntakeItem, picked?: string, now = Math.floor(Date.now() / 1000)): string {
+export function itemLine(item: IntakeItem, picked?: number, now = Math.floor(Date.now() / 1000)): string {
   const said = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join(' · ');
   switch (item.state) {
     case 'queued':
@@ -75,7 +67,7 @@ export const itemTone = (item: IntakeItem): 'bad' | 'warn' | null =>
   item.state === 'refused' || item.state === 'failed' ? 'bad' : item.state === 'none' ? 'warn' : null;
 
 /** What Add sends: the ticked items that can still be taken, each with its copy (picked, else chosen). */
-export function approvePayload(items: readonly IntakeItem[], ticked: ReadonlySet<string>, picks: Readonly<Record<string, string>>): { id: string; candidate?: string }[] {
+export function approvePayload(items: readonly IntakeItem[], ticked: ReadonlySet<string>, picks: Readonly<Record<string, number>>): { id: string; candidate?: number }[] {
   return items
     .filter((i) => ticked.has(i.id) && tickable(i))
     .flatMap((i) => {

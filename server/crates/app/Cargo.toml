@@ -1,0 +1,71 @@
+[package]
+name = "cratarr-app"
+description = "Cratarr's app: playing, crates and playlists, discovery, requests, intake, the served library's routes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[features]
+# Test helpers and hooks, for the tests of the crates above: only dev-dependencies turn it on (SPLIT-PLAN 5.4).
+test-utils = ["cratarr-health/test-utils", "cratarr-search/test-utils", "dep:ts-rs"]
+
+[dependencies]
+cratarr-fetchers.workspace = true
+cratarr-sources.workspace = true
+cratarr-health.workspace = true
+cratarr-search.workspace = true
+# The record as one object (DC1a): the domain's entity, card, row and chip, worked out from what this crate reads.
+cratarr-domain.workspace = true
+# Each kind's list declared once and the one record-on rule (SCENARIOS-DC1b LK1, LC9): the filter reads them.
+cratarr-rules.workspace = true
+anyhow.workspace = true
+flate2.workspace = true
+image.workspace = true
+ipnet.workspace = true
+lofty.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+zip.workspace = true
+# SE3: named directly, the re-export chain gone
+cratarr-base.workspace = true
+cratarr-outside.workspace = true
+cratarr-core.workspace = true
+cratarr-crates.workspace = true
+cratarr-gate.workspace = true
+cratarr-incoming.workspace = true
+cratarr-listening.workspace = true
+cratarr-media.workspace = true
+cratarr-playing.workspace = true
+cratarr-playlists.workspace = true
+cratarr-records.workspace = true
+cratarr-requests.workspace = true
+cratarr-runner.workspace = true
+cratarr-served.workspace = true
+cratarr-store.workspace = true
+cratarr-catalogue.workspace = true
+cratarr-library.workspace = true
+# The page's types, for the crates above to name in theirs: test-utils only.
+ts-rs = { workspace = true, optional = true }
+
+[dev-dependencies]
+cratarr-test-utils.workspace = true
+# Radio's modes are among the page's types the tests write, and live in the rules.
+cratarr-rules = { workspace = true, features = ["ts", "made-up", "device"] }
+cratarr-health = { workspace = true, features = ["test-utils"] }
+cratarr-search = { workspace = true, features = ["test-utils"] }
+# The catalogue's counts and holds its tests read (`missing_makings_for_tests`, 0.18.1).
+cratarr-store = { workspace = true, features = ["test-utils"] }
+# The App's fake outside (G4): `Fake`, `Outside::faked`, `Serve::attach_outside`.
+cratarr-outside = { workspace = true, features = ["test-utils"] }
+cratarr-served = { workspace = true, features = ["test-utils"] }
+cratarr-domain = { workspace = true, features = ["ts"] }
+ts-rs.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

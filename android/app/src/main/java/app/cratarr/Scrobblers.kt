@@ -65,6 +65,56 @@ object Scrobblers {
     private fun way(context: Context) = if (Who.current(context) == Who.NONE) "device" else Prefs.shared(context).getString(Who.keyed(context, WAY), "device")
     private fun tracking(context: Context) = Prefs.shared(context).getBoolean(Who.keyed(context, TRACKING), true)
 
+    /** How often the server is asked for an account's tracking, at most. */
+    private const val HEARD_EVERY_MS = 60_000L
+    /** When each account's tracking was last heard from the server. */
+    private val heardAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** The account's tracking as Cratarr's server has it now, asked at most once a minute, else as the page last told it:
+     *  switched off on another device, nothing more goes out from here and what waits is let go (0.19.3). With no account,
+     *  the device's own choice. On the sender's thread (it may ask the server). */
+    private fun trackingNow(context: Context): Boolean {
+        val who = Who.current(context)
+        val now = System.currentTimeMillis()
+        if (who != Who.NONE && now - (heardAt[who] ?: 0L) >= HEARD_EVERY_MS) {
+            heard(context)?.let { on ->
+                heardAt[who] = now
+                if (on != tracking(context)) setTracking(context, on)
+            }
+        }
+        return tracking(context)
+    }
+
+    private fun setTracking(context: Context, on: Boolean) {
+        val edit = Prefs.shared(context).edit().putBoolean(Who.keyed(context, TRACKING), on)
+        if (!on) edit.remove(Who.keyed(context, QUEUE)).remove(Who.keyed(context, HANDOVER))
+        edit.apply()
+    }
+
+    /** The server's word on the account's tracking (`/api/me/settings`); null where it does not give one. */
+    private fun heard(context: Context): Boolean? = try {
+        val base = Prefs(context).serverUrl?.trimEnd('/')
+        if (base == null) null
+        else {
+            val c = Net.open(context, "$base/api/me/settings")
+            c.connectTimeout = 10_000
+            c.readTimeout = 20_000
+            val code = Net.code(context, c)
+            val body = if (code in 200..299) c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) } else null
+            c.disconnect()
+            body?.let(::trackingFrom)
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    /** Tracking in an answer of `/api/me/settings` (`{version, settings}`): on unless the account switched it off, as the page
+     *  reads it; on where it keeps no settings; null for an answer that is none. */
+    fun trackingFrom(answer: String): Boolean? = runCatching {
+        val settings = JSONObject(answer).optJSONObject("settings")
+        settings?.opt("tracking") != false
+    }.getOrNull()
+
     /** What the page shows: each service signed in to here (whose, why it stopped), and how many plays wait. */
     fun here(context: Context): JSONObject {
         val k = kept(context)
@@ -136,6 +186,7 @@ object Scrobblers {
         if (scrobbledByItsServer(context, source)) return
         val app = context.applicationContext
         sender.execute {
+            if (!trackingNow(app)) return@execute
             try {
                 if (way(app) == "device") {
                     val k = kept(app)
@@ -188,7 +239,7 @@ object Scrobblers {
     fun send(context: Context) {
         val app = context.applicationContext
         sender.execute {
-            if (!tracking(app)) return@execute
+            if (!trackingNow(app)) return@execute
             sendHere(app)
             handOver(app)
             onChanged?.invoke()

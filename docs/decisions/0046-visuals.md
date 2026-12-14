@@ -286,10 +286,10 @@ scrolls; each band its own group: Lighting, Evolution, Continuity.
 
 Three problems the owner saw: "seemingly at random big flares fill the entire screen, on some
 patterns"; "less congruence between the colours and the bands than I would wish, another slider maybe"; black specks
-appearing after playing a while on the second laptop (GTX 1650), "maybe since 56", never on the tablet.
+appearing after playing a while on a laptop with a GTX 1650, "maybe since 56", never on the tablet.
 
 **Measured first** (the real component in a lab page, steady test music, on the RTX 4060 through ANGLE on Direct3D 11,
-as Chrome draws on the second laptop; three minutes each in 16-bit and 32-bit buffers, both scanned every 30 s):
+as Chrome draws on that laptop; three minutes each in 16-bit and 32-bit buffers, both scanned every 30 s):
 
 - **The flares are the flame's geometry:** measured on the CPU each second as drawn, the flame's extent (the frame that
   holds 96 % of its points) went from 0.63 to 3.1 times the frame it was given, as its transforms turned; the screen's
@@ -297,7 +297,7 @@ as Chrome draws on the second laptop; three minutes each in 16-bit and 32-bit bu
 - **The specks:** no value not a number or infinite in either kind of buffer on the RTX. In 32-bit ones the densest
   pixels reach some 60,000 points, near a 16-bit float's largest (65,504); in 16-bit ones they stop at 2048, as rounding
   to nearest makes them. A GPU whose half-float blending rounds up (Direct3D allows it) carries them on into infinity,
-  which a fade only multiplies: black for good. That fits all three clues: the 16-bit default came with 56; the second laptop's
+  which a fade only multiplies: black for good. That fits all three clues: the 16-bit default came with 56; that laptop's
   GPU; the tablet's (16-bit, rounding to nearest) never. Not reproduced here, so made impossible rather than chased.
 
 **Now:**
@@ -313,7 +313,7 @@ as Chrome draws on the second laptop; three minutes each in 16-bit and 32-bit bu
   four seconds both buffers are copied through a pass that turns anything not a number into nothing and anything
   infinite into the most a 16-bit float holds; the display reads every sample through the same test; points' places and
   colours are tested from their bits, not with isnan (which a compiler may assume away). Should the scrub find any, the
-  panel's figure says how many times ("· 3 cleared"), which on the second laptop would confirm the cause.
+  panel's figure says how many times ("· 3 cleared"), which on that laptop would confirm the cause.
 - **Colours:** each of the flame's band transforms has its own hue, evenly round the colour wheel from a random start,
   at one lightness and chroma (OKLCH, the perceptual scale). A point's colour is a place in the colour plane, not on a
   line as before: one moving between two bands' colours goes paler on the way, never through a third band's, as it did.

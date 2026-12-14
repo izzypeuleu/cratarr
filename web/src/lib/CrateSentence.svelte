@@ -12,7 +12,7 @@
   import { curveKey, type CurveAsk } from './likeCurveAsk';
   import { hiddenLibraries } from './listFilter.svelte';
   import { prefs } from './prefs.svelte';
-  import { LIKE_MOST, TERM_KINDS, conditionsOf, countCut, cutAt, flipped, joinOf, keepsOwn, minAt, readLine, readOnto, seedsOf, sentenceOf, type Chip, type Found, type JoinKind, type Modes } from './quickCrate';
+  import { LIKE_MOST, TERM_KINDS, conditionsOf, countCut, cutAt, flipped, joinOf, keepsOwn, leavesRecords, minAt, readLine, readOnto, seedsOf, sentenceOf, type Chip, type Found, type JoinKind, type Modes } from './quickCrate';
   import QuickTermSheet from './QuickTermSheet.svelte';
 
   let {
@@ -112,13 +112,14 @@
   const saysBut = $derived(parts.some((p) => p.text === 'but not'));
   const seeds = $derived(seedsOf(chips));
   const own = $derived(keepsOwn(chips));
+  const records = $derived(leavesRecords(chips));
   const likedNames = $derived(chips.filter((c) => c.how === 'like' && c.reading.id).map((c) => c.reading.label));
 
   // The closeness curve, for what is "like", counted among the tracks the other terms (and the rest) leave, as the
   // crate counts them, its join too; asked 300 ms after a change, not again when only its cut moves.
   let curve = $state<number[] | null>(null);
   const within = $derived([...conditionsOf(chips, min, modes, count), ...rest]);
-  const curveAsk = $derived<CurveAsk>({ of: seeds, within, without: hiddenLibraries(), own, ...(joinOf(modes, 'like') === 'or' && seeds.length > 1 ? { mode: 'either' as const } : {}) });
+  const curveAsk = $derived<CurveAsk>({ of: seeds, within, without: hiddenLibraries(), own, records, ...(joinOf(modes, 'like') === 'or' && seeds.length > 1 ? { mode: 'either' as const } : {}) });
   const curveAt = $derived(curveKey(curveAsk, prefs.source || undefined));
   $effect(() => {
     void curveAt;

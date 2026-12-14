@@ -1,0 +1,184 @@
+# FINDINGS-SF guard 1: every file read and write in the server's production code, by file and pattern, with its count and its kind:
+# a library file read (music read:) or written, moved or removed (music write:), Cratarr's own data (state:), the system's (system:),
+# or the fixture library's (fixtures:), each with what it is. Read by cratarr-domain's tests/file_access.rs
+# (`every_file_read_and_write_is_listed_with_its_kind`). A new site fails, and a site gone fails until its line is lowered or taken
+# off. Pinned at the 0.19 foundation. The owner, 2026-12-03: "a clear distinction between database writing and reading
+# and file writing and reading".
+# FILE | PATTERN | COUNT | KIND (music read: / music write: / state: / system: / fixtures:)
+crates/api/src/api/playing.rs | File::open( | 1 | music read: serve, an MP3 streamed from a byte (after_id3, mp3_from)
+crates/api/src/api/records.rs | fs::read( | 2 | state: artist photos kept in the data folder
+crates/app/src/app/core/upgrade.rs | fs::copy( | 2 | state: 0.18's step, the shared folder's pictures moved to each account's (pictures_moved)
+crates/app/src/app/core/upgrade.rs | fs::remove_file( | 1 | state: 0.18's step, the shared folder's pictures moved to each account's (pictures_moved)
+crates/app/src/fixtures.rs | ::read_from( | 2 | fixtures: makes the fixture library's files (never the owner's)
+crates/app/src/fixtures.rs | File::open( | 2 | fixtures: makes the fixture library's files (never the owner's)
+crates/app/src/fixtures.rs | fs::remove_file( | 2 | fixtures: makes the fixture library's files (never the owner's)
+crates/app/src/fixtures.rs | fs::write( | 1 | fixtures: makes the fixture library's files (never the owner's)
+crates/base/src/app/library.rs | fs::read_to_string( | 1 | state: the id stores read at start
+crates/base/src/app/retention_protected.rs | fs::read_to_string( | 1 | state: the retention pass's protected list
+crates/base/src/app/shelf.rs | fs::read( | 1 | state: the shelf's details file
+crates/base/src/app/shelf.rs | fs::rename( | 1 | state: the shelf's details file
+crates/base/src/app/shelf.rs | fs::write( | 1 | state: the shelf's details file
+crates/base/src/app/sync.rs | fs::remove_file( | 1 | music write: a copy removed from Music (remove_copy), the servers told
+crates/base/src/export.rs | File::create( | 1 | state: export's work file (a converted form)
+crates/base/src/export.rs | File::open( | 2 | music read: export, the track's file (or its converted form) into the zip
+crates/base/src/export.rs | fs::remove_file( | 2 | state: export's work files cleared
+crates/base/src/fixtures_base.rs | fs::write( | 1 | fixtures: writes a fixture file
+crates/base/src/opus_copy_base.rs | Probe::open( | 1 | music read: convert, the source's tags for an Opus copy's comments (its title the shown one)
+crates/base/src/opus_copy_base.rs | fs::read( | 1 | music read: cover, the folder's cover file for an Opus copy (cover_comment)
+crates/base/src/stream_forms_base.rs | File::create( | 1 | state: an MP3 stream form, made beside the cache
+crates/base/src/stream_forms_base.rs | Probe::open( | 1 | music read: convert, the source's ID3 for an MP3 form (its title the shown one)
+crates/catalogue/src/id3.rs | File::open( | 1 | music read: scan, an ID3 tag read by hand
+crates/catalogue/src/tags.rs | ::read_from( | 5 | music read: scan, the tags
+crates/catalogue/src/tags.rs | OpenOptions::new( | 1 | music write: a FLAC's seek table made padding in place (flac_drop_seektable)
+crates/catalogue/src/tags.rs | Probe::open( | 1 | music read: scan, the tags
+crates/catalogue/src/tags.rs | open_for_parts( | 3 | music read: scan, the tags
+crates/core/src/memwatch.rs | fs::read_to_string( | 7 | system: /proc (memory)
+crates/core/src/memwatch.rs | fs::write( | 1 | system: /proc (memory)
+crates/core/src/mounts.rs | OpenOptions::new( | 1 | music write: a probe file made and removed at once in a library folder (writable)
+crates/core/src/mounts.rs | fs::read_to_string( | 1 | system: /proc/self/mountinfo
+crates/core/src/mounts.rs | fs::remove_file( | 1 | music write: the probe file removed (writable)
+crates/core/src/web.rs | fs::read( | 2 | state: the page's files and build.json
+crates/crates/src/app/crates.rs | fs::read( | 1 | state: a crate's picture
+crates/crates/src/app/crates.rs | fs::remove_file( | 1 | state: a crate's picture
+crates/crates/src/app/crates.rs | fs::rename( | 1 | state: a crate's picture
+crates/crates/src/app/crates.rs | fs::write( | 1 | state: a crate's picture
+crates/gate/src/covers_inside.rs | OpenOptions::new( | 1 | music write: the gate, a cover file written into a record's folder
+crates/gate/src/covers_inside.rs | fs::read( | 1 | music read: cover, the folder's cover file put inside the tracks
+crates/gate/src/covers_inside.rs | fs::remove_file( | 1 | music write: the gate, a cover file replaced
+crates/gate/src/moves.rs | File::open( | 6 | music read: the gate's moves, a copy compared and synced
+crates/gate/src/moves.rs | OpenOptions::new( | 1 | music write: the gate's moves (copy, link, rename, remove)
+crates/gate/src/moves.rs | fs::copy( | 2 | music write: the gate's moves (copy, link, rename, remove)
+crates/gate/src/moves.rs | fs::hard_link( | 1 | music write: the gate's moves (copy, link, rename, remove)
+crates/gate/src/moves.rs | fs::remove_file( | 9 | music write: the gate's moves (copy, link, rename, remove)
+crates/gate/src/moves.rs | fs::rename( | 1 | music write: the gate's moves (copy, link, rename, remove)
+crates/gate/src/moves.rs | fs::write( | 1 | music write: a 64 KB test file made and removed at once in a library folder (shares)
+crates/gate/src/retag.rs | ::read_from( | 2 | music read: the gate, a copy's tags read before writing
+crates/gate/src/retag.rs | File::open( | 3 | music read: the gate, a copy opened for its tags
+crates/gate/src/retag.rs | Probe::open( | 1 | music read: the gate, the track's kind
+crates/gate/src/retag.rs | fs::copy( | 1 | music write: the gate, a retag written to a copy and put in place
+crates/gate/src/retag.rs | fs::remove_file( | 1 | music write: the gate, a retag written to a copy and put in place
+crates/gate/src/retag.rs | fs::rename( | 1 | music write: the gate, a retag written to a copy and put in place
+crates/gate/src/trash.rs | fs::rename( | 4 | music write: the gate, a file to the trash and back
+crates/incoming/src/analysis/batch.rs | File::open( | 1 | state: the analysis batch's results file
+crates/incoming/src/analysis/batch.rs | OpenOptions::new( | 1 | state: the analysis batch's results file
+crates/incoming/src/app/beat_this.rs | fs::read_to_string( | 1 | state: Beat This's inbox files
+crates/incoming/src/app/beat_this.rs | fs::remove_file( | 1 | state: Beat This's inbox files
+crates/incoming/src/app/beat_this.rs | fs::rename( | 1 | state: Beat This's inbox files
+crates/incoming/src/app/beat_this.rs | fs::write( | 1 | state: Beat This's inbox files
+crates/incoming/src/app/covers.rs | fs::copy( | 2 | music write: a cover change, the folder's cover file kept for Undo and put back
+crates/incoming/src/app/covers.rs | fs::read( | 4 | state: a cover change's kept files (kept.json, new, old-inside) for Undo
+crates/incoming/src/app/covers.rs | fs::remove_file( | 2 | state: a cover change's kept files (kept.json, new, old-inside) for Undo
+crates/incoming/src/app/covers.rs | fs::write( | 4 | state: a cover change's kept files (kept.json, new, old-inside) for Undo
+crates/incoming/src/app/file_runs.rs | File::open( | 1 | music read: a file run, the file's tags before writing
+crates/incoming/src/app/file_runs.rs | fs::copy( | 2 | music write: a file run, the file kept first and given back
+crates/incoming/src/app/file_runs.rs | fs::remove_file( | 1 | music write: a file run, the file kept first and given back
+crates/incoming/src/app/incoming/queue.rs | fs::read( | 1 | state: Incoming's job queue
+crates/incoming/src/app/incoming/queue.rs | fs::rename( | 1 | state: Incoming's job queue
+crates/incoming/src/app/incoming/queue.rs | fs::write( | 1 | state: Incoming's job queue
+crates/incoming/src/app/incoming/replace.rs | fs::read( | 1 | music read: cover, the old copy's cover file kept as the record's (keep_cover)
+crates/incoming/src/app/incoming/replace.rs | fs::remove_file( | 1 | music write: Replace, a half-placed file taken back
+crates/incoming/src/app/length_fixes.rs | OpenOptions::new( | 2 | music write: a length fix written into the file (its copy kept first)
+crates/incoming/src/app/length_fixes.rs | fs::copy( | 1 | music write: a length fix written into the file (its copy kept first)
+crates/incoming/src/app/length_fixes.rs | fs::read( | 1 | music write: a length fix written into the file (its copy kept first)
+crates/incoming/src/app/length_fixes.rs | fs::write( | 1 | music write: a length fix written into the file (its copy kept first)
+crates/incoming/src/app/step_018.rs | fs::read( | 2 | state: 0.18's step, the bulk queue's file kept and set aside
+crates/incoming/src/app/step_018.rs | fs::rename( | 2 | state: 0.18's step, the bulk queue's file kept and set aside
+crates/listening/src/app/plays.rs | fs::read_to_string( | 1 | state: the plays file taken in once
+crates/listening/src/app/plays.rs | fs::remove_file( | 1 | state: the plays file taken in once
+crates/listening/src/app/resume.rs | fs::read( | 1 | state: the resume points
+crates/listening/src/app/resume.rs | fs::remove_file( | 1 | state: the resume points
+crates/listening/src/app/resume.rs | fs::write( | 1 | state: the resume points
+crates/media/src/analysis/mod.rs | File::open( | 1 | music read: decode, the analysis
+crates/media/src/analysis/mod.rs | open_for_parts( | 1 | music read: decode, the analysis
+crates/media/src/analysis/reads.rs | File::open( | 2 | music read: decode, the analysis' reads (open, open_for_parts)
+crates/media/src/analysis/reads.rs | open_for_parts( | 1 | music read: decode, the analysis' reads (open, open_for_parts)
+crates/media/src/convert.rs | ::read_from( | 1 | music read: convert, the source's FLAC tags
+crates/media/src/convert.rs | File::create( | 1 | music write: convert, a converted file made and put in place
+crates/media/src/convert.rs | File::open( | 3 | music read: convert, the source decoded (and the output synced)
+crates/media/src/convert.rs | OpenOptions::new( | 1 | music write: convert, a converted file made and put in place
+crates/media/src/convert.rs | Probe::open( | 2 | music read: convert, the source's kind and tags
+crates/media/src/convert.rs | fs::remove_file( | 1 | music write: convert, a converted file made and put in place
+crates/media/src/convert.rs | fs::rename( | 1 | music write: convert, a converted file made and put in place
+crates/media/src/covers.rs | fs::read( | 1 | music read: cover, a record's cover file served
+crates/media/src/serve/art.rs | Probe::open( | 1 | music read: cover, the picture inside a track
+crates/media/src/serve/art.rs | fs::read( | 1 | state: the art cache
+crates/media/src/serve/art.rs | fs::remove_file( | 1 | state: the art cache
+crates/media/src/serve/art.rs | fs::rename( | 1 | state: the art cache
+crates/media/src/serve/art.rs | fs::write( | 1 | state: the art cache
+crates/playing/src/app/device_covers.rs | fs::read( | 2 | state: a device's covers
+crates/playing/src/app/device_covers.rs | fs::remove_file( | 2 | state: a device's covers
+crates/playing/src/app/device_covers.rs | fs::rename( | 1 | state: a device's covers
+crates/playing/src/app/device_covers.rs | fs::write( | 1 | state: a device's covers
+crates/playing/src/app/playon.rs | OpenOptions::new( | 1 | state: Play On's settings and queues files
+crates/playing/src/app/playon.rs | fs::copy( | 2 | state: Play On's settings and queues files, and saved queues not all read kept aside (queues.unread.json)
+crates/playing/src/app/playon.rs | fs::read_to_string( | 2 | state: Play On's settings and queues files
+crates/playing/src/app/playon.rs | fs::rename( | 1 | state: Play On's settings and queues files
+crates/playing/src/opus_copies.rs | File::create( | 1 | state: the Opus copies' cache (its files and headers)
+crates/playing/src/opus_copies.rs | File::open( | 1 | state: the Opus copies' cache (its files and headers)
+crates/playing/src/opus_copies.rs | fs::read( | 1 | state: the Opus copies' cache (its files and headers)
+crates/playing/src/opus_copies.rs | fs::remove_file( | 4 | state: the Opus copies' cache (its files and headers)
+crates/playing/src/opus_copies.rs | fs::rename( | 1 | state: the Opus copies' cache (its files and headers)
+crates/playing/src/opus_copies.rs | fs::write( | 1 | state: the Opus copies' cache (its files and headers)
+crates/playing/src/stream.rs | File::open( | 3 | music read: serve, a track decoded or read for a stream
+crates/playlists/src/app/playlists.rs | fs::read( | 1 | state: the playlists' last-written file
+crates/playlists/src/app/playlists.rs | fs::rename( | 1 | state: the playlists' last-written file
+crates/playlists/src/app/playlists.rs | fs::write( | 1 | state: the playlists' last-written file
+crates/records/src/app/artists.rs | fs::read( | 1 | state: artist photos
+crates/records/src/app/artists.rs | fs::write( | 1 | state: artist photos
+crates/records/src/app/cover_cache.rs | fs::read( | 3 | state: the cover cache
+crates/records/src/app/cover_cache.rs | fs::read_to_string( | 1 | state: the cover cache
+crates/records/src/app/cover_cache.rs | fs::remove_file( | 1 | state: the cover cache
+crates/records/src/app/cover_cache.rs | fs::rename( | 2 | state: the cover cache
+crates/records/src/app/cover_cache.rs | fs::write( | 3 | state: the cover cache
+crates/requests/src/app/soulseek.rs | fs::copy( | 3 | music write: Soulseek, a fetched file copied into its place (and soulseek.json kept for a rollback)
+crates/requests/src/app/soulseek.rs | fs::read( | 2 | state: Soulseek's queue (soulseek.json) and set-aside notes (why.json)
+crates/requests/src/app/soulseek.rs | fs::rename( | 4 | state: Soulseek's queue (soulseek.json) and set-aside notes (why.json)
+crates/requests/src/app/soulseek.rs | fs::write( | 2 | state: Soulseek's queue (soulseek.json) and set-aside notes (why.json)
+crates/requests/src/app/soulseek/held.rs | fs::copy( | 1 | music write: Soulseek, a passing fetched file held in the data folder (copied where it cannot be moved)
+crates/requests/src/app/soulseek/held.rs | fs::remove_file( | 1 | music write: Soulseek, a passing fetched file held in the data folder (the copy's source removed)
+crates/requests/src/app/soulseek/held.rs | fs::rename( | 1 | music write: Soulseek, a passing fetched file held in the data folder (moved)
+crates/requests/src/app/track_fetch.rs | Probe::open( | 1 | music read: a fetched track's tags checked
+crates/requests/src/app/track_fetch.rs | fs::copy( | 4 | music write: a fetched track placed, set aside with a note (<name>.why.txt), or taken back; its Undo record
+crates/requests/src/app/track_fetch.rs | fs::read( | 1 | state: a placement's Undo record
+crates/requests/src/app/track_fetch.rs | fs::remove_file( | 3 | music write: a fetched track placed, set aside with a note (<name>.why.txt), or taken back; its Undo record
+crates/requests/src/app/track_fetch.rs | fs::rename( | 3 | music write: a fetched track placed, set aside with a note (<name>.why.txt), or taken back; its Undo record
+crates/requests/src/app/track_fetch.rs | fs::write( | 2 | music write: a fetched track placed, set aside with a note (<name>.why.txt), or taken back; its Undo record
+crates/requests/src/fixtures/gate.rs | ::read_from( | 1 | fixtures: the gate's fixture files
+crates/requests/src/fixtures/gate.rs | File::open( | 1 | fixtures: the gate's fixture files
+crates/requests/src/fixtures/gate.rs | fs::remove_file( | 1 | fixtures: the gate's fixture files
+crates/requests/src/fixtures/gate.rs | fs::write( | 1 | fixtures: the gate's fixture files
+crates/served/src/serve/access.rs | OpenOptions::new( | 1 | state: the access file
+crates/served/src/serve/backup_list_write.rs | File::create( | 1 | state: the backup's list of shared copies (backup-shared-copies.txt)
+crates/served/src/serve/backup_list_write.rs | fs::remove_file( | 1 | state: the backup's list of shared copies (backup-shared-copies.txt)
+crates/served/src/serve/backup_list_write.rs | fs::rename( | 1 | state: the backup's list of shared copies (backup-shared-copies.txt)
+crates/served/src/serve/files.rs | File::open( | 1 | music read: serve, a track's file sent as it is
+crates/served/src/serve/ldap.rs | OpenOptions::new( | 1 | state: LDAP's settings and verifiers
+crates/served/src/serve/ldap.rs | fs::read_to_string( | 4 | state: LDAP's settings and verifiers
+crates/served/src/serve/ldap.rs | fs::rename( | 1 | state: LDAP's settings and verifiers
+crates/served/src/serve/mod.rs | fs::read( | 1 | music read: cover, the picture at a folder (its cover file, else inside its first file)
+crates/served/src/serve/users.rs | OpenOptions::new( | 1 | state: the users file
+crates/served/src/serve/users.rs | fs::read_to_string( | 1 | state: the users file
+crates/served/src/serve/users.rs | fs::rename( | 1 | state: the users file
+crates/store/src/app/audiomuse.rs | fs::read_to_string( | 1 | state: AudioMuse's import file
+crates/store/src/catalogue/library_ids.rs | fs::read( | 2 | state: the library ids and queues files
+crates/store/src/catalogue/library_ids.rs | fs::rename( | 1 | state: the library ids and queues files
+crates/store/src/catalogue/library_ids.rs | fs::write( | 1 | state: the library ids and queues files
+crates/store/src/catalogue/signals.rs | fs::remove_file( | 2 | state: the catalogue's compaction
+crates/store/src/catalogue/signals.rs | fs::rename( | 1 | state: the catalogue's compaction
+crates/store/src/crates.rs | fs::copy( | 2 | state: the crates file
+crates/store/src/crates.rs | fs::read( | 1 | state: the crates file
+crates/store/src/crates.rs | fs::rename( | 1 | state: the crates file
+crates/store/src/crates.rs | fs::write( | 1 | state: the crates file
+crates/store/src/moved.rs | File::create( | 1 | state: the data folder's files moved and rewritten (0.16's move)
+crates/store/src/moved.rs | fs::read_to_string( | 1 | state: the data folder's files moved and rewritten (0.16's move)
+crates/store/src/moved.rs | fs::rename( | 2 | state: the data folder's files moved and rewritten (0.16's move)
+crates/store/src/playlists.rs | fs::read( | 1 | music write: a playlist's .m3u file in the playlist folder
+crates/store/src/playlists.rs | fs::remove_file( | 1 | music write: a playlist's .m3u file in the playlist folder
+crates/store/src/playlists.rs | fs::rename( | 1 | music write: a playlist's .m3u file in the playlist folder
+crates/store/src/playlists.rs | fs::write( | 2 | music write: a playlist's .m3u file in the playlist folder
+crates/store/src/settings.rs | OpenOptions::new( | 1 | state: the settings file
+crates/store/src/settings.rs | fs::read_to_string( | 3 | state: the settings file
+crates/store/src/settings.rs | fs::rename( | 1 | state: the settings file
+src/main.rs | ::read_from( | 1 | state: the server's switches read from the user data at the start (switches::read_from; no file of its own)
+src/sizes.rs | fs::read_to_string( | 1 | state: --sizes, the control key file it is handed (a copy of a data folder)
+src/sizes.rs | fs::remove_file( | 1 | state: --sizes, its own report file made anew

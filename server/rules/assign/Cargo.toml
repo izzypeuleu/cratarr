@@ -1,0 +1,23 @@
+[package]
+name = "cratarr-assign"
+version = "0.1.0"
+edition = "2024"
+description = "A record's tracklist paired one for one with a copy's files: the rules' assignment, the solver and serde alone"
+license = "AGPL-3.0-or-later"
+publish = false
+
+# Its own crate so it holds nothing to read with (SCENARIOS-S3 K3, PAIR01.8): the solver and serde are its only dependencies, so
+# Cargo refuses it a store, an app, a database or a runtime; `no_std` refuses it a file, a clock and a thread.
+# Named by the domain and the store, beside the rules (the crate graph); check-wasm builds it for the page's WebAssembly.
+[dependencies]
+# The assignment solver, integer costs and rectangles, MIT or Apache-2.0 (DOMAIN-CORE B.3). Pure, so it builds for
+# wasm32-unknown-unknown and rules-ffi alike.
+pathfinding = "=4.16.0"
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+# The rules' seeded generator, for the order-free check's shuffles.
+cratarr-rules = { path = ".." }
+
+[lints]
+workspace = true

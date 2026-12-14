@@ -16,12 +16,13 @@ test('every wait goes through Asking or PageLoading, which say what it waits for
 });
 
 test("a sheet's steps have none either", () => {
-  for (const step of ['TempoStep.svelte', 'PlaylistAbout.svelte', 'PlaylistsStep.svelte', 'WordsStep.svelte']) assert.doesNotMatch(read(step), /<MarkLoader/);
+  // TempoStep went with Adjust BPM (SCENARIOS-DC1b TK7).
+  for (const step of ['PlaylistAbout.svelte', 'PlaylistsStep.svelte', 'WordsStep.svelte']) assert.doesNotMatch(read(step), /<MarkLoader/);
 });
 
 test('Asking is never larger than a loader where it is', () => {
   assert.match(read('Asking.svelte'), /most = loaderSizeIn\(el\)/);
-  assert.match(read('Asking.svelte'), /<MarkLoader size=\{Math\.min\(size, most\)\} \/>/);
+  assert.match(read('Asking.svelte'), /<MarkLoader size=\{Math\.min\(size, most\)\} \{moving\} \/>/);
 });
 
 // What a list's place says before its answer: the wait, never its emptiness.

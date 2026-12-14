@@ -1,10 +1,9 @@
 // A request as every view reads it (W5, W12; lib/requestState): its state as the server works it out, in words, its fill, its
-// cover's mark, Hand over again where the server says; a record not had's page says where its request stands.
+// cover's mark, Hand over again where the server says.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 const { cardStanding, fillOf, handOverAgain, isOpen, markOfState, requestOpen, standing, standingTone } = await import('../src/lib/requestState.ts');
-const { notHadPage } = await import('../src/lib/recordNotHad.ts');
 
 const said = (t: number) => `at ${t}`;
 const r = (state: Record<string, unknown> | null, extra: Record<string, unknown> = {}) => ({ status: 'approved', at: 5, ...(state ? { state: state as never } : {}), ...extra });
@@ -21,7 +20,8 @@ test("each state in its words, from the server's state", () => {
   assert.equal(standing(r({ state: 'wanted', soulseek: { state: 'searching' } }), said), 'Soulseek is looking for it');
   assert.equal(standing(r({ state: 'wanted', soulseek: { state: 'waiting', why: "Bandcamp didn't answer" } }), said), "Bandcamp didn't answer");
   assert.equal(standing(r({ state: 'wanted' }, { fetched: 'Handed to Lidarr' }), said), 'Handed to Lidarr');
-  assert.equal(standing(r({ state: 'wanted' }), said), 'Approved');
+  // SD3: never an approval word; the server's own words for a Want under way.
+  assert.equal(standing(r({ state: 'wanted' }), said), 'On its way');
 });
 
 test('a fetch fills from Lidarr or Soulseek, the further; a card never says the fetcher\'s own words', () => {
@@ -29,7 +29,7 @@ test('a fetch fills from Lidarr or Soulseek, the further; a card never says the 
   assert.equal(fillOf(fetching.state), 0.4);
   assert.equal(standing(fetching, said), 'Being fetched · 40%');
   assert.equal(fillOf(r({ state: 'arrived' }).state), null);
-  assert.equal(cardStanding(r({ state: 'wanted' }, { fetched: 'Handed to Lidarr' }), said), 'Approved');
+  assert.equal(cardStanding(r({ state: 'wanted' }, { fetched: 'Handed to Lidarr' }), said), 'On its way');
   assert.equal(cardStanding(r({ state: 'waiting_for_approval' }, { status: 'pending' }), said), 'Requested');
   assert.equal(cardStanding(r({ state: 'wanted' }, { fetched: 'Not handed over: Lidarr is down' }), said), '');
 });
@@ -83,10 +83,6 @@ test('a Want that waits for room or for space, and a delivered one, in words: bo
   assert.equal(standing(r({ state: 'waiting_for_room', used: 0, room: 0 }), said), 'Waits for room');
 });
 
-test("a record not had's page says where its open request stands", () => {
-  assert.deepEqual(notHadPage({ request: r({ state: 'partly_there', has: 3, of: 9 }) }, said).lines, [{ kind: 'request', text: 'Partly there · 3 of 9' }]);
-  assert.deepEqual(notHadPage({ request: r({ state: 'declined' }) }, said).lines, []);
-});
 
 // RF18 (the review of run 13, RM3): Take back is its asker's again, as the server's `cancel` allows.
 const { mayTakeBack } = await import('../src/lib/requestState.ts');

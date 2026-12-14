@@ -359,3 +359,28 @@ the handover's stop to it was a plain stop, so neither it nor a screen driving i
   - its shared visuals (0046);
   - its sleep timer (cleared on the player left);
   - an announcement to it while it shows where its music went, and a guest host named as a player, go there too.
+
+## Amendment, 2026-12-04: Add to queue goes to the end
+
+The owner, by question, after meeting it on staging: Play next and Add to queue must always be two different places. With
+nothing added by hand waiting, "add to end" of the hand lane put tracks right after the playing one, where Play next puts
+them.
+
+- **Play next** stays: right after the playing track, the newest batch first.
+- **Add to queue** goes to the end: after everything queued, the rest of the album or playlist included; Autoplay's and
+  Radio's tails still come after it.
+- One rule decides the place for every player (the rules crate's `add_place`); the page and the app use it, never a copy
+  of their own.
+- **Play is play now** (the owner, the same day, by question): Play on an album or playlist plays it at once and keeps
+  what was already queued, as one track's Play does since 2026-11-02. Its tracks go in right after the playing one and
+  start; everything that was queued after (Play next's, the previous album's rest, Add to queue's) stays after them, in
+  its order. This replaces "playing something new replaces the context".
+- **The history holds only what played** (the owner, the same day, by question). The tracks before the playing one are
+  tracks that played (a skipped track played, however briefly); no edit ever puts a track there that did not.
+  - Played from its track k, an album or playlist goes in from track k on; the tracks before k are left out.
+  - A tap on a later track in the queue plays it now: the tracks jumped over stay upcoming, right after it, in their
+    order.
+- **A track's tap plays that track alone** (the owner, the same day): in any list of tracks (a record, a playlist, a crate,
+  a search's results), a tap plays the one track now and keeps the queue, as a track's Play. Playing the list from that
+  track (from track k, above) is a step in the track's menu sheet only. This replaces "a tap plays from a track" (0023,
+  0024, 0025). The queue sheet's own tap stays the jump above.

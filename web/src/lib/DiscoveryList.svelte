@@ -16,6 +16,8 @@
   import { albumSubject, viewOver } from './panel.svelte';
   import { matchesSearch, searchNone } from './pageView.svelte';
   import { toast } from './toast.svelte';
+  import { missingKey, missingLine, missingOpenable } from './missingRows';
+  import { openNotHad } from './albums.svelte';
   import { withUndo } from './undo.svelte';
 
   let { kind }: { kind: 'missing' | 'excluded' } = $props();
@@ -34,7 +36,7 @@
     load();
   });
 
-  const shownMissing = $derived((missing?.albums ?? []).filter((a) => matchesSearch(a.title, a.artist)));
+  const shownMissing = $derived((missing?.albums ?? []).filter((a) => matchesSearch(a.title, a.credit)));
   const shownExcluded = $derived((excluded?.albums ?? []).filter((a) => matchesSearch(a.album, a.artist)));
   const shownArtists = $derived((excluded?.artists ?? []).filter((a) => matchesSearch(a.artist)));
   // The page's words leaving none of the list (decision 0095): said from the magnifier.
@@ -47,8 +49,8 @@
   );
   const when = (secs: number) => new Date(secs * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 
-  // A missing album opened: its record's page (C54).
-  const open = (a: MissingAlbum) => viewOver(albumSubject('cratarr', a.record));
+  // A missing album opened: its record's page (C54); a list row no record holds by its references, its record made first.
+  const open = (a: MissingAlbum) => (a.id ? viewOver(albumSubject('cratarr', a.id)) : openNotHad(missingOpenable(a)).catch((e) => toast.fail(e, "It couldn't be opened")));
 
   // An exclusion's menu: Take back (the album suggested again; an artist's every "no" gone), with Undo's word.
   let excludedMenu = $state<{ title: string; sub: string; what: { key: string } | { artist: string } } | null>(null);
@@ -74,11 +76,11 @@
   {:else}
     <p class="note">From the lists of {missing.artists} of your artists at MusicBrainz, Discogs and Bandcamp.</p>
     <ul class="rows">
-      {#each shownMissing as a (a.record)}
+      {#each shownMissing as a (missingKey(a))}
         <li>
           <Row size="large" title={a.title} label={`Open ${a.title}`} onclick={() => open(a)}>
             {#snippet front()}<span class="art"><Cover src={a.cover} /><CoverStatus mark={a.request ?? null} small /></span>{/snippet}
-            {#snippet sub()}{a.artist}{a.year ? ` · ${a.year}` : ''}{a.kind && a.kind !== 'Album' ? ` · ${a.kind}` : ''}{/snippet}
+            {#snippet sub()}{missingLine(a)}{/snippet}
           </Row>
         </li>
       {/each}

@@ -13,7 +13,13 @@ import { isDiscoverMode, isSpotifyView, type DiscoverMode } from './discoverMode
 import type { Condition } from './api';
 import { FACTS, type FactId } from './facts';
 import { layeredRows } from './recordTypeRules';
+import { placeKeysOf } from './lists';
+import type { ArtistOrderKey } from './generated/ArtistOrderKey';
+import type { CrateOrderKey } from './generated/CrateOrderKey';
+import type { PlaylistOrderKey } from './generated/PlaylistOrderKey';
+import type { RecordOrderKey } from './generated/RecordOrderKey';
 import { savedOutput } from './player/commands';
+import type { CardLayout } from './cardLayout';
 
 /** The bands' Speed (lib/BandSlider): Ultra slow to Radical, times each look's own pace (Radical: four times the first
  *  Lively, Ultra slow a seventh of the first Calm; the owner, 2026-10-24). */
@@ -137,7 +143,7 @@ export type Prefs = {
   /** Index into a menu's playlists' widths (LIST_WIDTHS, Add to playlist): one column by default. */
   listZoom: number;
   /** A menu's playlists' order (its header, LIST_ORDERS), either way round. */
-  listOrder: PlaylistOrder;
+  listOrder: PlaylistOrderKey;
   listDown: boolean;
   /** The full player's row under the title (the owner, 2026-10-19): shown at all, and the facts it shows beside its info
    *  button, in the user's order (lib/trackFacts; none at first). */
@@ -273,6 +279,12 @@ export type Prefs = {
   settingsPart: string;
   /** The Health problem last open beside its list. */
   healthPart: string;
+  /** Settings' page shown whole (Advanced) or only its Basic rows (CU22, CU23): this device's, kept apart from the panel's
+   *  (0.19.1, the owner, 2026-12-08: per device, as the layout is; an account's would need reconciling across devices). None
+   *  held yet: Advanced, so nothing hides before this device says (Q5). */
+  settingsAdvanced: boolean | null;
+  /** The same for Settings in the panel, this device's, apart from the page's. */
+  settingsAdvancedPanel: boolean | null;
   /** Each kind of list's columns in the owner's order (decision 0042, lib/columns), by id. */
   columns: Partial<Record<string, string[]>>;
   /** Where music plays (decisions 0022, 0031): in this browser or app (`local`), or on one of Cratarr's own players by
@@ -287,17 +299,17 @@ export type Prefs = {
   /** The album lists (Incoming, Collection): rows or a grid of covers, and the size (an index into their widths). */
   albumLayout: AlbumLayout;
   albumZoom: number;
+  /** The Library's row and tile as placed by hand (APP-2, the View sheet's card editor at Advanced), each as kept: read through
+   *  lib/cardLayout's cardOf, so one kept by an older page is made sound; none, the default. This device's, as the layout is. */
+  albumCards: Partial<Record<CardLayout, unknown>>;
   /** The Library's order (decision 0034), and each page list's order turned round (descending), and Playlists' and
    *  Crates' own order. */
-  libraryOrder: CollectionOrder;
+  libraryOrder: RecordOrderKey;
   libraryDown: boolean;
   /** Classical's composers' order (lib/ComposerList), and turned round. */
-  composerOrder: ComposerOrder;
+  composerOrder: ArtistOrderKey;
   composerDown: boolean;
-  /** Downloads' order (the Library's orders), and turned round. */
-  downloadsOrder: CollectionOrder;
-  downloadsDown: boolean;
-  playlistOrder: PlaylistOrder;
+  playlistOrder: PlaylistOrderKey;
   playlistDown: boolean;
   /** The Playlists page as chips or as a table (decision 0042). */
   playlistLayout: 'chips' | 'table';
@@ -307,7 +319,7 @@ export type Prefs = {
   /** The queue sheet's tracks asked for shown or hidden (0.10), as chosen on this device; null: shown while others
    *  may follow this account (lib/queueRequests). */
   queueRequestsShown: boolean | null;
-  crateOrder: CrateOrder;
+  crateOrder: CrateOrderKey;
   crateDown: boolean;
   /** The panel's track lists' order, per kind of list (decision 0060). */
   panelSorts: Partial<Record<PanelKind, ListSort>>;
@@ -325,15 +337,13 @@ export type Prefs = {
 export type AlbumLayout = 'rows' | 'grid' | 'table' | 'flow';
 /** How long the screen is left alone before the visuals open by themselves (ms). */
 export const VISUALS_AFTER = [30_000, 60_000, 120_000, 300_000, 600_000];
-export type CollectionOrder = 'artist' | 'title' | 'year' | 'added' | 'plays' | 'played' | 'rating' | 'quality' | 'tracks' | 'length';
-export type ComposerOrder = 'name' | 'records';
-const COLLECTION_ORDERS: readonly CollectionOrder[] = ['artist', 'title', 'year', 'added', 'plays', 'played', 'rating', 'quality', 'tracks', 'length'];
+// The saved orders a list takes, its kind's in the one table (lib/lists): a key the table does not hold is never kept.
+const COLLECTION_ORDERS = placeKeysOf<RecordOrderKey>('library');
+const COMPOSER_ORDERS = placeKeysOf<ArtistOrderKey>('composers');
 /** The Playlists page's orders (lib/playlistOrder); `playing` (those holding the item first) is a menu's only. */
-export type PlaylistOrder = 'name' | 'tracks' | 'length' | 'lastPlayed' | 'missing' | 'playing';
-const PLAYLIST_ORDERS: readonly PlaylistOrder[] = ['name', 'tracks', 'length', 'lastPlayed', 'missing'];
-const LIST_ORDERS: readonly PlaylistOrder[] = ['name', 'tracks', 'playing'];
-export type CrateOrder = 'own' | 'name' | 'tracks' | 'length' | 'unplayed' | 'newWeek';
-const CRATE_ORDERS: readonly CrateOrder[] = ['own', 'name', 'tracks', 'length', 'unplayed', 'newWeek'];
+const PLAYLIST_ORDERS = placeKeysOf<PlaylistOrderKey>('playlists');
+const LIST_ORDERS = placeKeysOf<PlaylistOrderKey>('add_to_playlist');
+const CRATE_ORDERS = placeKeysOf<CrateOrderKey>('crates');
 /** The panel's kinds of track list, each with its own remembered order and filter (decision 0060: per kind, not per
  *  list). */
 export type PanelKind = 'playlist' | 'crate' | 'album' | 'artist';
@@ -517,6 +527,8 @@ export const DEFAULTS: Prefs = {
   navFolded: false,
   settingsPart: '',
   healthPart: '',
+  settingsAdvanced: null,
+  settingsAdvancedPanel: null,
   columns: {},
   // This browser (it falls back to a player where a browser cannot play): Cratarr's own source has no server-side
   // player, which a page's first play went to, and failed (2026-10-16).
@@ -526,13 +538,12 @@ export const DEFAULTS: Prefs = {
   relatedFilterOpen: true,
   albumLayout: 'rows',
   albumZoom: 2,
+  albumCards: {},
   // Newest first, as Incoming always showed, so a new arrival is on top.
   libraryOrder: 'added',
   libraryDown: true,
   composerOrder: 'name',
   composerDown: false,
-  downloadsOrder: 'artist',
-  downloadsDown: false,
   playlistOrder: 'name',
   playlistDown: false,
   playlistLayout: 'chips',
@@ -574,8 +585,18 @@ function read(): Prefs {
 
 /** The preferences in `kept` (JSON: this device's copy, or one of them from the account, `fromSaved`), each as
  *  understood: one missing, or not understood, is its default. */
+/** The yes-or-no choices none held yet leaves open (Settings' Basic or Advanced, the page's and the panel's): each taken where
+ *  kept as one. */
+const CHOICES = ['settingsAdvanced', 'settingsAdvancedPanel'] as const;
+function takeChoices(saved: Record<string, unknown>, p: Prefs) {
+  for (const k of CHOICES) {
+    const v = saved[k];
+    if (typeof v === 'boolean') p[k] = v;
+  }
+}
+
 function parse(kept: string | null): Prefs {
-  const p = { ...DEFAULTS, signals: { ...DEFAULTS.signals }, pinned: [] as string[], hiddenLibraries: [] as string[], panelSorts: {}, crateViews: {}, filters: {}, groupLast: {}, crateDrafts: {} } as Prefs;
+  const p = { ...DEFAULTS, signals: { ...DEFAULTS.signals }, pinned: [] as string[], hiddenLibraries: [] as string[], panelSorts: {}, crateViews: {}, filters: {}, groupLast: {}, crateDrafts: {}, albumCards: {} } as Prefs;
   try {
     const saved = JSON.parse(kept ?? 'null');
     if (saved && typeof saved === 'object') {
@@ -598,8 +619,7 @@ function parse(kept: string | null): Prefs {
       if (['rows', 'grid', 'table', 'flow'].includes(saved.albumLayout)) p.albumLayout = saved.albumLayout;
       if (Number.isInteger(saved.albumZoom) && saved.albumZoom >= 0 && saved.albumZoom < ZOOM_STEPS) p.albumZoom = saved.albumZoom;
       if (COLLECTION_ORDERS.includes(saved.libraryOrder)) p.libraryOrder = saved.libraryOrder;
-      if (saved.composerOrder === 'name' || saved.composerOrder === 'records') p.composerOrder = saved.composerOrder;
-      if (COLLECTION_ORDERS.includes(saved.downloadsOrder)) p.downloadsOrder = saved.downloadsOrder;
+      if (COMPOSER_ORDERS.includes(saved.composerOrder)) p.composerOrder = saved.composerOrder;
       if (PLAYLIST_ORDERS.includes(saved.playlistOrder)) p.playlistOrder = saved.playlistOrder;
       if (saved.playlistLayout === 'chips' || saved.playlistLayout === 'table') p.playlistLayout = saved.playlistLayout;
       if (typeof saved.playlistQuickAdd === 'boolean') p.playlistQuickAdd = saved.playlistQuickAdd;
@@ -607,7 +627,7 @@ function parse(kept: string | null): Prefs {
       if (LIST_ORDERS.includes(saved.listOrder)) p.listOrder = saved.listOrder;
       if (typeof saved.listDown === 'boolean') p.listDown = saved.listDown;
       if (CRATE_ORDERS.includes(saved.crateOrder)) p.crateOrder = saved.crateOrder;
-      for (const k of ['libraryDown', 'composerDown', 'downloadsDown', 'playlistDown', 'crateDown'] as const) {
+      for (const k of ['libraryDown', 'composerDown', 'playlistDown', 'crateDown'] as const) {
         if (typeof saved[k] === 'boolean') p[k] = saved[k];
       }
       if (typeof saved.playerRow === 'boolean') p.playerRow = saved.playerRow;
@@ -694,6 +714,9 @@ function parse(kept: string | null): Prefs {
       if (typeof saved.navFolded === 'boolean') p.navFolded = saved.navFolded;
       if (typeof saved.settingsPart === 'string') p.settingsPart = saved.settingsPart;
       if (typeof saved.healthPart === 'string') p.healthPart = saved.healthPart;
+      takeChoices(saved, p);
+      if (saved.albumCards && typeof saved.albumCards === 'object')
+        for (const k of ['rows', 'grid'] as const) if (saved.albumCards[k] !== undefined) p.albumCards[k] = saved.albumCards[k];
       if (saved.columns && typeof saved.columns === 'object')
         for (const [k, v] of Object.entries(saved.columns))
           if (Array.isArray(v)) p.columns[k] = v.filter((x: unknown): x is string => typeof x === 'string');
@@ -751,7 +774,19 @@ export const fromSaved = <K extends keyof Prefs>(key: K, value: unknown): Prefs[
 
 /** Back to the default look; the followed source, the pins and crates being made are not display matters and stay. */
 export function resetPrefs() {
-  Object.assign(prefs, { ...DEFAULTS, signals: { ...DEFAULTS.signals }, source: prefs.source, hiddenLibraries: prefs.hiddenLibraries, pinned: prefs.pinned, crateDrafts: prefs.crateDrafts, panelSorts: {}, filters: {} });
+  Object.assign(prefs, {
+    ...DEFAULTS,
+    signals: { ...DEFAULTS.signals },
+    source: prefs.source,
+    hiddenLibraries: prefs.hiddenLibraries,
+    pinned: prefs.pinned,
+    crateDrafts: prefs.crateDrafts,
+    settingsAdvanced: prefs.settingsAdvanced,
+    settingsAdvancedPanel: prefs.settingsAdvancedPanel,
+    panelSorts: {},
+    filters: {},
+    albumCards: {},
+  });
 }
 
 /** Pin a playlist to the top of the Playlists page (after those pinned before it), or unpin it. */

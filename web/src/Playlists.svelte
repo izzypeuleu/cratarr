@@ -13,7 +13,7 @@
   import Notice from './lib/Notice.svelte';
   import Asking from './lib/Asking.svelte';
   import { keepWhile } from './lib/keepWhile.svelte';
-  import { BY_FACTS, PLAYLIST_ORDER_OF } from './lib/playlistOrder';
+  import { BY_FACTS } from './lib/playlistOrder';
   import { listShows } from './lib/search';
   import { toast } from './lib/toast.svelte';
   import PlaylistMenu from './lib/PlaylistMenu.svelte';
@@ -50,13 +50,12 @@
     viewPlaylist(serverPlaylistSubject(serverSrc, id));
   }
   import { isPlaylistFavorite, loadPlaylistFavorites, setPlaylistFavorites } from './lib/favourites.svelte';
-  import { followMoved } from './lib/follow.svelte';
   import { endSelect, pickWhich, viewPicked, select, showsPicked, startSelect, tick } from './lib/select.svelte';
   import SelectSheet from './lib/SelectSheet.svelte';
   import Row, { type Cell } from './lib/Row.svelte';
   import { headCells, headSort, type Order } from './lib/columnHead';
-  import type { PlaylistOrder } from './lib/prefs.svelte';
-  import { fit } from './lib/columns.svelte';
+  import type { PlaylistOrderKey } from './lib/generated/PlaylistOrderKey';
+  import { columnOrder, fit } from './lib/columns.svelte';
   import { playlistStats, type PlaylistStats } from './lib/api';
   import { addedOn } from './lib/albums.svelte';
   import { reach } from './lib/reach.svelte';
@@ -66,8 +65,6 @@
   const view = $derived(live.view);
   // The favourites' hearts on the chips (decision 0023).
   $effect(() => void loadPlaylistFavorites());
-  // What this page kept by the playlists' 0.15 keys, to their ids (decision 0101).
-  $effect(() => void followMoved());
   const error = $derived(live.error);
   /** The filter section's Favourites toggle: only favourite playlists. */
   // Size = chip width, which sets how many columns fit; one width per step in prefs.ZOOM_STEPS.
@@ -183,9 +180,11 @@ ${prefs.playlistOrder}`,
   const cols = $derived(table ? fit('playlists', gridWidth) : []);
   // Its head orders by Name and Tracks on a tap, and by Length, Last played and Missing (lib/playlistOrder), as every
   // table's (lib/columnHead); Genres, Changed and Unplayed are not orders.
-  const now = $derived<Order<PlaylistOrder>>({ key: prefs.playlistOrder, down: prefs.playlistDown });
-  const setOrder = (o: Order<PlaylistOrder>) => ((prefs.playlistOrder = o.key), (prefs.playlistDown = o.down));
-  const heads = $derived({ title: headSort<PlaylistOrder>('name', now, PLAYLIST_ORDERS, setOrder), count: headSort<PlaylistOrder>('tracks', now, PLAYLIST_ORDERS, setOrder) });
+  const now = $derived<Order<PlaylistOrderKey>>({ key: prefs.playlistOrder, down: prefs.playlistDown });
+  const setOrder = (o: Order<PlaylistOrderKey>) => ((prefs.playlistOrder = o.key), (prefs.playlistDown = o.down));
+  // The table's columns that order it, by the order each stands for (the one table's).
+  const orderOfColumn = (id: string) => columnOrder<PlaylistOrderKey>('playlists', id);
+  const heads = $derived({ title: headSort<PlaylistOrderKey>('name', now, PLAYLIST_ORDERS, setOrder), count: headSort<PlaylistOrderKey>('tracks', now, PLAYLIST_ORDERS, setOrder) });
   const listsKey = $derived(shownPlaylists().map((p) => `${p.id}:${p.count}`).join('|'));
   $effect(() => {
     if (!(table && cols.length) && !byFacts) return;
@@ -307,7 +306,7 @@ ${prefs.playlistOrder}`,
       <!-- The table's column names, a row of the same shape so they line up. -->
       <div class="table-head">
         {#snippet room()}<span></span>{/snippet}
-        <Row size="large" as="div" head title="Name" count="Tracks" cells={headCells(cols, (id) => PLAYLIST_ORDER_OF[id], now, PLAYLIST_ORDERS, setOrder)} sorts={heads} action={quick ? room : undefined} />
+        <Row size="large" as="div" head title="Name" count="Tracks" cells={headCells(cols, orderOfColumn, now, PLAYLIST_ORDERS, setOrder)} sorts={heads} action={quick ? room : undefined} />
       </div>
     {/if}
     <ul class="grid" class:table class:pending={quick && pending()} style:--min="{PLAYLIST_WIDTHS[prefs.zoom]}px" bind:clientWidth={gridWidth}>

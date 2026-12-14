@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { buildOf, compare, ownPage, prefer } = require('./page');
+const { buildOf, compare, healthOf, ownPage, prefer } = require('./page');
 
 const ORIGIN = 'https://cratarr.example.org';
 const get = (p, method = 'GET') => new Request(ORIGIN + p, { method });
@@ -207,4 +207,48 @@ test('an app without a page of its own: Cratarr’s, always', async () => {
   assert.equal(page.serves(), false);
   assert.equal(await (await page.answer(get('/'), c)).text(), 'Cratarr’s');
   assert.deepEqual(c.asked, ['/']);
+});
+
+// The owner, 2026-12-08: the app knew Cratarr by a count of playlists its health check stopped giving at 0.18.0, so the page's
+// build it was told stayed 0.17.0's and the app's own older page was served over Cratarr's newer one for days. It knows
+// Cratarr by its status and its install's id, as the Android app does (Reach.isCratarr).
+test('a health check is Cratarr’s by its status and its install’s id, whatever else it says', () => {
+  const web = { version: '0.19.0', build: 'HCh7UHKhXB6k' };
+  assert.deepEqual(healthOf({ status: 'ok', instance: 'bc78', web, short_of_space: false, facts: true }), { instance: 'bc78', web });
+  assert.deepEqual(healthOf({ status: 'ok', instance: 'bc78', web, playlists: 3 }), { instance: 'bc78', web }, 'an older Cratarr');
+  assert.deepEqual(healthOf({ status: 'ok', instance: 'bc78' }), { instance: 'bc78', web: null }, 'no page build: none told');
+  for (const [body, why] of [
+    [{ status: 'ok', playlists: 3, web }, 'no install id'],
+    [{ status: 'ok', instance: '', web }, 'an empty id'],
+    [{ status: 'ok', instance: 7, web }, 'an id not text'],
+    [{ status: 'starting', instance: 'bc78', web }, 'not ok'],
+    [{ error: 'Sign in to Cratarr.', signin: '/signin' }, 'a sign-in answer'],
+    [null, 'no JSON'],
+    ['ok', 'not an object'],
+  ])
+    assert.equal(healthOf(body), null, why);
+});
+
+// The setup's Connect (0.19.x): the app read a health answer by a rule of its own there, which still asked for the count of
+// playlists the health check stopped giving at 0.18.0, so no Cratarr since could be connected from the setup page. Every health
+// answer the app reads is Cratarr's by healthOf alone, which the server's own examples hold to (below).
+test('every health answer the app reads is Cratarr’s by healthOf alone, the setup’s Connect too', () => {
+  const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+  const asks = main.split('/api/health`').length - 1;
+  assert.ok(asks >= 2, 'the page check and the setup’s Connect');
+  assert.equal(main.match(/healthOf\(body\)/g)?.length ?? 0, asks, 'each answer read by healthOf');
+  assert.doesNotMatch(main, /body\??\.(status|playlists|instance)\b/, 'no health field read by a rule of its own');
+});
+
+// Gap 1 (the owner, 2026-12-08): the health check as the server's own type writes it (shared/answers/health.json, written by the
+// server's tests), every example Cratarr's here too; a change there that this app no longer reads fails here, in the gate.
+test('every health check the server’s type writes is Cratarr’s here', () => {
+  const { examples } = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'shared', 'answers', 'health.json'), 'utf8'));
+  assert.ok(examples.length > 0, 'its examples');
+  for (const { name, body } of examples) {
+    const h = healthOf(body);
+    assert.ok(h, name);
+    assert.equal(h.instance, body.instance, name);
+    assert.deepEqual(h.web, buildOf(body.web), name);
+  }
 });

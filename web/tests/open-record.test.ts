@@ -2,6 +2,7 @@
 // sources know it by (`POST /api/records/open`), never by its names; else its Bandcamp album; else nothing.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 const { howToOpen } = await import('../src/lib/openRecord.ts');
 
@@ -23,4 +24,11 @@ test('names alone never open a record: its Bandcamp album where it has one, else
   assert.deepEqual(howToOpen({ ...names, bandcamp: 'https://grouch.bandcamp.com/album/further' }), { bandcamp: 'https://grouch.bandcamp.com/album/further' });
   assert.equal(howToOpen({ ...names, year: 2011 }), null);
   assert.equal(howToOpen({ ...names, record: null, release_group: null, discogs_master: null }), null);
+});
+
+test("a row of an artist's \"Not in your library\" is opened for them (SCENARIOS-CI CI.5): `of`, their id", () => {
+  assert.deepEqual(howToOpen({ ...names, release_group: GROUP }, null, 'ar-1286'), { open: { release_group: GROUP, title: 'Further', artist: 'GROUCH', of: 'ar-1286' } });
+  assert.deepEqual(howToOpen({ ...names, release_group: GROUP }, null, 'Garden City Movement'), { open: { release_group: GROUP, title: 'Further', artist: 'GROUCH' } }, 'a name is no id');
+  const body = readFileSync(new URL('../src/lib/ArtistBody.svelte', import.meta.url), 'utf8');
+  assert.match(body, /openNotHad\(missingOpenable\(m\), null, missing\?\.artist \?\? id\)/);
 });

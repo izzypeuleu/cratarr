@@ -25,7 +25,7 @@ export const FORMATS: { value: ExportFormat; label: string }[] = [
   { value: 'flac-cd', label: 'FLAC at CD quality' },
   { value: 'opus', label: 'Opus' },
   // 0.10 (the owner, 2026-10-30): MP3 too, beside the ones before.
-  { value: 'mp3-320', label: 'MP3 at 320 kb/s' },
+  { value: 'mp3-320', label: 'MP3 at 320 kbps' },
   { value: 'mp3-v0', label: 'MP3 V0' },
 ];
 export const BITRATES = [96, 128, 160, 256];
@@ -63,10 +63,10 @@ export function keptExport(k: unknown): ExportOptions {
 }
 
 /** Whether the export carries tracks: a list of tracks always does, playlists unless only their files. */
-export const withTracks = (what: ExportWhat, o: ExportOptions) => what.kind === 'tracks' || !o.playlistOnly;
+export const withTracks = (what: ExportWhat, o: ExportOptions) => what.kind !== 'playlists' || !o.playlistOnly;
 
 /** A list of tracks may take a playlist file of them; one track does not (the owner, 2026-11-02). */
-export const playlistFileOffered = (what: ExportWhat) => what.kind === 'tracks' && what.tracks.length > 1;
+export const playlistFileOffered = (what: ExportWhat) => what.kind === 'crate' || (what.kind === 'tracks' && what.tracks.length > 1);
 
 /** Several playlists, which may be combined into one. */
 export const several = (what: ExportWhat) => what.kind === 'playlists' && what.names.length > 1;
@@ -85,7 +85,7 @@ export function exportRequest(what: ExportWhat, o: ExportOptions): ExportRequest
 
 /** Something to export, and a combined playlist with a name. */
 export const exportReady = (r: ExportRequest) =>
-  r.combine !== '' && (r.what.kind === 'playlists' ? r.what.names.length > 0 : r.what.tracks.length > 0);
+  r.combine !== '' && (r.what.kind === 'playlists' ? r.what.names.length > 0 : r.what.kind === 'crate' || r.what.tracks.length > 0);
 
 export const size = (b: number) =>
   b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : b >= 1e6 ? `${Math.round(b / 1e6)} MB` : `${Math.max(1, Math.round(b / 1e3))} kB`;

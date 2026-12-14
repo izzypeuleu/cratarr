@@ -1,0 +1,6 @@
+# Link check (lychee) of the documentation: `lychee docs`. Every link must resolve, a page's anchors too; what is outside is
+# asked at most once a day.
+exclude_path = ["target", "node_modules"]
+include_fragments = true
+cache = true
+max_cache_age = "1d"

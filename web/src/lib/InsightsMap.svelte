@@ -5,7 +5,9 @@
   // corner, opens its sheet (the owner, 2026-10-27: not on the map all the time): the territories on or off
   // (lib/territories), which genres they show (ticked, up to MAX_GENRES, each its colour), and one shown alone. Full
   // screen (its panel's bar) lays it over everything; its corner, Esc or the browser's own leaving ends it.
-  import { type Signal } from './api';
+  import { playlistEntity, type Signal } from './api';
+  import { playlistItem } from './subjectSheet';
+  import { toast } from './toast.svelte';
   import { insights, mapFull, pidOf, plural } from './insights.svelte';
   import { GENRE_PALETTE, genreRanking, MAX_GENRES, sharesOf, TERRITORIES } from './territories';
   import ChoiceSheet from './settings/ChoiceSheet.svelte';
@@ -25,15 +27,18 @@
   const shown = $derived(insights.shown);
 
   let selected = $state<number | null>(null);
-  // The playlist menu, opened by a long-press on a point; `name` is the playlist's id.
-  let menu = $state<{ name: string; anchor: DOMRect } | null>(null);
-
-  /** What the menu shows for a playlist: the live counts when the shell has them. */
-  const menuPlaylist = (name: string) => {
-    const known = live.view?.playlists.find((x) => x.id === name);
-    const point = data?.proximity.playlists.find((x) => pidOf(x) === name);
-    return known ?? { id: name, name, count: point?.tracks ?? 0, dead: 0 };
-  };
+  // The playlist menu, opened by a long-press on a point: the shell's playlist where it has it, else the playlist's entity (SCENARIOS-
+  // DC1b PK1: never a stand-in drawn from the point, which said no owner and so read as one's own).
+  type Item = ReturnType<typeof playlistItem>;
+  let menu = $state<{ item: Item; anchor: DOMRect } | null>(null);
+  function openMenu(id: string, anchor: DOMRect) {
+    const known = live.view?.playlists.find((x) => x.id === id);
+    if (known) return void (menu = { item: known as Item, anchor });
+    playlistEntity(id).then(
+      (e) => (menu = { item: playlistItem(e), anchor }),
+      (e) => toast.fail(e, "The playlist's sheet couldn't be read"),
+    );
+  }
 
   const me = $derived(shown && selected !== null ? (shown.playlists[selected] ?? null) : null);
 
@@ -157,7 +162,7 @@
             bind:groups
             territories={drawn}
             {solo}
-            onmenu={(i, anchor) => (menu = { name: pidOf(shown.playlists[i]), anchor })}
+            onmenu={(i, anchor) => openMenu(pidOf(shown.playlists[i]), anchor)}
           />
         {/key}
         {#if me}
@@ -179,7 +184,7 @@
 
 {#if menu}
   <PlaylistMenu
-    playlists={[menuPlaylist(menu.name)]}
+    playlists={[menu.item]}
     onclose={() => (menu = null)}
     ondeleted={() => (selected = null)}
   />

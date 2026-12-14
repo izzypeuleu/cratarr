@@ -227,7 +227,7 @@ exception changes this file first. Agreed with the owner on 2026-10-12.
   picture kept in this browser, shown wherever the album's cover is; not in Cratarr's own library, where an
   administrator's Change cover is everyone's) and Use the server's cover while such a picture is chosen (no Read the cover
   again since 0.9.7: a cover's address carries its stamp, so a changed cover shows by itself); Remove resume point, Web search, Genius search.
-- **A record's copies in its menu** (decision 0101's "how a record's copies behave", `docs/records-and-copies.md`; the rules
+- **A record's copies in its menu** (decision 0101's "how a record's copies behave", `docs/explanation/records-and-copies.md`; the rules
   are `lib/copiesRule`'s): what may be done goes by the copy, so the menu reads the Library's list itself wherever it
   opens, reading it first if nothing has yet. A copy goes by its library's name.
   - **Delete:** a record of one copy says "Delete EP"; of several, an entry per copy the viewer may delete, "Delete from

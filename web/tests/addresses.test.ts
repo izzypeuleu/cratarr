@@ -35,9 +35,16 @@ test('an address names its page; none, or one no page has, names none (App write
   assert.equal(r.pageHere(), 'home');
 });
 
+test("Find more music is global search's own (0.19's fold): no page, no address; an old #/find link opens Home", () => {
+  assert.equal(r.isPage('find'), false);
+  assert.equal(r.pageIn('#/find?q=jazz'), null);
+  at('#/find?q=jazz');
+  assert.equal(r.pageHere(), 'home');
+});
+
 test('built and read back the same', () => {
   assert.equal(r.addressOf('library'), '#/library');
-  assert.equal(r.addressOf('find', { q: 'jazz & blues' }), '#/find?q=jazz+%26+blues');
+  assert.equal(r.addressOf('library', { composer: 'jazz & blues' }), '#/library?composer=jazz+%26+blues');
   assert.equal(r.addressOf('playlists', { view: ['a', 'b'], tab: null }), '#/playlists?view=a&view=b');
   const a = r.viewOn('settings', 'settings:connections/lidarr');
   assert.equal(r.pageIn(a), 'settings');

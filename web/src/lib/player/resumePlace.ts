@@ -7,7 +7,8 @@
 /** How close to its end (s) a place counts as past it: the last moment of a track is no place to start from. */
 export const PAST_END_S = 1;
 
-export type Repeat = 'off' | 'one' | 'all';
+import type { Repeat } from '../generated/Repeat';
+export type { Repeat };
 export type Resume = { index: number; from: number; play: boolean };
 
 /** Where track `index` of a queue of `count` tracks, asked from `from` s and `length` s long where known, plays from,

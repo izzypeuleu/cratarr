@@ -108,8 +108,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "Cratarr ${GITHUB_REF_NAME#v}" --generate-notes
 
-  # SHA256SUMS of every file the release holds, added last. Also when a job before was skipped (the Android app's,
-  # without its key); not when one failed.
+  # SHA256SUMS of every file the release holds, added last (scripts/release-sums.sh; a release with no files has none and
+  # ends well). Also when a job before was skipped (the Android app's, without its key); not when one failed.
   sums:
     needs: release
     if: ${{ !cancelled() && !failure() }}
@@ -117,11 +117,8 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - name: SHA256SUMS
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir files
-          rm -f files/SHA256SUMS
-          (cd files && sha256sum -- *) > SHA256SUMS
-          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" SHA256SUMS --clobber
+        run: scripts/release-sums.sh "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY"

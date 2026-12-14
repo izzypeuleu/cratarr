@@ -20,27 +20,29 @@ import {
   type ImportJob,
   type ImportSource,
   type ImportWhat,
-  type Kind,
+  type KindView,
   type LibrarySetting,
   type LibraryUse,
   type LidarrView,
   type NamingView,
-  type Fetcher, type Quality,
-  type Settings,
+  type Quality,
+  type SettingsView,
   type SourceConfig,
   type SourceView,
   type TagAlias,
+  type TagEncoding,
   type TagRules,
 } from '../api';
 import { settingsRead, settingsSaved } from '../settingsSections.svelte';
 import { toast } from '../toast.svelte';
+import { encodingOf, textOf } from './tagRules';
+import { libraryOf, openedWith } from './libraryIds';
 
 /** A server (a source, in the code) as the page edits it. Secrets typed here are kept apart: the server never sends saved ones. */
 export type Draft = SourceConfig & { secrets: Record<string, string>; view: SourceView | null; busy: boolean };
 type ImportChoice = { user: string; account: string; what: ImportWhat };
 
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x));
-const fromWords = (text: string) => text.split(/\s+/).filter(Boolean);
 /** Aliases as typed, a line each: "Hip-Hop → Hip Hop", "Electronica, Electronic Music → Electronic" (-> or = will do). */
 const fromAliases = (text: string): TagAlias[] =>
   text
@@ -49,11 +51,6 @@ const fromAliases = (text: string): TagAlias[] =>
     .filter((p) => p.length === 2 && !!p[0].trim() && !!p[1].trim())
     .map(([from, to]) => ({ from: from.split(',').map((f) => f.trim()).filter(Boolean), to: to.trim() }));
 const toAliases = (list: TagAlias[] | undefined) => (list ?? []).map((a) => `${a.from.join(', ')} → ${a.to}`).join('\n');
-const fromLines = (text: string) =>
-  text
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean);
 export const str = (v: unknown) => (typeof v === 'string' ? v : '');
 export const count = (n: number) => n.toLocaleString();
 export const downloadedSize = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`);
@@ -80,14 +77,15 @@ export const IMPORT_WHAT: { key: keyof ImportWhat; label: string }[] = [
 const STEPS = { tracks: 'Tracks', groups: 'Favourite albums and artists', added: 'Added dates' };
 
 class SettingsEditor {
-  s = $state<Settings | null>(null);
+  s = $state<SettingsView | null>(null);
   drafts = $state<Draft[]>([]);
   loadError = $state<string | null>(null);
   saving = $state(false);
   removing = $state<string | null>(null);
   addKind = $state('');
 
-  // Saved with the servers: how tags are split. Edited as text (so Enter and spaces can be typed) and parsed when
+  // Saved with the servers: how tags are split for new libraries and own music (each library has its own, in its
+  // settings: OQ-GEN-22), and the names given otherwise. Edited as text (so Enter and spaces can be typed) and parsed when
   // compared or saved.
   ruleText = $state({ artistSeps: '', genreSeps: '', artistKeep: '', genreKeep: '', genreAliases: '', artistAliases: '' });
   cat = $state<CatalogueStatus | null>(null);
@@ -124,10 +122,7 @@ class SettingsEditor {
   });
 
   rules = $derived<TagRules>({
-    artist_separators: fromWords(this.ruleText.artistSeps),
-    genre_separators: fromWords(this.ruleText.genreSeps),
-    artist_keep: fromLines(this.ruleText.artistKeep),
-    genre_keep: fromLines(this.ruleText.genreKeep),
+    ...encodingOf(this.ruleText),
     genre_aliases: fromAliases(this.ruleText.genreAliases),
     artist_aliases: fromAliases(this.ruleText.artistAliases),
   });
@@ -156,7 +151,7 @@ class SettingsEditor {
         this.trashDays !== this.s.trash_days ||
         (!!this.namingInUse && this.naming.trim() !== this.namingInUse) ||
         JSON.stringify(this.drafts.map((d) => this.payload(d))) !==
-          JSON.stringify(this.s.sources.map((v) => this.payload({ ...v, secrets: {}, view: v, busy: false })))),
+          JSON.stringify(this.s.sources.map((v) => this.payload({ ...v, libraries: openedWith(v.libraries), secrets: {}, view: v, busy: false })))),
   );
 
   /** Whether what is changed can be saved: every server with its required fields and the secrets they need, Lidarr's
@@ -176,6 +171,7 @@ class SettingsEditor {
     if (settingsRead.s && !this.s) this.fill(settingsRead.s);
     getSettings()
       .then((v) => {
+        this.loadError = null;
         settingsRead.s = v;
         if (!this.s || !this.dirty) this.fill(v);
       })
@@ -187,13 +183,10 @@ class SettingsEditor {
     this.loadImports();
   };
 
-  fill = (next: Settings) => {
+  fill = (next: SettingsView) => {
     this.s = next;
     this.ruleText = {
-      artistSeps: next.tag_rules.artist_separators.join(' '),
-      genreSeps: next.tag_rules.genre_separators.join(' '),
-      artistKeep: next.tag_rules.artist_keep.join('\n'),
-      genreKeep: next.tag_rules.genre_keep.join('\n'),
+      ...textOf(next.tag_rules),
       genreAliases: toAliases(next.tag_rules.genre_aliases),
       artistAliases: toAliases(next.tag_rules.artist_aliases),
     };
@@ -215,7 +208,7 @@ class SettingsEditor {
       id: v.id,
       kind: v.kind,
       enabled: v.enabled,
-      libraries: clone(v.libraries),
+      libraries: openedWith(clone(v.libraries)),
       values: clone(v.values),
       secrets: {},
       view: v,
@@ -287,10 +280,12 @@ class SettingsEditor {
       for (const src of srcs.sources) {
         // Kept while the page is open, unless it had no account to go into yet.
         if (this.imp.choice[src.id]?.account) continue;
+        // Its choices made last time; none where its accounts could not be read.
+        const last = 'error' in src ? null : src;
         this.imp.choice[src.id] = {
-          user: src.user ?? src.users[0]?.id ?? '',
-          account: src.account ?? srcs.accounts[0] ?? '',
-          what: { plays: true, favorites: true, ratings: true, added: true, ...src.what },
+          user: last?.user ?? src.users[0]?.id ?? '',
+          account: last?.account ?? srcs.accounts[0] ?? '',
+          what: { plays: true, favorites: true, ratings: true, added: true, ...last?.what },
         };
       }
       this.imp.sources = srcs.sources;
@@ -340,7 +335,7 @@ class SettingsEditor {
     return { label: `${STEPS[st.name]}${of}`, value: st.total ? st.read / st.total : 0 };
   };
 
-  kindOf = (d: { kind: string }): Kind | undefined => this.s?.kinds.find((k) => k.id === d.kind);
+  kindOf = (d: { kind: string }): KindView | undefined => this.s?.kinds.find((k) => k.id === d.kind);
   saved = (d: Draft) => this.s?.sources.find((v) => v.id === d.id && v.kind === d.kind);
 
   /** What is sent: blank secrets are left out, so the saved ones are kept (where the server allows). The libraries in
@@ -355,12 +350,18 @@ class SettingsEditor {
     return { id: d.id, kind: d.kind, enabled: d.enabled, libraries, values };
   };
 
-  /** A server's libraries in the order Libraries lists them: Cratarr's own folders as chosen (decision 0044), another
-   *  server's as it has them. */
+  /** A server's libraries in the order Libraries lists them: Cratarr's own folders as chosen (decision 0044), each by its
+   *  library's id (CU18, lib/settings/libraryIds), another server's as it has them. */
   libraryOrder = (d: Draft): string[] =>
-    d.kind === 'cratarr' && Array.isArray(d.values.folders) ? (d.values.folders as string[]) : (d.view?.server_libraries.map((l) => l.id) ?? []);
+    d.kind === 'cratarr' && Array.isArray(d.values.folders)
+      ? (d.values.folders as string[]).map((p) => libraryOf(d.view?.server_libraries ?? [], p))
+      : (d.view?.server_libraries.map((l) => l.id) ?? []);
 
-  useOf = (d: Draft, id: string): Exclude<LibraryUse, 'own'> => d.libraries.find((l) => l.id === id)?.kind ?? 'unused';
+  // A server's library is never one's own music (that is an account's); none is offered as such.
+  useOf = (d: Draft, id: string): Exclude<LibraryUse, 'own'> => {
+    const kind = d.libraries.find((l) => l.id === id)?.kind;
+    return kind === undefined || kind === 'own' ? 'unused' : kind;
+  };
 
   /** A library's settings while it is not used, for this visit: switched on again, it has them back. */
   private setAside = new Map<string, LibrarySetting>();
@@ -388,15 +389,22 @@ class SettingsEditor {
     /** Cratarr's own library's name (the owner, 2026-11-02); none: its folder's. */
     name: null as string | null,
     /** An Incoming library's fetcher (decision 0099's amendment): whose records come into it; none: nobody's. */
-    fetcher: null as Fetcher | null,
+    fetcher: null as NonNullable<LibrarySetting['fetcher']> | null,
     /** An Incoming library's Add to by default (0101 point 2): a main library; none: the first. */
     keep_to: null as string | null,
+    /** How its files write several values in one tag (OQ-GEN-22); none until saved, the default's then. */
+    tag_rules: null as TagEncoding | null,
     ...d.view?.policies?.[id],
     ...Object.fromEntries(Object.entries(d.libraries.find((l) => l.id === id) ?? {}).filter(([k, v]) => k !== 'id' && k !== 'kind' && v !== undefined)),
   });
-  setPolicy = (d: Draft, id: string, change: { quality?: Quality; colour?: string; name?: string | null; fetcher?: Fetcher | null; keep_to?: string | null }) => {
+  setPolicy = (d: Draft, id: string, change: { quality?: Quality; colour?: string; name?: string | null; fetcher?: NonNullable<LibrarySetting['fetcher']> | null; keep_to?: string | null; tag_rules?: TagEncoding }) => {
     const l = d.libraries.find((x) => x.id === id);
     if (l) Object.assign(l, change);
+  };
+  /** Cratarr's own library in another folder (CU18): its id and everything set on it kept, its folder `path` (CU17: a move). */
+  setPath = (d: Draft, id: string, path: string) => {
+    const l = d.libraries.find((x) => x.id === id);
+    if (l) l.path = path;
   };
 
   checkLidarr = async () => {

@@ -15,7 +15,7 @@
 
   let { ask }: { ask: RadioAsk } = $props();
 
-  const KIND: Record<RadioAsk['kind'], string> = { crate: 'crate', record: 'record', playlist: 'playlist', artist: 'artist', selection: 'selection', track: 'track' };
+  const KIND: Record<RadioAsk['kind'], string> = { crate: 'crate', record: 'record', playlist: 'playlist', artist: 'artist', selection: 'selection', track: 'track', label: 'label' };
   const close = () => (radioSheet.ask = null);
   // Opened on the last choices; "Only this …" only where there is a list to stay inside.
   // svelte-ignore state_referenced_locally

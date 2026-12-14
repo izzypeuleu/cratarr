@@ -191,10 +191,24 @@ object Plays {
      *  Taken up all the same, it signs the one leaving back in. */
     fun stands(asked: String, now: String, signingOut: Boolean): Boolean = asked == now && !signingOut
 
+    /** Why a `/api/me` answer names no account: signing in is off (one user), or no one is signed in. */
+    enum class NoAccount { SIGN_IN_OFF, NO_ONE_SIGNED_IN }
+
+    /** The [NoAccount] a 404 from `/api/me` says by its `reason` alone (TYPED-CONTRACT-T1 D17), never by its text; null
+     *  for any other answer, and for one with no reason or one not known. */
+    fun noAccount(code: Int, body: String?): NoAccount? {
+        if (code != 404 || body == null) return null
+        return when (runCatching { JSONObject(body) }.getOrNull()?.optString("reason")) {
+            "sign_in_off" -> NoAccount.SIGN_IN_OFF
+            "no_one_signed_in" -> NoAccount.NO_ONE_SIGNED_IN
+            else -> null
+        }
+    }
+
     /** The account a `/api/me` answer names: its name, or "" with signing in off (one user); null when it names none. */
     fun accountOf(code: Int, body: String?): String? = when {
         code in 200..299 -> body?.let { runCatching { JSONObject(it).getString("name") }.getOrNull() }
-        code == 404 && body?.contains("Signing in is off") == true -> ""
+        noAccount(code, body) == NoAccount.SIGN_IN_OFF -> ""
         else -> null
     }
 
@@ -202,7 +216,7 @@ object Plays {
      *  home, says nothing of the kind, nor any 401 but Cratarr's own ([challenge]: its `WWW-Authenticate`): taken for it, the
      *  account's downloads and queue would go just when they are all there is. */
     fun signedOut(code: Int, body: String?, challenge: String?): Boolean =
-        (code == 401 && Sessions.asksSignIn(challenge)) || (code == 404 && body?.contains("No one is signed in") == true)
+        (code == 401 && Sessions.asksSignIn(challenge)) || noAccount(code, body) == Plays.NoAccount.NO_ONE_SIGNED_IN
 
     /** Whether a play is [account]'s: only those are told. */
     fun ours(play: JSONObject, account: String): Boolean = play.has("account") && play.optString("account") == account

@@ -48,10 +48,12 @@ test('a change of queue or of track is kept at the clock\'s next moment, with no
   enqueue([track('c', 100)], 'next');
   await runFor(0.25);
   assert.deepEqual(ids(kept().tracks), ['a', 'c', 'b']);
+  // b, past the next, moved to right after a and played there (SCENARIOS-HP HP2): kept so at once.
   jump(2);
   await settle();
   await runFor(0.25);
-  assert.equal(kept().index, 2);
+  assert.deepEqual(ids(kept().tracks), ['a', 'b', 'c']);
+  assert.equal(kept().index, 1);
 });
 
 test('paused, it says so and writes no more', async () => {

@@ -1,3 +1,4 @@
+// e2e: stand-in (it drives the stand-in through its own address or reads the stand-in's own data: a real Cratarr has neither)
 // Browsing with Cratarr away, in a real browser (e2e/standin.mjs): the whole library read from what the device keeps.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -119,7 +120,8 @@ test('Cratarr gone, search finds the library in what the device keeps, says noth
 
   await page.locator('input[type=search]').fill('ana bell');
   await page.getByRole('button', { name: 'Open Ana Bell' }).first().click({ timeout: 20_000 });
-  await page.getByText(/^\d+ albums • \d+ tracks/).first().waitFor({ timeout: 20_000 });
+  // Its header's count, in its records' word (SB5.1: "2 records", "3 EPs", "1 album"), then its tracks.
+  await page.getByText(/^\d+ (album|EP|single|broadcast|compilation|record)s? • \d+ tracks?/).first().waitFor({ timeout: 20_000 });
   assert.deepEqual(await page.locator('[role=alert], .toast').allInnerTexts(), [], 'nothing said of what could not be asked');
 });
 
@@ -129,6 +131,10 @@ test('the full player closed over a record opened from a search leaves the recor
   // A phone's width: the player is over the page there, with a step of its own in the history.
   await page.setViewportSize({ width: 412, height: 915 });
   const words = () => inModule(page, '/src/lib/pageView.svelte.ts', (m) => m.pageView.query);
+  // From the Library alone: the artist the test before opened is a panel over the page at this width, with a search's results of
+  // its own over the page's.
+  await page.evaluate(() => (location.hash = '#/library'));
+  await page.locator('[role=dialog][aria-label=Playlist]').waitFor({ state: 'detached', timeout: 20_000 });
   await page.locator('button.lens').first().click();
   await page.locator('input[type=search]').fill('first light');
   await page.locator('button.globe').click({ timeout: 20_000 });
@@ -225,4 +231,38 @@ test('the network cut, the player names the track that plays, though its cover n
   await until(named, (n) => n === 'Go Ahead', 'the track that plays named', 12_000);
   await standin(page, 'up');
   await context.close();
+});
+
+// Opened with Cratarr out of reach (the app away from home): Playlists lists what the device keeps once reads move to the device,
+// with no line saying they need Cratarr (one offline mode: every page answers from the device where it can). Reads move on the
+// second look, LOOK_AGAIN_MS after the first failure; the list follows them then, not at the shell's next poll.
+test('opened with Cratarr gone, Playlists lists the playlists the device keeps as soon as reads move to it', async () => {
+  // A context of its own: signed in afresh, whatever the tests before it left.
+  const context = await d.browser.newContext();
+  const page = await context.newPage();
+  page.on('pageerror', (e) => d.errors.push(String(e)));
+  await signIn(page, 'ann');
+  await until(() => inModule(page, '/src/lib/deviceSync.svelte.ts', (m) => [m.indexSync.rev, m.indexSync.covers]), ([index, covers]) => index !== null && index === covers, 'the index', 60_000);
+  const kept = await inModule(page, '/src/lib/deviceAnswers.svelte.ts', (m) => m.devicePlaylists().then((r) => (r ?? []).map((p) => p.name)));
+  assert.ok(kept.length > 0, 'the device keeps a playlist, or this proves nothing');
+  await standin(page, 'down');
+  try {
+    await page.goto(`${PAGE}/#/playlists`);
+    await page.reload();
+    await until(() => inModule(page, '/src/lib/deviceIndex.svelte.ts', (m) => m.readsNow().from), (f) => f === 'device', 'reads on the device', 20_000);
+    const shown = () =>
+      page.evaluate(() => ({ away: [...document.querySelectorAll('main p.away')].map((p) => p.textContent.trim()), text: document.querySelector('main')?.textContent ?? '' }));
+    // Three seconds after reads moved: well under the shell's poll away (30 s).
+    const end = Date.now() + 3_000;
+    let now = await shown();
+    while (Date.now() < end && !(now.away.length === 0 && kept.every((n) => now.text.includes(n)))) {
+      await new Promise((go) => setTimeout(go, 250));
+      now = await shown();
+    }
+    assert.deepEqual(now.away, [], 'no line saying the playlists need Cratarr');
+    assert.deepEqual(kept.filter((n) => !now.text.includes(n)), [], "the device's playlists listed");
+  } finally {
+    await standin(page, 'up');
+    await context.close();
+  }
 });

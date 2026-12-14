@@ -13,15 +13,16 @@
   // Success shows where it happens (the header, the list); what can be undone says so in a toast, to offer Undo
   // (decision 0026).
   import { openRadio } from './radioAsk.svelte';
-  import { batchDelete, batchRows, missingCall, playlistRows, type PlaylistRow } from './api';
+  import { batchDelete, batchRows, type PlaylistRow } from './api';
   import { port } from './player/port.svelte';
   import { inApp } from './app.svelte';
-  import { trackSteps } from './progress.svelte';
   import { linkTo } from './addresses';
   import { share } from './share';
   import { untrack } from 'svelte';
-  import { copyPlaylist, deletePlaylist, setPlaylistShared, setSpoken, spokenNames, type Link, type PlayMode, albumCoverUrl, playlistCovers, playlistTrackIds } from './api';
+  import { copyPlaylist, setPlaylistShared, setSpoken, spokenNames, type Link, type PlayMode, albumCoverUrl, playlistCovers, playlistTrackIds } from './api';
   import { me } from './me.svelte';
+  import { playlistEntity, type PlaylistEntity } from './api';
+  import { playlistItem, sends as sendsOf } from './subjectSheet';
   import { isKept, setKept } from './kept.svelte';
   import type { Downloadable } from './app.svelte';
   import DownloadStep from './DownloadStep.svelte';
@@ -71,8 +72,25 @@
   let mode = $state<'menu' | 'rename' | 'delete' | 'spoken' | 'download' | 'info'>(untrack(() => start));
   $effect(() => void loadPlaylistFavorites());
 
-  /** The one playlist, when the menu is for one. */
-  const one = $derived(playlists.length === 1 ? playlists[0] : null);
+  // One playlist's entity (SCENARIOS-DC1b PK1): its name, owner and sharing, and what the server offers this viewer, for every opener;
+  // an entry that changes it is drawn only where the entity sends it (`sends`). Several ticked are no entity: the page's own as before.
+  const oneId = $derived(playlists.length === 1 ? playlists[0].id : null);
+  let entity = $state<PlaylistEntity | null>(null);
+  $effect(() => {
+    const id = oneId;
+    entity = null;
+    if (!id) return;
+    let gone = false;
+    playlistEntity(id).then(
+      (e) => !gone && (entity = e),
+      (e) => !gone && toast.fail(e, "The playlist's sheet couldn't be read"),
+    );
+    return () => (gone = true);
+  });
+  /** Whether the entity sends action `name`; for several, as the page draws them. */
+  const sends = (name: string) => !oneId || !!sendsOf(entity, name);
+  /** The one playlist, when the menu is for one: as its entity says it, once read. */
+  const one = $derived(playlists.length === 1 ? (entity ? { ...playlists[0], ...playlistItem(entity), dead: playlists[0].dead } : playlists[0]) : null);
   const ids = $derived(playlists.map((x) => x.id));
   const n = $derived(playlists.length);
   const title = $derived(one ? one.name : `${n} playlists`);
@@ -181,10 +199,6 @@
     let gone = false;
     batchRows(want, from)
       .then((r) => r.playlists.flatMap((x) => ('rows' in x ? [x] : [])))
-      .catch((e) => {
-        if (!missingCall(e)) throw e;
-        return Promise.all(want.map((id) => playlistRows(id, from).then((x) => ({ id, ...x }))));
-      })
       .then(
         (l) => void (!gone && (asked = l)),
         () => {},
@@ -228,16 +242,19 @@
     }
   }
 
-  /** The others' ticked ones into one's own playlists, one Undo for them all. */
-  async function copy(list: string[]) {
+  /** The others' ticked ones into one's own playlists, one Undo for them all; the toast names one copy by its own name, the one the
+   *  server gave it (SCENARIOS-DC1b PK3: "Copied to Drive 2."). */
+  async function copy(list: Item[]) {
     if (working) return;
     working = true;
     const made: string[] = [];
+    const names: string[] = [];
     const tokens: (string | null)[] = [];
     try {
-      for (const id of list) {
-        const { playlist, undo } = await copyPlaylist(id);
+      for (const p of list) {
+        const { playlist, name, undo } = await copyPlaylist(p.id);
         made.push(playlist);
+        names.push(name);
         tokens.push(undo);
       }
       onclose();
@@ -248,7 +265,7 @@
       refresh();
     }
     if (!made.length) return;
-    withUndo(made.length === 1 ? `Copied to ${made[0]}.` : `Copied ${made.length} playlists.`, tokens, {
+    withUndo(made.length === 1 ? `Copied to ${names[0]}.` : `Copied ${made.length} playlists.`, tokens, {
       after: (undone) => made.forEach(undone ? followDelete : followCreate),
     });
   }
@@ -284,30 +301,15 @@
     const gone: string[] = [];
     const tokens: (string | null)[] = [];
     try {
-      // One call where the server has it (0.9.4): one Undo for them all; else one by one.
-      let batched = false;
-      try {
-        const r = await batchDelete(list.map((x) => x.id));
-        tokens.push(...r.undo);
-        for (const id of r.deleted) {
-          gone.push(id);
-          followDelete(id);
-          ondeleted?.(id);
-        }
-        batched = true;
-        if (r.failed.length) throw new Error(r.failed[0].error);
-      } catch (e) {
-        if (batched || !missingCall(e)) throw e;
+      // One call: one Undo for them all (PK10: the batch call is the only path).
+      const r = await batchDelete(list.map((x) => x.id));
+      tokens.push(...r.undo);
+      for (const id of r.deleted) {
+        gone.push(id);
+        followDelete(id);
+        ondeleted?.(id);
       }
-      if (!batched) await trackSteps(list.length, async (done) => {
-        for (const { id } of list) {
-          tokens.push((await deletePlaylist(id)).undo);
-          gone.push(id);
-          followDelete(id);
-          ondeleted?.(id);
-          done();
-        }
-      });
+      if (r.failed.length) throw new Error(r.failed[0].error);
       onclose();
     } catch (e) {
       fail(e, 'Something went wrong');
@@ -338,8 +340,8 @@
   {:else if e === 'pin'}
     <MenuEntry icon="pin" label={allPinned ? 'Unpin' : 'Pin to top'} onclick={pin} />
   {:else if e === 'copyToMine'}
-    {#if theirs.length}
-      <MenuEntry icon="copyCheck" label="Copy to my playlists" busy={working} disabled={working} onclick={() => copy(theirs.map((x) => x.id))} />
+    {#if theirs.length && sends('copy_to_mine')}
+      <MenuEntry icon="copyCheck" label="Copy to my playlists" busy={working} disabled={working} onclick={() => copy(theirs)} />
     {/if}
   {:else if e === 'download'}
     <MenuEntry icon="arrowDownToLine" label="Download…" onclick={() => (mode = 'download')} />
@@ -372,14 +374,14 @@
     {/if}
   {:else if e === 'sharedWithUsers'}
     <!-- Sharing needs the permission to share; one shared before can always be unshared. -->
-    {#if shareable && (me.permissions.share || allShared)}
+    {#if shareable && (oneId ? sends('shared_with_users') : me.permissions.share || allShared)}
       <MenuEntry icon="users" label="Shared with other users" switched={allShared} onclick={() => setShared(ids, !allShared)} />
     {/if}
   {:else if e === 'info'}
     <!-- A step of the menu, as a track's Info (the owner, 2026-11-02: it was a tab of the panel). -->
     <MenuEntry icon="info" label="Info" onclick={() => (mode = 'info')} />
   {:else if e === 'edit'}
-    {#if one && !others && onedit}{@const go = onedit}<MenuEntry
+    {#if one && !others && onedit && sends('edit')}{@const go = onedit}<MenuEntry
         icon="pencil"
         label="Edit"
         onclick={() => {
@@ -388,18 +390,18 @@
         }}
       />{/if}
   {:else if e === 'rename'}
-    {#if one && !others}
+    {#if one && !others && sends('rename')}
       <MenuEntry
         icon="pencil"
         label="Rename"
         onclick={() => {
-          nameField = one.id;
+          nameField = one.name;
           mode = 'rename';
         }}
       />
     {/if}
   {:else if e === 'spokenAs'}
-    {#if one && !others}
+    {#if one && !others && sends('spoken_as')}
       <MenuEntry
         icon="mic"
         label="Spoken as…"
@@ -411,11 +413,11 @@
     {/if}
   {:else if e === 'repair'}
     <!-- With others' ticked: one's own only. -->
-    {#if own.length}<MenuEntry icon="repairs" label="Repair…" onclick={() => viewTab('repair', ownIds)} />{/if}
+    {#if own.length && sends('repair')}<MenuEntry icon="repairs" label="Repair…" onclick={() => viewTab('repair', ownIds)} />{/if}
   {:else if e === 'sync'}
-    {#if own.length && me.admin}<MenuEntry icon="link" label="Sync…" onclick={() => viewTab('sync', ownIds)} />{/if}
+    {#if own.length && (oneId ? sends('sync_links') : me.admin)}<MenuEntry icon="link" label="Sync…" onclick={() => viewTab('sync', ownIds)} />{/if}
   {:else if e === 'deletePlaylist'}
-    {#if own.length}
+    {#if own.length && sends('delete')}
       <MenuEntry icon="trash" label={others ? `Delete ${own.length} of mine` : one ? 'Delete playlist' : `Delete ${n} playlists`} danger onclick={() => (mode = 'delete')} />
     {/if}
   {/if}
@@ -426,6 +428,7 @@
   {onclose}
   images={covers}
   {title}
+  item={one ? { title } : null}
   chips={one
     ? [
         tracks(one.count),
@@ -464,7 +467,7 @@
     >
       <div class="heading">Rename</div>
       <input type="text" aria-label="New name" maxlength="100" bind:value={nameField} />
-      <button type="submit" class="primary" disabled={working || !nameField.trim() || nameField.trim() === one.id} aria-busy={working}>Rename</button>
+      <button type="submit" class="primary" disabled={working || !nameField.trim() || nameField.trim() === one.name} aria-busy={working}>Rename</button>
     </form>
   {:else if mode === 'spoken'}
     <form

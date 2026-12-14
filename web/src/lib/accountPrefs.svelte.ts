@@ -8,14 +8,20 @@
 // compared again whenever the channel is back.
 import { untrack } from 'svelte';
 import { accountKey, perAccount, whenAccount, whenLearnt, whoOf } from './account';
-import { canon, meet, type Copy } from './accountPrefsRule';
-import { getPreferences, putPreference, type HeldPreference } from './api';
+import { afterAnswer, afterSend, canon, meet, type Copy } from './accountPrefsRule';
+import { getPreferences, putPreference, type Preference } from './api';
 import { on, stream } from './events.svelte';
 import { homePicture, takeHomePicture } from './localCovers.svelte';
 import { fromSaved, prefs, type Prefs } from './prefs.svelte';
 
 /** Each preference on the account, by its key there: the prefs' field that holds it on this device. */
-const HELD = { hidden_libraries: 'hiddenLibraries', pinned: 'pinned', filters: 'filters', crate_drafts: 'crateDrafts', radio_last: 'radioLast' } as const satisfies Record<string, keyof Prefs>;
+const HELD = {
+  hidden_libraries: 'hiddenLibraries',
+  pinned: 'pinned',
+  filters: 'filters',
+  crate_drafts: 'crateDrafts',
+  radio_last: 'radioLast',
+} as const satisfies Record<string, keyof Prefs>;
 /** Home's picture: on the account like the others, but no field of the prefs (lib/localCovers keeps it). */
 const PICTURE = 'home_picture';
 type Key = keyof typeof HELD | typeof PICTURE;
@@ -66,7 +72,7 @@ function put(k: Key, saved: unknown) {
 }
 
 /** The account's value made this device's. */
-function take(k: Key, held: HeldPreference) {
+function take(k: Key, held: Preference) {
   put(k, held.value);
   copy.changed[k] = held.changed;
 }
@@ -86,22 +92,36 @@ function send(k: Key, wait = 0) {
     try {
       const held = await putPreference(k, value, changed);
       if (accountKey() !== account) return;
-      // What the server holds afterwards: this value, or a later change of another device's, unless this one has
-      // changed again meanwhile (that goes next).
-      if (canon(held.value) === canon(value)) copy.changed[k] = held.changed;
-      else if (now(k) === canon(value)) take(k, held);
+      // What the server holds afterwards: this value, or a later change of another device's (lib/accountPrefsRule afterAnswer).
+      const step = afterAnswer(canon(value), canon(held.value), now(k));
+      if (step === 'adopt') copy.changed[k] = held.changed;
+      else if (step === 'take') take(k, held);
       keepCopy();
-    } catch {
-      /* not reached */
+    } catch (e) {
+      // Refused (LI10 (3)): the account's value shows, and this one is never sent again. Not reached: it goes at the next compare.
+      if (afterSend(e) === 'take' && accountKey() === account) await takeAccounts(k, account);
     }
   }, wait);
+}
+
+/** The account's value of `k` made this device's after the server refused this device's (LI10 (3)): none held, the default. */
+async function takeAccounts(k: Key, account: string) {
+  const values = await getPreferences().catch(() => null);
+  if (!values || accountKey() !== account) return;
+  const held = values[k];
+  if (held) take(k, held);
+  else {
+    put(k, undefined);
+    delete copy.changed[k];
+  }
+  keepCopy();
 }
 
 /** This device's copy compared with the account's: whichever changed later wins, each preference by itself. */
 async function compare() {
   const account = accountKey();
   if (account === null) return;
-  let values: Record<string, HeldPreference>;
+  let values: Record<string, Preference>;
   try {
     values = await getPreferences();
   } catch {

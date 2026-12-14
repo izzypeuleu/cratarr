@@ -4,7 +4,7 @@
 // users, or sign-in switched off) has one user, its administrator. Until the answer comes, nothing of the administrators'
 // shows: a user never sees it flash. The app is told whose its things are now (decision 0101), at once.
 import { accountLearnt, signOutOwed } from './account';
-import { ApiError, getMe, type Me, type Permissions } from './api';
+import { ApiError, getMe, type AccountView, type Permissions } from './api';
 import { toApp } from './app.svelte';
 import { loadCapabilities } from './capabilities.svelte';
 import { reach } from './reach.svelte';
@@ -12,7 +12,8 @@ import { settleSignOut } from './signOut.svelte';
 
 const ALL: Permissions = { offline: true, playlists: true, share: true, links: true, request: true, manage_requests: true };
 
-export const me = $state<Me & { known: boolean }>({ known: false, name: null, admin: false, permissions: ALL });
+/** The account as far as it is known: until `/api/me` answers (or where it answers none) a name of none, the rest unread. */
+export const me = $state<Partial<Omit<AccountView, 'name' | 'admin' | 'permissions'>> & Pick<AccountView, 'admin' | 'permissions'> & { name: string | null; known: boolean }>({ known: false, name: null, admin: false, permissions: ALL });
 
 export async function loadMe() {
   // A session whose sign-out did not get through stands, and /api/me would take it up: Cratarr is told that first.

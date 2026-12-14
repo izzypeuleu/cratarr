@@ -48,11 +48,13 @@ export function layoutRow(room: number, pieces: readonly Piece[], before: Readon
   for (const rank of ranks) {
     if (fits()) break;
     const here = pieces.filter((p) => p.rank === rank);
-    // Cut first, as far as it can be.
+    // Cut first, as far as it can be: one coming back (gone before) to leave its RETURN to spare, as fits() asks of it, so
+    // a piece that went comes back cut wherever its least and the spare fit (the Settings crumb's bug, plans.md 0.19: cut
+    // to exactly the room, it was let go again every time).
     for (const p of here) {
       if (p.min === undefined || p.min >= p.width) continue;
-      const over = used() - room;
-      if (over <= 0) break;
+      const over = used() + slack(p) - room;
+      if (over <= 0) continue;
       width.set(p.id, Math.max(p.min, p.width - over));
     }
     if (fits()) break;

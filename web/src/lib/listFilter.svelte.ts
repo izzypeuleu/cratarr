@@ -1,18 +1,30 @@
 // A list's filter (decisions 0060 and 0061): its conditions, a crate's unsaved, and its kind's own switches
 // (lib/pageView SWITCHES), remembered per kind of list (a page's id, or a panel kind) in the prefs. The Filter sheet
 // changes them (lib/FilterSheet); the lists read them.
-import { filterList, type Condition, type FilterList, type ListBlocked, type ListReason } from './api';
+import { askPlace, filterList, superseded, type Condition, type FilterList, type ListBlocked, type ListReason } from './api';
 import { albumsHere } from './away.svelte';
 import { noteChange } from './lastChange.svelte';
 import { complete } from './filterRow';
 import { HERE, pageView, SWITCHES } from './pageView.svelte';
+import { keepFilters, panelFilters } from './panel.svelte';
+import { panelKind, withoutSent } from './filterKinds';
 import { prefs, type FilterCondition, type ListFilter } from './prefs.svelte';
 import { toast } from './toast.svelte';
 
 const NO_FILTER: ListFilter = { conditions: [], on: [] };
 
-/** A kind of list's filter as remembered (none yet: empty). */
-export const filterOf = (kind: string): ListFilter => prefs.filters[kind] ?? NO_FILTER;
+/** A panel's kind of list (lib/filterKinds): its filter the panel's, temporary (0.19.2: every open starts with none, kept only in
+ *  the panel's history, lib/panel panelFilters), never remembered per kind. */
+const ofPanel = panelKind;
+
+/** A kind of list's filter: a page's as remembered, a panel's as its level shown has it (none yet: empty). */
+export const filterOf = (kind: string): ListFilter => (ofPanel(kind) ? panelFilters.now[kind] : prefs.filters[kind]) ?? NO_FILTER;
+/** A kind of list's filter set: a page's remembered, a panel's kept with its level. */
+function put(kind: string, f: ListFilter) {
+  if (!ofPanel(kind)) return void (prefs.filters[kind] = f);
+  panelFilters.now[kind] = f;
+  keepFilters();
+}
 
 /** A cause that left a list showing nothing (decision 0095) as the popover's chip, for a list of `kind`: a
  *  condition's ✕ takes its rows out, a switch's turns it off, the libraries switched off are switched on (for this
@@ -32,7 +44,7 @@ export function causeChip(kind: string, c: { kind: ListReason['kind']; key?: str
 export async function filterBlocked(kind: string, list: FilterList, source?: string): Promise<ListBlocked | null> {
   const conditions = $state.snapshot(conditionsFor(kind)) ?? [];
   const switches = askedOf(kind);
-  const without = list.kind === 'library' || list.kind === 'artists' ? hiddenLibraries() : undefined;
+  const without = withoutSent(list) ? hiddenLibraries() : undefined;
   if (!conditions.length && !switches.length && !without?.length) return null;
   return (await filterList(list, conditions, source, without, switches, true)).blocked ?? null;
 }
@@ -44,7 +56,7 @@ export function setSwitch(kind: string, key: string, on: boolean) {
   noteChange('filter', key);
   const f = filterOf(kind);
   const rest = f.on.filter((k) => k !== key);
-  prefs.filters[kind] = { ...f, on: on ? [...rest, key] : rest };
+  put(kind, { ...f, on: on ? [...rest, key] : rest });
 }
 
 export function setConditions(kind: string, conditions: FilterCondition[]) {
@@ -53,17 +65,17 @@ export function setConditions(kind: string, conditions: FilterCondition[]) {
   const of = (list: readonly FilterCondition[], axis: string) => JSON.stringify(list.filter((c) => c.axis === axis));
   const changed = [...new Set([...was, ...conditions].map((c) => c.axis))].filter((a) => of(was, a) !== of(conditions, a));
   if (changed.length) noteChange('filter', changed.length === 1 ? changed[0] : undefined);
-  prefs.filters[kind] = { ...filterOf(kind), conditions };
+  put(kind, { ...filterOf(kind), conditions });
 }
 
 /** Back to no filter of the list's own: no conditions, every switch off (the Filter sheet's Reset, the owner,
  *  2026-10-29). The libraries switched off stay so: they are the one filter that holds everywhere. */
 export function resetFilter(kind: string) {
-  prefs.filters[kind] = { conditions: [], on: [] };
+  put(kind, { conditions: [], on: [] });
 }
 
 /** The pages whose filter changes are steps of the history (the owner, 2026-10-31): Back shows the list as it was. */
-const STEPPED = ['library', 'playlists', 'downloads'];
+const STEPPED = ['library', 'playlists'];
 
 /** A change to a page's filter begins (a pick, the Filter sheet opened): the end it gives makes whatever changed one
  *  step of the history, not each tick (global search's Show all is one the same way). The step carries the filter it
@@ -76,7 +88,9 @@ export function filterChange(kind: string): () => void {
     if (JSON.stringify(before) === JSON.stringify(after)) return;
     const st = history.state ?? {};
     history.replaceState({ ...st, filters: { ...st.filters, [kind]: before } }, '');
-    history.pushState({ ...st, filters: { ...st.filters, [kind]: after } }, '');
+    // Over a panel's own step (lib/panel's guard), marked so: the panel closing closes on this step, not back over it, or it
+    // would take the pick back with it (the owner, 2026-12-04: Classical picked with a panel open, the panel closed, Records).
+    history.pushState({ ...st, filters: { ...st.filters, [kind]: after }, ...(st.panelGuard ? { overGuard: true } : {}) }, '');
   };
 }
 /** The kinds of list whose next change is one choice, not typing (a pick beside back, Back to the list as it was): its
@@ -137,6 +151,8 @@ export const inView = $state<Record<string, { list: FilterList; source?: string 
 export function passing(kindOf: () => string, get: () => { list: FilterList; source?: string } | null): { keys: Set<string> | null; pending: boolean } {
   const out = $state<{ keys: Set<string> | null; pending: boolean }>({ keys: null, pending: false });
   let of = '';
+  // Its own place: its newer ask stops the older on the server (FB1), and no other list's does.
+  const place = askPlace('list');
   $effect(() => {
     const kind = kindOf();
     const at = get();
@@ -145,7 +161,7 @@ export function passing(kindOf: () => string, get: () => { list: FilterList; sou
     // the owner, 2026-10-29: Not, then a chip, never asked the server again while rows were changed in place).
     const conditions = $state.snapshot(conditionsFor(kind)) ?? [];
     const switches = askedOf(kind);
-    const without = at && (at.list.kind === 'library' || at.list.kind === 'artists') ? hiddenLibraries() : undefined;
+    const without = at && withoutSent(at.list) ? hiddenLibraries() : undefined;
     const wait = atOnce.delete(kind) ? 0 : 300;
     // Available offline: the device's own word, so it needs no Cratarr to answer it, and it holds with Cratarr away.
     const held = switchesOn(kind).includes(HERE) ? albumsHere() : null;
@@ -165,14 +181,15 @@ export function passing(kindOf: () => string, get: () => { list: FilterList; sou
     out.pending = true;
     let gone = false;
     const t = setTimeout(() => {
-      filterList(at.list, conditions, at.source, without, switches).then(
+      filterList(at.list, conditions, at.source, without, switches, false, undefined, place).then(
         (f) => {
           if (gone) return;
           out.keys = new Set(held ? f.keys.filter((k) => held.has(k)) : f.keys);
           out.pending = false;
         },
         (e) => {
-          if (gone) return;
+          // Superseded: its newer ask answers (FB4).
+          if (gone || superseded(e)) return;
           // Said, the last answer kept: it showed the whole list with the funnel still lit, as if filtered (the
           // architecture audit, 2026-10-29).
           out.pending = false;

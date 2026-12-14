@@ -1,4 +1,4 @@
-// Health's Missing music (docs/records-and-copies.md): rows as Health has them, a library read-only, a track with a way to say what
+// Health's Missing music (docs/explanation/records-and-copies.md): rows as Health has them, a library read-only, a track with a way to say what
 // it is now, asked first as it is for good. The page reads the source: it takes a whole app to run.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -34,5 +34,5 @@ test('the library is searched by what the track was, the words free to change', 
 });
 
 test('it asks the server to take it', () => {
-  assert.ok(source('api.ts').includes("post<unknown>('/api/missing/reconnect', { track, to })"));
+  assert.ok(source('api.ts').includes("post<ReconnectAnswer>('/api/missing/reconnect', { track, to })"));
 });

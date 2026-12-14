@@ -13,6 +13,8 @@ export type CurveAsk = {
   fresh?: boolean;
   weights?: readonly number[];
   own?: boolean;
+  /** Its seeds' records left out, as the crate's own Sounds like's `records` (SL1 (b): a record's or a track's Sounds like). */
+  records?: boolean;
   /** Either (0.13, decision 0088): near any one seed, the curve as the crate counts them; left out, blended. */
   mode?: 'blend' | 'either';
 };
@@ -32,6 +34,7 @@ export function curveQuery(a: CurveAsk, source?: string): URLSearchParams {
     ...(a.without?.length ? { without: a.without.join(',') } : {}),
     ...(a.fresh ? { fresh: 'true' } : {}),
     ...(a.own ? { own: 'true' } : {}),
+    ...(a.records ? { records: 'true' } : {}),
     ...(a.weights?.length ? { weights: weightsOf(a.weights).join(',') } : {}),
     ...(a.mode === 'either' ? { mode: 'either' } : {}),
   });
@@ -45,6 +48,7 @@ export function curveBody(a: CurveAsk) {
     ...(a.without?.length ? { without: [...a.without] } : {}),
     ...(a.fresh ? { fresh: true } : {}),
     ...(a.own ? { own: true } : {}),
+    ...(a.records ? { records: true } : {}),
     ...(a.weights?.length ? { weights: weightsOf(a.weights) } : {}),
     ...(a.mode === 'either' ? { mode: 'either' as const } : {}),
   };

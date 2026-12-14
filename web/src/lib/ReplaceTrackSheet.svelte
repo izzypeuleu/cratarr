@@ -210,7 +210,7 @@
     if (fromFile && !wanted) return;
     fetchedFrom = fromFile ? 'files' : 'search';
     step = 'fetch';
-    fetching = { state: fromFile ? 'checking' : 'queued', percent: null };
+    fetching = { state: fromFile ? 'checking' : 'queued', percent: 0 };
     error = null;
     try {
       const { id } = fromFile ? await fetchFile(c.path, { source: here.source, id: here.album.id }, wanted!.recording, here.replace ?? (wanted!.have ?? undefined)) : await fetchCandidate(searchId!, c.id);
@@ -263,7 +263,7 @@
     f.state === 'queued'
       ? 'Waiting for its uploader'
       : f.state === 'downloading'
-        ? `Downloading${f.percent !== null ? ` ${f.percent}%` : ''}`
+        ? `Downloading ${f.percent}%`
         : f.state === 'checking'
           ? 'Checking it'
           : f.state === 'passed'
@@ -377,7 +377,7 @@
           icon={fetching.state === 'refused' ? 'close' : fetching.state === 'passed' ? 'circleCheck' : 'arrowDownToLine'}
           label={fetchLabel(fetching)}
           sub={fetching.why ?? null}
-          progress={fetching.state === 'downloading' && fetching.percent !== null ? fetching.percent / 100 : null}
+          progress={fetching.state === 'downloading' ? fetching.percent / 100 : null}
           busy={fetching.state === 'queued' || fetching.state === 'checking'}
           onclick={() => {}}
         />

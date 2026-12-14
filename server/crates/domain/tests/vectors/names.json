@@ -1,0 +1,162 @@
+{
+  "about": "SCENARIOS-NAMES NAMES.1 and NAMES.2's rows: an artist's name from its own id (decision 0105 rule 6 as amended 2026-11-20; Q1 (a)). Each row: the hand's name, the names the files pair with the artist's own id (per library, main and own music apart), each service's kept answer (`name` null: asked, none; `at` since when it answers a name), the names other artists here hold by their own id, and what shows with its sources (`by`); `sources`, where given, every name its sources give (its Sources).",
+  "rows": [
+    {
+      "case": "ar-202: its files say ar-201's own name; MusicBrainz names the id otherwise: a real clash",
+      "hand": null,
+      "files": [{ "name": "Jimi Hendrix", "main": [["MUSIC", 33]] }],
+      "said": [{ "source": "musicbrainz", "name": "The Jimi Hendrix Experience", "at": 100 }],
+      "others": ["Jimi Hendrix", "Jimi Hendrix"],
+      "shown": "The Jimi Hendrix Experience",
+      "by": ["musicbrainz"],
+      "sources": [
+        { "value": "Jimi Hendrix", "by": ["files@MUSIC"] },
+        { "value": "The Jimi Hendrix Experience", "by": ["musicbrainz"] }
+      ]
+    },
+    {
+      "case": "ar-201: its own name, the files and MusicBrainz agreeing",
+      "hand": null,
+      "files": [{ "name": "Jimi Hendrix", "main": [["MUSIC", 21]] }],
+      "said": [{ "source": "musicbrainz", "name": "Jimi Hendrix", "at": 100 }],
+      "others": ["Jimi Hendrix", "The Jimi Hendrix Experience"],
+      "shown": "Jimi Hendrix",
+      "by": ["files@MUSIC", "musicbrainz"]
+    },
+    {
+      "case": "ar-212: \"Melanie Charles\" is ar-211's own; MusicBrainz names the id otherwise",
+      "hand": null,
+      "files": [{ "name": "Melanie Charles", "main": [["MUSIC", 9]] }],
+      "said": [{ "source": "musicbrainz", "name": "Melanie Charles & The Journey", "at": 100 }],
+      "others": ["Melanie Charles", "Melanie Charles"],
+      "shown": "Melanie Charles & The Journey",
+      "by": ["musicbrainz"]
+    },
+    {
+      "case": "ar-211: its own",
+      "hand": null,
+      "files": [{ "name": "Melanie Charles", "main": [["MUSIC", 11]] }],
+      "said": [{ "source": "musicbrainz", "name": "Melanie Charles", "at": 100 }],
+      "others": ["Melanie Charles", "Melanie Charles & The Journey"],
+      "shown": "Melanie Charles",
+      "by": ["files@MUSIC", "musicbrainz"]
+    },
+    {
+      "case": "ar-222: Salamanda, each its own; the services agree (the guard of NAMES.5)",
+      "hand": null,
+      "files": [{ "name": "Salamanda", "main": [["MUSIC", 40]] }],
+      "said": [{ "source": "musicbrainz", "name": "Salamanda", "at": 100 }],
+      "others": ["Salamanda", "Salamanda"],
+      "shown": "Salamanda",
+      "by": ["files@MUSIC", "musicbrainz"]
+    },
+    {
+      "case": "ar-231: no id, the files' credit",
+      "hand": null,
+      "files": [{ "name": "Kelpe", "main": [["MUSIC", 120]] }],
+      "said": [],
+      "others": [],
+      "shown": "Kelpe",
+      "by": ["files@MUSIC"]
+    },
+    {
+      "case": "ar-202, no service's answer kept yet: no clash",
+      "hand": null,
+      "files": [{ "name": "Jimi Hendrix", "main": [["MUSIC", 33]] }],
+      "said": [],
+      "others": ["Jimi Hendrix"],
+      "shown": "Jimi Hendrix",
+      "by": ["files@MUSIC"]
+    },
+    {
+      "case": "ar-202, a name by hand",
+      "hand": "Jimi Hendrix Experience",
+      "files": [{ "name": "Jimi Hendrix", "main": [["MUSIC", 33]] }],
+      "said": [{ "source": "musicbrainz", "name": "The Jimi Hendrix Experience", "at": 100 }],
+      "others": ["Jimi Hendrix"],
+      "shown": "Jimi Hendrix Experience",
+      "by": ["hand"],
+      "sources": [
+        { "value": "Jimi Hendrix", "by": ["files@MUSIC"] },
+        { "value": "Jimi Hendrix Experience", "by": ["hand"] },
+        { "value": "The Jimi Hendrix Experience", "by": ["musicbrainz"] }
+      ]
+    },
+    {
+      "case": "ar-241 (OQ-NAMES-1 (a)): no other artist holds the files' name, so it is its own; MusicBrainz's spelling kept in its Sources",
+      "hand": null,
+      "files": [{ "name": "Polo and Pan", "main": [["MUSIC", 10]] }],
+      "said": [{ "source": "musicbrainz", "name": "Polo & Pan", "at": 100 }],
+      "others": [],
+      "shown": "Polo and Pan",
+      "by": ["files@MUSIC"],
+      "sources": [
+        { "value": "Polo & Pan", "by": ["musicbrainz"] },
+        { "value": "Polo and Pan", "by": ["files@MUSIC"] }
+      ]
+    },
+    {
+      "case": "ar-242 (OQ-NAMES-3 (a)): no files; the first to answer stays shown",
+      "hand": null,
+      "files": [],
+      "said": [{ "source": "musicbrainz", "name": "Night Harbour", "at": 100 }, { "source": "discogs", "name": "Night Harbor", "at": 105 }],
+      "others": [],
+      "shown": "Night Harbour",
+      "by": ["musicbrainz"]
+    },
+    {
+      "case": "ar-242: a re-read in either order changes nothing shown",
+      "hand": null,
+      "files": [],
+      "said": [{ "source": "discogs", "name": "Night Harbor", "at": 105 }, { "source": "musicbrainz", "name": "Night Harbour", "at": 100 }],
+      "others": [],
+      "shown": "Night Harbour",
+      "by": ["musicbrainz"]
+    },
+    {
+      "case": "ar-242: MusicBrainz stops answering (asked, none): Discogs' shows",
+      "hand": null,
+      "files": [],
+      "said": [{ "source": "musicbrainz", "name": null, "at": 300 }, { "source": "discogs", "name": "Night Harbor", "at": 105 }],
+      "others": [],
+      "shown": "Night Harbor",
+      "by": ["discogs"]
+    },
+    {
+      "case": "NAMES.2 (a): the most files beside the id, once the names that are another artist's are left out",
+      "hand": null,
+      "files": [{ "name": "Jimi Hendrix", "main": [["MUSIC", 33]] }, { "name": "The Jimi Hendrix Experience", "main": [["MUSIC", 5]] }],
+      "said": [{ "source": "musicbrainz", "name": "The Jimi Hendrix Experience", "at": 100 }],
+      "others": ["Jimi Hendrix"],
+      "shown": "The Jimi Hendrix Experience",
+      "by": ["files@MUSIC", "musicbrainz"]
+    },
+    {
+      "case": "NAMES.2 (b): an own copy's typo never outvotes MUSIC's files (for everyone, alice too)",
+      "hand": null,
+      "files": [{ "name": "Jimi Hendrix", "main": [["MUSIC", 33]] }, { "name": "The Jimi Hendrix Experiance", "own": [["OWN-A", 8]] }],
+      "said": [],
+      "others": ["Jimi Hendrix"],
+      "shown": "Jimi Hendrix",
+      "by": ["files@MUSIC"]
+    },
+    {
+      "case": "NAMES.2: an own copy's files speak where no other copy names the artist",
+      "hand": null,
+      "files": [{ "name": "The Jimi Hendrix Experiance", "own": [["OWN-A", 8]] }],
+      "said": [],
+      "others": [],
+      "shown": "The Jimi Hendrix Experiance",
+      "by": ["files@OWN-A"]
+    },
+    {
+      "case": "NAMES.2: across main libraries the files add up; each library naming it is a source",
+      "hand": null,
+      "files": [{ "name": "Kite Theory", "main": [["MUSIC", 4], ["MORE", 4]] }, { "name": "KITE THEORY", "main": [["MUSIC", 6]] }],
+      "said": [],
+      "others": [],
+      "shown": "Kite Theory",
+      "by": ["files@MUSIC", "files@MORE"]
+    }
+  ]
+}

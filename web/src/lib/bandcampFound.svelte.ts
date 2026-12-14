@@ -1,23 +1,13 @@
-// Albums not in the library found on Bandcamp (0.9.5, the owner 2026-10-25: "the not in your library section should
-// remember Bandcamp URLs and display the appropriate icons on the covers as we do elsewhere"): their pages by release
-// group, as the server answers them (it keeps every find a month) and as this device found them since; and Play on
-// Bandcamp, as Discover's cards have it (decision 0071), one place for every cover that plays one.
+// Play on Bandcamp (0.9.5, the owner 2026-10-25: "display the appropriate icons on the covers as we do elsewhere"), as
+// Discover's cards have it (decision 0071), one place for every cover that plays one. Which page a cover plays is its row's or
+// its record's own (SRC-5): the page keeps no map of its own from a release group to a page.
 import { ApiError, previewBandcamp, previewBandcampArtist } from './api';
-import { albumIdOf } from './bandcampPreview';
 import type { LocalTrack } from './localPlayer.svelte';
 import { playQueue } from './localPlayer.svelte';
 import { port } from './player/port.svelte';
 import { can } from './capabilities.svelte';
 import { toast } from './toast.svelte';
 
-const pages = $state<Record<string, string>>({});
-/** An album's page on Bandcamp by its release group, where one is known. */
-export const bandcampOf = (release_group: string, told?: string | null) => told ?? pages[release_group] ?? null;
-/** The release group a Bandcamp album (its id, lib/bandcampPreview albumIdOf) was found for, where it was. */
-export const releaseGroupOfBandcamp = (album: string) => Object.entries(pages).find(([, p]) => albumIdOf(p) === album)?.[0] ?? null;
-export function rememberBandcamp(release_group: string, page: string) {
-  pages[release_group] = page;
-}
 
 /** What plays (its key) while its tracks are asked for: its cover's button is busy. */
 export const bandcampPlay = $state({ key: null as string | null });

@@ -1,0 +1,43 @@
+[package]
+name = "cratarr-core"
+description = "Cratarr's base: the database, settings files, names, search, diagnostics, who asks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[features]
+# Test helpers and hooks, for the tests of the crates above: only dev-dependencies turn it on (SPLIT-PLAN 5.4). SE1's fault
+# hook (`Store::fail_write_at_for_tests`) needs SQLite's trace and progress callbacks, in test builds only.
+test-utils = ["rusqlite/trace", "rusqlite/hooks", "dep:ts-rs"]
+
+[dependencies]
+cratarr-rules.workspace = true
+# Background reads within limits (SCENARIOS-AN1): the room and the pace, decided by the pure core (`cratarr_domain::pace`).
+cratarr-domain.workspace = true
+anyhow.workspace = true
+async_singleflight.workspace = true
+axum.workspace = true
+getrandom.workspace = true
+ipnet.workspace = true
+# The background's decode on a thread of its own at nice 19 (`run::pace::own_thread`, AN1.4): Linux only.
+libc.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+ts-rs = { workspace = true, optional = true }
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+cratarr-test-utils.workspace = true
+ts-rs.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+# The crate's own tests use the fault hook too (SE1).
+rusqlite = { workspace = true, features = ["trace", "hooks"] }
+
+[lints]
+workspace = true

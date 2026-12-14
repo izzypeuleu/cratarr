@@ -2,7 +2,7 @@
 // list, and the long-press that flips one. Shared by the queue sheet and the playlist view.
 import { batchFavorite, missingCall } from './api';
 import { trackSteps } from './progress.svelte';
-import { getFavoriteAlbums, getFavoriteArtists, getFavorites, setArtistFavorite, getPlaylistFavorites, setPlaylistFavorite, setTrackFavorite } from './api';
+import { artistFavorite, getFavoriteAlbums, getFavoriteArtists, getFavorites, setArtistFavorite, getPlaylistFavorites, setPlaylistFavorite, setTrackFavorite } from './api';
 import { favouriteOf } from './changeLog';
 import { on } from './events.svelte';
 import { prefs } from './prefs.svelte';
@@ -79,10 +79,22 @@ export function loadArtistFavorites(source: string): Promise<boolean> {
   return artistAsks[source];
 }
 
+// Artists' hearts by their id (SCENARIOS-DC3 LVA.2: "the heart is live"): what the page last heard of each, a read's answer or the
+// live channel's `favourite` of kind `artist`, so the artist's page, a record's chip and the player's heart of one artist show one
+// heart, changed on another device without a reload. Unheard: undefined, the reader's own read stands.
+const artistHearts = $state<Record<string, boolean>>({});
+/** The heart of the artist with this id as last heard; undefined while nothing was. */
+export const artistHeartOf = (source: string, id: string): boolean | undefined => artistHearts[k(source, id)];
+/** A heart read or set (by the artist's id): what every heart of them shows from now. */
+export function keepArtistHeart(source: string, id: string | null | undefined, on: boolean | null | undefined) {
+  if (id && typeof on === 'boolean') artistHearts[k(source, id)] = on;
+}
+
 /** An artist's heart set: on the server (by their id where it is known, W10), then in the list here (a Favourites only filter
- *  follows it at once). */
+ *  follows it at once), and by their id for every heart of them. */
 export async function setArtistHeart(source: string, name: string, on: boolean, id?: string | null) {
   const r = await setArtistFavorite(source, id ?? name, on);
+  keepArtistHeart(source, id, r.favorite);
   const l = artistLists[source];
   if (l) {
     const now = new Set(l);
@@ -167,12 +179,28 @@ on<{ source: string; kind: string; items: string[]; on: boolean }>('favourite', 
   for (const id of c.items) {
     if (c.kind === 'playlist') playlistFavs[id] = c.on;
     else if (c.kind === 'song' || c.kind === 'album') favs[k(c.source, id)] = c.on;
+    // An artist's, by their id (LVA.2); the by-name list asked again where it was asked.
+    else if (c.kind === 'artist') artistHearts[k(c.source, id)] = c.on;
     if (c.kind === 'album') {
       if (c.on) albumLists[c.source]?.add(id);
       else albumLists[c.source]?.delete(id);
     }
   }
+  if (c.kind === 'artist' && c.source in artistLists) void loadArtistFavorites(c.source);
 });
+
+/** The hearts of artists by id read again, those the change log names (`artist:<source>/<id>`) or every one heard (all). */
+function readArtistHearts(named: { source: string; id: string }[] | null) {
+  const keys = named ? named.map((x) => k(x.source, x.id)).filter((key) => key in artistHearts) : Object.keys(artistHearts);
+  for (const key of keys) {
+    const slash = key.indexOf('/');
+    const [source, id] = [key.slice(0, slash), key.slice(slash + 1)];
+    artistFavorite(source, id).then(
+      (r) => keepArtistHeart(source, id, r.favorite),
+      () => {},
+    );
+  }
+}
 
 /** The long-press on a row's heart: a favourite or not (a heavy tick, as Finamp's). */
 export async function flipFavorite(source: string, id: string) {
@@ -208,6 +236,7 @@ on<{ area: string; ids?: string[] | null }>('changed', ({ area, ids }) => {
   for (const [source, list] of Object.entries(tracks)) void loadFavorites(source, list);
   if (some('album')) for (const source of Object.keys(albumLists)) void loadAlbumFavorites(source);
   if (some('artist')) for (const source of Object.keys(artistLists)) void loadArtistFavorites(source);
+  if (some('artist')) readArtistHearts(all ? null : named.flatMap((x) => (x.what === 'artist' ? [x] : [])));
   if (some('playlist') && playlistFavsAsked) {
     playlistFavsAsked = false;
     void loadPlaylistFavorites();

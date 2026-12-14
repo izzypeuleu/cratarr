@@ -7,6 +7,7 @@ import { inApp } from './app.svelte';
 import { openReads } from './deviceIndex.svelte';
 import { OWN } from './deviceReads';
 import type { IndexEngine } from './indexEngine';
+import type { PlaylistRowsAnswer } from './generated/PlaylistRowsAnswer';
 import { readBytes } from './indexStore';
 import { untrack } from 'svelte';
 import { whenReached } from './reach.svelte';
@@ -96,6 +97,7 @@ const lookOf = (favourites: CrateFavourites | undefined, albums: CrateFavourites
   filter: look.filter ?? [],
   order: look.order,
   down: !!look.down,
+  ...(look.records ? { records: look.records } : {}),
 });
 
 export const deviceCrateRows = async <T>(id: string, offset: number, limit: number, source: string | undefined, favourites: CrateFavourites | undefined, albums: CrateFavourites | undefined, look: CrateLook) =>
@@ -107,8 +109,13 @@ export const deviceCrateTempo = async (id: string, source: string | undefined, f
 /** The account's playlists, as `/api/state` lists them, and a playlist's rows, as `/api/playlists/{id}/rows` gives them: the tracks this
  *  device holds of it (0.17: the Playlists page and a playlist's panel with Cratarr out of reach). */
 export const devicePlaylists = async (source?: string) => (ours(source) ? deviceAsk<Playlist[]>({ ask: 'playlists' }) : null);
-export const devicePlaylistRows = async (id: string, source?: string) =>
-  ours(source) ? deviceAsk<{ source: string; rows: PlaylistRow[] }>({ ask: 'playlist_rows', id }) : null;
+// The device's rows say no switch (LC11's device rows wait for the device index to draw them by it): drawn leaving no library
+// out, as the server's answer says it (PlaylistRowsAnswer, SCENARIOS-S3 T2).
+export const devicePlaylistRows = async (id: string, source?: string): Promise<PlaylistRowsAnswer | null> => {
+  if (!ours(source)) return null;
+  const a = await deviceAsk<{ source: string; rows: PlaylistRow[]; without?: string[] }>({ ask: 'playlist_rows', id });
+  return a && { source: a.source, rows: a.rows, without: a.without ?? [] };
+};
 
 /** What comes next among what plays here, with no notice of what cannot. The draw is what `rng` is on the server: this pick's own. */
 export const devicePick = (ask: Record<string, unknown>) => deviceAsk<{ tracks: QueueTrack[] }>({ ask: 'pick', ...ask, here: heldHere.tracks(), draw: Math.floor(Math.random() * Number.MAX_SAFE_INTEGER), now: now() });

@@ -19,7 +19,7 @@
   import { everywhere } from './globalSearch.svelte';
   import Icon from './Icon.svelte';
   import MoreInfo from './MoreInfo.svelte';
-  import { albumCoverUrl, freshTrackIds, getRecordHealth, undo, wantAlbum, type HealthItem, type RecordFinding } from './api';
+  import { albumCoverUrl, freshTrackIds, getRecordHealth, missingGone, undo, wantAlbum, type HealthItem, type RecordFinding } from './api';
   import { sayWantFailed } from './albums.svelte';
   import { wantOf } from './wantPath';
   import ConfirmSheet from './settings/ConfirmSheet.svelte';
@@ -36,10 +36,10 @@
   import { health, loadHealth, problems, recordIn, recordProblem } from './healthReport.svelte';
   import { damagedStops, missingStops, throughKind, throughTotal, type Stop } from './healthThrough';
   import HealthItemTools from './HealthItemTools.svelte';
-  import { LEVEL, fullOf } from './healthTools';
+  import { LEVEL, allGone, fullOf, goneTracks } from './healthTools';
   import { ENTRY_NAME, goToName } from './menuTable';
   import { FIXABLE } from './fixes.svelte';
-  import AlbumMenu from './AlbumMenu.svelte';
+  import RecordMenu from './sheet/Record.svelte';
   import ReplaceTrackSheet from './ReplaceTrackSheet.svelte';
   import { releaseOf, type ReleaseTrack } from './replaceTrack';
   import { me } from './me.svelte';
@@ -225,7 +225,7 @@
   /** The review list as Cratarr has it; ticks start off (nothing goes in without one), a copy picked per track. */
   let intake = $state<Intake | null>(null);
   let ticks = $state<Set<string>>(new Set());
-  let picks = $state<Record<string, string>>({});
+  let picks = $state<Record<string, number>>({});
   let undone = $state<Set<string>>(new Set());
   async function readIntake() {
     try {
@@ -338,6 +338,16 @@
   /** The finding the problem is (a files kind's page key `files-<kind>` is its finding `files:<kind>`). */
   const findingKey = $derived(problem.startsWith('files-') ? `files:${problem.slice('files-'.length)}` : problem);
   const fixable = $derived(me.admin && FIXABLE.has(findingKey));
+  /** Missing music's tracks, all let go at once (LS05): asked once more; no word after, the finding leaving says it. */
+  let allGoneAsk = $state(false);
+  async function letAllGo(tracks: string[]) {
+    try {
+      await missingGone(tracks);
+    } catch (e) {
+      toast.fail(e, "They weren't let go");
+    }
+    loadHealth();
+  }
   /** The track ids lost: the fresh start asked, and its report (the tables still naming old tracks, by their words). */
   let freshAsk = $state(false);
   let freshDone = $state<{ from: number; references: [string, number][] } | null>(null);
@@ -561,6 +571,10 @@
       {#if f?.open}
         <Group><Item name={WHERE[f.open.page] ?? 'Open'} onclick={() => f && openFinding(f)} /></Group>
       {/if}
+      <!-- Missing music's tracks all let go at once (LS05), an administrator's word, asked by sheet; no word after. -->
+      {#if f && allGone(f.key, p.items, me.admin)}
+        <Group><Item name="All gone" kind="danger" onclick={() => (allGoneAsk = true)} /></Group>
+      {/if}
       <!-- The track ids lost (decision 0101): an administrator's fresh start, asked by sheet, its report after. -->
       {#if f?.key === 'library:ids-lost' && me.admin}
         <Group><Item name="Start the track ids afresh" onclick={() => (freshAsk = true)} /></Group>
@@ -583,6 +597,16 @@
   </div>
 </div>
 
+{#if allGoneAsk && p}
+  {@const tracks = goneTracks(p.items)}
+  <ConfirmSheet
+    title={`Are all ${tracks.length.toLocaleString()} gone?`}
+    text="They leave the library. Their plays stay, should their files come back."
+    label="All gone"
+    onconfirm={() => void letAllGo(tracks)}
+    onclose={() => (allGoneAsk = false)}
+  />
+{/if}
 {#if freshAsk}
   <ConfirmSheet
     title="Start the track ids afresh?"
@@ -603,7 +627,7 @@
 {/if}
 {#if coverOf}
   {@const c = shownCover!}
-  <AlbumMenu source="cratarr" album={{ id: c.id, title: c.title, artist: null }} start="cover" onclose={() => ((coverOf = null), loadHealth())} />
+  <RecordMenu id={c.id} from="problem" title={c.title} start="cover" onclose={() => ((coverOf = null), loadHealth())} />
 {/if}
 {#if betterOf}
   <ReplaceTrackSheet source={betterOf.source} album={{ id: betterOf.album, title: '' }} replace={{ source: betterOf.source, id: betterOf.track }} onclose={() => ((betterOf = null), loadHealth())} />

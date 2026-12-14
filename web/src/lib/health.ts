@@ -20,6 +20,9 @@ export const DOMAINS: Record<string, { name: string; icon: IconName }> = {
   // Its answers and the clients asking it (the owner, 2026-10-25: "That group should be Network").
   server: { name: 'Network', icon: 'health' },
   requests: { name: 'Requests', icon: 'inbox' },
+  // SE1b: changes whose steps are stuck, and those waiting behind them (`changes:stuck`). Lucide's history, which the icons
+  // name `resume`.
+  changes: { name: 'Changes', icon: 'resume' },
 };
 
 /** Health's three areas (the owner, 2026-11-01): what is yours (records, files, Incoming, playlists), what Cratarr
@@ -33,6 +36,7 @@ const AREA_OF: Record<string, Area> = {
   files: 'Library',
   playlists: 'Library',
   analysis: 'Activity',
+  changes: 'Activity',
 };
 export const areaOf = (domain: string): Area => AREA_OF[domain] ?? 'Connections';
 

@@ -50,9 +50,9 @@ const albums = () => ({
       as_of: 1234,
       libraries: [MUSIC, INCOMING, OWN],
       library_info: [
-        { id: MUSIC, name: 'Music', kind: 'main', fetcher: null, owner: null, mine: false, colour: '#aa3322', quality: 'none', seen: true },
-        { id: INCOMING, name: 'Incoming', kind: 'incoming', fetcher: null, owner: null, mine: false, colour: '#22aa33', quality: 'none', seen: true },
-        { id: OWN, name: 'Your music', kind: 'own', fetcher: null, owner: 'ann', mine: true, colour: '#3322aa', quality: 'none', seen: true },
+        { id: MUSIC, name: 'Music', kind: 'main', fetcher: null, owner: null, mine: false, colour: '#aa3322', quality: 'none', seen: true, seen_why: null, naming: null },
+        { id: INCOMING, name: 'Incoming', kind: 'incoming', fetcher: null, owner: null, mine: false, colour: '#22aa33', quality: 'none', seen: true, seen_why: null, naming: null },
+        { id: OWN, name: 'Your music', kind: 'own', fetcher: null, owner: 'ann', mine: true, colour: '#3322aa', quality: 'none', seen: true, seen_why: null, naming: null },
       ],
       albums: [
         {
@@ -68,6 +68,7 @@ const albums = () => ({
           duration_secs: 380.5,
           tags: [],
           copies: [copy(MUSIC, 'FLAC', 900, 16, 5000, 1001, true, 2), copy(INCOMING, 'MP3', 320, null, 2000, 1002, false, 2)],
+          artists: [{ id: 'ar-1', name: 'Ana Bell' }],
           type: 'album',
           secondary: ['live'],
         },
@@ -84,7 +85,7 @@ const albums = () => ({
           duration_secs: null,
           tags: [],
           copies: [copy(MUSIC, 'FLAC', 700, 24, 3000, 1001, true, 2)],
-          artists: ['Ana Bell', 'The Quiet'],
+          artists: [{ id: 'ar-1', name: 'Ana Bell' }, { id: 'ar-2', name: 'The Quiet' }],
           type: 'ep',
           secondary: [],
           whole_tracks: 3,
@@ -102,6 +103,7 @@ const albums = () => ({
           duration_secs: 60,
           tags: [],
           copies: [copy(OWN, 'OPUS', 128, null, 900, 1003, true, 1)],
+          artists: [{ id: 'ar-3', name: 'Mo' }],
           type: null,
           secondary: [],
         },
@@ -132,13 +134,15 @@ const firstLight = () => ({
   ],
 });
 
-/** What an index does not hold, and so what a read from it leaves out or says nothing of: a record's `plays`, a count, not a copy's. */
-const LEFT_OUT = new Set(['as_of', 'trash_days', 'played', 'words', 'has_versions']);
+/** What an index does not hold, and so what a read from it leaves out or says nothing of: a record's `plays`, a count, not a copy's;
+ *  a record's `path` (CU17: a copy's library is a folder's id, no folder). Its artists it holds by name, not by id (3a-3). */
+const LEFT_OUT = new Set(['as_of', 'trash_days', 'played', 'words', 'has_versions', 'path']);
+const byName = (x: unknown) => (Array.isArray(x) ? x.map((a) => (a && typeof a === 'object' && 'name' in a ? (a as { name: string }).name : a)) : x);
 const held = (v: unknown): unknown =>
   Array.isArray(v)
     ? v.map(held)
     : v && typeof v === 'object'
-      ? Object.fromEntries(Object.entries(v).filter(([k, x]) => !LEFT_OUT.has(k) && !(k === 'plays' && typeof x === 'number')).map(([k, x]) => [k, held(x)]))
+      ? Object.fromEntries(Object.entries(v).filter(([k, x]) => !LEFT_OUT.has(k) && !(k === 'plays' && typeof x === 'number')).map(([k, x]) => [k, k === 'artists' ? byName(x) : held(x)]))
       : v;
 
 /** Every request: what Cratarr was asked, and whether the file was fetched. */

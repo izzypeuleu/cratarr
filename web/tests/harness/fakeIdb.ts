@@ -12,8 +12,9 @@ export const databases = new Map<string, Map<string, Store>>();
 export const rowsOf = (db: string, store: string) => databases.get(db)?.get(store)?.rows ?? new Map<unknown, unknown>();
 
 /** How the next opens go, as a browser's can: `fails` that many end in an error, `blocked` that many wait on another tab's connection,
- *  blocked first and opened a turn later. */
-export const opening = { fails: 0, blocked: 0 };
+ *  blocked first and opened a turn later; `late`: every open answers that many ms late, as on a loaded machine (a test waits for what
+ *  it reads, never a fixed time). */
+export const opening = { fails: 0, blocked: 0, late: 0 };
 
 /** Every connection made, with whether it was closed: a tab's, to be told another wants a new version. */
 export const connections: { name: string; closed: boolean; onversionchange?: (() => void) | null }[] = [];
@@ -103,7 +104,8 @@ export const fakeIndexedDB = {
   databases: async () => [...databases.keys()].map((name) => ({ name })),
   open(name: string) {
     const r: Handlers & { onupgradeneeded?: (() => void) | null; onblocked?: (() => void) | null } = {};
-    later(() => {
+    const answer = (f: () => void) => (opening.late > 0 ? void setTimeout(f, opening.late) : later(f));
+    answer(() => {
       if (opening.fails > 0) {
         opening.fails--;
         r.error = new DOMException('The open failed.', 'UnknownError');

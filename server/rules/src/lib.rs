@@ -10,8 +10,8 @@
 //! - **Picking** ([`pick`]): which of a collection's tracks go in a queue, at most [`QUEUE_MOST`], and which plays
 //!   first.
 //! - **The queue after the playing track** (decisions 0033 and 0036, amended): where tracks added by hand go
-//!   ([`add_place`]), a shuffle once ([`shuffle_order`]), clearing ([`upcoming_start`]) and Undo of both
-//!   ([`restore_order`]).
+//!   ([`add_place`]), a Play into it ([`play_now`]), a track tapped in it ([`jump_place`]), a shuffle once
+//!   ([`shuffle_order`]), clearing ([`upcoming_start`]) and Undo of both ([`restore_order`]).
 //! - **A let-go's brake** ([`brake`], decision 0075): its length, speed and way, for the page through WebAssembly too.
 //! - **Finding a name** ([`matcher`], 0.12): how a query meets a name (exact, alias, prefix, fuzzy), for the server's
 //!   search and the page's through WebAssembly alike.
@@ -25,20 +25,38 @@
 //!   with no server; what a device reads of it, and when it fetches what ([`index::sync`]).
 //! - **What those lean on**: what an id says by its shape ([`ids`]), a name's loose key ([`names`]) and the artists
 //!   excluded everywhere ([`excluded_artists`]). How a library makes its ids is the caller's.
+//! - **A record's tracklist paired with a copy's files** ([`assign`], PAIR01): the best one-to-one pairing, for Soulseek's
+//!   folders and the holding's copies alike.
+//! - **Where a file's tags become facts** ([`hygiene`], WM's layer 1): a download site's stamp is no value, one beside a real value
+//!   is cut; a file's titles from its name where it has none of its own.
+//! - **What a record is to a viewer** ([`holding`], the one had rule): Had, Partly, Arrived, Elsewhere, Retired or not had,
+//!   from its copies' facts, so the device's "whole" is the server's.
+//! - **Lists per kind** ([`lists`], DOMAIN-CORE §9): each kind's switches, orders and views declared once, the one order rule and
+//!   the one "a record is on" rule; **a playlist's lines as tracks** ([`lines`]): membership by track, and an edit of what shows
+//!   under the libraries' switch.
 
 use serde::{Deserialize, Serialize};
 
 pub mod brake;
+pub mod crate_records;
 pub mod crates;
 pub mod excluded_artists;
+pub mod excluded_labels;
 pub mod fresh;
+pub mod genres;
+pub mod holding;
+pub mod hygiene;
 pub mod ids;
 pub mod index;
+pub mod level;
+pub mod lines;
+pub mod lists;
 pub mod matcher;
 pub mod names;
 pub mod radio;
 pub mod similarity;
-#[cfg(target_arch = "wasm32")]
+// The page's exports, and their own tests on the host with the device's module turned on (the page's asks through the exports).
+#[cfg(any(target_arch = "wasm32", all(test, feature = "wasm-index")))]
 mod wasm;
 
 /// The most tracks one play puts in a queue (the owner, 2026-10-23).
@@ -89,6 +107,9 @@ impl Rng {
 /// kept (the owner, 2026-11-02: one track plays now; what was queued, "Playing from" and Autoplay stay).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "PlayHow"))]
+#[cfg_attr(all(test, feature = "ts"), ts(export))]
 pub enum How {
     Play,
     Shuffle,
@@ -118,8 +139,8 @@ fn draw(mut pool: Vec<usize>, k: usize, rng: &mut Rng) -> Vec<usize> {
 /// Which of a collection's `n` playable tracks go in the queue, and the one that plays first. `at`: the track asked to
 /// play first (its place in the collection); `most`: at most this many (at least 1; [`QUEUE_MOST`] for a play).
 ///
-/// - Play, Play next, Add to queue, Now: `most` in the collection's order, from `at` on; when fewer than `most` follow it,
-///   those before it fill up the queue, so a collection that small is queued whole from that track.
+/// - Play, Play next, Add to queue, Now: `most` in the collection's order, from `at` on, it first; never those before it
+///   (the history holds only what played: decision 0033, amended), so fewer follow it near the end.
 /// - Shuffle: `most` drawn evenly from all `n`, in a random order; `at` first, when given.
 pub fn pick(n: usize, how: How, at: Option<usize>, most: usize, rng: &mut Rng) -> Picked {
     let at = at.filter(|&a| a < n);
@@ -134,8 +155,7 @@ pub fn pick(n: usize, how: How, at: Option<usize>, most: usize, rng: &mut Rng) -
         },
         How::Play | How::Next | How::Last | How::Now => {
             let a = at.unwrap_or(0);
-            let start = a.min(n.saturating_sub(most));
-            Picked { chosen: (start..n.min(start + most)).collect(), index: a - start }
+            Picked { chosen: (a..n.min(a + most)).collect(), index: 0 }
         }
     }
 }
@@ -178,6 +198,31 @@ pub fn spread<K: Eq + std::hash::Hash>(records: &[K], gap: usize) -> Vec<usize> 
     out
 }
 
+/// The lane a queue track is in, as players hold it (decisions 0033 and 0036, amended): added by hand (Play next, Add to
+/// queue), Radio's inserts, Autoplay's tail. The queue's own tracks have none. One closed set, so no player holds another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub enum QueueLane {
+    Next,
+    Radio,
+    Autoplay,
+}
+
+impl QueueLane {
+    pub const ALL: &'static [QueueLane] = &[QueueLane::Next, QueueLane::Radio, QueueLane::Autoplay];
+}
+
+impl From<QueueLane> for Lane {
+    fn from(lane: QueueLane) -> Self {
+        match lane {
+            QueueLane::Next => Lane::Next,
+            QueueLane::Radio => Lane::Radio,
+            QueueLane::Autoplay => Lane::Autoplay,
+        }
+    }
+}
+
 /// A queue entry's lane (decisions 0033 and 0036, amended): the queue's own tracks (the album, playlist or collection
 /// played), added by hand (Play next, Add to queue), Radio's inserts, Autoplay's tail, or one this does not know.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -191,17 +236,6 @@ pub enum Lane {
 }
 
 impl Lane {
-    /// From a track's `lane` as players hold it: none for the queue's own tracks.
-    pub fn of(lane: Option<&str>) -> Self {
-        match lane {
-            None => Lane::Own,
-            Some("next") => Lane::Next,
-            Some("radio") => Lane::Radio,
-            Some("autoplay") => Lane::Autoplay,
-            Some(_) => Lane::Other,
-        }
-    }
-
     /// As players hold it (`Other` has no name of its own: keep the track's).
     pub fn name(self) -> Option<&'static str> {
         match self {
@@ -236,17 +270,72 @@ pub enum ByHand {
     Last,
 }
 
-/// The place in the queue tracks added by hand go: right after the playing one (`next`), or after the run added by hand
-/// before (`last`); ahead of the queue's own tracks either way. With nothing playing, at the end.
+/// The place in the queue tracks added by hand go (decision 0033, amended): Play next (`next`) right after the playing
+/// one, so the newest come first; Add to queue (`last`) after everything to come but Autoplay's tail (the run of its
+/// tracks at the end): after the queue's own, Radio's inserts, those added before and any lane not known here. With
+/// nothing playing, at the end.
 pub fn add_place(lanes: &[Lane], current: Option<usize>, by: ByHand) -> usize {
     let len = lanes.len();
     match current {
         None => len,
-        Some(c) => match by {
-            ByHand::Next => (c + 1).min(len),
-            ByHand::Last => (c + 1 + added_ahead(lanes, current)).min(len),
-        },
+        Some(c) => {
+            let next = (c + 1).min(len);
+            match by {
+                ByHand::Next => next,
+                ByHand::Last => len - lanes[next..].iter().rev().take_while(|&&l| l == Lane::Autoplay).count(),
+            }
+        }
     }
+}
+
+/// A track's place in the queue a Play makes, as [`play_now`] gives it: `from`, its place in the queue before followed by the
+/// tracks played (the queue's length and on), and its lane now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Placed {
+    pub from: usize,
+    pub lane: Lane,
+}
+
+/// Where a track tapped in the queue plays (decision 0033, amended: the history holds only what played): a later one than
+/// the next is moved right after the playing one first, so the tracks it passes stay to come; the next one, the playing
+/// one and a played one (Back) play where they are. With nothing playing it goes to the front; in a queue that ended,
+/// every track played, where it is. `target` is a place in the queue, `len` its length.
+pub fn jump_place(current: Option<usize>, target: usize, len: usize) -> usize {
+    match current {
+        None => 0,
+        Some(c) if c >= len => target,
+        Some(c) => target.min(c + 1),
+    }
+}
+
+/// The queue a Play makes: its tracks in order, and the place of the one that starts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlayNow {
+    pub order: Vec<Placed>,
+    pub at: usize,
+}
+
+/// Play is play now (decision 0033, amended): `added` tracks played from their `start` go in right after the playing one and
+/// start, in the same queue, those before `start` left out (the history holds only what played). What was played stays
+/// before them; what was to come stays after them in its order, the queue's own tracks turned added by hand (what plays
+/// from is the album or playlist played now); Autoplay's tail goes, to be chosen again from it. Over `most`, the oldest
+/// played go first. With nothing playing, the tracks played alone, from `start` on.
+pub fn play_now(lanes: &[Lane], current: Option<usize>, added: usize, start: usize, most: usize) -> PlayNow {
+    let len = lanes.len();
+    let start = start.min(added.saturating_sub(1));
+    let new = (start..added).map(|i| Placed { from: len + i, lane: Lane::Own });
+    let Some(c) = current.filter(|&c| c < len) else {
+        return PlayNow { order: new.collect(), at: 0 };
+    };
+    let played = (0..=c).map(|i| Placed { from: i, lane: lanes[i] });
+    let after = (c + 1..len)
+        .filter(|&i| lanes[i] != Lane::Autoplay)
+        .map(|i| Placed { from: i, lane: if lanes[i] == Lane::Own { Lane::Next } else { lanes[i] } });
+    let mut order: Vec<Placed> = played.chain(new).chain(after).collect();
+    let over = order.len().saturating_sub(most).min(c + 1);
+    order.drain(..over);
+    order.truncate(most);
+    PlayNow { order, at: c + 1 - over }
 }
 
 /// Shuffle, once (the owner, 2026-10-23: a queue always has an order; shuffle is an action, not a state): the new order
@@ -286,6 +375,15 @@ pub fn take<T: Clone>(items: &[T], places: &[usize]) -> Vec<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A queue track's lane is one of three, written as players have always held them; any other word is no lane.
+    #[test]
+    fn a_queue_lane_is_one_of_three() {
+        let written: Vec<_> = QueueLane::ALL.iter().map(|l| serde_json::to_value(l).unwrap()).collect();
+        assert_eq!(written, ["next", "radio", "autoplay"].map(serde_json::Value::from));
+        assert!(serde_json::from_str::<QueueLane>("\"elsewhere\"").is_err(), "no fourth lane");
+        assert_eq!(QueueLane::ALL.iter().map(|&l| Lane::from(l)).collect::<Vec<_>>(), [Lane::Next, Lane::Radio, Lane::Autoplay]);
+    }
 
     fn distinct(v: &[usize]) -> bool {
         let mut s = v.to_vec();
@@ -359,14 +457,14 @@ mod tests {
     }
 
     #[test]
-    fn play_from_a_track_queues_from_it_and_fills_up_with_those_before() {
+    fn a_play_from_a_track_takes_it_and_what_follows_only() {
         let mut rng = Rng::seeded(1);
         // Far from the end: from it on.
         assert_eq!(pick(1_000, How::Play, Some(300), QUEUE_MOST, &mut rng), played(300..800, 0));
-        // Near the end: those before it fill up the queue, and it plays first.
-        assert_eq!(pick(1_000, How::Play, Some(900), QUEUE_MOST, &mut rng), played(500..1_000, 400));
-        // A small collection: whole, from that track.
-        assert_eq!(pick(50, How::Play, Some(20), QUEUE_MOST, &mut rng), played(0..50, 20));
+        // Near the end: it and what follows, no more (the history holds only what played: decision 0033, amended).
+        assert_eq!(pick(1_000, How::Play, Some(900), QUEUE_MOST, &mut rng), played(900..1_000, 0));
+        // A small collection: from that track on.
+        assert_eq!(pick(50, How::Play, Some(20), QUEUE_MOST, &mut rng), played(20..50, 0));
         // A track not in it: from the start.
         assert_eq!(pick(50, How::Play, Some(99), QUEUE_MOST, &mut rng), played(0..50, 0));
     }
@@ -414,13 +512,15 @@ mod tests {
     }
 
     #[test]
-    fn tracks_added_by_hand_go_ahead_of_the_queues_own() {
+    fn play_next_goes_right_after_the_playing_one_add_to_queue_at_the_end() {
         let lanes = [W, W, N, N, W, A];
         assert_eq!(add_place(&lanes, Some(1), ByHand::Next), 2, "right after the playing one");
-        assert_eq!(add_place(&lanes, Some(1), ByHand::Last), 4, "after those added before");
-        assert_eq!(add_place(&lanes, Some(0), ByHand::Last), 1, "none added right after this one");
+        assert_eq!(add_place(&lanes, Some(1), ByHand::Last), 5, "after the queue's own, past those played next");
+        assert_eq!(add_place(&lanes, Some(0), ByHand::Last), 5, "ahead of Autoplay's tail");
         assert_eq!(add_place(&lanes, None, ByHand::Next), 6, "nothing plays: at the end");
         assert_eq!(add_place(&[W], Some(0), ByHand::Last), 1);
+        assert_eq!(add_place(&[W, A, A], Some(0), ByHand::Last), 1, "only Autoplay's tail to come");
+        assert_eq!(add_place(&[W, W, A, A, A], Some(3), ByHand::Last), 4, "Autoplay's track plays: right after it");
         assert_eq!(added_ahead(&lanes, Some(1)), 2);
         assert_eq!(added_ahead(&lanes, None), 0);
     }

@@ -1,0 +1,24 @@
+[package]
+name = "cratarr-discography"
+description = "Cratarr's records: the records and their artists, labels, credits, editions and links, the numbers given and owed, and the accounts' own facts over them (SE2)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[features]
+# Test helpers and hooks, for the tests of the crates above: only dev-dependencies turn it on (SPLIT-PLAN 5.4).
+test-utils = ["cratarr-core/test-utils"]
+
+[dependencies]
+cratarr-core.workspace = true
+cratarr-domain.workspace = true
+# The ids as they are served (`la-<n>`): the served's, below the records.
+cratarr-library.workspace = true
+anyhow.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true

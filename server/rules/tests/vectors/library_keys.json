@@ -1,0 +1,17 @@
+{
+  "about": "CU17's library key (LI8, LI10): a key of Cratarr's own, cratarr/<n> with n decimal digits only, names catalogue folder n, a library's id for life. Any other key names no folder of Cratarr's own: another server's, 0.17's path, a bare id, a sign, a further part. Read by the rules crate's crates::own_folder and by the device's (Kotlin) kept sync. Written by hand.",
+  "cases": [
+    { "key": "cratarr/0", "folder": 0 },
+    { "key": "cratarr/3", "folder": 3 },
+    { "key": "cratarr/12", "folder": 12 },
+    { "key": "jf/9f1c", "folder": null },
+    { "key": "cratarr//media/Music", "folder": null },
+    { "key": "cratarr/", "folder": null },
+    { "key": "cratarr/-1", "folder": null },
+    { "key": "cratarr/+5", "folder": null },
+    { "key": "cratarr/0/x", "folder": null },
+    { "key": "Cratarr/0", "folder": null },
+    { "key": "0", "folder": null },
+    { "key": "", "folder": null }
+  ]
+}

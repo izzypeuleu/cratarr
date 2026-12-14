@@ -3,27 +3,18 @@
 // facts (GET /api/playlists/stats), read after the list: one without the fact goes last whichever way round, its order
 // among the others by name. Playing first left the page (the owner, 2026-10-31: it said nothing there); a menu keeps it
 // as Ticked first, those holding the item first.
-import type { PlaylistOrder } from './prefs.svelte';
+import type { PlaylistOrderKey } from './generated/PlaylistOrderKey';
+import { orderKeysReading, ordersOf, placeOrdersOf, type OrderField } from './lists';
 
-type OrderField<K extends string> = { value: K; label: string; most?: true };
+/** The Playlists page's orders: the playlist kind's in the one table (lib/lists), Tracks most first. */
+export const PLAYLIST_ORDERS: OrderField<PlaylistOrderKey>[] = ordersOf<PlaylistOrderKey>('playlist');
 
-export const PLAYLIST_ORDERS: OrderField<PlaylistOrder>[] = [
-  { value: 'name', label: 'Name' },
-  { value: 'tracks', label: 'Tracks' },
-  { value: 'length', label: 'Length', most: true },
-  { value: 'lastPlayed', label: 'Last played', most: true },
-  { value: 'missing', label: 'Missing', most: true },
-];
-
-/** A menu's Add to playlist (lib/PlaylistToggles): by name, by size, or those it holds first. */
-export const LIST_ORDERS: OrderField<PlaylistOrder>[] = [
-  { value: 'name', label: 'Name' },
-  { value: 'tracks', label: 'Tracks' },
-  { value: 'playing', label: 'Ticked first' },
-];
+/** A menu's Add to playlist (lib/PlaylistToggles): what the table's place offers, by name, by size (most first), or those it
+ *  holds first; it has no facts to order by. */
+export const LIST_ORDERS: OrderField<PlaylistOrderKey>[] = placeOrdersOf<PlaylistOrderKey>('add_to_playlist');
 
 /** The orders that go by a playlist's facts, read after the list. */
-export const BY_FACTS: readonly PlaylistOrder[] = ['length', 'lastPlayed'];
+export const BY_FACTS = orderKeysReading<PlaylistOrderKey>('playlist', 'facts');
 
 /** What the facts say of a playlist (its stats), as far as an order needs them. */
 export type PlaylistFacts = { seconds: number; last_played: number | null };
@@ -31,7 +22,7 @@ export type PlaylistFacts = { seconds: number; last_played: number | null };
 /** The playlists' order, either way round (`down`): by name, by size, by missing entries, those holding the item first
  *  (`holds`), or by a fact (`factsOf`), one without it last both ways; equals by name, turned round with the rest. */
 export function playlistBy<T extends { id: string; name: string; count: number; dead?: number }>(
-  order: PlaylistOrder,
+  order: PlaylistOrderKey,
   down: boolean,
   holds: (p: T) => boolean,
   factsOf: (p: T) => PlaylistFacts | undefined = () => undefined,
@@ -58,6 +49,3 @@ export function playlistBy<T extends { id: string; name: string; count: number; 
     );
   };
 }
-
-/** The Playlists table's column names that order it (lib/columnHead): Name and Tracks are the row's own. */
-export const PLAYLIST_ORDER_OF: Partial<Record<string, PlaylistOrder>> = { length: 'length', lastPlayed: 'lastPlayed', missing: 'missing' };

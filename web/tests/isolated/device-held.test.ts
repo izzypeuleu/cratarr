@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as wait } from 'node:timers/promises';
 import '../harness/pageGlobals.ts';
-import '../harness/fakeIdb.ts';
+import { opening } from '../harness/fakeIdb.ts';
 
 const g = globalThis as Record<string, unknown>;
 g.window = globalThis;
@@ -25,6 +25,11 @@ const play = (id: string, account: string) => ({ id, source: 'cratarr', track: '
 localStorage.setItem('cratarr-who', '"ann"');
 localStorage.setItem('cratarr-kept-plays', JSON.stringify([play('hers', 'ann'), play('his', 'bob')]));
 
+// The kept store answering late, as in a loaded run (0.18.12's gate: this test failed in 4 ms, 654/655, and passed alone): the plays
+// kept here are read in after it answers, so the test waits for that read, never a fixed time. Later than every import below takes
+// (the read starts as lib/output loads; the modules after it took over 50 ms to load, so a 50 ms answer was in before the file looked).
+opening.late = 1_000;
+
 const { reach } = await import('../../src/lib/reach.svelte.ts');
 reach.away = true;
 const { offline } = await import('../../src/lib/offline.svelte.ts');
@@ -36,6 +41,8 @@ await import('../../src/lib/away.svelte.ts');
 await import('../../src/lib/output.svelte.ts');
 const { crates } = await import('../../src/lib/crates.svelte.ts');
 const { whenReadsMove } = await import('../../src/lib/deviceIndex.svelte.ts');
+// Until the plays kept here are read in (lib/output's read of the kept store), however late it answers: never a fixed wait.
+for (const end = Date.now() + 5_000; !heldHere.plays().length && Date.now() < end; ) await wait(10);
 await wait(20);
 
 test('the plays a device counts are those waiting of the account signed in', () => {

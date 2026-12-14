@@ -56,7 +56,7 @@
 </script>
 
 {#snippet name()}
-  <span class:badged={badge !== null}
+  <span class="label" class:badged={badge !== null}
     >{#if badge}<em>{label}</em><b title={badgeLabel} aria-label={badgeLabel}><Icon name={badge} size={18} /></b>{:else}{label}{/if}</span
   >
 {/snippet}

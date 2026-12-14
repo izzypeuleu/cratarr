@@ -31,3 +31,19 @@ export function sizedCover(src: string, px: number): string {
   u.searchParams.set('size', String(step));
   return u.pathname + u.search;
 }
+
+/** What a cover draws now (lib/Cover): `ask`, an image at that address; `measure`, its box measured before anything is asked; else
+ *  the stand-in. `box`: its box's longer side in device pixels, 0 until laid out. `failed`: the addresses that failed
+ *  (lib/coverFailures). */
+export type CoverAsk = { ask: string } | { measure: true } | { standin: true };
+
+export function coverAsk(src: string | null | undefined, whole: boolean, box: number, failed: Readonly<Record<string, true>>): CoverAsk {
+  if (!src) return { standin: true };
+  // The whole picture (the player's, a panel's, what takes no size): as it is, its failure the stand-in.
+  if (whole || !sizable(src)) return failed[src] ? { standin: true } : { ask: src };
+  // A list's: nothing before its box has a size, then that size, whatever the whole one answered (the player asks a track's
+  // whole, and a file with no picture once answered 404 there: 0.19.1).
+  if (!box) return { measure: true };
+  const asked = sizedCover(src, box);
+  return failed[asked] ? { standin: true } : { ask: asked };
+}

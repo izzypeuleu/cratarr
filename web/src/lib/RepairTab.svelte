@@ -141,11 +141,14 @@
         const done: string[] = [];
         const undo: (string | null)[] = [];
         for (const [playlist, gone] of by) {
-          const all = (await playlistRows(playlist, prefs.source || undefined)).rows.map((r) => r.entry);
+          const read = await playlistRows(playlist, prefs.source || undefined);
+          const all = read.rows.map((r) => r.entry);
+          // As its rows said them, with the switch they were drawn with (LC11).
           const r = await editPlaylist(
             playlist,
             all,
             all.filter((e) => !gone.has(e)),
+            read.without ?? [],
           );
           done.push(playlist);
           undo.push(r.undo);

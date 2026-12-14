@@ -1,4 +1,4 @@
-// What each of a record's copies allows, and how its menu names them (lib/copiesRule, docs/records-and-copies.md, "On the
+// What each of a record's copies allows, and how its menu names them (lib/copiesRule, docs/explanation/records-and-copies.md, "On the
 // page"): an offer per copy, a target already holding a copy is out, Replace from an upgrade into any main library
 // holding a copy, and the entries saying which copy where a record has several.
 import { test } from 'node:test';
@@ -10,7 +10,7 @@ import type { AlbumCopy, AlbumsSource, Against, LibraryInfo } from '../src/lib/a
 const { moveSentences, moveWords, withCopyAdded } = await import('../src/lib/copiesRule.ts');
 const { afterReplace, replacedWords, replaceSheet } = await import('../src/lib/copiesRule.ts');
 const { MENUS, offeredAway } = await import('../src/lib/menuTable.ts');
-const { adds, copies, deleteEntries, deleteGroups, heardAs, moveEntries, moveGroups, offersOf, playFromEntries, replaceEntries, withCopyMoved, withoutCopy } = await import('../src/lib/copiesRule.ts');
+const { adds, copies, deleteGroups, heardAs, moveGroups, offersOf, withCopyMoved, withoutCopy } = await import('../src/lib/copiesRule.ts');
 
 const library = (id: string, kind: LibraryInfo['kind'], more: Partial<LibraryInfo> = {}) => ({ id, name: id.toUpperCase(), kind, ...more }) as LibraryInfo;
 const INFO = [library('music', 'main'), library('more', 'main'), library('in', 'incoming'), library('in2', 'incoming'), library('own', 'own', { mine: true }), library('theirs', 'own')];
@@ -57,12 +57,13 @@ test("a leaver's own music into Music reads Move, as the server moves it", () =>
 
 test("the record menu and several albums take their words and icons from one place", () => {
   const read = (f: string) => readFileSync(new URL(`../src/lib/${f}`, import.meta.url), 'utf8');
-  const [menu, several] = [read('AlbumMenu.svelte'), read('SeveralAlbums.svelte')];
+  const [menu, several] = [read('sheet/Record.svelte'), read('SeveralAlbums.svelte')];
   assert.ok(/moveSentences/.test(menu) && /keep\??\.copy/.test(menu) && /copiesAdded\(/.test(menu), 'the record menu: the preview\'s copy, the shared words, copiesAdded');
   assert.ok(!/'Added' : 'Moved'/.test(menu) && !/adding \? 'Add' : 'Move'/.test(menu), 'no words of its own');
   assert.ok(!/const moveWords/.test(several) && /moveWords\(/.test(several) && /copiesAdded\(/.test(several), 'several albums: the shared words, copiesAdded');
-  // F33.1, F33.3: the entries' words from the table, their icons from the one map; neither builds its own.
-  assert.match(menu, /<MenuEntry icon=\{ICON_OF\[`\$\{m\.verb\}To`\]\} label=\{m\.label\}/);
+  // F33.1, F33.3: the entries' words from the table, their icons from the one map; neither builds its own. The record's one sheet
+  // draws each entry with the server's words and icon (the words table, shared/entries.json; RS23).
+  assert.match(menu, /<MenuEntry icon=\{i\.icon as IconName\} label=\{i\.title\}/);
   assert.match(several, /icon=\{ICON_OF\[`\$\{verb\}To`\]\}\r?\n      label=\{moveLabel\(verb, mv\.name\)\}/);
   assert.ok(!/'Copy' : mv\.adding \? 'Add' : 'Move'/.test(several) && !/icon="intoBox"/.test(several + menu), 'no words or icon of their own');
 });
@@ -90,11 +91,6 @@ test('a kept copy goes into any other main library, or own music as a copy', () 
   assert.deepEqual(ids(offers([copy('music')])[0].targets), ['more', 'own', 'theirs']);
 });
 
-test('F34.2: with one main library, a main album has no Move to', () => {
-  const s = list({ library_info: [library('music', 'main'), library('in', 'incoming'), library('in2', 'incoming')] });
-  assert.deepEqual(moveEntries(offers([copy('music')], s)), []);
-});
-
 test("F34.3: Incoming's Add to and its Undo as before; several kept records never name an Incoming library", () => {
   assert.deepEqual(ids(offers([copy('in', { keepable: true, keep_to: 'more' })])[0].targets), ['more', 'music', 'own']);
   assert.equal(moveSentences({ title: 'Two Rooms', from: 'IN', to: 'MORE', folder: 'A/Two Rooms', files: 12, copy: false, adding: true }).undone, 'Two Rooms is back in IN.');
@@ -105,19 +101,6 @@ test("F34.3: Incoming's Add to and its Undo as before; several kept records neve
 test('only an administrator moves or copies a kept copy, out of own music as a copy', () => {
   assert.deepEqual(offers([copy('music')], list(), false)[0].targets, []);
   assert.deepEqual(ids(offers([copy('own')])[0].targets), ['music', 'more', 'theirs'], 'never into Incoming');
-});
-
-test("into or out of someone's own music a kept record is copied: Save to, alone or with others", () => {
-  // F33.1, F34.1 (changed by design): Save to for a copy, its icon by its verb; no Incoming target for a kept copy.
-  assert.deepEqual(moveEntries(offers([copy('music')])).map((e) => [e.label, e.verb]), [['Move to MORE', 'move'], ['Save to OWN', 'save'], ['Save to THEIRS', 'save']]);
-  assert.deepEqual(moveEntries(offers([copy('own')])).map((e) => e.label), ['Save to MUSIC', 'Save to MORE', 'Save to THEIRS']);
-  assert.deepEqual(moveEntries(offers([copy('in', { keepable: true, keep_to: 'more' })])).map((e) => [e.label, e.verb]), [['Add to MORE', 'add'], ['Add to MUSIC', 'add'], ['Add to OWN', 'add']]);
-  assert.equal(copies(INFO[0], INFO[4]), true, 'Music into own music');
-  assert.equal(copies(INFO[4], INFO[0]), true, 'own music into Music');
-  assert.equal(copies(INFO[2], INFO[4]), false, 'out of Incoming: added');
-  assert.equal(copies(INFO[0], INFO[1]), false, 'between main libraries: moved');
-  const groups = moveGroups([ticked('al-1', copy('music')), ticked('al-2', copy('more'))]);
-  assert.deepEqual(groups.filter((g) => g.copying).map((g) => g.name), ['OWN', 'THEIRS']);
 });
 
 test("an Incoming copy is added where it goes by default first, then an administrator's other choices", () => {
@@ -160,49 +143,6 @@ const INFO2 = [
 const replacing = (...libraries: string[]): { replace_into: Against[] } => ({ replace_into: libraries.map((library) => ({ better: true, replaces: true, library, dir: 'A/B', why: '' })) });
 const s2 = list({ library_info: INFO2 });
 
-test("an administrator replaces Music's copy from the better own copy, named by whose music it is", () => {
-  const a = replaceEntries(offersOf(s2, { id: 'al-1', copies: [copy('music'), copy('bob', { deletable: false, ...replacing('music') })] }, true, none));
-  assert.deepEqual(a.map((e) => [e.label, e.offer.library, e.to.id]), [["Replace in Music from Bob's music", 'bob', 'music']]);
-  const b = replaceEntries(offersOf(s2, { id: 'al-2', copies: [copy('music'), copy('own', replacing('music'))] }, true, none));
-  assert.deepEqual(b.map((e) => e.label), ['Replace in Music from Your music']);
-  // Never "from Your music" for Bob's copy, nor an entry on Music's own copy.
-  assert.ok(!a.some((e) => e.label.includes('Your music')), "Bob's copy is Bob's");
-  assert.ok(![...a, ...b].some((e) => e.offer.library === 'music'), "Music's copy replaces nothing");
-  // OQ-M: an own library whose account is gone goes by its name as the server gives it, as every other menu does.
-  const gone = list({ library_info: [...INFO2, library('gone', 'own', { owner: null, name: "gone's music" })] });
-  assert.deepEqual(replaceEntries(offersOf(gone, { id: 'al-3', copies: [copy('music'), copy('gone', replacing('music'))] }, true, none)).map((e) => e.label), ["Replace in Music from gone's music"]);
-});
-
-test('no Replace from own music for a user, for a copy no better, nor one with a job; of two better, the best alone', () => {
-  const lines = (copies: AlbumCopy[], admin = true, jobOf: (library?: string) => number | null = none, s = s2) => replaceEntries(offersOf(s, { id: 'al-1', copies }, admin, jobOf)).map((e) => e.label);
-  // 1. A user, Bob himself included.
-  assert.deepEqual(lines([copy('music'), copy('bob', replacing('music'))], false), [], 'a user');
-  const bobs = list({ library_info: INFO2.map((l) => (l.id === 'bob' ? { ...l, mine: true, name: 'Your music' } : l.id === 'own' ? { ...l, mine: false, name: "root's music" } : l)) });
-  assert.deepEqual(lines([copy('music'), copy('bob', replacing('music'))], false, none, bobs), [], 'Bob himself');
-  // 2. No stand, or one that does not replace.
-  assert.deepEqual(lines([copy('music'), copy('bob')]), [], 'no stand');
-  const stand = (better: boolean, replaces: boolean) => ({ replace_into: [{ better, replaces, library: 'music', dir: 'A/B', why: '' }] });
-  assert.deepEqual(lines([copy('music'), copy('bob', stand(false, false))]), [], 'no better');
-  assert.deepEqual(lines([copy('music'), copy('bob', stand(true, false))]), [], 'the server did not say it replaces');
-  // 3. A conversion at work on Bob's copy.
-  assert.deepEqual(lines([copy('music'), copy('bob', replacing('music'))], true, (l) => (l === 'bob' ? 4 : null)), [], 'a job');
-  // 4. Two own copies better than Music's, the server's stand on the best one only (Ann's 24/96).
-  assert.deepEqual(lines([copy('music'), copy('bob'), copy('ann', replacing('music'))]), ["Replace in Music from Ann's music"]);
-  // OQ-N: one line per main library the own copy beats, none for one it does not beat; never two for one library.
-  assert.deepEqual(lines([copy('music'), copy('more'), copy('bob', replacing('music', 'more'))]), ["Replace in Music from Bob's music", "Replace in More from Bob's music"]);
-  assert.deepEqual(lines([copy('music'), copy('more'), copy('bob', replacing('music'))]), ["Replace in Music from Bob's music"], 'not More, which it does not beat');
-  assert.deepEqual(lines([copy('music'), copy('music'), copy('bob', replacing('music'))]), ["Replace in Music from Bob's music"], 'two folders of Music, one line');
-});
-
-test("Replace from someone's own music is offered though the copy is not the administrator's to delete", () => {
-  const o = offersOf(s2, { id: 'al-1', copies: [copy('music'), copy('bob', { deletable: false, keepable: false, ...replacing('music') })] }, true, none);
-  const bob = o.find((x) => x.library === 'bob')!;
-  assert.deepEqual(ids(bob.replaceInto), ['music'], 'from its stand');
-  assert.deepEqual(bob.targets, [], 'no Move');
-  assert.deepEqual(moveEntries(o).filter((e) => e.offer.library === 'bob'), [], 'no Move');
-  assert.deepEqual(deleteEntries(o, 'album').filter((d) => d.offer.library === 'bob'), [], 'no Delete');
-});
-
 test("a replace from own music leaves the own copy on the record, and its undo names Music's copy", () => {
   const a = { id: 'al-1', library: 'music', format: 'MP3', bitrate_kbps: 320, copies: [copy('music', { plays: true }), copy('bob')] };
   const after = afterReplace(a, 'bob', 'own');
@@ -216,45 +156,6 @@ test("a replace from own music leaves the own copy on the record, and its undo n
   const waiting = { ...a, copies: [copy('music', { plays: true }), copy('in')] };
   assert.deepEqual(afterReplace(waiting, 'in', 'incoming')!.copies!.map((c) => c.library), ['music']);
   assert.equal(replacedWords('Both Shores', 'Music', 'IN', 'incoming').undone, 'Both Shores is back in IN.');
-});
-
-test('no Replace from own music offline or on a list that names no copies', () => {
-  // The device's own list: no copies, no libraries.
-  assert.deepEqual(replaceEntries(offersOf(list({ library_info: [] }), { id: 'al-1' }, true, none)), [], "the device's list");
-  // Another server's list in its mode: its one library, no copies.
-  assert.deepEqual(replaceEntries(offersOf(s2, { id: 'al-1', library: 'bob' }, true, none)), [], "another server's list");
-  // Cratarr out of reach: the list as kept still says Bob's copy beats Music's, and the record's menu leaves Replace out, as its
-  // tap needs Cratarr.
-  assert.equal(replaceEntries(offersOf(s2, { id: 'al-1', copies: [copy('music'), copy('bob', replacing('music'))] }, true, none)).length, 1, 'the list as kept');
-  const entries = MENUS.album.cards.flatMap((c) => c.entries);
-  assert.ok(entries.includes('replaceIn') && !entries.filter((e) => offeredAway(e, true)).includes('replaceIn'), 'out of reach: no Replace');
-});
-
-test('the record menu takes its Replace words from copiesRule', () => {
-  const read = (f: string) => readFileSync(new URL(`../src/lib/${f}`, import.meta.url), 'utf8');
-  const [menu, albums] = [read('AlbumMenu.svelte'), read('albums.svelte.ts')];
-  assert.match(menu, /replaceEntries\(copyOffers\)/, 'its entries');
-  assert.match(
-    menu,
-    /const said = replacedWords\(r\.title, into\.name, fromName, kind\);\s*moved\(r, said\.done, \(\) => copiesReplaced\(\[\{ source, id: a\.id, from, kind \}\]\), from, said\.undone\);/,
-    'its left step and its Undo words',
-  );
-  assert.match(albums, /changeListed\(replaced, \(a, i\) => afterReplace\(a, replaced\[i\]\.from, replaced\[i\]\.kind\)\)/, "the left step is the rule's");
-  assert.doesNotMatch(menu, /`Replaced \$\{|copiesGone\(\[\{ source, id: a\.id, from \}\]\)/, 'no words or left step of its own');
-  // Its sheet: from someone's own music no cover choice, no carrying over, nothing of Lidarr or Incoming (OQ-A), and the tap says
-  // what the sheet showed (OQ-G).
-  assert.deepEqual(replaceSheet('own'), { cover: false, carry: false, lidarr: false, shown: true });
-  assert.deepEqual(replaceSheet('incoming'), { cover: true, carry: true, lidarr: true, shown: false });
-  assert.match(menu, /const swapAsks = \$derived\(replaceSheet\(copy\?\.from\?\.kind\)\);/);
-  const sheet = menu.slice(menu.indexOf("{:else if ask === 'replace'}"), menu.indexOf("{:else if ask === 'cover-url'}"));
-  assert.match(sheet, /\{#if swapAsks\.cover && swap\.covers && /, 'the cover choice');
-  assert.equal(sheet.split('swap.carry?.length').length, sheet.split('swapAsks.carry && swap.carry?.length').length, 'carrying over, every time');
-  assert.equal(sheet.split('NO_LIDARR').length, 2, 'one Lidarr line');
-  assert.match(sheet, /\{#if !swap\.acquisition && swapAsks\.lidarr\}\s*\{` \$\{NO_LIDARR\}`\}\{\/if\}/, 'said only as a copy leaves Incoming');
-  assert.doesNotMatch(sheet, /Incoming/);
-  // RF10: what it showed, by the one rule, the own copy's folder with it.
-  assert.match(menu, /const shown = asks\.shown \? replaceShown\(swap\) : undefined;/);
-  assert.match(menu, /replaceIncoming\(source, a\.id, from, into\.id, year\.trim\(\) \|\| undefined, asks\.cover && swap\?\.covers \? coverWay : undefined, asks\.carry && carry, shown\)/);
 });
 
 test("another server's album comes with its one copy, and goes by what that copy allows", () => {
@@ -281,60 +182,8 @@ test("each offer knows its own copy's job", () => {
   assert.deepEqual(o.map((x) => x.job), [7, null]);
 });
 
-test('a copy with a job has no Move, Replace or Delete, and the copy beside it keeps them', () => {
-  const o = offersOf(list(), { id: 'al-1', copies: [copy('in', { keepable: true, ...against('music') }), copy('music')] }, true, (l) => (l === 'in' ? 7 : null));
-  assert.deepEqual([...new Set(moveEntries(o).map((e) => e.offer.library))], ['music']);
-  assert.deepEqual(replaceEntries(o), []);
-  assert.deepEqual(deleteEntries(o, 'album').map((e) => e.label), ['Delete from MUSIC']);
-});
-
-test('one copy says Delete by its type, several each name their library', () => {
-  assert.deepEqual(deleteEntries(offers([copy('music')]), 'EP').map((e) => e.label), ['Delete EP']);
-  assert.deepEqual(deleteEntries(offers([copy('music'), copy('own')]), 'EP').map((e) => e.label), ['Delete from MUSIC', 'Delete from OWN']);
-});
-
-test('of several copies, the one the viewer may delete is still named', () => {
-  assert.deepEqual(deleteEntries(offers([copy('music', { deletable: false }), copy('own')]), 'EP').map((e) => e.label), ['Delete from OWN']);
-});
-
-test('the name is the server\'s, so "Your music" comes for free', () => {
-  const s = list({ library_info: [...INFO.slice(0, 4), library('own', 'own', { name: 'Your music', mine: true })] });
-  assert.deepEqual(deleteEntries(offers([copy('music'), copy('own')], s), 'EP').map((e) => e.label), ['Delete from MUSIC', 'Delete from Your music']);
-});
-
-test('Add to, Move to or Save to as the copy goes, each entry knowing its copy and its target', () => {
-  const e = moveEntries(offers([copy('in', { keepable: true, keep_to: 'own' }), copy('music')]));
-  assert.deepEqual(e.map((x) => [x.label, x.offer.library, x.to.id]), [
-    ['Add to OWN from IN', 'in', 'own'],
-    ['Add to MORE from IN', 'in', 'more'],
-    ['Move to MORE from MUSIC', 'music', 'more'],
-    ['Save to OWN from MUSIC', 'music', 'own'],
-    ['Save to THEIRS from MUSIC', 'music', 'theirs'],
-  ]);
-});
-
 // The owner, testing 0.16.0: on Drift, Music's MP3 and Your music's FLAC, "Move to lidarr-music" moved Music's copy, where the FLAC
 // was meant. Every action on a record of several copies names the copy it acts on, not only where two would read the same.
-test('a record of several copies names the copy each Move and Replace acts on; one copy names none', () => {
-  const s = list({ library_info: [...INFO, library('lidarr', 'main', { name: 'lidarr-music' })] });
-  assert.deepEqual(moveEntries(offers([copy('music'), copy('own')], s)).filter((x) => x.to.id === 'lidarr').map((x) => x.label), ['Move to lidarr-music from MUSIC', 'Save to lidarr-music from OWN'], "own music's copy goes as a copy (C40)");
-  assert.deepEqual(replaceEntries(offers([copy('in', against('music')), copy('music'), copy('more')])).map((x) => x.label), ['Replace in MUSIC from IN', 'Replace in MORE from IN']);
-  assert.deepEqual(moveEntries(offers([copy('music')], s)).filter((x) => x.to.id === 'lidarr').map((x) => x.label), ['Move to lidarr-music']);
-});
-
-test('two copies that would say the same each name themselves, and their keys differ', () => {
-  const e = moveEntries(offers([copy('music'), copy('more')], list({ library_info: [...INFO, library('third', 'main')] })));
-  assert.deepEqual(e.filter((x) => x.to.id === 'third').map((x) => x.label), ['Move to THIRD from MUSIC', 'Move to THIRD from MORE']);
-  assert.equal(new Set(e.map((x) => x.key)).size, e.length, 'a keyed each throws on a repeat');
-});
-
-test('Replace has an entry per main library, named by it', () => {
-  const o = offers([copy('in', against('music')), copy('music'), copy('more')]);
-  assert.deepEqual(replaceEntries(o).map((e) => [e.label, e.offer.library, e.to.id]), [
-    ['Replace in MUSIC from IN', 'in', 'music'],
-    ['Replace in MORE from IN', 'in', 'more'],
-  ]);
-});
 
 test('out of Incoming or into own music is an add, between main libraries a move', () => {
   assert.equal(adds(INFO[2], INFO[0]), true);
@@ -375,7 +224,7 @@ test('records move by library name, each its own copy, added only where every on
   assert.equal(moveGroups([ticked('al-2', copy('in', { keepable: true }))]).every((g) => g.adding), true);
 });
 
-// What is left of a record: it stays while one copy does (docs/records-and-copies.md).
+// What is left of a record: it stays while one copy does (docs/explanation/records-and-copies.md).
 const held = (...copies: AlbumCopy[]) => ({ library: copies[0]?.library, format: copies[0]?.format ?? null, bitrate_kbps: copies[0]?.kbps ?? null, copies });
 
 test('a record stays with its other copy when one goes, and its card reads what now plays', () => {
@@ -412,56 +261,8 @@ test('an album with no copies listed moves by its one library', () => {
   assert.equal(withCopyMoved({ library: 'in', format: null, bitrate_kbps: null }, 'in', 'music').library, 'music');
 });
 
-// Play from (docs/records-and-copies.md).
+// Play from (docs/explanation/records-and-copies.md).
 const on = (...off: string[]) => (l: string) => !off.includes(l);
-const playFrom = (a: Parameters<typeof playFromEntries>[0], lit = on()) => playFromEntries(a, INFO, lit).map((e) => e.label);
-
-test('Play from names each other copy by its library, an Incoming one too, and says which library it asks for', () => {
-  const a = held(copy('music'), copy('more'), copy('in'));
-  assert.deepEqual(playFromEntries(a, INFO, on()), [
-    { library: 'more', label: 'Play from MORE' },
-    { library: 'in', label: 'Play from IN' },
-  ]);
-});
-
-test('the copy that plays has no entry, wherever the list puts it', () => {
-  assert.deepEqual(playFrom(held(copy('in'), copy('music'))), ['Play from IN']);
-});
-
-test('the entries follow a switch: with the first copy off the next one on plays, and the first has none', () => {
-  assert.deepEqual(playFrom(held(copy('music'), copy('more'), copy('own')), on('music')), ['Play from OWN']);
-});
-
-test('a copy in a library off has no entry, as a stream never plays it', () => {
-  assert.deepEqual(playFrom(held(copy('music'), copy('in')), on('in')), []);
-});
-
-test('with the kept library off an Incoming copy is offered, as this is the one way to hear it', () => {
-  assert.deepEqual(playFrom(held(copy('music'), copy('in')), on('music')), ['Play from IN']);
-});
-
-test('a record only in Incoming has no entry: its one copy plays', () => {
-  assert.deepEqual(playFrom(held(copy('in', { plays: true }))), []);
-});
-
-test('a record of one copy has no entry, nor has a list that names no copies', () => {
-  assert.deepEqual(playFrom(held(copy('music'))), []);
-  assert.deepEqual(playFrom(held(copy('in'))), [], 'not even a lone copy the server has not said plays');
-  assert.deepEqual(playFrom({ library: 'music' }), []);
-  assert.deepEqual(playFrom({}), []);
-});
-
-test('two folders of one library are one entry, as `from` names a library', () => {
-  assert.deepEqual(playFrom(held(copy('music'), copy('in'), copy('in'))), ['Play from IN']);
-});
-
-test('two folders of the library that plays are no other copy', () => {
-  assert.deepEqual(playFrom(held(copy('music'), copy('music'))), []);
-});
-
-test('a library the list does not name goes by its id', () => {
-  assert.deepEqual(playFrom(held(copy('music'), copy('gone'))), ['Play from gone']);
-});
 
 test('a switch thrown on the page moves the card to the next copy on', () => {
   const a = held(copy('music', { format: 'FLAC', kbps: 900 }), copy('more', { format: 'MP3', kbps: 320 }));
@@ -478,4 +279,21 @@ test('a record whose card is already true stays the same object, so a list of th
 test('with no copy that can play the card keeps what the server said', () => {
   const a = held(copy('music', { format: 'FLAC' }), copy('in', { format: 'MP3' }));
   assert.equal(heardAs(a, INFO, on('music')), a);
+});
+
+// SCENARIOS-DC2 PL1, its page half: a library with none to infer has its placing's plan name the layout it would use (`DEFAULT`),
+// and the administrator's yes saves it as the library's own (the server's `KeepPreview.layout`, incoming.rs). Keep's sheet says
+// so before the tap: the layout as asked, and that the tap saves it. A library whose layout is saved or followed asks nothing.
+test("PL1: Keep's sheet names the layout a library with none to infer would use, and that its yes saves it", () => {
+  const DEFAULT = '{albumartist} - {album} ({originalyear})/{disc-}{track:02} {artist} - {title}';
+  const base = { title: 'Salt Lines', from: 'Incoming', to: 'MUSIC', folder: 'Low Tide Choir - Salt Lines (2019)', files: 11, copy: false, adding: true };
+  const asked = moveSentences({ ...base, layout: DEFAULT });
+  assert.equal(asked.ask, `Add Salt Lines to MUSIC as Low Tide Choir - Salt Lines (2019) (11 files)? This saves ${DEFAULT} as MUSIC's Names.`);
+  assert.deepEqual(asked.names, { lead: 'This saves ', layout: DEFAULT, tail: " as MUSIC's Names." }, 'the layout as asked, its own part of the sentence');
+  const plain = moveSentences({ ...base, layout: null });
+  assert.equal(plain.names, null, 'a layout saved or followed: nothing asked');
+  assert.equal(plain.ask, 'Add Salt Lines to MUSIC as Low Tide Choir - Salt Lines (2019) (11 files)?');
+  const sheet = readFileSync(new URL('../src/lib/sheet/Record.svelte', import.meta.url), 'utf8');
+  assert.match(sheet, /layout: k\.layout/, "the sheet's sentences read the preview's layout");
+  assert.match(sheet, /sentences\(keep\)\.names/, 'and say it in the ask, before the tap');
 });

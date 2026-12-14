@@ -19,6 +19,7 @@
   import ExcludedSheet from '../ExcludedSheet.svelte';
   import { excluded, loadExcluded } from '../exclusions.svelte';
   import { excludedArtists, loadExcludedArtists, setExcludedEverywhere } from '../excludedArtists.svelte';
+  import { excludedLabels, loadExcludedLabels, setLabelOut } from '../excludedLabels.svelte';
   import { when } from './when';
   import { backFromThing, openThing } from '../panel.svelte';
   import NotForSheet from '../NotForSheet.svelte';
@@ -86,18 +87,22 @@
   // The artists excluded everywhere (0.10, decision 0083): their own page, each to take back.
   const ARTISTS = 'artists';
   loadExcludedArtists(true);
+  // The labels out everywhere (SCENARIOS-DC3 LBL.7): beside the artists, each to take back.
+  const LABELS = 'labels';
+  loadExcludedLabels(true);
   const CRATE = 'crate:';
   /** The crates that leave tracks out by hand, the most first. */
   const leaving = $derived((crates.list ?? []).filter((c) => (c.left_out ?? 0) > 0).sort((a, b) => (b.left_out ?? 0) - (a.left_out ?? 0)));
   const crateAt = $derived(thing?.startsWith(CRATE) ? thing.slice(CRATE.length) : null);
   const known = $derived((crates.list !== null || crates.error !== null) && fits !== null);
   // Titled as what the list is (the owner, 2026-10-23): Taste › Exclusions: Unlisted.
-  nameThing(() => (thing === EVERYWHERE ? 'Exclusions: Everywhere' : thing === DISCOVER ? 'Exclusions: Discover' : thing === ARTISTS ? 'Exclusions: Artists' : crateAt ? `Exclusions: ${crateName(crateAt)}` : null));
+  nameThing(() => (thing === EVERYWHERE ? 'Exclusions: Everywhere' : thing === DISCOVER ? 'Exclusions: Discover' : thing === ARTISTS ? 'Exclusions: Artists' : thing === LABELS ? 'Exclusions: Labels' : crateAt ? `Exclusions: ${crateName(crateAt)}` : null));
   // A page whose list is all put back, or a thing there is no page for: back to the part.
   const done = () => backFromThing('taste');
   $effect(() => {
-    if (thing && thing !== EVERYWHERE && thing !== DISCOVER && thing !== ARTISTS && !crateAt) done();
+    if (thing && thing !== EVERYWHERE && thing !== DISCOVER && thing !== ARTISTS && thing !== LABELS && !crateAt) done();
     if (thing === ARTISTS && excludedArtists.everywhere?.length === 0) done();
+    if (thing === LABELS && excludedLabels.everywhere?.length === 0) done();
   });
 
   const count = (n: number) => n.toLocaleString();
@@ -111,6 +116,12 @@
   <Group>
     {#each [...(excludedArtists.everywhere ?? [])].sort((a, b) => a.name.localeCompare(b.name)) as a (a.key)}
       <Item name={a.name} line={a.at ? `Since ${when(a.at)}` : null}><button onclick={() => setExcludedEverywhere(a.name, false)}>Take back</button></Item>
+    {/each}
+  </Group>
+{:else if thing === LABELS}
+  <Group>
+    {#each excludedLabels.everywhere ?? [] as l (l.label)}
+      <Item name={l.name ?? l.label} line={l.at ? `Since ${when(l.at)}` : null}><button onclick={() => setLabelOut(l.label, l.name ?? l.label, false)}>Take back</button></Item>
     {/each}
   </Group>
 {:else if crateAt}
@@ -134,6 +145,7 @@
   <Group title="Exclusions" more="Everywhere: out of every crate, and never picked by Radio, Autoplay or a shuffle of the library or the favourites; it still plays when you choose it. A crate's: left out of that crate only.">
     <Item name="Everywhere" value={excluded.n === null ? null : count(excluded.n)} onclick={excluded.n ? () => (excludedOf = EVERYWHERE) : null} />
     {#if excludedArtists.everywhere?.length}<Item name="Artists" line="Out of every crate, radio, Autoplay and Discover" value={count(excludedArtists.everywhere.length)} onclick={() => openThing('taste', ARTISTS)} />{/if}
+    {#if excludedLabels.everywhere?.length}<Item name="Labels" line="Out of every crate, radio, Autoplay and Discover" value={count(excludedLabels.everywhere.length)} onclick={() => openThing('taste', LABELS)} />{/if}
     {#if discoverOut}<Item name="Discover" value={count(discoverOut)} onclick={() => openThing('taste', DISCOVER)} />{/if}
     {#each leaving as c (c.id)}
       <Item name={c.name} value={count(c.left_out ?? 0)} onclick={() => (excludedOf = c.id)} />

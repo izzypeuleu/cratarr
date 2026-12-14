@@ -16,9 +16,7 @@ Want or Not interested. Many of the suggestions are on Bandcamp, whose album pag
 128 kb/s) in a block of data in the page, plain and unprotected: what Bandcamp's own player plays. A browser cannot
 read those pages from Cratarr's (Bandcamp does not allow it); the server can.
 
-NewPipe (GPL-3.0-or-later) and yt-dlp (the Unlicense) both read Bandcamp this way, for years and on GitHub. YouTube is
-another matter: it changes its scrambling and its checks every few weeks, NewPipeExtractor (the YouTube part included)
-is Java, too heavy for the NAS's 768 MB, and a Rust port would need the same fixes every few weeks.
+NewPipe (GPL-3.0-or-later) and yt-dlp (the Unlicense) both read Bandcamp this way, for years and on GitHub.
 
 ## Decision
 
@@ -52,11 +50,6 @@ is Java, too heavy for the NAS's 768 MB, and a Rust port would need the same fix
   without its analysis.
 - **Code:** written for Cratarr in Rust after yt-dlp's Bandcamp extractor (`yt_dlp/extractor/bandcamp.py`, the
   Unlicense: public domain), which reads the page the same way; credited in the code.
-
-## Later
-
-- **YouTube**, for what is not on Bandcamp: through yt-dlp, as an optional service of its own beside Cratarr (as
-  AudioMuse is), updated apart from Cratarr as YouTube changes; not in 0.9.
 
 ## Consequences
 

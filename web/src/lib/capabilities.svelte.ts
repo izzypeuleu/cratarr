@@ -2,7 +2,7 @@
 // reach (a reconnect) and after signing in, and kept in this browser for offline, so a page opened with no network
 // offers what the server last said it could do. `can(name)`: true or false as the list says; null where it decides
 // nothing (a server before 0.11), and the caller keeps its own check.
-import { ApiError, getCapabilities, tellBatches } from './api';
+import { ApiError, getCapabilities } from './api';
 import { answered, canBy, keptState, NO_CAPABILITIES, type CapabilityState } from './capabilityRule';
 import { reach } from './reach.svelte';
 
@@ -43,8 +43,6 @@ export const can = (name: string): boolean | null => canBy(capabilities, name);
 export const offers = (name: string): boolean => can(name) !== false;
 /** A track found for an album (Missing tracks, Find a better copy): on Soulseek, or from a file on the server. */
 export const findsTracks = (): boolean => offers('track_search') || offers('track_intake');
-
-tellBatches(() => can('batches'));
 
 if (typeof window !== 'undefined') {
   void loadCapabilities();

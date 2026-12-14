@@ -1,0 +1,59 @@
+[package]
+name = "cratarr-requests"
+description = "Cratarr's requests: requests, Soulseek, the turn, track fetches, intake cards, rooms, retention, Spotify"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[features]
+# Test helpers and hooks, for the tests of the crates above: only dev-dependencies turn it on (SPLIT-PLAN 5.4).
+test-utils = ["cratarr-records/test-utils", "cratarr-outside/test-utils", "cratarr-fetchers/test-utils", "dep:ts-rs"]
+
+[dependencies]
+cratarr-fetchers.workspace = true
+cratarr-records.workspace = true
+cratarr-domain.workspace = true
+cratarr-rules.workspace = true
+cratarr-assign.workspace = true
+anyhow.workspace = true
+axum.workspace = true
+base64.workspace = true
+getrandom.workspace = true
+image.workspace = true
+lofty.workspace = true
+reqwest.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# The room's type, generated for the page (TYPED-CONTRACT-T1 rank 4): tests and test-utils alone.
+ts-rs = { workspace = true, optional = true }
+sha2.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+# SE3: named directly, the re-export chain gone
+cratarr-base.workspace = true
+cratarr-outside.workspace = true
+cratarr-core.workspace = true
+cratarr-gate.workspace = true
+cratarr-media.workspace = true
+cratarr-runner.workspace = true
+cratarr-served.workspace = true
+cratarr-store.workspace = true
+cratarr-catalogue.workspace = true
+cratarr-library.workspace = true
+
+[dev-dependencies]
+# A Soulseek copy is among the page's types a track search answers.
+cratarr-outside = { workspace = true, features = ["test-utils"] }
+cratarr-fetchers = { workspace = true, features = ["test-utils"] }
+ts-rs.workspace = true
+cratarr-test-utils.workspace = true
+cratarr-records = { workspace = true, features = ["test-utils"] }
+tokio = { workspace = true, features = ["test-util"] }
+tower.workspace = true
+
+[lints]
+workspace = true

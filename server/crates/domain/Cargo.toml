@@ -1,0 +1,30 @@
+[package]
+name = "cratarr-domain"
+description = "Cratarr's pure domain rules: who may do what with a record, its copies and its arrivals, and the arrival's machine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+# The views' TypeScript (TY1, TY5): the crates above turn it on in their tests, as they write the page's generated types.
+# The one path's own test kind (`change::ChangeKind::TestPicture`, AP1), for the tests of the crates above: only their
+# dev-dependencies turn it on (SPLIT-PLAN 5.4).
+[features]
+ts = ["dep:ts-rs"]
+test-utils = []
+
+# Pure (DOMAIN-CORE §14): no I/O, no clock, no async, no app or store crate. It reads only what it is handed.
+[dependencies]
+cratarr-assign.workspace = true
+cratarr-rules.workspace = true
+serde.workspace = true
+ts-rs = { workspace = true, optional = true }
+
+[dev-dependencies]
+cratarr-test-utils.workspace = true
+serde_json.workspace = true
+ts-rs.workspace = true
+
+[lints]
+workspace = true

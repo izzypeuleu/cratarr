@@ -6,9 +6,14 @@
   // a part of a page whose line is said elsewhere); none, it is the Notice there too.
   import { noticeShows } from './noticeAway';
   import { reach } from './reach.svelte';
+  import { shown } from './pageLog';
 
   let { text, tone = 'error', onretry, away }: { text: string; tone?: 'warn' | 'error'; onretry?: () => void; away?: string } = $props();
   const shows = $derived(noticeShows(reach.away, away));
+  // Into the server's log where no answer of its own stands behind it (LOG.2, lib/pageLog).
+  $effect(() => {
+    if (shows === 'notice' && tone === 'error') shown(text, 'Notice');
+  });
 </script>
 
 {#if shows === 'line'}

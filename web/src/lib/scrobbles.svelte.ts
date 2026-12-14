@@ -16,16 +16,17 @@ import {
   remaining,
   ScrobbleError,
   type ScrobblePlay,
-  type Service,
+  type ScrobbleService,
 } from './scrobbleDevice';
 
-export type Way = 'device' | 'server';
+import type { ScrobbleWay } from './generated/ScrobbleWay';
+export type { ScrobbleWay };
 /** This device's sign-ins, as the page may know them: whose, and whether it still takes them (`broken`: why not). */
 export type HereService = { name: string; broken: string | null };
 
 export const scrobbling = $state({
   /** The account's way, as the server last said; null until it has. */
-  way: null as Way | null,
+  way: null as ScrobbleWay | null,
   here: { listenbrainz: null as HereService | null, lastfm: null as HereService | null },
   /** Plays still to go from this device. */
   queued: 0,
@@ -42,14 +43,13 @@ whenLearnt.add(() => {
   });
 export async function readWay() {
   try {
-    const r = (await getScrobbles()) as { way?: Way };
-    scrobbling.way = r.way === 'server' ? 'server' : 'device';
+    scrobbling.way = (await getScrobbles()).way;
   } catch {
     // As it was.
   }
 }
 /** The account's choice, kept (the server sends what it holds first, then lets the keys go, when it goes to `device`). */
-export async function setWay(way: Way) {
+export async function setWay(way: ScrobbleWay) {
   scrobbling.way = way;
   await setScrobbleWay(way);
   await readWay();
@@ -141,7 +141,7 @@ export async function lastFmBack(): Promise<string | null> {
     history.replaceState(history.state, '', location.href.replace(/[?&]token=[^&#]+/, ''));
   }
 }
-export function forgetHere(service: Service) {
+export function forgetHere(service: ScrobbleService) {
   if (inApp) return toApp({ type: 'scrobblers', op: 'forget', service });
   const k = read<Kept>(KEPT, {});
   delete k[service];
@@ -150,7 +150,7 @@ export function forgetHere(service: Service) {
 }
 
 // A browser's own sending: its plays, queued with their ids, sent to each service signed in to here.
-type Queued = { plays: ScrobblePlay[]; sent: Record<Service, string[]> };
+type Queued = { plays: ScrobblePlay[]; sent: Record<ScrobbleService, string[]> };
 let sending = false;
 const now = () => Math.floor(Date.now() / 1000);
 
@@ -183,7 +183,7 @@ export async function send() {
   try {
     const k = read<Kept>(KEPT, {});
     const q = read<Queued>(QUEUE, { plays: [], sent: { listenbrainz: [], lastfm: [] } });
-    const services = (['listenbrainz', 'lastfm'] as Service[]).filter((s) => k[s] && !k[s]!.broken);
+    const services = (['listenbrainz', 'lastfm'] as ScrobbleService[]).filter((s) => k[s] && !k[s]!.broken);
     for (const s of services) {
       for (;;) {
         const batch = nextBatch(q.plays, s, new Set(q.sent[s]), now());

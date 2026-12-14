@@ -4,17 +4,16 @@
 // themselves are lib/PlaylistsStep's.
 import { askIfMany } from './many.svelte';
 import { plural } from './insights.svelte';
-import { appendNew, hasBatches } from './api';
-import { trackSteps } from './progress.svelte';
-import { appendTracks, setTrackMember, trackState, type Playlist, type TrackState } from './api';
+import { appendNew, appendTracks, trackState, type Playlist, type TrackStateView } from './api';
 import { refresh } from './live.svelte';
 import { toast } from './toast.svelte';
 import { withUndo } from './undo.svelte';
+import { tickWords } from './playlistUndo';
 
 export type ToPlaylistStep = 'menu' | 'lists' | 'again';
 
 export class TracksToPlaylist {
-  states = $state<Record<string, TrackState>>({});
+  states = $state<Record<string, TrackStateView>>({});
   /** The playlist they are going into: one at a time. */
   adding = $state<string | null>(null);
   /** The playlist that holds some already, while the sheet asks. */
@@ -49,7 +48,7 @@ export class TracksToPlaylist {
   };
 
   /** The first track's state: whether they can go in a playlist (in Music) and which playlists there are. */
-  get first(): TrackState | null {
+  get first(): TrackStateView | null {
     const id = this.ids()[0];
     return id ? (this.states[id] ?? null) : null;
   }
@@ -110,32 +109,21 @@ export class TracksToPlaylist {
     }
   };
 
-  /** Those the playlist does not hold yet, one by one in their order (those not in Music passed). */
+  /** Those the playlist does not hold yet, in their order (those not in Music passed): one call (PK10: the only path). */
   addOthers = async (p: Playlist, step: (s: ToPlaylistStep) => void) => {
     if (this.adding) return;
     step('lists');
     this.adding = p.id;
     try {
-      // One call where the server has it (0.9.4); else one by one, the bar at the top saying how far it is.
-      const ids = this.ids();
-      if (await hasBatches()) {
-        const want = ids.filter((id) => !(this.states[id] && !this.states[id].addable));
-        await appendNew(p.id, this.source(), want);
-        // Every one of them is in it now (the call's promise): marked so, without asking each again.
-        for (const id of want) {
-          const s = this.states[id];
-          if (s) this.states[id] = { ...s, playlists: s.playlists.map((x) => (x.id === p.id ? { ...x, member: true } : x)) };
-        }
-        refresh();
-        return;
+      const want = this.ids().filter((id) => !(this.states[id] && !this.states[id].addable));
+      // Its Undo, as Add again's (TK5).
+      const r = await appendNew(p.id, this.source(), want);
+      withUndo(`Added ${r.added} ${r.added === 1 ? 'track' : 'tracks'} to ${p.name}.`, [r.undo]);
+      // Every one of them is in it now (the call's promise): marked so, without asking each again.
+      for (const id of want) {
+        const s = this.states[id];
+        if (s) this.states[id] = { ...s, playlists: s.playlists.map((x) => (x.id === p.id ? { ...x, member: true } : x)) };
       }
-      await trackSteps(ids.length, async (done) => {
-        for (const id of ids) {
-          const s = this.states[id];
-          if (!(s && (!s.addable || this.member(id, p)))) this.states[id] = await setTrackMember(this.source(), id, p.id, true);
-          done();
-        }
-      });
       refresh();
     } catch (e) {
       toast.fail(e, 'Not every track was added');

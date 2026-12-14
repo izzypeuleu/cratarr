@@ -1,0 +1,28 @@
+{
+  "about": "GET /api/health as the server's type (cratarr_served::serve::Health) writes it, written by cratarr-served's tests (answers_written.rs). The desktop app's and the Android app's tests read every example: each is Cratarr's.",
+  "examples": [
+    {
+      "name": "today",
+      "body": {
+        "status": "ok",
+        "instance": "0123456789abcdef0123456789abcdef",
+        "web": {
+          "build": "HCh7UHKhXB6k",
+          "version": "0.19.0"
+        },
+        "short_of_space": false,
+        "facts": true
+      }
+    },
+    {
+      "name": "before its page is built, its facts not yet",
+      "body": {
+        "status": "ok",
+        "instance": "0123456789abcdef0123456789abcdef",
+        "web": null,
+        "short_of_space": true,
+        "facts": false
+      }
+    }
+  ]
+}

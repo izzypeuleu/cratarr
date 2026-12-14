@@ -85,6 +85,12 @@ pub fn radio_place(lanes: Vec<QueueLane>, playing: u32) -> Option<u32> {
     radio::radio_place(&lanes, playing as usize).map(|at| at as u32)
 }
 
+/// Where a track tapped in the queue plays (`rules::jump_place`): `current` the playing track's place, below 0 when none.
+#[uniffi::export]
+pub fn jump_place(current: i32, target: u32, len: u32) -> u32 {
+    cratarr_rules::jump_place(usize::try_from(current).ok(), target as usize, len as usize) as u32
+}
+
 /// The next round of repeat all, as places in `queue`; none while the track at `playing` is not the last.
 #[uniffi::export]
 pub fn next_round(queue: Vec<QueueTrack>, playing: u32, shuffled: bool, draw: u64) -> Vec<u32> {

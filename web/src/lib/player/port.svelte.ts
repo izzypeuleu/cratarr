@@ -16,7 +16,7 @@ import {
   type PlayHow,
   type PlayMode,
   type Playlist,
-  type TrackState,
+  type TrackStateView,
   type Transport,
 } from '../api';
 import { live } from '../live.svelte';
@@ -43,6 +43,8 @@ import { rewindNow } from '../ramping.svelte';
 import { drivenName, outputName, outputNow } from '../playOn.svelte';
 import { prefs } from '../prefs.svelte';
 import { toast } from '../toast.svelte';
+import { withUndo } from '../undo.svelte';
+import { tickWords } from '../playlistUndo';
 import { holdsQueue } from './commands';
 
 type Dir = 'back' | 'forward';
@@ -164,7 +166,8 @@ const nowLocal = $derived.by((): NowPlaying | null => {
     album_id: t.album_id,
     ...(t.from ? { from: t.from } : {}),
     addable: localState.view?.addable ?? t.addable ?? true,
-    progress: { position_secs: local.position, duration_secs: local.duration, paused: local.paused, starting: local.starting, estimated: false },
+    // Its tape's wind is read from the port (`rewinding()`), not from here.
+    progress: { position_secs: local.position, duration_secs: local.duration, paused: local.paused, starting: local.starting, rewinding: false, estimated: false },
     player: outputName(),
     favorite: localState.view?.favorite ?? null,
     // As the heart, the chips stay until the new track's arrive (no row coming and going between tracks).
@@ -178,7 +181,7 @@ export const localNowPlaying = (): NowPlaying | null => nowLocal;
 // asked for this one (on each new track, and when the playlists change).
 // `loading`: the playing track's are asked for. Meanwhile the track before's stay shown (the heart, the playlists),
 // disabled: the same answer, as between tracks of one album, then shows no change at all.
-export const localState = $state<{ key: string | null; view: TrackState | null; loading: boolean }>({
+export const localState = $state<{ key: string | null; view: TrackStateView | null; loading: boolean }>({
   key: null,
   view: null,
   loading: false,
@@ -220,7 +223,7 @@ $effect.root(() => {
 });
 
 /** The local favourite changed: the answer, if it is still about the playing track. */
-export function tookLocal(source: string, id: string, view: TrackState) {
+export function tookLocal(source: string, id: string, view: TrackStateView) {
   if (localState.key === `${source}/${id}`) localState.view = view;
 }
 
@@ -285,6 +288,8 @@ const here: PlayerPort = {
     const t = local.queue[local.index];
     if (!t) throw new Error('Nothing is playing.');
     const view = await setTrackMember(t.source, t.id, playlistId, member);
+    // Its Undo (TK5).
+    withUndo(tickWords(view.playlists.find((p) => p.id === playlistId)?.name ?? 'the playlist', member), [view.undo]);
     if (localState.key === keyOf(t)) localState.view = view;
   },
   async playPlaylist(id, mode) {

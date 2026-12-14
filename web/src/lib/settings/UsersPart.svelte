@@ -29,10 +29,10 @@
     setUserRoom,
     type LibraryInfo,
     type ListedAlbum,
-    type OwnDevice,
+    type AccountDevice,
     type Permissions,
-    type User,
-    type UserSession,
+    type AccountView,
+    type AccountSession,
   } from '../api';
   import { plural } from '../insights.svelte';
   import { fewAtATime } from '../many.svelte';
@@ -64,7 +64,7 @@
     { key: 'request', label: 'Request albums' },
     { key: 'manage_requests', label: 'Answer requests' },
   ];
-  let users = $state<User[] | null>(null);
+  let users = $state<AccountView[] | null>(null);
   /** The users not read: said in place with Try again, never an empty list (the owner, 2026-11-02). */
   let loadError = $state<string | null>(null);
   const load = () =>
@@ -81,7 +81,7 @@
   });
 
   /** A user's line: role, a directory's account, and inactive or how many devices. */
-  const lineOf = (u: User) =>
+  const lineOf = (u: AccountView) =>
     [
       u.admin ? 'Administrator' : 'User',
       u.directory ? 'directory' : null,
@@ -89,9 +89,9 @@
     ]
       .filter(Boolean)
       .join(' · ');
-  const isMe = (u: User) => !!me.name && u.name === me.name;
+  const isMe = (u: AccountView) => !!me.name && u.name === me.name;
 
-  async function permit(u: User, key: keyof Permissions, on: boolean) {
+  async function permit(u: AccountView, key: keyof Permissions, on: boolean) {
     const was = u.permissions[key];
     u.permissions[key] = on;
     try {
@@ -102,7 +102,7 @@
     }
   }
 
-  async function end(u: User, s: UserSession) {
+  async function end(u: AccountView, s: AccountSession) {
     try {
       await endSession(u.name, s.id);
       u.sessions = u.sessions.filter((x) => x.id !== s.id);
@@ -111,7 +111,7 @@
     }
   }
 
-  async function remove(u: User, d: OwnDevice) {
+  async function remove(u: AccountView, d: AccountDevice) {
     try {
       await removeDevice(u.name, d.id);
       u.devices = u.devices.filter((x) => x.id !== d.id);
@@ -121,7 +121,7 @@
   }
 
   // A Cratarr account's role, password, and Remove or Restore.
-  async function role(u: User, admin: boolean) {
+  async function role(u: AccountView, admin: boolean) {
     const was = u.admin;
     u.admin = admin;
     try {
@@ -131,7 +131,7 @@
       toast.fail(e, 'Could not change the role');
     }
   }
-  async function password(u: User, p: string) {
+  async function password(u: AccountView, p: string) {
     try {
       await setUserPassword(u.name, p);
       u.sessions = [];
@@ -140,7 +140,7 @@
       throw e;
     }
   }
-  async function activate(u: User, active: boolean) {
+  async function activate(u: AccountView, active: boolean) {
     try {
       await setUserActive(u.name, active);
       await load();
@@ -150,7 +150,7 @@
   }
   /** A user's room set in GB: the list read again once the server took it, so its line is the server's; refused, it stays as
    *  it was and the sheet stays, saying why. */
-  async function sizeRoom(u: User, gb: number) {
+  async function sizeRoom(u: AccountView, gb: number) {
     try {
       await setUserRoom(u.name, gb);
       await load();
@@ -159,16 +159,16 @@
       throw e;
     }
   }
-  let passwording = $state<User | null>(null);
-  let sizing = $state<User | null>(null);
-  let removing = $state<User | null>(null);
+  let passwording = $state<AccountView | null>(null);
+  let sizing = $state<AccountView | null>(null);
+  let removing = $state<AccountView | null>(null);
 
   // Their own music, as the Library lists it.
   $effect(() => {
     if (open?.own_library && !library.view) readLibrary(false).catch(() => {});
   });
   const ownSource = $derived(library.view?.sources.find((s) => s.id === OWN) ?? null);
-  const musicOf = (u: User) => (u.own_library ? (ownSource?.albums ?? []).filter((a) => librariesOf(a).includes(u.own_library!)) : []);
+  const musicOf = (u: AccountView) => (u.own_library ? (ownSource?.albums ?? []).filter((a) => librariesOf(a).includes(u.own_library!)) : []);
   const mains = $derived((ownSource?.library_info ?? []).filter((l) => l.kind === 'main'));
   let deleting = $state<ListedAlbum | null>(null);
   /** Delete all of a removed account's music: asked twice, as a main library's (decision 0101 point 7). */
@@ -193,9 +193,9 @@
     if (tokens.length) withUndo(said(tokens.length), tokens, { after: reread });
     if (tokens.length < them.length) toast.fail(null, failure);
   }
-  const moveAll = (u: User, to: LibraryInfo) =>
+  const moveAll = (u: AccountView, to: LibraryInfo) =>
     forAll(musicOf(u), async (a) => (await moveAlbum(OWN, a.id, u.own_library!, to.id)).undo, (n) => `Moved ${plural(n, 'record')} to ${to.name}.`, 'Not all could be moved');
-  const deleteAll = (u: User) => forAll(musicOf(u), async (a) => (await deleteOwnAlbum(OWN, a.id, u.own_library!)).undo, (n) => `Deleted ${plural(n, 'record')}.`, 'Not all could be deleted');
+  const deleteAll = (u: AccountView) => forAll(musicOf(u), async (a) => (await deleteOwnAlbum(OWN, a.id, u.own_library!)).undo, (n) => `Deleted ${plural(n, 'record')}.`, 'Not all could be deleted');
 
   // A new Cratarr account: its name, a password, and its role; the first one there is administers.
   const firstOwn = $derived(!!users && !users.some((u) => !u.directory));
@@ -226,7 +226,7 @@
 </script>
 
 <!-- A user's room, beside the account's other rows: its line, and its GB in the value sheet. None for an administrator. -->
-{#snippet roomRow(u: User)}
+{#snippet roomRow(u: AccountView)}
   {#if !u.admin && u.room}<Item name="Room" value={lineOfRoom(u.room)} onclick={() => (sizing = u)} />{/if}
 {/snippet}
 

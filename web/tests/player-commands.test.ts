@@ -57,8 +57,22 @@ test('the ops that are the command by name, with their fields as given', () => {
   assert.deepEqual(commandOf('autoplay', { mode: 'similar', within: 'like:now' }), { command: 'autoplay', mode: 'similar' });
   assert.deepEqual(commandOf('wind', { dir: 'back', phase: 'start' }), { command: 'wind', dir: 'back', phase: 'start' });
   assert.deepEqual(commandOf('direction', { dir: 'L' }), { command: 'direction', dir: 'L' });
-  for (const op of ['toggle', 'next', 'previous', 'stop']) assert.deepEqual(commandOf(op, op === 'toggle' ? { plain: true } : {}), { command: op });
+  for (const op of ['toggle', 'next', 'previous', 'stop']) assert.deepEqual(commandOf(op), { command: op });
   assert.equal(commandOf('nonsense'), null);
+});
+
+// SCENARIOS-PLAIN (the owner, 2026-10-27, brought back 2026-12-05): a toggle a page sends while it switches devices plays or
+// pauses the player it drives at once, as a stop; an ordinary one keeps the player's own way.
+test('a toggle sent while switching devices says plain, to the player the page drives', () => {
+  assert.deepEqual(commandOf('toggle', { plain: true }), { command: 'toggle', plain: true });
+});
+
+test('an ordinary toggle never says plain', () => {
+  assert.deepEqual(commandOf('toggle'), { command: 'toggle' });
+  assert.deepEqual(commandOf('toggle', { plain: false }), { command: 'toggle' });
+  assert.deepEqual(commandOf('toggle', { plain: 'yes' }), { command: 'toggle' });
+  // Only a toggle has it: no other op carries `plain` on.
+  for (const op of ['next', 'previous', 'stop', 'play']) assert.equal('plain' in (commandOf(op, { plain: true }) ?? {}), false, op);
 });
 
 test('which player the page drives', () => {

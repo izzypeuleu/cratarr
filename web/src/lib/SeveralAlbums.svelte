@@ -2,6 +2,9 @@
   import { openRadio } from './radioAsk.svelte';
   import type { IconName } from './Icon.svelte';
   import { port } from './player/port.svelte';
+  import type { AlbumsSource, ListedAlbum } from './api';
+  import { jobs } from './jobs.svelte';
+  import { me } from './me.svelte';
 
   /** A question the list asks once the menu has closed (lib/settings/ConfirmSheet): Delete's, Move's. */
   export type Ask = { title: string; text?: string | null; label: string; icon: IconName; go: () => void };
@@ -14,20 +17,29 @@
   // and Remove from this device (in the app); what their copies allow (Cancel conversion, Move to another, Delete;
   // administrators, decision 0034), Move and Delete asked once for them all, with one Undo. Of records with several
   // copies Delete is an entry per library, as Move's. No Play from: it starts one record's queue.
-  import { offersIn } from './AlbumMenu.svelte';
-  import { deleteGroups, moveGroups, moveLabel, moveSheet, moveWords, type AlbumOffer } from './copiesRule';
-  import { ICON_OF } from './menuTable';
+  import { deleteGroups, moveGroups, moveLabel, moveSheet, moveWords, offersFromActions, type AlbumOffer } from './copiesRule';
+  import { ICON_OF, offeredTo } from './menuTable';
   import { albumOfDownload, albumRatings, copiesAdded, copiesGone, copiesMoved, library, loadAlbumRating, loadAlbumUses, rateAlbum, readLibrary, useOf } from './albums.svelte';
-  import { cancelJob, deleteAlbum, moveAlbum, movePreview, type AlbumsSource, type KeepPreview, type LibraryInfo, type ListedAlbum, type ShelfSource } from './api';
+  import {
+    ApiError,
+    UNREACHED,
+    cancelJob,
+    deleteAlbum,
+    moveAlbum,
+    movePreview,
+    recordsSeveral,
+    type KeepPreview,
+    type LibraryInfo,
+    type SeveralRecord,
+    type ShelfSource,
+  } from './api';
   import { downloads, inApp, removeDownloads } from './app.svelte';
   import { DEVICE } from './deviceMusic.svelte';
   import { plural } from './insights.svelte';
   import { recordsWord } from './recordTypeRules';
-  import { jobs } from './jobs.svelte';
   import { isKept, setKept } from './kept.svelte';
   import { type LocalTrack } from './localPlayer.svelte';
   import { askIfMany, fewAtATime } from './many.svelte';
-  import { me } from './me.svelte';
   import MenuEntry from './MenuEntry.svelte';
   import MenuGroup from './MenuGroup.svelte';
   import { albumGone } from './panel.svelte';
@@ -49,8 +61,26 @@
   // Named by their one type where they share it (3 EPs), else records (lib/recordTypeRules).
   const word = $derived(recordsWord(items.map((x) => x.a.type)));
   const n = $derived(plural(items.length, word));
-  /** What each of its copies allows: the Library's list says (its sources carry it), else nothing. */
-  const offers = $derived(items.map((x) => ({ ...x, offers: 'deletable' in x.s ? offersIn(x.s as AlbumsSource, x.a) : ([] as AlbumOffer[]) })));
+  /** What each of its copies allows the viewer: the server's answer for them (SCENARIOS-SR RS15), asked as the menu opens (each
+   *  time: a move may have been done meanwhile), nothing from the list's own fields. Until it answers, none; Cratarr out of reach,
+   *  none and nothing said; refused, one line. */
+  let answer = $state<Map<string, SeveralRecord>>(new Map());
+  // Asked once, for the records ticked as it opened: the menu is made anew each time it opens.
+  // svelte-ignore state_referenced_locally
+  const asked = items.filter((x) => x.s.id === 'cratarr').map((x) => x.a.id);
+  if (asked.length)
+    recordsSeveral(asked).then(
+      (records) => (answer = new Map(records.map((r) => [r.id, r]))),
+      (e) => {
+        if (!(e instanceof ApiError && e.message === UNREACHED)) toast.show({ text: 'Could not read what they allow', tone: 'error' });
+      },
+    );
+  const offers = $derived(
+    items.map((x) => {
+      const r = x.s.id === 'cratarr' ? answer.get(x.a.id) : undefined;
+      return { ...x, offers: r ? offersFromActions(r.actions, (x.s as Partial<AlbumsSource>).library_info ?? []) : ([] as AlbumOffer[]) };
+    }),
+  );
 
   // Start radio (as one album's, on this device): tracks like all of theirs.
   function radio() {
@@ -103,7 +133,7 @@
 
   // What their copies allow, by what the server says of each: a job in the conversion queue (administrators) only
   // Cancel, else Add to, Move and Delete.
-  const converting = $derived(me.admin ? [...new Set(offers.flatMap((x) => x.offers.flatMap((o) => o.job ?? [])))] : []);
+  const converting = $derived([...new Set(offers.flatMap((x) => x.offers.flatMap((o) => o.job ?? [])))]);
   const deletes = $derived(deleteGroups(offers));
   /** One of them on its way into `to`: `add`, an Incoming record's (or one into own music), else a move. */
   type Moving = Ticked & { from: string | undefined; to: LibraryInfo; primary: boolean; add: boolean };
@@ -181,7 +211,7 @@
     // The words as the previews say (T3: the server's `copy`, so a departed user's music moves).
     w = moveWords(go.every((y) => !!y.p.copy), adding);
     const convert = go.reduce((k, y) => k + y.p.convert, 0);
-    const why = (p: KeepPreview) => (p.refused?.kind === 'needs_year' ? 'no year in the tags' : p.refused?.kind === 'other' ? p.refused.detail : '');
+    const why = (p: KeepPreview) => (!p.refused ? '' : p.refused.kind === 'needs_year' ? 'no year in the tags' : p.refused.detail);
     const text = [
       `${named(go.map((y) => y.x.a.title))}.`,
       refused.length ? `${w.not}: ${refused.slice(0, 8).map((y) => `${y.x.a.title} (${why(y.p)})`).join(', ')}${refused.length > 8 ? ` and ${refused.length - 8} more` : ''}.` : '',
@@ -240,8 +270,8 @@
   {/if}
 </MenuGroup>
 <MenuGroup>
-  {#if inApp && items.length}
-    <!-- Kept on this device (decision 0038), each of them. -->
+  {#if inApp && items.length && offeredTo('keep', me.permissions)}
+    <!-- Kept on this device (decision 0038), each of them; with "Offline" alone (RI3). -->
     <MenuEntry icon="download" label="Sync to this device" switched={allKept} onclick={sync} />
   {/if}
   {#if keptIds.length}

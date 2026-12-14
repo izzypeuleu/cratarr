@@ -3,14 +3,15 @@
   // genre), year, when it was last played and added (date and time, as Symfonium writes them), and where it comes
   // from: the server and its library. What is not known is left out; Last played says Never when it never was. Its
   // rating (decided 2026-10-16) as five stars, the same as its menu's: a tap rates, where its server keeps ratings.
-  // A library album's Discogs (0.9.8, the owner: "Yes to all"): its labels with their catalogue numbers, its credits
+  // A record's Discogs (0.9.8, the owner: "Yes to all"; a record not had too since 0.18.4): its labels with their catalogue numbers, its credits
   // by role, its styles beside its genres, and its page among Elsewhere; asked once (Discogs keeps a pace: they come
   // in a moment the first time). Its labels are chips that open each label's page (W11): by its row's id (C54), or found or
   // made by its Discogs id or MBID first (F9); a label no row or reference names is plain text. Where it comes from (F7): a
   // chip per source the record has a reference of, each opening its page there, the one its tracklist was read from marked.
   import { albumRatings, loadAlbumRating, rateAlbum } from './albums.svelte';
   import { aboutLabels, labelChip, labelOpenBody, labelOpens, labelSubject, type LabelChip } from './labelPage';
-  import { sourceChips, TRACKLIST, type SourceChip } from './recordNotHad';
+  import { TRACKLIST, aboutWords, asksDiscogs } from './recordPage';
+  import type { LinkView } from './generated/LinkView';
   import { ENTRY_WORDS } from './menuTable';
   import { me } from './me.svelte';
   import LinkSheet from './LinkSheet.svelte';
@@ -18,18 +19,21 @@
   import RecordReferences from './RecordReferences.svelte';
   import { toast } from './toast.svelte';
   import { viewOver } from './panel.svelte';
-  import { CRATE, GENRE, viewGenre } from './crates.svelte';
   import { longpress } from './longpress';
+  import LabelSheet from './LabelSheet.svelte';
   import SubjectMenu from './SubjectMenu.svelte';
   import RatingStars from './RatingStars.svelte';
   import Icon from './Icon.svelte';
   import SectionHead from './SectionHead.svelte';
-  import { getAlbumDiscogs, openLabelByRef, type AlbumDiscogs, type RecordSource } from './api';
+  import { openWord, wordSubject } from './WordRows.svelte';
+  import { listRows } from './wordRows';
+  import { getAlbumDiscogs, openLabelByRef, type AlbumDiscogs, type RecordWords } from './api';
 
   let {
     source,
     album,
     genres,
+    words = null,
     year,
     added,
     played,
@@ -39,10 +43,13 @@
     labels = [],
     sources,
     onsaved,
+    again = 0,
   }: {
     source: string;
     album: string;
     genres: string[];
+    /** The record's words (decision 0097), as its header shows them: its Genres and Styles here (0.18.4); none, the list's genres. */
+    words?: RecordWords | null;
     year: number | null;
     added?: number;
     played?: number;
@@ -56,9 +63,12 @@
     labels?: LabelChip[];
     /** Its references the server may show (F7): where it comes from. A record's page always passes them (F19.4: its Elsewhere
      *  is its Sources row); none, no record (a Bandcamp album's page), whose links stay under Elsewhere. */
-    sources?: RecordSource[];
+    /** Its Sources row as its record's entity sends it (F7, F19; DL2 (a)): a link per source, its edition and tracklist mark on it. */
+    sources?: readonly LinkView[];
     /** The record changed by its References sheet (F19.7): its page reads it again. */
     onsaved?: () => void;
+    /** Bumped as its page reads the record again (while its read runs, after a change): Discogs' facts asked again too. */
+    again?: number;
   } = $props();
 
   $effect(() => {
@@ -67,10 +77,16 @@
   const rating = $derived(albumRatings[`${source}/${album}`] ?? null);
 
   let discogs = $state<AlbumDiscogs | null>(null);
+  /** The album the facts shown are of: another one's are taken away at once, its own kept while asked again. */
+  let discogsOf = '';
   $effect(() => {
     const [s, a] = [source, album];
-    discogs = null;
-    if (more) return;
+    void again;
+    if (discogsOf !== `${s}/${a}`) {
+      discogsOf = `${s}/${a}`;
+      discogs = null;
+    }
+    if (!asksDiscogs(s)) return;
     let gone = false;
     getAlbumDiscogs(s, a).then(
       (d) => !gone && (discogs = d),
@@ -78,8 +94,10 @@
     );
     return () => (gone = true);
   });
-  /** Discogs' styles not among the genres already shown. */
-  const styles = $derived((discogs?.styles ?? []).filter((x) => !genres.some((g) => g.toLowerCase() === x.toLowerCase())));
+  /** Its Genres and Styles as its header's (lib/recordPage aboutWords), Discogs' styles not shown already after. */
+  const shown = $derived(aboutWords(words, genres, discogs?.styles ?? []));
+  /** As rows, a Bandcamp page's tags after (0.18.5: every chip opens its word's crate, as the header's). */
+  const wordsShown = $derived(listRows({ genre: shown.genres, style: shown.styles, tag: more?.tags }));
   /** Its credits by role, in Discogs' order: "Producer: A, B"; a part of the release says which ("Mixed By (A2): C"). */
   const credits = $derived.by(() => {
     const by = new Map<string, string[]>();
@@ -114,9 +132,9 @@
     }
   }
   /** Where it comes from (F7, F19): one chip per source, Discogs' lookup among them. */
-  const sourced = $derived(sources ? sourceChips(sources, discogs?.url) : []);
+  const sourced = $derived(sources ?? []);
   /** A chip tapped: its link sheet (F19.3), with the edition held and, for an administrator, References. One at a time. */
-  let linked = $state<SourceChip | null>(null);
+  let linked = $state<LinkView | null>(null);
   let referencesOpen = $state(false);
   let referencesChanged = false;
   function closeReferences() {
@@ -127,25 +145,15 @@
 
   // A badge's menu (decision 0058: a chip that opens an object opens its menu on a long-press).
   let menuOf = $state<string | null>(null);
+  /** A label chip's sheet (LBL.2), from the record's About: by its id. */
+  let labelSheet = $state<string | null>(null);
 </script>
 
 <section aria-label="About">
   <SectionHead title="About" />
   <div class="body">
-  {#if genres.length}
-    <h3>Genres</h3>
-    <p class="chips">
-      {#each genres as g (g)}<button class="chip" onclick={() => viewGenre(g)} use:longpress={() => (menuOf = CRATE + GENRE + g)}>{g}</button>{/each}
-    </p>
-  {/if}
-  {#if styles.length}
-    <h3>Styles</h3>
-    <p class="chips">{#each styles as g (g)}<span class="chip">{g}</span>{/each}</p>
-  {/if}
-  {#if more?.tags?.length}
-    <h3>Tags</h3>
-    <p class="chips">{#each more.tags as t (t)}<span class="chip">{t}</span>{/each}</p>
-  {/if}
+  <!-- Its words as its other facts: each row its own heading, each word its chip, tapped and held as the header's (0.19). -->
+  {#each wordsShown as row (row.kind)}<h3>{row.label}</h3><p class="chips">{#each row.words as w (w)}<button class="chip" onclick={() => openWord(row, w)} use:longpress={() => (menuOf = wordSubject(row, w))}>{w}</button>{/each}</p>{/each}
   {#if more?.released}
     <h3>Released</h3>
     <p>{new Date(`${more.released}T00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}</p>
@@ -157,12 +165,12 @@
     {@const chipped = shownLabels.filter((l) => labelOpens(l))}
     {@const plain = shownLabels.filter((l) => !labelOpens(l))}
     <h3>{shownLabels.length === 1 ? 'Label' : 'Labels'}</h3>
-    {#if chipped.length}<p class="chips">{#each chipped as l, i (i)}<button class="chip" onclick={() => openLabel(l)}>{labelChip(l)}</button>{/each}</p>{/if}
+    {#if chipped.length}<p class="chips">{#each chipped as l, i (i)}<button class="chip" onclick={() => openLabel(l)} use:longpress={() => l.id && (labelSheet = l.id)}>{labelChip(l)}</button>{/each}</p>{/if}
     {#if plain.length}<p class="words">{plain.map(labelChip).join('\n')}</p>{/if}
   {/if}
   {#if more?.listeners}
     <h3>Listeners</h3>
-    <p>{more.listeners.toLocaleString()} on Last.fm</p>
+    <p>{more.listeners.toLocaleString()} on ListenBrainz</p>
   {/if}
   {#if more?.about}
     <h3>About</h3>
@@ -196,7 +204,7 @@
   {/if}
   {#if sourced.length}
     <h3>Sources</h3>
-    <p class="chips">{#each sourced as s (s.url)}<button class="chip" onclick={() => (linked ??= s)}>{s.name}{#if s.tracks}<span class="sep">·</span>{TRACKLIST}{/if}</button>{/each}</p>
+    <p class="chips">{#each sourced as s (s.href)}<button class="chip" onclick={() => (linked ??= s)}>{s.title}{#if s.tracks}<span class="sep">·</span>{TRACKLIST}{/if}</button>{/each}</p>
   {/if}
   {#if provider}
   <h3>Media provider</h3>
@@ -218,11 +226,12 @@
 </section>
 
 {#if menuOf}<SubjectMenu subject={menuOf} onclose={() => (menuOf = null)} />{/if}
+{#if labelSheet}<LabelSheet id={labelSheet} from="record" onclose={() => (labelSheet = null)} />{/if}
 {#if linked}
   {@const s = linked}
   <LinkSheet
-    url={s.url}
-    name={s.name}
+    url={s.href}
+    name={s.title}
     also={s.edition ? [{ label: ENTRY_WORDS.openEdition, url: s.edition }] : []}
     onreferences={me.admin && source === 'cratarr' ? () => ((linked = null), (referencesOpen = true)) : undefined}
     onclose={() => (linked = null)}
@@ -244,6 +253,12 @@
   }
 
   /* As Symfonium's: the facts' names plain and muted, what they say a little in from them. */
+  .words {
+    display: grid;
+    gap: 6px;
+    margin: 4px 0 12px;
+  }
+
   h3 {
     margin: 14px 0 8px;
     color: var(--muted);

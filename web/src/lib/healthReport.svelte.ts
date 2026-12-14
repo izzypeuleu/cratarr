@@ -1,6 +1,7 @@
 // The health report and the files' problems (decision 0063), read once for the Health page's list and its panel
 // (lib/HealthPanel) alike, and again on each visit to the page.
 import { getFileProblems, getHealthReport, type FileProblem, type HealthFinding, type HealthItem, type RecordFinding } from './api';
+import { FILE_KINDS } from './fileKinds';
 import { whenChanged } from './dataChanged';
 import { type Area, areaOf, DOMAINS, iconOf } from './health';
 import type { IconName } from './Icon.svelte';
@@ -40,17 +41,7 @@ export function loadHealth() {
 // changed; what was read stays shown meanwhile. Once read, kept true for the whole page.
 whenChanged(['files', 'collection', 'incoming', 'playlists', 'words'], () => health.loaded && loadHealth());
 
-/** The files' kinds of problem, each its own list in the Files part. */
-export const FILE_KINDS: { kind: FileProblem['kind']; title: string; hint: string }[] = [
-  { kind: 'broken', title: "Files that can't be read", hint: 'Not readable as audio at all. Usually a damaged or incomplete file; replace it.' },
-  {
-    kind: 'damaged_tag',
-    title: 'Files with a damaged tag',
-    hint: 'One tag field is broken and was skipped; the music and the other tags are fine. Saving the tags again in a tag editor fixes it.',
-  },
-  { kind: 'no_tags', title: 'Files without tags', hint: 'No artist, title or other tags at all.' },
-  { kind: 'no_length', title: 'Files without a length', hint: "The audio's length could not be read." },
-];
+export { FILE_KINDS } from './fileKinds';
 
 /** A problem, as Health lists it (the owner, 2026-10-23: "one card per problem"): a finding, or one kind of file problem
  *  with its files. `key` is its address in the panel (`health:<key>`). */

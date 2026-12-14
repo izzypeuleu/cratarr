@@ -1,0 +1,32 @@
+[package]
+name = "cratarr-library"
+description = "Cratarr's served library: the songs, albums and copies it serves, their search, the change log devices sync from, the accounts' preferences and settings, the sessions (SE2)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[features]
+# Test helpers and hooks, for the tests of the crates above: only dev-dependencies turn it on (SPLIT-PLAN 5.4).
+test-utils = ["cratarr-core/test-utils", "dep:ts-rs"]
+
+[dependencies]
+cratarr-core.workspace = true
+cratarr-domain.workspace = true
+cratarr-rules.workspace = true
+anyhow.workspace = true
+getrandom.workspace = true
+md-5.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+sha2.workspace = true
+tracing.workspace = true
+ts-rs = { workspace = true, optional = true }
+
+[dev-dependencies]
+cratarr-core = { workspace = true, features = ["test-utils"] }
+ts-rs.workspace = true
+
+[lints]
+workspace = true

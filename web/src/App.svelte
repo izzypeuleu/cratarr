@@ -1,5 +1,6 @@
 <script lang="ts">
   import { installed } from './lib/offline.svelte';
+  import PanelBoundary from './lib/PanelBoundary.svelte';
   import { rowRoot } from './lib/glassRow.svelte';
   import { backdropUrl, nextBackdrop, SHUFFLE_EVERY_MS, shuffleStale, shuffleTurns } from './lib/backdrop.svelte';
   import Playlists from './Playlists.svelte';
@@ -22,8 +23,10 @@
   import SettingsPanel from './lib/SettingsPanel.svelte';
   import HealthPanel from './lib/HealthPanel.svelte';
   import { health, problems } from './lib/healthReport.svelte';
-  import { SECTIONS, type SettingsSection } from './lib/settingsSections.svelte';
-  import { appInfo, askDownloads, downloads, inApp } from './lib/app.svelte';
+  import { partsShown, SECTIONS, type SettingsSection } from './lib/settingsSections.svelte';
+  import { settingsBasic, settingsListed } from './lib/settings/basic.svelte';
+  import { appInfo, askDownloads, downloads, inApp, onApp, toApp } from './lib/app.svelte';
+  import { backDoes, overThePage } from './lib/deviceBack';
   import { keyboard } from './lib/keyboard.svelte';
   import './lib/described.svelte';
   import { kept } from './lib/kept.svelte';
@@ -38,6 +41,8 @@
   import { visuals } from './lib/visuals/shown.svelte';
   import Crates from './Crates.svelte';
   import AboutSheet, { about } from './lib/AboutSheet.svelte';
+  import WhatsNewSheet from './lib/WhatsNewSheet.svelte';
+  import { whatsNew } from './lib/whatsNew.svelte';
   import Icon, { type IconName } from './lib/Icon.svelte';
   import { target } from './lib/playOnTarget.svelte';
   import { listening, resumeGroup } from './lib/groupListen.svelte';
@@ -60,7 +65,7 @@
   import { art } from './lib/remote.svelte';
   import { fade, fly, slide } from 'svelte/transition';
   import { linear, quadInOut } from 'svelte/easing';
-  import { reducedMotion, SHEET_OUT } from './lib/motion';
+  import { DECELERATE_CSS, reducedMotion, SHEET_OUT } from './lib/motion';
   import { glass, panelBeside } from './lib/glass.svelte';
   import { reveal, subjectIn } from './lib/reveal';
   import GlobalResults from './lib/GlobalResults.svelte';
@@ -71,10 +76,9 @@
   import { glassPart } from './lib/glassMotion';
   import { chooseType, loadTypes, typeNow, typesOffered } from './lib/recordTypes.svelte';
   import { DISCOVER_MODES, SPOTIFY_VIEWS, type DiscoverMode } from './lib/discoverModes';
-  import { globalSearch, pageKinds, readingPending } from './lib/globalSearch.svelte';
+  import { globalSearch, homeLeavesSearch, readingPending } from './lib/globalSearch.svelte';
   import { leaveOnArrival, leavePlayer, navPlace, onArrival } from './lib/navStep.svelte';
   import { provideEverywhere } from './lib/everywhere.svelte';
-  import Find from './Find.svelte';
   import Toasts from './lib/Toasts.svelte';
   import BackgroundAsk from './lib/BackgroundAsk.svelte';
   import IndexAsk from './lib/IndexAsk.svelte';
@@ -82,10 +86,11 @@
   import { toast } from './lib/toast.svelte';
   import ProgressBar from './lib/ProgressBar.svelte';
   import { tick, untrack } from 'svelte';
-  import { inSidebar, live, panelShowsPlayer, player, sidePanel } from './lib/live.svelte';
+  import { inSidebar, live, panelShowsPlayer, player, screenBack, sidePanel } from './lib/live.svelte';
   import { longpress } from './lib/longpress';
-  import { followAddress, setBeside } from './lib/panel.svelte';
-  import { placeBack } from './lib/placeBack';
+  import { followAddress, panelMoved, setBeside } from './lib/panel.svelte';
+  import { PANEL_MS, panelMs, panelSlide, SLIDE_IN } from './lib/panelMotion';
+  import { placeBack, type Restore } from './lib/placeBack';
   import RadioSheet from './lib/RadioSheet.svelte';
   import ReviewSheet from './lib/ReviewSheet.svelte';
   import { radioSheet } from './lib/radioAsk.svelte';
@@ -93,12 +98,14 @@
   import RequestsPanel from './lib/RequestsPanel.svelte';
   import DownloadsPanel from './lib/DownloadsPanel.svelte';
   import { DOWNLOADS_LISTS, type DownloadsList } from './lib/downloadsLists.svelte';
-  import { answersRequests, REQUESTS_LISTS, requests as requestsData, type RequestsList } from './lib/requests.svelte';
+  import { REQUESTS_LISTS, requests as requestsData, type RequestsList } from './lib/requests.svelte';
   import PlaylistView from './lib/PlaylistView.svelte';
   import { poll } from './lib/live.svelte';
   import { known, remember } from './lib/sources.svelte';
-  import { getStatus, type Status } from './lib/api';
+  import { getStatus, tookTooLong, type StatusView } from './lib/api';
+  import { pollEvery } from './lib/pollEvery';
   import { prefs } from './lib/prefs.svelte';
+  import { followMoved } from './lib/follow.svelte';
   import { jobs } from './lib/jobs.svelte';
   import { loadMe, me } from './lib/me.svelte';
   import { loadMine } from './lib/mySettings.svelte';
@@ -109,6 +116,7 @@
   import { loadMatcherWhenIdle } from './lib/matcherLoad';
   import { matcherLoaded } from './lib/pageView.svelte';
   import { addressOf, HOME as HOME_ID, hrefOf, pageIn, wordsIn, type PageId } from './lib/addresses';
+  import { lockScroll } from './lib/scrollLock';
   loadMatcherWhenIdle(matcherLoaded);
 
   type Page = { id: PageId; href: string; label: string; icon: IconName };
@@ -140,8 +148,6 @@
   // Local mode's (decision 0052): the device's own music, and the menu shows only these (and Settings). Its records
   // alone, as the Library's (the owner, 2026-10-29: one rule for both modes; its Artists and Tracks went).
   const LOCAL: Page = { id: 'local', href: hrefOf('local'), label: 'Records', icon: 'disc' };
-  /** Find more music (0.9.3): the words looked up on MusicBrainz, reached from a search that found nothing anywhere. */
-  const FIND: Page = { id: 'find', href: hrefOf('find'), label: 'Find more music', icon: 'search' };
 
   // Phones get a bottom bar. Up to five fit; beyond that the first four stay and the rest go under "More".
   const BAR_SLOTS = 5;
@@ -185,6 +191,7 @@
   /** A tap on the link of the page that shows: no step in the history (a back button for nothing, the owner 2026-10-23),
    *  only the page back at its top. */
   function samePage(e: MouseEvent, id: string) {
+    if (id === 'home') homeLeavesSearch();
     if (id !== page) return;
     e.preventDefault();
     pageEl?.scrollTo({ top: 0, behavior: 'smooth' });
@@ -193,6 +200,7 @@
   /** The bar of pages (and its More sheet) on a phone: the panel over the page closed, so the page gone to shows (the
    *  owner, 2026-10-25); its own page's link closes the panel there, else takes the page to its top. */
   function barTap(e: MouseEvent, id: string) {
+    if (id === 'home') homeLeavesSearch();
     if (playlistLayer && id === page) {
       e.preventDefault();
       closePlaylist();
@@ -269,13 +277,19 @@
   $effect(() => {
     panel.split = split;
   });
-  // Beside the page, the panel's history is its own: the device's and the browser's Back are the page's (the owner,
-  // 2026-11-02); full screen, Back steps back through the panel (lib/panel).
-  $effect(() => setBeside(split || sidePanel()));
+  // Back steps back through the panel, closes it, then moves the page, beside the page as over it (lib/panel; BACK, the owner
+  // 2026-11-20); a split page's own part is the page's.
+  $effect(() => setBeside(split || sidePanel(), split));
   // Over the page unless the player is beside it: a split page (Settings, Health, Insights) has the panel, not the
   // player, so with the player not wanted beside, the mini-player's tap opens it over the page there too (the owner,
   // 2026-10-24: in Settings › Display it would not open).
-  const overlay = $derived(player.full && !inSidebar());
+  // Full window it is over everything, the panel beside the page too, which stays as it was under it (the owner, 2026-12-04: the
+  // player and the panel keep their own states).
+  const overlay = $derived(player.full);
+  // Left, whichever way: the full screen the player took given back (lib/live screenBack; 0.19.2, the owner, 2026-12-08).
+  $effect(() => {
+    if (!player.full) untrack(screenBack);
+  });
   // The player over everything has a step in the history while it is open (the owner, 2026-10-25: with the page out of
   // sight, back went back in the page unseen): back closes it, as it does the visuals. Closed another way (its button, a
   // swipe), its step goes with it.
@@ -321,6 +335,38 @@
   const overlayDrawn = $derived(overlay || held.overlay);
   /** Coming in by a hand-over: no entrance (it covers what it takes over from at once). */
   const handingNow = $derived(handing(held));
+  // The panel's own motion (BACK, lib/panelMotion): in from its right edge as it opens, out to it as Back or its ✕ closes it;
+  // nothing for a page gone to or a hand-over. How long, read as each motion starts.
+  const panelMsNow = (how: 'open' | 'close') => panelMs(panelMoved(), how, Date.now(), reducedMotion() || handingNow);
+  /** The tablet's panel coming: back in the page's grid, if it was lifted out going, and in from its right edge. */
+  function asideIn(node: HTMLElement, p: { duration: number }) {
+    Object.assign(node.style, { position: '', right: '', width: '', zIndex: '' });
+    return panelSlide(node, p);
+  }
+  /** The tablet's panel going: lifted out of the page's grid at once (the page widens at once), out over it to its right edge. */
+  function asideOut(node: HTMLElement, p: { duration: number }) {
+    if (p.duration) Object.assign(node.style, { position: 'fixed', right: '0', width: `${sideWidth}px`, zIndex: '20' });
+    return panelSlide(node, p);
+  }
+  // The phone's layer coming: Hold keeps it hidden until what it holds is ready (a fade from its start ran unseen, and it popped
+  // in), so it waits out of sight at its right edge (`arriving`) and slides in once Hold has shown it, or at Hold's own limit.
+  let layerEl: HTMLElement | null = null;
+  function arriving(el: HTMLElement) {
+    layerEl = el;
+    if (!untrack(() => panelMsNow('open'))) return;
+    el.classList.add('arriving');
+    const late = setTimeout(layerComes, 3000);
+    return () => {
+      clearTimeout(late);
+      if (layerEl === el) layerEl = null;
+    };
+  }
+  function layerComes() {
+    const el = layerEl;
+    if (!el?.classList.contains('arriving')) return;
+    el.classList.remove('arriving');
+    el.animate(SLIDE_IN, { duration: PANEL_MS, easing: DECELERATE_CSS });
+  }
   // The visuals beside the page: in the panel where the player goes, while it is there (a narrow window: over the page).
   const visualsBeside = $derived(visuals.open && visuals.side && besideDrawn);
   // The mini-player stands in for the player wherever the panel does not show it (decision 0023); with nothing to play
@@ -328,7 +374,10 @@
   // The player in the panel: where nothing is viewed there, or brought over what is. On a page that keeps the panel
   // beside its list (Settings, Health, Insights, Downloads) only when brought, never in the moment between the page
   // showing and its part filling the panel (the owner, 2026-10-24: it flashed into the panel and back at each change).
-  const playerInPanel = $derived(besideDrawn && (split ? panel.playerTop : panelShowsPlayer()));
+  const playerInPanel = $derived(besideDrawn && !player.full && (split ? panel.playerTop : panelShowsPlayer()));
+  /** The panel's area covered by the player or docked Visuals, drawn over what the panel shows, which stays (0.19's page changes:
+   *  in its place, the player unmade the panel's view and folding made it again, a reload). */
+  const panelCovered = $derived(visualsBeside || playerInPanel);
   const mini = $derived(!playerInPanel);
   /** The layer as it shows (lib/Hold): opening, it stays unseen until what it holds is ready, and the page's glass and
    *  its room stay as they are until then (0.9.18; the owner, 2026-10-29: a crate opened full screen took the glass
@@ -338,8 +387,10 @@
   $effect(() => {
     if (sidebar) untrack(collapse);
   });
+  // The player and a playlist's layer hold the page still as every sheet does (lib/scrollLock: counted, so a sheet over them
+  // doesn't let it go).
   $effect(() => {
-    document.documentElement.style.overflow = overlay || playlistLayer ? 'hidden' : '';
+    if (overlay || playlistLayer) return lockScroll();
   });
   // One's own header picture (Settings › Appearance) behind every flow (the owner, 2026-10-26): one variable for the
   // page, each flow's canvas drawing it under a veil (--flow-photo; none without one). Only once it is in: until then
@@ -422,9 +473,10 @@
   // `page` follows, and opening one then would write it into the next page's address.
   $effect(() => {
     if (!settingsSplit || settingsShown || openedHere() || !me.known || fromHash() !== 'settings') return;
-    const parts = SECTIONS.filter((x) => (!x.app || inApp) && (!x.admin || me.admin || x.everyone));
+    const parts = partsShown(me.admin, inApp, installed, settingsBasic('page'));
     const part = parts.find((x) => x.id === prefs.settingsPart) ?? parts[0];
-    if (part) untrack(() => viewInPlace(SETTINGS_VIEW + part.id));
+    // Opened as the list's own (lib/settings/basic): narrowed by Basic as one tapped there.
+    if (part) untrack(() => ((settingsListed.part = part.id), viewInPlace(SETTINGS_VIEW + part.id)));
   });
   $effect(() => {
     if (settingsShown) prefs.settingsPart = settingsShown;
@@ -444,11 +496,11 @@
     if (!downloadsSplit || downloadsShown || openedHere() || fromHash() !== 'downloads' || !downloads.known) return;
     untrack(() => viewInPlace(DOWNLOADS_VIEW + (kept.items.length ? 'synced' : 'device')));
   });
-  // Beside Requests' index a list is always open: the waiting ones for those who answer them, else the account's own.
+  // Beside Requests' index a list is always open: the account's own (SD3: no Queue).
   $effect(() => {
     // Only once the account's rights are known (they say which list comes first).
     if (!requestsSplit || requestsShown || openedHere() || fromHash() !== 'requests' || !requestsData.view) return;
-    untrack(() => viewInPlace(REQUESTS_VIEW + (answersRequests() ? 'waiting' : 'mine')));
+    untrack(() => viewInPlace(REQUESTS_VIEW + 'mine'));
   });
   // Beside Insights' list a view is always open: the one last open (its tab and section, which the views keep).
   $effect(() => {
@@ -500,10 +552,13 @@
   // Where a page was scrolled to, kept with its step of the history: back there brings it back; any other way there
   // (its link, Home's button) starts at its top (the owner, 2026-10-25).
   let popped = false;
+  /** A place coming back: while it runs its tries' scrolls are not the page's place (the review of 1.2, low 13). */
+  let restoring: Restore | null = null;
   $effect(() => {
     let t = 0;
     const keep = () => {
       clearTimeout(t);
+      if (restoring?.running()) return;
       t = window.setTimeout(() => history.replaceState({ ...(history.state ?? {}), scroll: Math.round(scrollY) }, ''), 150);
     };
     const pop = () => (popped = true);
@@ -523,11 +578,10 @@
     if (!y) return void window.scrollTo(0, 0);
     // Its content comes in a moment: tried again until it is long enough (four seconds at most: Home's sections load), by the
     // one function every panel's place uses too (lib/placeBack, F25.4); the hand stops it.
-    let cancel = () => {};
     const f = requestAnimationFrame(
-      () => (cancel = placeBack({ scrollTo: (to) => window.scrollTo(0, to), at: () => scrollY, long: () => document.documentElement.scrollHeight, target: window }, y)),
+      () => (restoring = placeBack({ scrollTo: (to) => window.scrollTo(0, to), at: () => scrollY, long: () => document.documentElement.scrollHeight, target: window }, y)),
     );
-    return () => (cancelAnimationFrame(f), cancel());
+    return () => (cancelAnimationFrame(f), restoring?.(), (restoring = null));
   });
   // What the panel opened beside the page, by a link or from a list of the page's own, is brought into sight in the
   // page's list, which marks it (lib/reveal; the owner, 2026-10-30); in sight already, nothing moves.
@@ -541,9 +595,14 @@
   // the one the app opened with.
   let navAt = $state(0);
   let lastNav = -1;
+  /** Home has just taken the visit's first step's place (`backToHome`): it is the first step, with no Back of its own. */
+  let homeInPlace = false;
   function stamp() {
     const st = history.state ?? {};
-    if (typeof st.nav !== 'number') history.replaceState({ ...st, nav: lastNav + 1 }, '');
+    if (homeInPlace) {
+      homeInPlace = false;
+      history.replaceState({ ...st, nav: 0 }, '');
+    } else if (typeof st.nav !== 'number') history.replaceState({ ...st, nav: lastNav + 1 }, '');
     navAt = history.state.nav;
     lastNav = navAt;
   }
@@ -559,6 +618,32 @@
   // Back is always there (the owner, 2026-10-23): a step back in this visit, else Home; only Home itself, opened first,
   // has none. On a phone the row always shows.
   const backHome = $derived(navAt === 0 && page !== 'home');
+  /** Back from the visit's first step, not Home: Home in that step's place (BACK), so Home is then the first step itself, with no
+   *  Back, and the device's Back leaves the app from there, as nothing more is behind it. Before, Home was a step on, its Back went
+   *  to the page left, and a cold start on a shortcut's page never ended. */
+  function backToHome() {
+    homeInPlace = true;
+    location.replace(keepViewed(HOME.id));
+  }
+  /** The page's Back as it shows (NavigationControls), or none. */
+  const pageBack = $derived(navAt > 0 || backHome || globalSearch.all ? () => (globalSearch.all || !backHome ? history.back() : backToHome()) : null);
+  // The device's Back (the app asks; BACK's second part, lib/deviceBack): exactly the page's own, a sheet first (as Esc closes it,
+  // lib/MenuSheet), then what is a step over the page and the page's history, then Home; told back whether there was one, so the
+  // app goes to the background only where the page shows no Back.
+  function deviceBack(): boolean {
+    const does = backDoes({
+      sheet: !!document.querySelector('.sheet[aria-modal="true"]'),
+      over: overThePage(history.state),
+      navAt,
+      searchAll: !!globalSearch.all,
+      page,
+    });
+    if (does === 'sheet') document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    else if (does === 'history') history.back();
+    else if (does === 'home') backToHome();
+    return does !== 'none';
+  }
+  if (inApp) onApp('back', (m) => toApp({ type: 'back', id: m.id, done: deviceBack() }));
   /** The page has the row (its room at its top kept for it). */
   const pageHasRow = $derived(
     phone || navAt > 0 || backHome || pagePill || page === 'settings' || page === 'insights' || page === 'discover',
@@ -606,7 +691,7 @@
   /** The layer under the top bar (an index page's panel) or over all of it (a playlist's, an album's, an artist's). */
   const underBar = $derived(phone && !!panelPage && !!(settingsShown || healthShown || insightsShown || requestsShown || downloadsShown));
   /** The one pill's settings: the panel's where it handed them, else the page's. */
-  const pagePillShown = $derived(pagePill || ['settings', 'discover', 'insights', 'health', 'requests', 'home', 'find'].includes(page));
+  const pagePillShown = $derived(pagePill || ['settings', 'discover', 'insights', 'health', 'requests', 'home'].includes(page));
   const pillNow = $derived(
     handed
       ? handed.pill()
@@ -658,9 +743,11 @@
   // bottom, sliding away while scrolling down (and back up) or always shown, panels under it either way; the controls
   // (back, the title, the pill) at the top or just above the mini-player, following it as it comes and goes.
   const navBottom = $derived(phone && prefs.navAt === 'bottom');
-  const miniTop = $derived(phone && prefs.miniAt === 'top');
-  const leadBottom = $derived(phone && prefs.navControlsAt === 'bottom');
-  const rightBottom = $derived(phone && prefs.contentControlsAt === 'bottom');
+  // The mini-player's and the controls' edges apply at any width, beside the sidebar too (0.19.1, the owner, 2026-12-08); the bar's
+  // own edge only where the bar is.
+  const miniTop = $derived(prefs.miniAt === 'top');
+  const leadBottom = $derived(prefs.navControlsAt === 'bottom');
+  const rightBottom = $derived(prefs.contentControlsAt === 'bottom');
   let navAway = $state(false);
   $effect(() => {
     // Along the bottom it never slides away (the owner, 2026-10-25).
@@ -717,7 +804,7 @@
     // The room above the page wherever a glass floats over its top, the left one empty (Home) too: no words in the band
     // the glasses float in (the owner, 2026-11-02: a long name ran into the pill; this reverses 2026-10-27's "no room
     // where the left glass is empty"). What is a backdrop (Home's sky) still goes up behind them.
-    root.setProperty('--glass-top', phone && leadBottom && rightBottom ? '0px' : 'var(--glass-room)');
+    root.setProperty('--glass-top', leadBottom && rightBottom ? '0px' : 'var(--glass-room)');
     root.setProperty('--glass-bottom', leadBottom || rightBottom ? 'var(--glass-room)' : '0px');
   });
   // The playing cover's colour, for the floating controls' surface (app.css --float-bg): the mini-player's. Unless the
@@ -824,6 +911,7 @@
   // Who is signed in (decision 0051): the administrators' parts show for them only. Their own choices (Radio's,
   // Autoplay's) for this page's player while nothing plays (in the app, the app's player keeps its own).
   loadMe();
+  followMoved();
   loadMine().then((c) => c && !inApp && startWith(c));
 
   // The conversion queue, followed on every page: its count on the Incoming tab, a toast when an album is done (an
@@ -833,31 +921,26 @@
   const waiting = $derived(jobs.open.filter((j) => !j.library || prefs.hiddenLibraries.indexOf(j.library) < 0).length);
 
   // Connection line in the sidebar header.
-  let status = $state<Status | null>(null);
+  let status = $state<StatusView | null>(null);
   let statusFailed = $state(false);
   let toldProblem: string | null = null;
+  // Every 30 s on a timer, never a chain that awaits its answer (RC01, lib/pollEvery): one request that never ends can't stop it.
   $effect(() => {
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout>;
-    async function poll() {
-      try {
-        status = await getStatus();
-        if (!known.list.length) remember(status.sources);
-        statusFailed = false;
-        // A server problem is said once, in a toast, when it first shows (the sidebar keeps showing it).
-        const problem = status.problems[0] ?? null;
-        if (problem && problem !== toldProblem) toast.show({ text: problem, tone: 'error' });
-        toldProblem = problem;
-      } catch {
-        statusFailed = true;
+    return pollEvery(30_000, getStatus, (r) => {
+      // Let go at its hard limit while Cratarr answered its health (lib/api's `watch`): busy, not away, so the line stays as it was.
+      if (!r.ok) {
+        if (!tookTooLong(r.error)) statusFailed = true;
+        return;
       }
-      if (!stopped) timer = setTimeout(poll, 30_000);
-    }
-    poll();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
+      const now = r.value;
+      status = now;
+      if (!known.list.length) remember(now.sources);
+      statusFailed = false;
+      // A server problem is said once, in a toast, when it first shows (the sidebar keeps showing it).
+      const problem = now.problems[0] ?? null;
+      if (problem && problem !== toldProblem) toast.show({ text: problem, tone: 'error' });
+      toldProblem = problem;
+    });
   });
 
   const connection = $derived(
@@ -890,16 +973,23 @@
       : []),
   ]);
   const subsOf = (id: string): Sub[] => (id === LIBRARY.id ? librarySubs : id === DISCOVER.id ? discoverSubs : []);
-  // One section open at a time (0.10; the owner, 2026-10-30): the page's own, or the one tapped open. A tap on a
-  // section's name only opens it (no page change; one of its links goes there); folded, the sidebar unfolds for it
-  // (peek). One opened by hand folds again on a tap or the pointer elsewhere, and the page's comes back.
+  // One section open at a time, and only while one of its links is being chosen (0.18.6; the owner, 2026-12-02: "it is only
+  // expanded for the user to make a decision", and the sidebar unfolded "should also keep the library section collapsed and
+  // definitely not automatically open it"): a tap on its name opens it (no page change; one of its links goes there), a second
+  // folds it; a pick, a tap or the pointer elsewhere, focus leaving it or another page folds it. Never opened by itself: not the
+  // page's own section, not the sidebar unfolding (decided 2026-10-30 the other way: the page's own stayed open). Folded, the
+  // sidebar unfolds for it (peek). The page's title names the kind shown.
   let opened = $state<string | null>(null);
-  const pageSection = $derived(subsOf(page).length ? page : null);
-  const openSection = $derived(opened ?? pageSection);
+  const openSection = $derived(opened);
   function sectionTap(e: MouseEvent, id: string) {
     e.preventDefault();
     if (prefs.navFolded && !peek) peek = true;
-    opened = opened === id || id === pageSection ? null : id;
+    opened = opened === id ? null : id;
+  }
+  /** Focus left section `id` (a keyboard's Tab out of it): folded, as a tap elsewhere folds it. */
+  function sectionLeft(e: FocusEvent, id: string) {
+    const to = e.relatedTarget as Node | null;
+    if (opened === id && !(to && (e.currentTarget as Element).contains(to))) opened = null;
   }
   // Folded on the tap's click, not its press (the owner, 2026-10-30: a tap below landed elsewhere): folding moves what
   // lies under the finger, and between press and release that sent the click to another link. At the click, what it
@@ -928,7 +1018,7 @@
     }, id ? 160 : 0);
     return () => clearTimeout(t);
   });
-  // Gone to (one of its links, or the page changed otherwise): the page's own section is the open one.
+  // Gone to (one of its links, or the page changed otherwise): every section folded.
   $effect(() => {
     void page;
     untrack(() => (opened = null));
@@ -955,8 +1045,11 @@
     else if (!local && p === LOCAL.id) location.hash = LIBRARY.href;
   });
   const ALL = $derived([...MAIN, ...APART]);
+  /** The page a link marks as current: Home not while it searches (0.19.4; the owner, 2026-12-11: the magnifier is lit then,
+   *  and Home's button undoes the search). */
+  const current = (id: string) => page === id && !(id === 'home' && pageView.query.trim() !== '');
   /** The page's search has its globe (lib/ContentControls): everywhere's shown in the page's place. */
-  const scoped = $derived(page !== 'home' && page !== 'find');
+  const scoped = $derived(page !== 'home');
   /** Everywhere's results in the page's place: on a page's Everywhere tab, and on Home whenever it searches (it has
    *  nothing of its own to find; the owner, 2026-10-25: its results came after all of Home, out of sight). */
   const everywhereShown = $derived(pageView.query.trim() !== '' && (page === 'home' || (scoped && globalSearch.scope === 'everywhere')));
@@ -1065,10 +1158,10 @@
           {@const subs = subsOf(p.id)}
           {#if subs.length}
             <!-- A section (Library, Discover): its name opens it, its links go there. -->
-            <div class="section" data-section={p.id}>
+            <div class="section" data-section={p.id} onfocusout={(e) => sectionLeft(e, p.id)}>
               <a
                 href={keepViewed(p.id)}
-                aria-current={page === p.id ? 'page' : undefined}
+                aria-current={current(p.id) ? 'page' : undefined}
                 aria-expanded={openSection === p.id}
                 onclick={(e) => sectionTap(e, p.id)}
                 ><Icon name={p.icon} /><span class="label">{p.label}</span>{#if p.id === 'library' && waiting}<span class="count" aria-label="{waiting} converting">{waiting}</span>{/if}</a
@@ -1082,7 +1175,7 @@
               {/if}
             </div>
           {:else}
-            <a href={keepViewed(p.id)} aria-current={page === p.id ? 'page' : undefined} onclick={(e) => ((peek = false), samePage(e, p.id))}
+            <a href={keepViewed(p.id)} aria-current={current(p.id) ? 'page' : undefined} onclick={(e) => ((peek = false), samePage(e, p.id))}
               ><Icon name={p.icon} /><span class="label">{p.label}</span></a
             >
           {/if}
@@ -1091,7 +1184,7 @@
 
       <div class="foot">
         {#each APART as p (p.id)}
-          <a href={keepViewed(p.id)} aria-current={page === p.id ? 'page' : undefined} onclick={(e) => ((peek = false), samePage(e, p.id))}><Icon name={p.icon} /><span class="label">{p.label}</span></a>
+          <a href={keepViewed(p.id)} aria-current={current(p.id) ? 'page' : undefined} onclick={(e) => ((peek = false), samePage(e, p.id))}><Icon name={p.icon} /><span class="label">{p.label}</span></a>
         {/each}
         {#if status}<div class="version">Cratarr {status.version}</div>{:else}<div class="version" aria-hidden="true">&nbsp;</div>{/if}
       </div>
@@ -1145,15 +1238,13 @@
     {:else if page === 'home'}
       <!-- Local mode's Home is its own (lib/localHome): a switch of the mode opens it anew, held as a page is (pageKey). -->
       {#key appInfo.mode}<Home />{/key}
-    {:else if page === 'find'}
-      <Find />
     {:else}
       <Playlists />
     {/if}
     </Hold>
     </div>
     <!-- Global search at the end of what the page's own search leaves (decision 0072), but the kind the page shows. -->
-    {#if everywhereShown}<GlobalResults except={pageKinds(page)} />{/if}
+    {#if everywhereShown}<GlobalResults />{/if}
     </SheetArea>
     </div>
     {#if split}
@@ -1177,20 +1268,23 @@
     {/if}
     {#if besideDrawn}
       <!-- The mini-player floats over the panel's end too: its lists leave room for it (--mini-h). -->
-      <aside class="player-side" class:whole={split} aria-label={playerInPanel ? 'Player' : settingsShown ? 'Settings' : healthShown ? 'Health' : insightsShown ? 'Insights' : requestsShown ? 'Requests' : downloadsShown ? 'Downloads' : 'Playlist'} style:--mini-h={`${miniTop ? 0 : miniSpace}px`} bind:this={sideEl}>
+      <aside class="player-side" class:whole={split} aria-label={playerInPanel ? 'Player' : settingsShown ? 'Settings' : healthShown ? 'Health' : insightsShown ? 'Insights' : requestsShown ? 'Requests' : downloadsShown ? 'Downloads' : 'Playlist'} style:--mini-h={`${miniTop ? 0 : miniSpace}px`} bind:this={sideEl} in:asideIn={{ duration: panelMsNow('open') }} out:asideOut={{ duration: panelMsNow('close') }}>
         <SheetArea area={() => sideEl}>
           <!-- One commit (lib/Hold): what the panel showed stays until the item opened is ready. -->
-          <Hold key={panel.viewed} bind:shown={panel.shown} onshown={() => sidebar && letGoHeld()}>
-          {#if visualsBeside}<Visuals docked onclose={() => (visuals.open = false)} />{:else if playerInPanel}<NowPlaying place="side" />{:else if split && panel.viewed === null}<!-- Its part comes in a moment. -->{:else if settingsShown}<SettingsPanel section={settingsShown} beside={settingsSplit} />{:else if healthShown}<HealthPanel problem={healthShown} beside={healthSplit} />{:else if insightsShown}<InsightsPanel view={insightsShown} beside={insightsSplit} />{:else if requestsShown}<RequestsPanel list={requestsShown} beside={requestsSplit} />{:else if downloadsShown}<DownloadsPanel list={downloadsShown} beside={downloadsSplit} />{:else}<PlaylistView />{/if}
-          </Hold>
+          <div class="under" class:covered={panelCovered} inert={panelCovered || undefined} aria-hidden={panelCovered || undefined}>
+          <Hold key={panel.viewed} bind:shown={panel.shown} onshown={() => sidebar && letGoHeld()}><PanelBoundary key={panel.viewed}>
+          {#if panel.viewed === null && !split}<!-- Nothing viewed: the player alone. -->{:else if split && panel.viewed === null}<!-- Its part comes in a moment. -->{:else if settingsShown}<SettingsPanel section={settingsShown} beside={settingsSplit} />{:else if healthShown}<HealthPanel problem={healthShown} beside={healthSplit} />{:else if insightsShown}<InsightsPanel view={insightsShown} beside={insightsSplit} />{:else if requestsShown}<RequestsPanel list={requestsShown} beside={requestsSplit} />{:else if downloadsShown}<DownloadsPanel list={downloadsShown} beside={downloadsSplit} />{:else}<PlaylistView />{/if}
+          </PanelBoundary></Hold>
+          </div>
+          {#if panelCovered}<div class="over-panel">{#if visualsBeside}<Visuals docked onclose={() => (visuals.open = false)} />{:else}<NowPlaying place="side" />{/if}</div>{/if}
         </SheetArea>
       </aside>
     {/if}
   </div>
 
   {#if layerDrawn}
-    <div class="playlist-layer" class:under-bar={underBar} role="dialog" aria-label="Playlist" style:--mini-h={`${(miniTop ? 0 : miniSpace) + (navBottom ? topBar : 0)}px`} transition:fade={{ duration: reducedMotion() || handingNow ? 0 : 200 }}>
-      <Hold key={panel.viewed} bind:shown={panel.shown} seeThrough onshown={() => playlistLayer && letGoHeld()}>{#if settingsShown}<SettingsPanel section={settingsShown} />{:else if healthShown}<HealthPanel problem={healthShown} />{:else if insightsShown}<InsightsPanel view={insightsShown} />{:else if requestsShown}<RequestsPanel list={requestsShown} />{:else if downloadsShown}<DownloadsPanel list={downloadsShown} />{:else}<PlaylistView full />{/if}</Hold>
+    <div class="playlist-layer" class:under-bar={underBar} role="dialog" aria-label="Playlist" style:--mini-h={`${(miniTop ? 0 : miniSpace) + (navBottom ? topBar : 0)}px`} {@attach arriving} out:panelSlide={{ duration: panelMsNow('close') }}>
+      <Hold key={panel.viewed} bind:shown={panel.shown} seeThrough onshown={() => (layerComes(), playlistLayer && letGoHeld())}><PanelBoundary key={panel.viewed}>{#if settingsShown}<SettingsPanel section={settingsShown} />{:else if healthShown}<HealthPanel problem={healthShown} />{:else if insightsShown}<InsightsPanel view={insightsShown} />{:else if requestsShown}<RequestsPanel list={requestsShown} />{:else if downloadsShown}<DownloadsPanel list={downloadsShown} />{:else}<PlaylistView full />{/if}</PanelBoundary></Hold>
     </div>
   {:else if navPlace.layerHeld && !besideDrawn}
     <!-- A panel closed for another page (a breadcrumb's): its layer, empty, over the page until the page gone to shows
@@ -1223,7 +1317,7 @@
         style:--cols={moreCols}
       >
         {#each overflow as p (p.id)}
-          <a href={p.href} aria-current={page === p.id ? 'page' : undefined} onclick={(e) => barTap(e, p.id)}
+          <a href={p.href} aria-current={current(p.id) ? 'page' : undefined} onclick={(e) => barTap(e, p.id)}
             ><span class="icon"><Icon name={p.icon} />{#if p.id === 'library' && waiting}<span class="count" aria-label="{waiting} converting">{waiting}</span>{/if}</span><span>{p.label}</span></a
           >
         {/each}
@@ -1236,7 +1330,7 @@
          Library's and Discover's picker; or the panel's left part where it handed its glass. -->
     <NavigationControls
       left={handed?.left ?? null}
-      back={navAt > 0 || backHome || globalSearch.all ? () => (globalSearch.all || !backHome ? history.back() : (location.hash = keepViewed(HOME.id))) : null}
+      back={pageBack}
       name={panelPage && phone ? panelPage.label : null}
       picker={page === 'library' ? 'library' : page === 'discover' ? 'discover' : null}
       bind:el={leadEl}
@@ -1276,6 +1370,7 @@
   {/if}
 
   {#if about.open}<AboutSheet onclose={() => (about.open = false)} />{/if}
+  {#if whatsNew.open}<WhatsNewSheet onclose={() => (whatsNew.open = false)} />{/if}
 
   {#if moreOpen}
     <!-- The page under the bar grown with the other pages dims; a tap there closes it. -->
@@ -1300,7 +1395,7 @@
     {#if navBottom}{@render morePages()}{/if}
     <div class="tabs">
     {#each bar as p (p.id)}
-      <a href={p.href} aria-current={page === p.id ? 'page' : undefined} onclick={(e) => barTap(e, p.id)}
+      <a href={p.href} aria-current={current(p.id) ? 'page' : undefined} onclick={(e) => barTap(e, p.id)}
         ><span class="icon"><Icon name={p.icon} />{#if p.id === 'library' && waiting}<span class="count" aria-label="{waiting} converting">{waiting}</span>{/if}</span><span>{p.label}</span></a
       >
     {/each}
@@ -1400,6 +1495,12 @@
 
   /* A panel of Requests, Downloads, Insights, Health or Settings on a phone: under the top bar, not over it (the owner,
      2026-10-25); a playlist's, an album's or an artist's still covers it all. */
+  /* Out of sight at its right edge, faded, until Hold shows what it holds (BACK): then it slides in (App's `layerComes`). */
+  .playlist-layer:global(.arriving) {
+    transform: translateX(100%);
+    opacity: 0;
+  }
+
   .playlist-layer.under-bar {
     /* The page's colour, as beside the page (.player-side); a playlist's layer keeps the cards' (the owner, 2026-10-25). */
     background: var(--bg);
@@ -1558,6 +1659,27 @@
   .grip.line {
     width: 1px;
     background: var(--border);
+  }
+
+  /* What the panel shows, and over it the player or docked Visuals (0.19's page changes): the panel's view stays under them. */
+  .player-side .under {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  /* Covered, it is not drawn (0.19.4, the owner 2026-12-11: its Back and Close showed through the player's header, taps going to
+     the player's): hidden, never display: none, so its state and scroll are kept for when the player folds. */
+  .player-side .under.covered {
+    visibility: hidden;
+  }
+  .player-side .over-panel {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
   }
 
   .player-side.whole {

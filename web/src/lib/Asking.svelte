@@ -15,7 +15,8 @@
   // the room the page has left, as a page's loader (lib/PageLoading), not at the list's top (the owner, 2026-11-19: "On page lists,
   // the loading spinner should be vertically centered").
   // `said`: what this wait is for, where the wait is this list's own (more of a crate coming); else what the app waits for (lib/waiting).
-  let { size = 48, now = false, room = 'own', said = null }: { size?: number; now?: boolean; room?: 'own' | 'given' | 'inline' | 'page'; said?: string | null } = $props();
+  // `moving`: whether that wait is under way now (a crate's foot: a page of it read); not, the mark rests (lib/MarkLoader).
+  let { size = 48, now = false, room = 'own', said = null, moving = true }: { size?: number; now?: boolean; room?: 'own' | 'given' | 'inline' | 'page'; said?: string | null; moving?: boolean } = $props();
   const line = $derived(said ?? waitingFor());
 
   let el = $state<HTMLElement>();
@@ -30,8 +31,8 @@
 </script>
 
 {#if room === 'page'}<PageLoading held={false} shown={now || due} />{:else}<svelte:element this={room === 'inline' ? 'span' : 'div'} class={room === 'inline' ? 'inline' : 'asking'} class:given={room === 'given'} aria-busy="true" bind:this={el}>
-  {#if room === 'inline'}{#if now || due}<MarkLoader size={Math.min(size, most)} />{#if line}<span>{line}</span>{/if}{/if}{:else}<span class="mark"
-      >{#if now || due}<MarkLoader size={Math.min(size, most)} />{#if line}<p class="for">{line}</p>{/if}{/if}</span
+  {#if room === 'inline'}{#if now || due}<MarkLoader size={Math.min(size, most)} {moving} />{#if line}<span>{line}</span>{/if}{/if}{:else}<span class="mark"
+      >{#if now || due}<MarkLoader size={Math.min(size, most)} {moving} />{#if line}<p class="for">{line}</p>{/if}{/if}</span
     >{/if}
 </svelte:element>{/if}
 

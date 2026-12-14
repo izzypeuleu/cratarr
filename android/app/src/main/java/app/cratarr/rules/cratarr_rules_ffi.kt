@@ -764,6 +764,20 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 // For large crates we prevent `MethodTooLargeException` (see #2340)
 // N.B. the name of the extension is very misleading, since it is 
 // rather `InterfaceTooLargeException`, caused by too many methods 
@@ -791,13 +805,27 @@ fun uniffi_cratarr_rules_ffi_checksum_func_brake_v(
 ): Short
 fun uniffi_cratarr_rules_ffi_checksum_func_brake_way(
 ): Short
+fun uniffi_cratarr_rules_ffi_checksum_func_credit_text(
+): Short
 fun uniffi_cratarr_rules_ffi_checksum_func_device_open(
 ): Short
 fun uniffi_cratarr_rules_ffi_checksum_func_fresh_at(
 ): Short
 fun uniffi_cratarr_rules_ffi_checksum_func_fresh_step(
 ): Short
+fun uniffi_cratarr_rules_ffi_checksum_func_jump_place(
+): Short
+fun uniffi_cratarr_rules_ffi_checksum_func_level(
+): Short
+fun uniffi_cratarr_rules_ffi_checksum_func_level_album_wise(
+): Short
+fun uniffi_cratarr_rules_ffi_checksum_func_level_switch_ms(
+): Short
+fun uniffi_cratarr_rules_ffi_checksum_func_library_keys_step(
+): Short
 fun uniffi_cratarr_rules_ffi_checksum_func_next_round(
+): Short
+fun uniffi_cratarr_rules_ffi_checksum_func_own_folder(
 ): Short
 fun uniffi_cratarr_rules_ffi_checksum_func_picks_from_kept(
 ): Short
@@ -896,13 +924,27 @@ fun uniffi_cratarr_rules_ffi_fn_func_brake_v(`v0`: Double,`to`: Double,`length`:
 ): Double
 fun uniffi_cratarr_rules_ffi_fn_func_brake_way(`v0`: Double,`to`: Double,`length`: Double,`t`: Double,uniffi_out_err: UniffiRustCallStatus, 
 ): Double
+fun uniffi_cratarr_rules_ffi_fn_func_credit_text(`entries`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
 fun uniffi_cratarr_rules_ffi_fn_func_device_open(`index`: RustBuffer.ByValue,`sounds`: RustBuffer.ByValue,`own`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_cratarr_rules_ffi_fn_func_fresh_at(uniffi_out_err: UniffiRustCallStatus, 
 ): Int
 fun uniffi_cratarr_rules_ffi_fn_func_fresh_step(`facts`: RustBuffer.ByValue,`version`: Int,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+fun uniffi_cratarr_rules_ffi_fn_func_jump_place(`current`: Int,`target`: Int,`len`: Int,uniffi_out_err: UniffiRustCallStatus, 
+): Int
+fun uniffi_cratarr_rules_ffi_fn_func_level(`trackDown`: RustBuffer.ByValue,`albumDown`: RustBuffer.ByValue,`albumWise`: Byte,`typical`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_cratarr_rules_ffi_fn_func_level_album_wise(`album`: RustBuffer.ByValue,`prev`: RustBuffer.ByValue,`next`: RustBuffer.ByValue,`shuffled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+): Byte
+fun uniffi_cratarr_rules_ffi_fn_func_level_switch_ms(uniffi_out_err: UniffiRustCallStatus, 
+): Int
+fun uniffi_cratarr_rules_ffi_fn_func_library_keys_step(uniffi_out_err: UniffiRustCallStatus, 
+): Int
 fun uniffi_cratarr_rules_ffi_fn_func_next_round(`queue`: RustBuffer.ByValue,`playing`: Int,`shuffled`: Byte,`draw`: Long,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_cratarr_rules_ffi_fn_func_own_folder(`key`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_cratarr_rules_ffi_fn_func_picks_from_kept(`kept`: RustBuffer.ByValue,`queued`: RustBuffer.ByValue,`artists`: RustBuffer.ByValue,`any`: Byte,`count`: Int,`draw`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
@@ -1076,6 +1118,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cratarr_rules_ffi_checksum_func_brake_way() != 18014.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_cratarr_rules_ffi_checksum_func_credit_text() != 19474.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_cratarr_rules_ffi_checksum_func_device_open() != 61812.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1085,7 +1130,25 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cratarr_rules_ffi_checksum_func_fresh_step() != 42507.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_cratarr_rules_ffi_checksum_func_jump_place() != 31241.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cratarr_rules_ffi_checksum_func_level() != 37176.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cratarr_rules_ffi_checksum_func_level_album_wise() != 42017.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cratarr_rules_ffi_checksum_func_level_switch_ms() != 28279.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cratarr_rules_ffi_checksum_func_library_keys_step() != 32453.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_cratarr_rules_ffi_checksum_func_next_round() != 52897.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cratarr_rules_ffi_checksum_func_own_folder() != 50268.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cratarr_rules_ffi_checksum_func_picks_from_kept() != 11457.toShort()) {
@@ -1319,6 +1382,29 @@ public object FfiConverterUInt: FfiConverter<UInt, Int> {
 
     override fun write(value: UInt, buf: ByteBuffer) {
         buf.putInt(value.toInt())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterInt: FfiConverter<Int, Int> {
+    override fun lift(value: Int): Int {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Int {
+        return buf.getInt()
+    }
+
+    override fun lower(value: Int): Int {
+        return value
+    }
+
+    override fun allocationSize(value: Int) = 4UL
+
+    override fun write(value: Int, buf: ByteBuffer) {
+        buf.putInt(value)
     }
 }
 
@@ -1741,6 +1827,41 @@ public object FfiConverterTypeRulesDevice: FfiConverter<RulesDevice, Pointer> {
 
 
 /**
+ * One entry of a credit as its text reads it (CRED.27): the artist's name and the phrase printed after it, if any.
+ */
+data class CreditEntry (
+    var `name`: kotlin.String, 
+    var `phrase`: kotlin.String?
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCreditEntry: FfiConverterRustBuffer<CreditEntry> {
+    override fun read(buf: ByteBuffer): CreditEntry {
+        return CreditEntry(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: CreditEntry) = (
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterOptionalString.allocationSize(value.`phrase`)
+    )
+
+    override fun write(value: CreditEntry, buf: ByteBuffer) {
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterOptionalString.write(value.`phrase`, buf)
+    }
+}
+
+
+
+/**
  * What the device knows as it looks (`fresh::Facts`).
  */
 data class FreshFacts (
@@ -1825,6 +1946,80 @@ public object FfiConverterTypeKeptPick: FfiConverterRustBuffer<KeptPick> {
     override fun write(value: KeptPick, buf: ByteBuffer) {
             FfiConverterString.write(value.`key`, buf)
             FfiConverterOptionalString.write(value.`artist`, buf)
+    }
+}
+
+
+
+/**
+ * A track's level (SCENARIOS-TP18, rules::level): the factor its sound plays at, the dB shown for it, and whether it is its own.
+ */
+data class Level (
+    var `factor`: kotlin.Double, 
+    var `shownDb`: kotlin.Double, 
+    var `known`: kotlin.Boolean
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeLevel: FfiConverterRustBuffer<Level> {
+    override fun read(buf: ByteBuffer): Level {
+        return Level(
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: Level) = (
+            FfiConverterDouble.allocationSize(value.`factor`) +
+            FfiConverterDouble.allocationSize(value.`shownDb`) +
+            FfiConverterBoolean.allocationSize(value.`known`)
+    )
+
+    override fun write(value: Level, buf: ByteBuffer) {
+            FfiConverterDouble.write(value.`factor`, buf)
+            FfiConverterDouble.write(value.`shownDb`, buf)
+            FfiConverterBoolean.write(value.`known`, buf)
+    }
+}
+
+
+
+/**
+ * A queue neighbour of the playing track: its album, and whether a lane (Radio, Autoplay) put it there.
+ */
+data class LevelNeighbour (
+    var `album`: kotlin.String?, 
+    var `lane`: kotlin.Boolean
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeLevelNeighbour: FfiConverterRustBuffer<LevelNeighbour> {
+    override fun read(buf: ByteBuffer): LevelNeighbour {
+        return LevelNeighbour(
+            FfiConverterOptionalString.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: LevelNeighbour) = (
+            FfiConverterOptionalString.allocationSize(value.`album`) +
+            FfiConverterBoolean.allocationSize(value.`lane`)
+    )
+
+    override fun write(value: LevelNeighbour, buf: ByteBuffer) {
+            FfiConverterOptionalString.write(value.`album`, buf)
+            FfiConverterBoolean.write(value.`lane`, buf)
     }
 }
 
@@ -2386,6 +2581,38 @@ public object FfiConverterOptionalLong: FfiConverterRustBuffer<kotlin.Long?> {
 /**
  * @suppress
  */
+public object FfiConverterOptionalDouble: FfiConverterRustBuffer<kotlin.Double?> {
+    override fun read(buf: ByteBuffer): kotlin.Double? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterDouble.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.Double?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterDouble.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.Double?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterDouble.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?> {
     override fun read(buf: ByteBuffer): kotlin.String? {
         if (buf.get().toInt() == 0) {
@@ -2482,6 +2709,38 @@ public object FfiConverterOptionalTypeRulesDevice: FfiConverterRustBuffer<RulesD
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeLevelNeighbour: FfiConverterRustBuffer<LevelNeighbour?> {
+    override fun read(buf: ByteBuffer): LevelNeighbour? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeLevelNeighbour.read(buf)
+    }
+
+    override fun allocationSize(value: LevelNeighbour?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeLevelNeighbour.allocationSize(value)
+        }
+    }
+
+    override fun write(value: LevelNeighbour?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeLevelNeighbour.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeSyncOutcome: FfiConverterRustBuffer<SyncOutcome?> {
     override fun read(buf: ByteBuffer): SyncOutcome? {
         if (buf.get().toInt() == 0) {
@@ -2560,6 +2819,34 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterString.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeCreditEntry: FfiConverterRustBuffer<List<CreditEntry>> {
+    override fun read(buf: ByteBuffer): List<CreditEntry> {
+        val len = buf.getInt()
+        return List<CreditEntry>(len) {
+            FfiConverterTypeCreditEntry.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<CreditEntry>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeCreditEntry.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<CreditEntry>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeCreditEntry.write(it, buf)
         }
     }
 }
@@ -2720,6 +3007,19 @@ public object FfiConverterSequenceTypeQueueLane: FfiConverterRustBuffer<List<Que
     
 
         /**
+         * A credit as one text where only text fits, the notification's (NAMES.24's one formatter, CRED.27: each entry's phrase printed
+         * after it, else "A & B", "A, B & C"), as the server and the page say it.
+         */ fun `creditText`(`entries`: List<CreditEntry>): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_cratarr_rules_ffi_fn_func_credit_text(
+        FfiConverterSequenceTypeCreditEntry.lower(`entries`),_status)
+}
+    )
+    }
+    
+
+        /**
          * A device over what is kept; none where the index cannot be read. Sounds and an account's own are read if they can be: without them
          * it answers what it can.
          */ fun `deviceOpen`(`index`: kotlin.ByteArray, `sounds`: kotlin.ByteArray?, `own`: kotlin.ByteArray?): RulesDevice? {
@@ -2757,12 +3057,87 @@ public object FfiConverterSequenceTypeQueueLane: FfiConverterRustBuffer<List<Que
     
 
         /**
+         * Where a track tapped in the queue plays (`rules::jump_place`): `current` the playing track's place, below 0 when none.
+         */ fun `jumpPlace`(`current`: kotlin.Int, `target`: kotlin.UInt, `len`: kotlin.UInt): kotlin.UInt {
+            return FfiConverterUInt.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_cratarr_rules_ffi_fn_func_jump_place(
+        FfiConverterInt.lower(`current`),FfiConverterUInt.lower(`target`),FfiConverterUInt.lower(`len`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The level a track plays at, decided at its start (held to its end): `track_down`/`album_down` the server's answer (None:
+         * not measured, or the ask failed), `typical` the Level sheet's choice for an unknown track (else as it is).
+         */ fun `level`(`trackDown`: kotlin.Double?, `albumDown`: kotlin.Double?, `albumWise`: kotlin.Boolean, `typical`: kotlin.Boolean): Level {
+            return FfiConverterTypeLevel.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_cratarr_rules_ffi_fn_func_level(
+        FfiConverterOptionalDouble.lower(`trackDown`),FfiConverterOptionalDouble.lower(`albumDown`),FfiConverterBoolean.lower(`albumWise`),FfiConverterBoolean.lower(`typical`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Whether the playing track's album plays in its own order (its level is then the album's).
+         */ fun `levelAlbumWise`(`album`: kotlin.String?, `prev`: LevelNeighbour?, `next`: LevelNeighbour?, `shuffled`: kotlin.Boolean): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_cratarr_rules_ffi_fn_func_level_album_wise(
+        FfiConverterOptionalString.lower(`album`),FfiConverterOptionalTypeLevelNeighbour.lower(`prev`),FfiConverterOptionalTypeLevelNeighbour.lower(`next`),FfiConverterBoolean.lower(`shuffled`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Levelling switched on or off: how long the playing track's level glides (ms).
+         */ fun `levelSwitchMs`(): kotlin.UInt {
+            return FfiConverterUInt.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_cratarr_rules_ffi_fn_func_level_switch_ms(
+        _status)
+}
+    )
+    }
+    
+
+        /**
+         * LI10's own version (`crates::LIBRARY_KEYS_STEP`): the device's one step is due while it was last done below it, never by the
+         * index's version.
+         */ fun `libraryKeysStep`(): kotlin.UInt {
+            return FfiConverterUInt.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_cratarr_rules_ffi_fn_func_library_keys_step(
+        _status)
+}
+    )
+    }
+    
+
+        /**
          * The next round of repeat all, as places in `queue`; none while the track at `playing` is not the last.
          */ fun `nextRound`(`queue`: List<QueueTrack>, `playing`: kotlin.UInt, `shuffled`: kotlin.Boolean, `draw`: kotlin.ULong): List<kotlin.UInt> {
             return FfiConverterSequenceUInt.lift(
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_cratarr_rules_ffi_fn_func_next_round(
         FfiConverterSequenceTypeQueueTrack.lower(`queue`),FfiConverterUInt.lower(`playing`),FfiConverterBoolean.lower(`shuffled`),FfiConverterULong.lower(`draw`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The catalogue folder a library key of Cratarr's own names (`cratarr/<n>`, CU17's id for life; LI10): none for another server's
+         * key or a 0.17 path (`crates::own_folder`, vectors `tests/vectors/library_keys.json`). The device asks it of a queue track's copy.
+         */ fun `ownFolder`(`key`: kotlin.String): kotlin.Long? {
+            return FfiConverterOptionalLong.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_cratarr_rules_ffi_fn_func_own_folder(
+        FfiConverterString.lower(`key`),_status)
 }
     )
     }

@@ -10,7 +10,7 @@ import { ownMode } from './serverMode.svelte';
 import { complete } from './filterRow';
 import { askAtOnce, filterOf, filterStep, hiddenLibraries, setConditions } from './listFilter.svelte';
 import { prefs, type FilterCondition } from './prefs.svelte';
-import { ALL, rowsOfType, toggledRows, typeOfRows, typeOptions, typesShown, typesTicked, type TypeAxis, type TypeOption } from './recordTypeRules';
+import { ALL, layerIn, rowsOfType, tapTakes, typeGesture, typesLeftOut, typeState, typeOfRows, typeOptions, typesLadder, typesShown, typesTicked, type TypeAxis, type TypeOption } from './recordTypeRules';
 
 const KIND = 'library';
 
@@ -43,14 +43,20 @@ const typeRows = () => filterOf(KIND).conditions.filter((c) => c.axis === 'type'
 export const typeNow = () => typeOfRows(typeRows());
 /** The types ticked in the picker: every one the rows select. */
 export const typesTickedNow = () => typesTicked(typeRows());
+/** The types the Type rows leave out, struck through in the picker (APP-1). */
+export const typesLeftOutNow = () => typesLeftOut(typeRows());
+/** Whether a tap on the picker's row `id` keeps the menu open (APP-1): while several are ticked (0.18.6), or on a type taken in
+ *  or left out (it turns off); Records and a pick alone fold it. */
+export const tapStays = (id: string) => id !== ALL && (typeState(typeRows(), id) !== 'off' || tapTakes(id, typesTickedNow()) === 'toggle');
 /** What the picker reads. */
-export const typesLabel = () => typesShown(typeRows());
+/** The picker's label, its forms longest first (APP-1: the picker shows the first that fits). */
+export const typesLabel = () => typesLadder(typeRows(), layerIn(types.axis));
 
 /** What the picker offers: Records and every type with records, the one chosen among them while the axis comes. */
 export function typesOffered(): TypeOption[] {
   const options = typeOptions(types.axis);
   const t = typeNow();
-  return t && !options.some((o) => o.id === t) ? [...options, { id: t, label: typesShown(typeRows()) }] : options;
+  return t && !options.some((o) => o.id === t) ? [...options, { id: t, label: typesShown(typeRows(), layerIn(types.axis)) }] : options;
 }
 
 /** The filter's Type rows replaced by the pick's (none for Records): one step of the history (`step`: on the Library;
@@ -59,8 +65,8 @@ export function chooseType(id: string, step = true) {
   setTypeRows(rowsOfType(id), step);
 }
 
-/** A type taken into the selection or out of it (a long-press in the picker), one step of the history as a pick. */
-export const toggleType = (id: string) => setTypeRows(toggledRows(typeRows(), id), true);
+/** A tap or a long-press on the picker's row `id` (APP-1, lib/recordTypeRules `typeGesture`), one step of the history as a pick. */
+export const typeGestured = (id: string, gesture: 'tap' | 'hold') => setTypeRows(typeGesture(typeRows(), id, gesture, layerIn(types.axis)), true);
 
 function setTypeRows(rows: FilterCondition[], step: boolean) {
   const set = () => {

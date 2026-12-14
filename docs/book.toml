@@ -1,0 +1,10 @@
+# The documentation as a site: `mdbook build docs` (mdBook, the Rust project's own documentation tool). GitHub shows the pages as
+# they are; the site is a convenience, never needed to read them.
+[book]
+title = "Cratarr"
+language = "en"
+src = "."
+
+[build]
+build-dir = "../target/docs"
+create-missing = false

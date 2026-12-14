@@ -48,15 +48,15 @@ test("Replace's preview names the copy and the main library it takes the place o
   assert.deepEqual(query(path), { from: 'in', to: 'music' });
 });
 
-test('Replace names both copies beside its cover and its carrying over', async () => {
-  const { body } = await asked(() => replaceIncoming('cratarr', 'al-1', 'in', 'music', '2001', 'new', true));
-  assert.deepEqual(body, { from: 'in', to: 'music', year: '2001', cover: 'new', carry: true });
+test('Replace names both copies beside its cover', async () => {
+  const { body } = await asked(() => replaceIncoming('cratarr', 'al-1', 'in', 'music', '2001', 'new'));
+  assert.deepEqual(body, { from: 'in', to: 'music', year: '2001', cover: 'new' });
 });
 
 test("Replace from someone's own music says what its sheet showed, with no cover and nothing carried over", async () => {
   const sheet = { folder: 'A/Both Shores (2019)', tracks: 10, added: 0, files: 11 };
-  const { body } = await asked(() => replaceIncoming('cratarr', 'al-1', OWN, 'music', undefined, undefined, false, sheet));
-  assert.deepEqual(body, { from: OWN, to: 'music', carry: false, folder: 'A/Both Shores (2019)', tracks: 10, added: 0, files: 11 });
+  const { body } = await asked(() => replaceIncoming('cratarr', 'al-1', OWN, 'music', undefined, undefined, sheet));
+  assert.deepEqual(body, { from: OWN, to: 'music', folder: 'A/Both Shores (2019)', tracks: 10, added: 0, files: 11 });
 });
 
 test("a delete from the Users panel names the owner's copy, not the one a record also has in Music", async () => {

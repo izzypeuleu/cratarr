@@ -19,21 +19,25 @@ import {
   ApiError,
   openRecord,
   openArtist,
+  openArtistById,
   notAnswered,
+  type Task,
 } from './api';
 import type { DownloadedTrack } from './app.svelte';
 import { player } from './live.svelte';
 import type { LocalTrack } from './localPlayer.svelte';
 import { playAlbumHere, playPlaylistFrom } from './output.svelte';
 import { choosePlayer, port } from './player/port.svelte';
-import { albumSubject, artistSubject, viewOver } from './panel.svelte';
+import { albumSubject, artistMoved, artistSubject, viewOver } from './panel.svelte';
+import { tasks } from './tasks.svelte';
 import { albumIdOf, BANDCAMP } from './bandcampPreview';
 import { howToOpen, type Openable } from './openRecord';
 import { wantFailed } from './wantPath';
 import { artistSource, type ArtistOpen } from './artistIds';
 import { prefs } from './prefs.svelte';
-import { afterReplace, dotsOf, withCopyAdded, withCopyMoved, withoutCopy, type Dot, type Held } from './copiesRule';
+import { afterReplace, dotsOf, isLossless, quality, withCopyAdded, withCopyMoved, withoutCopy, type Dot, type Held } from './copiesRule';
 import { shownIn } from './sources.svelte';
+import { notStarted, startingPlay } from './didNotStart';
 import { toast } from './toast.svelte';
 import { can } from './capabilities.svelte';
 
@@ -147,7 +151,7 @@ export function albumOfDownload(t: DownloadedTrack): string | null {
   const listed = library.view && indexOf(library.view).get(t.source);
   if (!listed || (t.album_id && listed.ids.has(t.album_id)) || !t.album) return t.album_id;
   const named = listed.titled.get(t.album) ?? [];
-  const found = named.length > 1 ? named.filter((a) => a.artist === t.artist || (!!t.artist && !!a.artists?.includes(t.artist))) : named;
+  const found = named.length > 1 ? named.filter((a) => a.artist === t.artist || (!!t.artist && !!a.artists?.some((x) => x.name === t.artist))) : named;
   return found.length === 1 ? found[0].id : t.album_id;
 }
 
@@ -160,9 +164,10 @@ export async function playListedAlbum(source: string, a: Pick<ListedAlbum, 'id' 
   if (albumPlay.starting) return;
   albumPlay.starting = a.id;
   try {
+    startingPlay(a.title, a.id);
     if (!(await playAlbumHere(source, a.id, a.title, copy))) choosePlayer();
   } catch (e) {
-    toast.fail(e, 'Could not start playing');
+    notStarted(e, a.title, a.id);
   } finally {
     albumPlay.starting = null;
   }
@@ -213,15 +218,6 @@ export async function playAlbums(list: { source: string; a: ListedAlbum }[], mod
   else await port().enqueue(tracks, mode, source);
 }
 
-/** An album artist's credits, lower case: "A & B, C feat. D" is a, b, c and d (and the credit whole). */
-export const artistCredits = (artist: string | null) =>
-  (artist ?? '')
-    .toLowerCase()
-    .split(/\s*(?:,|;|\/|&|\band\b|\bx\b|\bfeat\.?|\bft\.|\bfeaturing\b|\bvs\.?|\bwith\b)\s*/)
-    .map((c) => c.trim())
-    .filter(Boolean)
-    .concat((artist ?? '').toLowerCase().trim());
-
 /** Whom a credit is under: "A feat. B" is A's (the albums are under the main artist). */
 export const mainArtist = (artist: string | null | undefined) => artist?.split(/\s+(?:feat\.?|ft\.|featuring)\s+/i)[0].trim() || null;
 
@@ -243,8 +239,10 @@ export async function openArtistPage(x: ArtistOpen): Promise<void> {
   if ('id' in x) return goToArtist('cratarr', x.id);
   if ('mbid' in x) {
     try {
-      const { artist } = await openArtist(x.mbid, x.name);
-      return goToArtist('cratarr', artist);
+      const { artist, task } = await openArtist(x.mbid, x.name);
+      goToArtist('cratarr', artist);
+      if (task) void decided(artist, task);
+      return;
     } catch (e) {
       if (!(e instanceof ApiError && e.status === 403)) throw e;
     }
@@ -252,10 +250,48 @@ export async function openArtistPage(x: ArtistOpen): Promise<void> {
   goToArtist('cratarr', x.name);
 }
 
+/** An artist here opened (SCENARIOS-DC3 REL.8; SCENARIOS-LOOKUPS LK.D3, LK.D4): `POST /api/artists/open { artist }`, which begins
+ *  their reads as one job an artist where due (`artist:reads`) and answers at once. Where it names another artist (one joined into
+ *  another) the page moves there; its job followed to its end, the artist is read again (what it read, also where nothing was told).
+ *  In the background: a failed open shows nothing, the page shows what is stored. */
+export async function openArtistHere(id: string, answered?: (artist: string) => void): Promise<void> {
+  let answer: Awaited<ReturnType<typeof openArtistById>>;
+  try {
+    answer = await openArtistById(id);
+  } catch {
+    return;
+  }
+  // Counted as opened before the page moves to them: one open per opening (REL.8).
+  if (answer.artist) answered?.(answer.artist);
+  if (answer.artist && answer.artist !== id) artistMoved('cratarr', id, answer.artist);
+  if (answer.task) void readsEnded(answer.artist || id, answer.task);
+}
+async function readsEnded(artist: string, task: Task) {
+  try {
+    await tasks.ended(task);
+  } catch {
+    /* gone: read again all the same */
+  }
+  const { artists } = await import('./cache.svelte');
+  artists.after(artist);
+}
+
+/** An open's job followed to its end (SCENARIOS-LOOKUPS LK.P1): where it decided on another artist than the open answered,
+ *  the page moves there, as to an id the server names; a job that fails leaves it on the artist answered. */
+async function decided(answered: string, task: Task) {
+  try {
+    const ended = await tasks.ended(task);
+    const to = (ended.result as { artist?: unknown } | null)?.artist;
+    if (!ended.error && typeof to === 'string' && to !== answered) artistMoved('cratarr', answered, to);
+  } catch {
+    /* gone: the page stays on the artist answered */
+  }
+}
+
 /** An album not in the library opened (W9, lib/openRecord): its record's page, made one first where no record holds it yet,
  *  over what the panel views; else its Bandcamp album. A row the server can't make a record of throws, for its opener to say. */
-export async function openNotHad(x: Openable, label?: string | null): Promise<void> {
-  const how = howToOpen(x, label);
+export async function openNotHad(x: Openable, label?: string | null, of?: string | null): Promise<void> {
+  const how = howToOpen(x, label, of);
   if (!how) return;
   if ('record' in how) return viewOver(albumSubject('cratarr', how.record));
   if ('bandcamp' in how) return viewOver(albumSubject(BANDCAMP, albumIdOf(how.bandcamp)));
@@ -326,10 +362,10 @@ export async function rateAlbum(source: string, id: string, stars: number) {
 export const artistPictureId = (name: string) => `artist:${name}`;
 
 type Quality = Pick<ListedAlbum, 'format' | 'bitrate_kbps'>;
-export const lossless = (a: Quality) => a.format === 'FLAC';
-/** "FLAC", "MP3 256 kbps", "Mixed formats". */
-export const quality = (a: Quality) =>
-  [a.format ?? 'Mixed formats', lossless(a) || a.bitrate_kbps === null ? null : `${a.bitrate_kbps} kbps`].filter(Boolean).join(' ');
+/** Whether a record loses nothing (lib/copiesRule's `isLossless`, the server's rule). */
+export const lossless = (a: Quality) => isLossless(a.format, a.bitrate_kbps);
+/** A record's quality, the one wording (lib/copiesRule). */
+export { quality };
 /** Lossy below 320 kbps somewhere. */
 export const weak = (a: ListedAlbum) => !lossless(a) && a.bitrate_kbps !== null && a.bitrate_kbps < 320;
 /** When an album was added: "14 Oct" (with the year when it is not this one), or as View's Dates say, how long ago

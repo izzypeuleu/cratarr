@@ -4,6 +4,8 @@
 //
 //   pnpm run e2e:standin [e2e/some.e2e.mjs ...]        (Node 24)
 //
+// With no files named: every e2e file but the real server's (e2e/standinFiles.mjs, a first line `// e2e: real server`).
+//
 // CHROMIUM: a Chromium already on the machine; without it, Playwright's headless shell where it installs one. playwright-core
 // downloads none.
 import { spawn } from 'node:child_process';
@@ -12,6 +14,7 @@ import { createServer } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { standIn } from './standin.mjs';
+import { standinFiles } from './standinFiles.mjs';
 
 const web = new URL('..', import.meta.url);
 
@@ -64,7 +67,7 @@ try {
   }
   const files = process.argv.slice(2);
   // Force exit: a file's `after` that fails before it closes its browser would otherwise leave the run waiting for ever, holding the lock.
-  const tests = spawn(process.execPath, ['--test', '--test-force-exit', '--test-concurrency=1', '--test-timeout=120000', ...(files.length ? files : ['e2e/*.e2e.mjs'])], {
+  const tests = spawn(process.execPath, ['--test', '--test-force-exit', '--test-concurrency=1', '--test-timeout=120000', ...(files.length ? files : standinFiles())], {
     cwd: web,
     env: { ...process.env, E2E_PAGE: page, E2E_ACCOUNTS: accounts, CHROMIUM: chromium },
     stdio: 'inherit',

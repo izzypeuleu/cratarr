@@ -67,7 +67,8 @@
     margin: 0;
   }
 
-  .grid > :global(.toggle span) {
+  /* The name alone (MenuEntry's label), never the mark's own span: a box of lines, its tick would lie flat. */
+  .grid > :global(.toggle .label) {
     display: -webkit-box;
     white-space: normal;
     -webkit-box-orient: vertical;

@@ -18,7 +18,7 @@ test('GOTO.2: a track row brings its record\'s type to its menu', () => {
     assert.ok(s.includes(`album_type: ${from}.album_type ?? null,\n    album_secondary: ${from}.album_secondary ?? [],`), `${file}: its MenuTrack builder`);
   }
   assert.ok(src('QueueSheet.svelte').includes('album_type: t.album_type ?? null,\n    album_secondary: t.album_secondary ?? [],'), "the queue's (GOTO.4)");
-  assert.match(src('api.ts'), /export type PlaylistRow = \{\n  \/\*\* Its record's type[^*]*\*\/\n  album_type\?: string \| null;\n  album_secondary\?: string\[\];/);
+  assert.match(src('generated/PlaylistRow.ts'), /album_type\?: string, album_secondary\?: Array<string>/, "a playlist's row, as ts-rs writes it");
   assert.match(src('generated/QueueTrack.ts'), /album_type\?: string, album_secondary\?: Array<string>/, 'as ts-rs writes it');
 });
 

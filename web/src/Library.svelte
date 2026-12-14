@@ -10,9 +10,11 @@
   import AlbumShelf from './lib/AlbumShelf.svelte';
   import Meter from './lib/Meter.svelte';
   import AlbumMenu from './lib/AlbumMenu.svelte';
+  import RecordMenu, { opensRecord } from './lib/sheet/Record.svelte';
   import { library, readLibrary } from './lib/albums.svelte';
   import { whenReadsMove } from './lib/deviceIndex.svelte';
   import PageLoading from './lib/PageLoading.svelte';
+  import Notice from './lib/Notice.svelte';
   import { prefs } from './lib/prefs.svelte';
   import { toast } from './lib/toast.svelte';
   import { jobs } from './lib/jobs.svelte';
@@ -189,7 +191,8 @@
 
 <main>
   {#if error}
-    <p class="error" role="alert">{error}</p>
+    <!-- The device answering nothing either (no copy of the library here yet): out of reach its one line (lib/noticeAway). -->
+    <Notice text={error} onretry={() => load(true)} away="The Library needs Cratarr." />
   {:else if switching}
     {#if loaderDue}<PageLoading />{/if}
   {:else if shown === null}
@@ -233,13 +236,10 @@
 
 {#if menuShown && menu}
   {@const m = menu}
-  <AlbumMenu
-    source={m.source}
-    album={m.a}
-    onclose={() => (menuShown = false)}
-    onundone={reload}
-  />
+  {#if opensRecord(m.source)}<RecordMenu id={m.a.id} from="library" title={m.a.title} credit={m.a.artist} onclose={() => (menuShown = false)} onundone={reload} />
+  {:else}<AlbumMenu source={m.source} album={m.a} onclose={() => (menuShown = false)} />{/if}
 {/if}
+
 
 <style>
   /* As wide as the page, as Playlists: the albums take as many columns as fit. */
@@ -258,10 +258,6 @@
   .composer {
     margin: 4px 0 8px;
     font-size: 1.1rem;
-  }
-
-  .error {
-    color: var(--danger-ink);
   }
 
   .verdict {

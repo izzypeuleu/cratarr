@@ -64,6 +64,9 @@ const SIDEWAYS = `(() => {
   for (const el of document.querySelectorAll('*')) {
     const st = getComputedStyle(el);
     if (!/(auto|scroll)/.test(st.overflowY) || el.clientHeight === 0) continue;
+    // A row meant to scroll sideways reads overflow-y auto too (CSS makes visible auto beside a scrolling x): it is looked at
+    // only when it does scroll up and down (2026-12-03: SimilarAlbums' row, 191 of 191 px tall, failed the check).
+    if (/(auto|scroll)/.test(st.overflowX) && el.scrollHeight <= el.clientHeight + 1) continue;
     if (el.scrollWidth > el.clientWidth + 1) {
       const name = el.tagName.toLowerCase() + (el.className && typeof el.className === 'string' ? '.' + el.className.trim().split(/\\s+/).join('.') : '');
       const wide = [...el.querySelectorAll('*')].filter((k) => k.getBoundingClientRect().right > el.getBoundingClientRect().right + 1).slice(0, 2)

@@ -112,9 +112,15 @@ class PagePlayer(private val context: Context, private val controller: MediaCont
             val mode = Prefs(context).mode
             val want = modeOf(command.optJSONArray("tracks")) ?: mode
             if (want != mode) {
-                if (want == Prefs.MODE_DEVICE && !DeviceMusic.on(context)) return
-                if (want.startsWith(Servers.MODE_PREFIX) && !Servers.has(context, want.removePrefix(Servers.MODE_PREFIX))) return
-                if (!m.optBoolean("switched")) switchMode(want, JSONObject(m.toString()).put("switched", true))
+                val server = want.startsWith(Servers.MODE_PREFIX) && Servers.has(context, want.removePrefix(Servers.MODE_PREFIX))
+                // One that cannot go on says why (PF11); else it waits for the switch.
+                refusedPlay(want, mode, DeviceMusic.on(context), server, m.optBoolean("switched"))?.let { why ->
+                    val first = command.optJSONArray("tracks")?.optJSONObject(0)?.optString("id")?.takeIf { it.isNotEmpty() }
+                    LinkLog.add(context, "warn", "playback", "play did not start", "why" to why, "track" to first)
+                    NotStarted.say("app", why, first)
+                    return
+                }
+                switchMode(want, JSONObject(m.toString()).put("switched", true))
                 return
             }
         }
@@ -198,6 +204,10 @@ class PagePlayer(private val context: Context, private val controller: MediaCont
             .put("radioCount", Radio.count(context))
             .put("skipFavourites", SkipFavourites.on(context))
             .put("autoplay", Autoplay.json(context))
+            // SCENARIOS-RD1 RD1.3: what a lane found nothing for, while it stands; the page says it once.
+            .put("notice", Said.json(if (index >= 0 && index < c.mediaItemCount) trackKey(trackOf(c.getMediaItemAt(index))) else null))
+            // SCENARIOS-PF PF11: a play the app could not start, and why, until one starts; the page says it once.
+            .put("notStarted", NotStarted.json())
             // What levelling turns the playing track down by (0.9.8, the Level button): 0 when off.
             .put("levelDb", Levelling.appliedDb)
         if (withQueue) out.put("queue", queueOf(c))

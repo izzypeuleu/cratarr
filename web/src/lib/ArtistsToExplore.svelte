@@ -5,7 +5,9 @@
   // a tap opening that one instead. The name opens the artist; the description their page on its About, unfolded; the
   // fanned albums their page on its Albums; an album (the wide grid) opens the album.
   import { onMount } from 'svelte';
-  import { albumCoverUrl, artistPhotoUrl, getHomeArtists, type ExploredArtist } from './api';
+  import { albumCoverUrl, getHomeArtists, type ExploredArtist } from './api';
+  import { pictureOf } from './artistPicture';
+  import Cover from './Cover.svelte';
   import { hiddenLibraries } from './listFilter.svelte';
   import { pageAsked } from './artistAbout.svelte';
   import { albumSubject, artistSubject, viewOver } from './panel.svelte';
@@ -66,7 +68,8 @@
     chosen = true;
     row?.querySelector<HTMLElement>(`.slide[data-at="${i}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
   }
-  const picture = (x: ExploredArtist) => (x.photo ? artistPhotoUrl(x.id) : albumCoverUrl('cratarr', x.albums[0]));
+  // Their one picture, the server's field (PIC.2): never their first album's cover; none, no wash and the artist's stand-in.
+  const picture = (x: ExploredArtist) => pictureOf(x.picture);
 </script>
 
 {#if error}
@@ -81,10 +84,10 @@
         {#each artists as x, i (x.id)}
           <div class="slide" data-at={i}>
             <article class="card">
-              <div class="wash" aria-hidden="true"><img src={picture(x)} alt="" /></div>
+              {#if picture(x)}<div class="wash" aria-hidden="true"><img src={picture(x)} alt="" /></div>{/if}
               <div class="top">
                 <button class="who" onclick={() => viewOver(artistSubject('cratarr', x.id))}>
-                  {#if x.photo}<img class="face" src={artistPhotoUrl(x.id)} alt="" />{/if}
+                  <span class="face"><Cover src={picture(x)} artist lazy={false} /></span>
                   <span><b>{x.name}</b><small>{x.albums.length === 1 ? '1 album' : `${x.albums.length} albums`}</small></span>
                 </button>
                 <!-- On a phone a fanned stack beside the name (C4); wider, a 2×2 grid beside the text (C). -->
@@ -230,6 +233,8 @@
   }
 
   .face {
+    display: block;
+    overflow: hidden;
     flex: none;
     width: 56px;
     height: 56px;

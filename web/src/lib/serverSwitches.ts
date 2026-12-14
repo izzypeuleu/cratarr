@@ -3,9 +3,11 @@
 // reading", on while the server's background reading is off. Pure.
 
 /** Bandcamp's setting as the server answers it (`GET /api/settings/bandcamp`): `held_until` (epoch seconds) after its check. */
-export type BandcampSetting = { enabled: boolean; held_until?: number | null };
+import type { BandcampSetting } from './generated/BandcampSetting';
+export type { BandcampSetting };
 /** The background reading as the server answers it (`GET /api/settings/background`): off is paused. */
-export type BackgroundSetting = { enabled: boolean };
+import type { BackgroundSetting } from './generated/BackgroundSetting';
+export type { BackgroundSetting };
 
 /** Whether Bandcamp is held now: on, and its check's day not over. */
 export const bandcampHeld = (s: BandcampSetting, now: number) => s.enabled && !!s.held_until && s.held_until > now;

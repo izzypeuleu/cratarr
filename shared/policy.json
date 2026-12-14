@@ -1,0 +1,1068 @@
+{
+  "about": "SCENARIOS-DC1 CN1: the policy table is the spec. Each row's answers are the viewers' in this order.",
+  "viewers": [
+    "root",
+    "key",
+    "control",
+    "admin2",
+    "alice",
+    "bob",
+    "carol"
+  ],
+  "rows": [
+    {
+      "state": "not had, Bandcamp page P7",
+      "action": "the preview's Play row",
+      "answers": [
+        "yes",
+        "yes",
+        "yes",
+        "yes",
+        "yes",
+        "yes",
+        "yes"
+      ]
+    },
+    {
+      "state": "not had, Bandcamp page P7",
+      "action": "Want",
+      "answers": [
+        "yes",
+        "no: right",
+        "no: right",
+        "yes",
+        "yes",
+        "yes",
+        "no: right"
+      ]
+    },
+    {
+      "state": "not had, Bandcamp page P7",
+      "action": "Favourite, Rating, Download…, Sync, Delete, Edit",
+      "answers": [
+        "no: state",
+        "no",
+        "no",
+        "no: state",
+        "no: state",
+        "no: state",
+        "no: state"
+      ]
+    },
+    {
+      "state": "not had, Bandcamp page P7",
+      "action": "Share, Web search, Go to, View",
+      "answers": [
+        "yes",
+        "yes",
+        "yes",
+        "yes",
+        "yes",
+        "yes",
+        "yes"
+      ]
+    },
+    {
+      "state": "not had, alice's request open",
+      "action": "Requested",
+      "answers": [
+        "—",
+        "—",
+        "—",
+        "—",
+        "yes",
+        "—",
+        "—"
+      ]
+    },
+    {
+      "state": "not had, alice's request open",
+      "action": "Want",
+      "answers": [
+        "yes",
+        "no: right",
+        "no: right",
+        "yes",
+        "no: state",
+        "yes",
+        "no: right"
+      ]
+    },
+    {
+      "state": "had, MUSIC",
+      "action": "Play",
+      "answers": [
+        "yes",
+        "yes",
+        "yes",
+        "yes",
+        "yes",
+        "yes",
+        "yes"
+      ]
+    },
+    {
+      "state": "had, MUSIC",
+      "action": "Shuffle, Play next, Add to queue, Start radio",
+      "answers": [
+        "yes",
+        "no: right",
+        "yes",
+        "yes",
+        "yes",
+        "yes",
+        "yes"
+      ]
+    },
+    {
+      "state": "had, MUSIC",
+      "action": "Favourite, Rating",
+      "answers": [
+        "yes",
+        "no: right",
+        "no: right",
+        "yes",
+        "yes",
+        "yes",
+        "yes"
+      ]
+    },
+    {
+      "state": "had, MUSIC",
+      "action": "Edit, Change cover, Missing tracks…",
+      "answers": [
+        "yes",
+        "no",
+        "no: right",
+        "yes",
+        "no: right",
+        "no: right",
+        "no: right"
+      ]
+    },
+    {
+      "state": "had, MUSIC",
+      "action": "Save to, Move to MORE, Replace in MUSIC",
+      "answers": [
+        "yes",
+        "no",
+        "no: right",
+        "yes",
+        "no: right",
+        "no: right",
+        "no: right"
+      ]
+    },
+    {
+      "state": "had, MUSIC",
+      "action": "Move to IN, Move to IN2 (F34)",
+      "answers": [
+        "no: state",
+        "no",
+        "no",
+        "no: state",
+        "no",
+        "no",
+        "no"
+      ]
+    },
+    {
+      "state": "had, MUSIC",
+      "action": "Delete album",
+      "answers": [
+        "ask",
+        "no",
+        "no: right",
+        "ask",
+        "no: right",
+        "no: right",
+        "no: right"
+      ]
+    },
+    {
+      "state": "had, MUSIC",
+      "action": "Download…, Sync to this device",
+      "answers": [
+        "yes",
+        "no: right",
+        "no: right",
+        "yes",
+        "yes",
+        "yes",
+        "no: right"
+      ]
+    },
+    {
+      "state": "had only in OWN-A, alice's first",
+      "action": "Edit",
+      "answers": [
+        "yes",
+        "no",
+        "no: right",
+        "yes",
+        "yes",
+        "no: right",
+        "no: right"
+      ]
+    },
+    {
+      "state": "had only in OWN-A, alice's first",
+      "action": "Delete album",
+      "answers": [
+        "no: right",
+        "no",
+        "no: right",
+        "no: right",
+        "ask",
+        "no: right",
+        "no: right"
+      ]
+    },
+    {
+      "state": "had only in OWN-A, alice's first",
+      "action": "Save to MUSIC",
+      "answers": [
+        "yes",
+        "no",
+        "no: right",
+        "yes",
+        "no: right",
+        "no: right",
+        "no: right"
+      ]
+    },
+    {
+      "state": "MUSIC's copy converting",
+      "action": "Move, Replace, Delete of that copy",
+      "answers": [
+        "no: state",
+        "no",
+        "no",
+        "no: state",
+        "no",
+        "no",
+        "no"
+      ]
+    },
+    {
+      "state": "MUSIC's copy converting",
+      "action": "Cancel conversion",
+      "answers": [
+        "yes",
+        "no",
+        "no: right",
+        "yes",
+        "no: right",
+        "no: right",
+        "no: right"
+      ]
+    },
+    {
+      "state": "arrival in IN, asked by alice",
+      "action": "Add to Your music (OWN-A, her default)",
+      "answers": [
+        "—",
+        "no",
+        "—",
+        "—",
+        "yes",
+        "no: right",
+        "no: right"
+      ]
+    },
+    {
+      "state": "arrival in IN, asked by alice",
+      "action": "Add to MUSIC",
+      "answers": [
+        "yes",
+        "no",
+        "yes",
+        "yes",
+        "no: right",
+        "no: right",
+        "no: right"
+      ]
+    },
+    {
+      "state": "arrival in IN, asked by alice",
+      "action": "Replace in MUSIC (better)",
+      "answers": [
+        "yes",
+        "no",
+        "no: right",
+        "yes",
+        "no: right",
+        "no: right",
+        "no: right"
+      ]
+    },
+    {
+      "state": "arrival in IN, asked by alice",
+      "action": "Delete",
+      "answers": [
+        "ask",
+        "no",
+        "ask",
+        "ask",
+        "ask",
+        "no: right",
+        "no: right"
+      ]
+    },
+    {
+      "state": "arrival in IN, asked by alice",
+      "action": "Undo, after root's Add to MUSIC",
+      "answers": [
+        "yes",
+        "no",
+        "yes",
+        "yes",
+        "no: right",
+        "no: right",
+        "no: right"
+      ]
+    },
+    {
+      "state": "arrival in IN2, asked by nobody",
+      "action": "Add to MUSIC",
+      "answers": [
+        "yes",
+        "no",
+        "yes",
+        "yes",
+        "no: right",
+        "no: right",
+        "no: right"
+      ]
+    },
+    {
+      "state": "arrival in IN2, asked by nobody",
+      "action": "Delete",
+      "answers": [
+        "ask",
+        "no",
+        "ask",
+        "ask",
+        "no: right",
+        "no: right",
+        "no: right"
+      ]
+    },
+    {
+      "state": "bob's upload in UPL, waiting",
+      "action": "Add to (his default)",
+      "answers": [
+        "yes",
+        "no",
+        "yes",
+        "yes",
+        "none: hidden",
+        "yes",
+        "none: hidden"
+      ]
+    },
+    {
+      "state": "bob's upload in UPL, waiting",
+      "action": "Delete",
+      "answers": [
+        "ask",
+        "no",
+        "ask",
+        "ask",
+        "none: hidden",
+        "ask",
+        "none: hidden"
+      ]
+    },
+    {
+      "state": "bob's upload in UPL, waiting",
+      "action": "Replace in MUSIC (UP03.4)",
+      "answers": [
+        "no: state",
+        "no",
+        "no: state",
+        "no: state",
+        "none",
+        "no: state",
+        "none"
+      ]
+    }
+  ],
+  "artists": [
+    {
+      "state": "ar-202, its name by its sources",
+      "action": "Rename",
+      "answers": [
+        "yes",
+        "no: right",
+        "no: right",
+        "yes",
+        "no: right",
+        "no: right",
+        "no: right"
+      ]
+    },
+    {
+      "state": "ar-202, its name by its sources",
+      "action": "Reset",
+      "answers": [
+        "no: state",
+        "no: right",
+        "no: right",
+        "no: state",
+        "no: right",
+        "no: right",
+        "no: right"
+      ]
+    },
+    {
+      "state": "ar-202, its name set by hand",
+      "action": "Rename, Reset",
+      "answers": [
+        "yes",
+        "no: right",
+        "no: right",
+        "yes",
+        "no: right",
+        "no: right",
+        "no: right"
+      ]
+    },
+    {
+      "state": "ar-251, credited only in OWN-A",
+      "action": "Rename",
+      "answers": [
+        "yes",
+        "no: right",
+        "no: right",
+        "yes",
+        "no: right",
+        "no: right",
+        "no: right"
+      ]
+    }
+  ],
+  "labels": [
+    {
+      "state": "la-301, opened from search",
+      "action": "Play",
+      "answers": [
+        "yes",
+        "yes",
+        "yes",
+        "yes",
+        "yes",
+        "yes",
+        "yes"
+      ]
+    },
+    {
+      "state": "la-301, opened from search",
+      "action": "Shuffle, Add to queue, Start radio",
+      "answers": [
+        "yes",
+        "no: right",
+        "yes",
+        "yes",
+        "yes",
+        "yes",
+        "yes"
+      ]
+    },
+    {
+      "state": "la-301, opened from search",
+      "action": "Add to playlist",
+      "answers": [
+        "yes",
+        "no: right",
+        "yes",
+        "yes",
+        "yes",
+        "yes",
+        "no: right"
+      ]
+    },
+    {
+      "state": "la-301, opened from search",
+      "action": "Share, Web search, Go to label",
+      "answers": [
+        "yes",
+        "yes",
+        "yes",
+        "yes",
+        "yes",
+        "yes",
+        "yes"
+      ]
+    },
+    {
+      "state": "la-301, opened from search",
+      "action": "Favourite",
+      "answers": [
+        "yes",
+        "no: right",
+        "yes",
+        "yes",
+        "yes",
+        "yes",
+        "yes"
+      ]
+    },
+    {
+      "state": "la-301, opened from search",
+      "action": "Out everywhere, Take back",
+      "answers": [
+        "yes",
+        "no: right",
+        "yes",
+        "yes",
+        "yes",
+        "yes",
+        "yes"
+      ]
+    },
+    {
+      "state": "la-306, opened from search",
+      "action": "Join with…",
+      "answers": [
+        "yes",
+        "no: right",
+        "no: right",
+        "yes",
+        "no: right",
+        "no: right",
+        "no: right"
+      ]
+    },
+    {
+      "state": "la-301, on its own page",
+      "action": "Go to label",
+      "answers": [
+        "no: state",
+        "no: state",
+        "no: state",
+        "no: state",
+        "no: state",
+        "no: state",
+        "no: state"
+      ]
+    }
+  ],
+  "sheets": {
+    "about": "SCENARIOS-DC1b RI1: the track's, the playlist's and the crate's rows, asked of their decide() for every viewer. Each row's answers are the viewers' in this order; \"a; b\" answers its actions one each.",
+    "viewers": [
+      "root",
+      "key",
+      "alice",
+      "bob",
+      "carol",
+      "dave"
+    ],
+    "rows": [
+      {
+        "state": "alice's \"Drive\", shared",
+        "action": "Play, Shuffle, Start radio",
+        "answers": [
+          "yes",
+          "no: right (a POST)",
+          "yes",
+          "yes",
+          "yes",
+          "yes"
+        ]
+      },
+      {
+        "state": "alice's \"Drive\", shared",
+        "action": "View, Info, Share (its link)",
+        "answers": [
+          "yes",
+          "yes",
+          "yes",
+          "yes",
+          "yes",
+          "yes"
+        ]
+      },
+      {
+        "state": "alice's \"Drive\", shared",
+        "action": "Favourite, Pin",
+        "answers": [
+          "yes",
+          "no: right",
+          "yes",
+          "yes",
+          "yes",
+          "yes"
+        ]
+      },
+      {
+        "state": "alice's \"Drive\", shared",
+        "action": "Copy to my playlists",
+        "answers": [
+          "yes",
+          "no: right",
+          "no: state",
+          "yes",
+          "no: right",
+          "yes"
+        ]
+      },
+      {
+        "state": "alice's \"Drive\", shared",
+        "action": "Rename, Spoken as…, Edit, Repair…",
+        "answers": [
+          "no: right",
+          "no: right",
+          "yes",
+          "no: right",
+          "no: right",
+          "no: right"
+        ]
+      },
+      {
+        "state": "alice's \"Drive\", shared",
+        "action": "Delete playlist",
+        "answers": [
+          "no: right",
+          "no: right",
+          "ask",
+          "no: right",
+          "no: right",
+          "no: right"
+        ]
+      },
+      {
+        "state": "alice's \"Drive\", shared",
+        "action": "Shared with other users (to off)",
+        "answers": [
+          "no: right",
+          "no: right",
+          "yes",
+          "no: right",
+          "no: right",
+          "no: right"
+        ]
+      },
+      {
+        "state": "alice's \"Drive\", shared",
+        "action": "Download…, Sync to this device",
+        "answers": [
+          "yes",
+          "no: right",
+          "yes",
+          "yes",
+          "no: right",
+          "yes"
+        ]
+      },
+      {
+        "state": "alice's \"Drive\", shared",
+        "action": "Sync… (media servers)",
+        "answers": [
+          "no: right",
+          "no: right",
+          "no: right",
+          "no: right",
+          "no: right",
+          "no: right"
+        ]
+      },
+      {
+        "state": "alice's \"Late\", not shared",
+        "action": "every action",
+        "answers": [
+          "hidden",
+          "hidden",
+          "as Drive's",
+          "hidden",
+          "hidden",
+          "hidden"
+        ]
+      },
+      {
+        "state": "root's \"Evening\", not shared",
+        "action": "Sync…",
+        "answers": [
+          "yes",
+          "no: right",
+          "hidden",
+          "hidden",
+          "hidden",
+          "hidden"
+        ]
+      },
+      {
+        "state": "carol's \"Old\"",
+        "action": "Play, View, Favourite, Pin",
+        "answers": [
+          "hidden",
+          "hidden",
+          "hidden",
+          "hidden",
+          "yes",
+          "hidden"
+        ]
+      },
+      {
+        "state": "carol's \"Old\"",
+        "action": "Rename, Spoken as…, Edit, Repair…, Delete playlist",
+        "answers": [
+          "hidden",
+          "hidden",
+          "hidden",
+          "hidden",
+          "no: right",
+          "hidden"
+        ]
+      },
+      {
+        "state": "carol's \"Old\"",
+        "action": "Download…, Sync to this device; Shared with other users (to on)",
+        "answers": [
+          "hidden",
+          "hidden",
+          "hidden",
+          "hidden",
+          "no: right",
+          "hidden"
+        ]
+      },
+      {
+        "state": "dave's \"Run\"",
+        "action": "Shared with other users (to on)",
+        "answers": [
+          "hidden",
+          "hidden",
+          "hidden",
+          "hidden",
+          "hidden",
+          "no: right"
+        ]
+      },
+      {
+        "state": "dave's \"Run\"",
+        "action": "Rename, Edit, Delete playlist",
+        "answers": [
+          "hidden",
+          "hidden",
+          "hidden",
+          "hidden",
+          "hidden",
+          "yes; yes; ask"
+        ]
+      },
+      {
+        "state": "dave's \"Walk\", shared",
+        "action": "Shared with other users (to off)",
+        "answers": [
+          "no: right",
+          "no: right",
+          "no: right",
+          "no: right",
+          "no: right",
+          "yes"
+        ]
+      },
+      {
+        "state": "`tr-423`, opened from Drive",
+        "action": "Play next, Add to queue, Start radio",
+        "answers": [
+          "yes",
+          "no: right (a POST)",
+          "yes",
+          "yes",
+          "yes",
+          "yes"
+        ]
+      },
+      {
+        "state": "`tr-423`, opened from Drive",
+        "action": "Go to …, Sounds like this, Other versions, Share, Info, Web search, Genius search",
+        "answers": [
+          "yes",
+          "yes",
+          "yes",
+          "yes",
+          "yes",
+          "yes"
+        ]
+      },
+      {
+        "state": "`tr-423`, opened from Drive",
+        "action": "Favourite; Exclude this track everywhere; Exclude Glass Harbour everywhere",
+        "answers": [
+          "yes",
+          "no: right",
+          "yes",
+          "yes",
+          "yes",
+          "yes"
+        ]
+      },
+      {
+        "state": "`tr-423`, opened from Drive",
+        "action": "Add to playlist",
+        "answers": [
+          "yes",
+          "no: right",
+          "yes",
+          "yes",
+          "no: right",
+          "yes"
+        ]
+      },
+      {
+        "state": "`tr-423`, opened from Drive",
+        "action": "Download…",
+        "answers": [
+          "yes",
+          "no: right",
+          "yes",
+          "yes",
+          "no: right",
+          "yes"
+        ]
+      },
+      {
+        "state": "`tr-423`, opened from Drive",
+        "action": "Remove from Drive",
+        "answers": [
+          "no: right",
+          "no: right",
+          "yes",
+          "no: right",
+          "no: right",
+          "no: right"
+        ]
+      },
+      {
+        "state": "`tr-423`, opened from Drive",
+        "action": "Edit (its words), Find a better copy…",
+        "answers": [
+          "yes",
+          "no: right",
+          "no: right",
+          "no: right",
+          "no: right",
+          "no: right"
+        ]
+      },
+      {
+        "state": "Drive's unresolved line",
+        "action": "Play next, Add to queue, Favourite, Add to playlist, Download…",
+        "answers": [
+          "no: state",
+          "no: state",
+          "no: state",
+          "no: state",
+          "no: state",
+          "no: state"
+        ]
+      },
+      {
+        "state": "Drive's unresolved line",
+        "action": "Remove from Drive",
+        "answers": [
+          "no: right",
+          "no: right",
+          "yes",
+          "no: right",
+          "no: right",
+          "no: right"
+        ]
+      },
+      {
+        "state": "alice's crate \"Dub\"",
+        "action": "Play, Shuffle, Start radio, View, Share, Edit, Delete crate, Save as playlist, Download…, Sync",
+        "answers": [
+          "hidden",
+          "hidden",
+          "yes",
+          "hidden",
+          "hidden",
+          "hidden"
+        ]
+      },
+      {
+        "state": "carol's crate \"Old Dub\"",
+        "action": "Play, View, Edit, Delete crate",
+        "answers": [
+          "hidden",
+          "hidden",
+          "hidden",
+          "hidden",
+          "yes",
+          "hidden"
+        ]
+      },
+      {
+        "state": "carol's crate \"Old Dub\"",
+        "action": "Save as playlist; Download…, Sync",
+        "answers": [
+          "hidden",
+          "hidden",
+          "hidden",
+          "hidden",
+          "no: right",
+          "hidden"
+        ]
+      },
+      {
+        "state": "`unlisted`, `home:new`, `like:al-42`",
+        "action": "Play, Shuffle, Start radio",
+        "answers": [
+          "yes",
+          "no: right (a POST)",
+          "yes",
+          "yes",
+          "yes",
+          "yes"
+        ]
+      },
+      {
+        "state": "`unlisted`, `home:new`, `like:al-42`",
+        "action": "View, Share",
+        "answers": [
+          "yes",
+          "yes",
+          "yes",
+          "yes",
+          "yes",
+          "yes"
+        ]
+      },
+      {
+        "state": "`unlisted`, `home:new`, `like:al-42`",
+        "action": "Not in this crate, Exclude from it (each account's own lists)",
+        "answers": [
+          "yes",
+          "no: right",
+          "yes",
+          "yes",
+          "yes",
+          "yes"
+        ]
+      },
+      {
+        "state": "`unlisted`, `home:new`, `like:al-42`",
+        "action": "Save as playlist (`unlisted`, `home:new`)",
+        "answers": [
+          "yes",
+          "no: right",
+          "yes",
+          "yes",
+          "no: right",
+          "yes"
+        ]
+      },
+      {
+        "state": "`unlisted`, `home:new`, `like:al-42`",
+        "action": "Download…, Sync",
+        "answers": [
+          "yes",
+          "no: right",
+          "yes",
+          "yes",
+          "no: right",
+          "yes"
+        ]
+      },
+      {
+        "state": "`unlisted`, `home:new`, `like:al-42`",
+        "action": "Edit, Delete crate",
+        "answers": [
+          "no: state",
+          "no: state",
+          "no: state",
+          "no: state",
+          "no: state",
+          "no: state"
+        ]
+      },
+      {
+        "state": "`unlisted`, `home:new`, `like:al-42`",
+        "action": "Its picture (each account's own picture of it, T-DC1b-31)",
+        "answers": [
+          "yes",
+          "no: right",
+          "yes",
+          "yes",
+          "yes",
+          "yes"
+        ]
+      },
+      {
+        "state": "`like:al-42`",
+        "action": "Start a crate from it",
+        "answers": [
+          "yes",
+          "no: right",
+          "yes",
+          "yes",
+          "yes",
+          "yes"
+        ]
+      },
+      {
+        "state": "`like:al-42`",
+        "action": "Save as playlist (a like crate starts a crate instead, as today: CM:205-206)",
+        "answers": [
+          "no: state",
+          "no: state",
+          "no: state",
+          "no: state",
+          "no: state",
+          "no: state"
+        ]
+      },
+      {
+        "state": "`genre:Electronic` (a genre crate is a crate)",
+        "action": "Grab a crate; Save as playlist; Sync",
+        "answers": [
+          "yes; yes; yes",
+          "no: right",
+          "yes; yes; yes",
+          "yes; yes; yes",
+          "yes; no: right; no: right",
+          "yes; yes; yes"
+        ]
+      },
+      {
+        "state": "`style:Dub`",
+        "action": "Rename everywhere, Merge into…",
+        "answers": [
+          "yes",
+          "no: right",
+          "no: right",
+          "no: right",
+          "no: right",
+          "no: right"
+        ]
+      },
+      {
+        "state": "`genre:Electronic` from `al-42`'s chip (MUSIC)",
+        "action": "Remove from this record",
+        "answers": [
+          "yes",
+          "no: right",
+          "no: right",
+          "no: right",
+          "no: right",
+          "no: right"
+        ]
+      },
+      {
+        "state": "`genre:Electronic` from `al-9`'s chip (only in OWN-A)",
+        "action": "Remove from this record",
+        "answers": [
+          "yes",
+          "no: right",
+          "yes",
+          "no: right",
+          "no: right",
+          "no: right"
+        ]
+      }
+    ]
+  }
+}

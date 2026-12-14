@@ -13,6 +13,7 @@
   import CoverPlay from './CoverPlay.svelte';
   import CoverWait from './CoverWait.svelte';
   import { CRATE, crateArt, FAVOURITE_ALBUMS, FAVOURITES, favouriteAlbumsOf, favouritesOf, shuffleCrate } from './crates.svelte';
+  import { opening } from './panel.svelte';
   import { toast } from './toast.svelte';
   import { longpress } from './longpress';
   import Icon from './Icon.svelte';
@@ -51,7 +52,7 @@
   <button class="view" {onclick} aria-label="View {c.name}" use:longpress={() => onmenu?.()}>
   <span class="art" class:mosaic={art.length === 4}>
     {#each art as src, i (i)}<Cover {src} />{:else}<Cover src={null} />{/each}
-    <CoverWait subject={CRATE + c.id} />
+    <CoverWait waiting={opening(CRATE + c.id)} />
   </span>
   <span class="text">
     <span class="name">{c.name}</span>

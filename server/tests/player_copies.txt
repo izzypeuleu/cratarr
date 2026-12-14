@@ -1,0 +1,34 @@
+# The duplicates ratchet (SCENARIOS-TP18 §2; the owner, 2026-11-26: the list pinned as it stands, 0.19 empties it).
+# A player rule or constant copied by one name between the app (android/app/src/main), the page (web/src) and the server
+# (server/, the rules crate aside: the rules crate is the one home). Read by server/rules/tests/player_copies.rs:
+# - `NAME | file, file, …`: the files that define NAME today, exactly. A new file defining it is a new copy: it fails. A file
+#   no longer defining it fails until its line is changed here: the list only shrinks.
+# - `gone NAME | file, …`: taken into the rules crate; never defined in those files again.
+# Copies under different names, or written inline (LASTFM_LATEST_SECS, LIVE_EDGES, the batch sizes, HOLD_MS's, Previous's
+# 5 s), or under a name too common to tell apart (the device sync's TURNS: DeviceIndex.kt and deviceSync.svelte.ts), are in
+# SCENARIOS-TP18 §2 by hand: a name check cannot see them.
+
+# ── play counting and scrobbling (0.19) ──
+PLAYED_AT | android/app/src/main/java/app/cratarr/Plays.kt, web/src/lib/output.svelte.ts
+LASTFM_MOST_S | android/app/src/main/java/app/cratarr/Scrobblers.kt, web/src/lib/scrobbleDevice.ts
+# ── Play On (0.19) ──
+DUCKED | android/app/src/main/java/app/cratarr/PlayOnLink.kt, server/crates/playing/src/app/playon.rs, web/src/lib/localPlayer.svelte.ts
+# ── tape and winding (WIND_CAP_MS and DECEL_X guarded by shared/rules.json; the rest 0.19) ──
+WIND_CAP_MS | android/app/src/main/java/app/cratarr/StartStop.kt, web/src/lib/startStop.ts
+DECEL_X | android/app/src/main/java/app/cratarr/Deck.kt, web/src/lib/startStop.ts
+POINT_SPEED | android/app/src/main/java/app/cratarr/Prefs.kt, web/src/lib/startStop.ts
+HOLD_START | android/app/src/main/java/app/cratarr/Prefs.kt, web/src/lib/startStop.ts
+HOLD_TOP | android/app/src/main/java/app/cratarr/Prefs.kt, web/src/lib/startStop.ts
+FLIGHT_TOP | android/app/src/main/java/app/cratarr/Prefs.kt, web/src/lib/startStop.ts
+PIECE_MS | android/app/src/main/java/app/cratarr/Prefs.kt, web/src/lib/startStop.ts, web/src/lib/tape/head.ts
+WIND_THROUGH | android/app/src/main/java/app/cratarr/PlayerService.kt, server/crates/api/src/api/playing.rs, web/src/lib/localPlayer.svelte.ts
+FROM_END_MS | android/app/src/main/java/app/cratarr/Knob.kt, web/src/lib/tape/deck.ts
+# ── live sound for the visuals (0.19; analysisAsks.ts's WAVE not traced as the same rule) ──
+TICK_MS | android/app/src/main/java/app/cratarr/LiveSound.kt, web/src/lib/visuals/live.ts
+WAVE | android/app/src/main/java/app/cratarr/LiveSound.kt, web/src/lib/analysisAsks.ts, web/src/lib/visuals/live.ts
+GAMMA | android/app/src/main/java/app/cratarr/LiveSound.kt, server/crates/media/src/analysis/signals.rs, web/src/lib/visuals/live.ts
+
+# ── levelling (0.18: taken into rules::level, SCENARIOS-TP18 §1) ──
+gone UNKNOWN_DB | android/app/src/main/java/app/cratarr/Levelling.kt, web/src/lib/localPlayer.svelte.ts
+gone RAMP_MS | android/app/src/main/java/app/cratarr/Levelling.kt
+gone SWITCH_S | web/src/lib/localPlayer.svelte.ts

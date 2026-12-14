@@ -23,7 +23,12 @@
   // its cover) or any other's (a long-press on a row). A sheet as Finamp's track menu: the track on the card (with the
   // heart), Play next, Add to queue and Start radio as the large actions, then in the album menu's order: Go to album,
   // Go to its artist and genres, the favourite, Add to playlist (the playlists as toggle cards, a tap adds or removes),
-  // Download…, Share, Info, Web search, Adjust BPM (administrators: lib/TempoStep), in the table's order (lib/menuTable).
+  // Download…, Share, Info, Web search, in the table's order (lib/menuTable). No tempo step (SCENARIOS-DC1b TK7: quiet until 0.19).
+  // One track sheet (SCENARIOS-DC1b TK1, TK2): a Cratarr track's entries are its entity's (`GET /api/tracks/{source}/{id}`, from its
+  // opener's place; a line with no playable file its line's, TK8), each drawn only where it is sent, in its words (lib/subjectSheet);
+  // away, only those the server marked `away` (TK12). The device's own music, another server's mode and a Bandcamp preview are drawn
+  // here as before (DOMAIN-CORE §14), and the player's 0.19 entries (the queue's, the Ask's, Always accept). A heart's long-press opens
+  // it at its Feel step (`start: 'feel'`): Favourite, the place's crate Excludes, and Exclude this track everywhere as a switch.
   // A Bandcamp preview queues as any track (0.10) and is never downloaded (decision 0071).
   // From a queue row (`queue`) it is about that place in the queue: Play now and Play next (moving it there on this
   // device; again, as a copy, on the server's player, which takes no reorder) as the large actions, and Remove from
@@ -45,16 +50,19 @@
     trackState,
     getTrackVersions,
     type TrackFile,
-    type TrackState,
+    type TrackStateView,
     type TrackVersions,
   } from './api';
+  import { openLabelByRef } from './api';
+  import { recordOf } from './cache.svelte';
+  import { labelOpenLink, labelSubject } from './labelPage';
   import { playCollection } from './play.svelte';
   import MenuCards from './MenuCards.svelte';
   import MenuGroup from './MenuGroup.svelte';
   import { BANDCAMP, previewPage } from './bandcampPreview';
   import DiscoverEntries from './DiscoverEntries.svelte';
   import DownloadEntry from './DownloadEntry.svelte';
-  import { heardOf, loadWaveform, waveformOf } from './waveforms.svelte';
+  import { heardOf } from './waveforms.svelte';
   import { withHeard } from './trackFacts.svelte';
   import type { IconName } from './Icon.svelte';
   import Asking from './Asking.svelte';
@@ -78,14 +86,19 @@
   import { setPlayingMember, shownPlaylists } from './output.svelte';
   import { setFavorite } from './favourites.svelte';
   import { toast } from './toast.svelte';
-  import { albumSubject, artistOf, panel, viewFor } from './panel.svelte';
+  import { tickWords } from './playlistUndo';
+  import { withUndo } from './undo.svelte';
+  import { albumSubject, artistOf, panel, viewFor, viewOver } from './panel.svelte';
   import { linkTo } from './addresses';
   import { share } from './share';
   import { crateOf, genreOf, viewGenre } from './crates.svelte';
   import { likeChip } from './quickCrate';
   import { grabCrate } from './quickCrates.svelte';
-  import { me } from './me.svelte';
-  import TempoStep from './TempoStep.svelte';
+  import { lineEntity, trackEntity, type TrackEntity } from './api';
+  import { reach } from './reach.svelte';
+  import { asksServer, awayOffered, offered, opensOf, sends, trackQuery, type Offer, type TrackPlace } from './subjectSheet';
+  import { CRATE } from './crates.svelte';
+  import { openTab, viewPlaylist } from './panel.svelte';
   import { askFor, followingNow } from './following.svelte';
   import { mine, setAutoAccept } from './mySettings.svelte';
   import { creditsOf } from './artistCredits';
@@ -100,11 +113,15 @@
     outs = [],
     crate = null,
     asker = null,
+    opened = null,
+    line = null,
+    feelOuts = [],
+    startHere = null,
   }: {
     onclose: () => void;
     track?: MenuTrack | null;
     /** `versions`: its Other versions at once (an album's row's mark, lib/PlaylistView). */
-    start?: 'menu' | 'lists' | 'versions';
+    start?: 'menu' | 'lists' | 'versions' | 'feel';
     queue?: QueuePlace | null;
     /** Opened from a component over the whole page (the full player): its playlists' step offers the Playlists page. */
     onplaylists?: (() => void) | null;
@@ -115,7 +132,22 @@
     asker?: string | null;
     /** Opened in a crate (its id): its artists Not in this crate (0.10, decision 0083). */
     crate?: string | null;
+    /** Where it opens from, as its opener says it (SCENARIOS-DC1b TK2's `from` and `in`). None: what plays and a queue row from the
+     *  player, a crate's row from its crate, else as a search's. */
+    opened?: TrackPlace | null;
+    /** A playlist's line with no playable file (TK8): its sheet is its line's, by the line's own id. */
+    line?: { playlist: string; entry: string } | null;
+    /** A heart's sheet (TK1): the Excludes of the place it was pressed in, its Feel step's only. */
+    feelOuts?: { label: string; icon: IconName; run: () => void }[];
+    /** Opened from a list: that list played from this track, its Play from here (SCENARIOS-HP HP12; a row's tap plays the
+     *  track alone). None elsewhere. */
+    startHere?: (() => void) | null;
   } = $props();
+  function fromHere() {
+    const play = startHere;
+    onclose();
+    play?.();
+  }
   // Its artists left out everywhere or of the crate it is opened in (0.10, decision 0083): read as the menu opens.
   loadExcludedArtists();
   $effect(() => {
@@ -143,6 +175,10 @@
   /** The menu is for what plays (no track given, or the given one plays); a queue row is always its own place. */
   const forPlaying = $derived(!place && (!track || (!!np && np.source === track.source && np.id === track.id)));
   const t = $derived<MenuTrack | null>(forPlaying ? np : track);
+  /** Its record's one entity (Cratarr's own), read through the one cache: its labels' Go to (LBL.4), one per label, by the
+   *  record's own links (never by name). */
+  const trackRecord = recordOf(() => (t?.source === 'cratarr' && t.album_id ? { id: t.album_id, place: { from: 'library' } } : null));
+  const labelLinks = $derived(trackRecord.shown?.entity?.links.filter((l) => l.name === 'go_label') ?? []);
   /** Find a better copy open (lib/ReplaceTrackSheet), in the menu's place. */
   let betterOpen = $state(false);
   let editOpen = $state(false);
@@ -154,10 +190,10 @@
   const onServer = $derived(isServerSource(t?.source));
   const onDevice = $derived(t?.source === 'device' || onServer);
   // Another track's playlists and heart, asked for when its menu opens.
-  let other = $state<TrackState | null>(null);
+  let other = $state<TrackStateView | null>(null);
   let otherFailed = $state(false);
   $effect(() => {
-    if (forPlaying || !track || track.source === 'device') return;
+    if (forPlaying || !track || track.source === 'device' || line) return;
     const { source, id } = track;
     (isServerSource(source) ? serverTrackMenuState(source, id) : trackState(source, id)).then(
       (v) => (other = v),
@@ -169,6 +205,57 @@
   });
   /** Opened at its playlists (a row's mark): their place holds the wait, never "0 playlists" before the answer. */
   const listsWait = $derived(!forPlaying && !!track && track.source !== 'device' && !other && !otherFailed);
+
+  // Its entity (TK2, TK8): the server's sheet for this viewer from this place; Cratarr's own tracks only (§14).
+  const server = $derived(!!line || (!!t && asksServer(t.source, isServerSource)));
+  const at = $derived<TrackPlace>(opened ?? (forPlaying || place ? { from: 'player' } : crate ? { from: 'crate', in: crate } : { from: 'search' }));
+  const entityKey = $derived(line ? `line\n${line.playlist}\n${line.entry}` :server && t ? `track\n${t.source}\n${t.id}\n${trackQuery(at)}` : null);
+  let entity = $state<TrackEntity | null>(null);
+  $effect(() => {
+    const k = entityKey;
+    entity = null;
+    if (!k) return;
+    const [kind, a, b, q] = k.split('\n');
+    let gone = false;
+    const asked = kind === 'line' ? lineEntity(a, b) : trackEntity(a, b, Object.fromEntries(new URLSearchParams(q)) as TrackPlace);
+    asked.then(
+      (e) => !gone && (entity = e),
+      (e) => !gone && toast.fail(e, "This track's sheet couldn't be read"),
+    );
+    return () => (gone = true);
+  });
+  /** What its entity offers for entry `e` (lib/subjectSheet), and whether it sends action `name`. */
+  const offers = (e: EntryId) => offered(entity, e);
+  // Drawn by its entity once read, and while it is asked with Cratarr in reach. Away with none read (no kept entity yet: DC1b.4's
+  // `/api/kept` half), the page draws today's away set (lib/menuTable DEVICE_AWAY), so nothing that works away today goes.
+  const byServer = $derived(server && (entity !== null || !reach.away));
+  const large = (name: string) => !byServer || !!sends(entity, name);
+  /** An artist's name an entry acts on: the name its action carries. */
+  const nameIn = (o: Offer) => ('fields' in o && o.fields?.name) || o.title;
+  /** A link followed: a record, an artist by its id, a genre's or another crate, Sounds like this, an outside search. */
+  function go(o: Offer) {
+    const to = opensOf(o.href);
+    const tr = t;
+    if (o.name === 'sounds_like') return goToLike();
+    onclose();
+    if (to?.kind === 'outside') return void window.open(to.url, '_blank', 'noopener');
+    // From the full-screen player: it closes once what it opens shows, or it would cover it.
+    leavePlayer();
+    if (to?.kind === 'album') viewFor(albumSubject(to.source, to.id), tr?.id ?? '');
+    else if (to?.kind === 'artist') showArtist(to.source, to.id);
+    else if (to?.kind === 'crate') {
+      const g = genreOf(to.id);
+      if (g !== null) viewGenre(g);
+      else viewPlaylist(CRATE + to.id);
+    }
+  }
+  const GO_ICON: Partial<Record<EntryId, IconName>> = { goAlbum: ICON_OF.album, goArtist: ICON_OF.artist, goGenre: ICON_OF.genre, soundsLike: ICON_OF.soundsLike, webSearch: 'search', geniusSearch: 'search' };
+  /** A line's Repair… (TK8): its playlist's Repair tab. */
+  function repair() {
+    const l = line;
+    onclose();
+    if (l) openTab([l.playlist], 'repair');
+  }
 
   const src = $derived(
     forPlaying ? shownCover() : track ? (track.album_id ? albumCoverUrl(track.source, track.album_id) : coverUrl(track)) : null,
@@ -198,7 +285,7 @@
 
   // The step it opens on; later steps are the sheet's own.
   // svelte-ignore state_referenced_locally
-  let step = $state<'menu' | 'lists' | 'details' | 'download' | 'tempo' | 'versions'>(start);
+  let step = $state<'menu' | 'lists' | 'details' | 'download' | 'versions' | 'feel'>(start);
   // Other versions (0.10): the library's other recordings of its work (MusicBrainz's work links), asked as the menu
   // opens where the list says there are some, or does not say (a server without them answers 404: none shown).
   let versions = $state<TrackVersions | null>(null);
@@ -208,7 +295,7 @@
   let versionsError = $state<string | null>(null);
   let versionsAgain = $state(0);
   // Asked again only for another track, as `details` below (the playing track's view is new at every report).
-  const versionsOf = $derived(t && t.source === 'cratarr' && t.has_versions !== false && can('other_versions') !== false ? `${t.source}\n${t.id}` : null);
+  const versionsOf = $derived(t && !line && t.source === 'cratarr' && t.has_versions !== false && can('other_versions') !== false ? `${t.source}\n${t.id}` : null);
   $effect(() => {
     const key = versionsOf;
     void versionsAgain;
@@ -258,13 +345,6 @@
     share(name, [artist, name].filter(Boolean).join(' – '), url);
   }
 
-  // Adjust BPM only where there is a waveform to adjust it on (the owner, 2026-10-25); a Bandcamp preview's, worked out
-  // on the device, keeps no tempo of the server's to adjust.
-  $effect(() => {
-    if (t && me.admin && !onDevice && t.source !== BANDCAMP) loadWaveform(t.source, t.id);
-  });
-  const hasWave = $derived(!!t && t.source !== BANDCAMP && !!waveformOf(t.source, t.id));
-
   // A Bandcamp preview (decision 0071): its album's page, for its Discover group (lib/DiscoverEntries) and Share.
   const bandcampPage = $derived(t?.source === BANDCAMP ? previewPage(t.id) : null);
 
@@ -288,7 +368,7 @@
   // Read again only for another track: the playing track's view is made anew at every report of the player (its
   // position), and reading on each made the genres' entries come and go (and asked the server again and again).
   // Of the copy that streams, the playing track's Play from (the owner, testing 0.16.0: the main copy's were shown).
-  const fileOf = $derived(t ? `${t.source}\n${t.id}\n${(forPlaying && np?.from) || ''}` : null);
+  const fileOf = $derived(t && !line ? `${t.source}\n${t.id}\n${(forPlaying && np?.from) || ''}` : null);
   $effect(() => {
     const key = fileOf;
     details = null;
@@ -308,7 +388,7 @@
   // device's own music; its length as listed, else as its file says. Heard only from Play snippet (the owner,
   // 2026-10-31: the menu plays nothing by itself), ended as the menu closes or shows another track.
   const snip = $derived.by((): SnippetTrack | null => {
-    if (!t || forPlaying || !prefs.snippetsInMenus || !snippetable(t)) return null;
+    if (!t || line || forPlaying || !prefs.snippetsInMenus || !snippetable(t) || !large('snippet')) return null;
     const duration_secs = t.duration_secs ?? (details?.duration_ms ? details.duration_ms / 1000 : null);
     return { source: t.source, id: t.id, name: t.name, duration_secs };
   });
@@ -322,6 +402,17 @@
   }
   /** Go to genre: the track's first genres, each opening in the panel. */
   const genres = $derived((details?.genres ?? []).slice(0, 2));
+  /** A label's page (LBL.4): by its id; one the record names by a reference alone, found or made by it first. */
+  function goToLabel(l: { href: string; title: string }) {
+    onclose();
+    leavePlayer();
+    const byRef = labelOpenLink(l);
+    if (!byRef) return void viewOver(l.href);
+    openLabelByRef(byRef).then(
+      ({ id }) => viewOver(labelSubject(id)),
+      (e) => toast.fail(e, "It couldn't be opened"),
+    );
+  }
   function goToGenre(name: string) {
     onclose();
     // From the full-screen player: it closes once the genre shows, or it would cover it.
@@ -453,6 +544,8 @@
       if (forPlaying) await setPlayingMember(id, !member);
       else if (track) {
         other = await setTrackMember(track.source, track.id, id, !member);
+        // Its Undo (TK5).
+        withUndo(tickWords(other.playlists.find((p) => p.id === id)?.name ?? 'the playlist', !member), [other.undo]);
         refresh();
       }
     } catch (e) {
@@ -464,6 +557,65 @@
 {#snippet entry(e: EntryId)}
   {#if !t}
     <!-- Nothing to show. -->
+  {:else if byServer && e !== 'alwaysAccept' && e !== 'removeFromQueue'}
+    <!-- The server's sheet (TK2): each entry only where its entity sends it, in its words. -->
+    {#if e === 'goAlbum' || e === 'goArtist' || e === 'goGenre' || e === 'soundsLike' || e === 'webSearch' || e === 'geniusSearch'}
+      {#each offers(e) as o (o.title)}<MenuEntry icon={GO_ICON[e] ?? 'search'} label={o.title} onclick={() => go(o)} />{/each}
+    {:else if e === 'otherVersions'}
+      {#if versions && offers(e).length}<MenuEntry icon={ICON_OF.versions} label={offers(e)[0].title} onclick={() => (step = 'versions')} />{/if}
+    {:else if e === 'favourite'}
+      {#if offers(e).length && heartKnown}<MenuEntry icon="heart" label={offers(e)[0].title} switched={heartOn} disabled={busy} onclick={heart} />{/if}
+    {:else if e === 'excludeEverywhere'}
+      {#if offers(e).length && excludedGloballyOf(t.source, t.id) !== null}
+        {@const out = !!excludedGloballyOf(t.source, t.id)}
+        <MenuEntry icon="ban" label={offers(e)[0].title} switched={out} onclick={() => setExcludedGlobally(t.source, t.id, !out)} />
+      {/if}
+    {:else if e === 'excludeArtist'}
+      {#if excludedArtists.everywhere !== null}
+        {#each offers(e) as o (o.title)}
+          {@const a = nameIn(o)}
+          {@const on = excludedEverywhere(a)}
+          <MenuEntry icon="ban" label={o.title} switched={on} onclick={() => setExcludedEverywhere(a, !on)} />
+        {/each}
+      {/if}
+    {:else if e === 'notInCrate'}
+      {#if crate && excludedArtists.crates[crate]}
+        {#each offers(e) as o (o.title)}
+          {@const a = nameIn(o)}
+          {@const out = notInThisCrate(crate, a)}
+          <MenuEntry icon="crateOut" label={o.title} switched={out} onclick={() => setNotInCrate(crate, a, !out)} />
+        {/each}
+      {/if}
+    {:else if e === 'addToPlaylist'}
+      {#if offers(e).length}<MenuEntry icon="playlists" label={offers(e)[0].title} onclick={() => (step = 'lists')} />{/if}
+    {:else if e === 'download'}
+      {#if offers(e).length}<MenuEntry icon="arrowDownToLine" label={offers(e)[0].title} onclick={() => (step = 'download')} />{/if}
+    {:else if e === 'share'}
+      {#if offers(e).length}<MenuEntry icon="share" label={offers(e)[0].title} onclick={shareIt} />{/if}
+    {:else if e === 'info'}
+      {#if offers(e).length}<MenuEntry icon="info" label={offers(e)[0].title} onclick={showDetails} />{/if}
+    {:else if e === 'edit'}
+      {#if offers(e).length && t.album_id}<MenuEntry icon="pencil" label={offers(e)[0].title} onclick={() => (editOpen = true)} />{/if}
+    {:else if e === 'betterCopy'}
+      {#if offers(e).length && t.album_id && findsTracks()}<MenuEntry icon="search" label={offers(e)[0].title} onclick={() => (betterOpen = true)} />{/if}
+    {:else if e === 'repair'}
+      {#if offers(e).length && line}<MenuEntry icon="repairs" label={offers(e)[0].title} onclick={repair} />{/if}
+    {:else if e === 'removeFromList'}
+      <!-- Its place's own (TK2's context): what the opener takes it out with, where the server offers it. -->
+      {#if offers(e).length}
+        {#each outs as o (o.label)}
+          <MenuEntry
+            icon={o.icon}
+            label={o.label}
+            danger
+            onclick={() => {
+              o.run();
+              onclose();
+            }}
+          />
+        {/each}
+      {/if}
+    {/if}
   {:else if e === 'goAlbum'}
     {#if albumId && !(fromPanel && panel.viewed === albumSubject(t.source, albumId))}
       <MenuEntry icon={ICON_OF.album} label={goToName(t.album_type, t.album_secondary)} onclick={viewAlbum} />
@@ -472,6 +624,8 @@
     {#if artistName && !(fromPanel && viewedArtist?.source === t.source && viewedArtist?.name === artistName)}
       <MenuEntry icon={ICON_OF.artist} label="Go to {artistName}" onclick={goToArtist} />
     {/if}
+  {:else if e === 'goLabel'}
+    {#each labelLinks as l (l.href)}<MenuEntry icon={ICON_OF.label} label={l.title} onclick={() => goToLabel(l)} />{/each}
   {:else if e === 'goGenre'}
     {#each genres.filter((g) => !(fromPanel && g === viewedGenre)) as g (g)}
       <MenuEntry icon={ICON_OF.genre} label="Go to {g}" onclick={() => goToGenre(g)} />
@@ -521,12 +675,6 @@
     <MenuEntry icon="search" label="Web search" onclick={webSearch} />
   {:else if e === 'geniusSearch'}
     <MenuEntry icon="search" label="Genius search" onclick={geniusSearch} />
-  {:else if e === 'edit'}
-    {#if me.admin && t.source === 'cratarr' && t.album_id}<MenuEntry icon="pencil" label="Edit" onclick={() => (editOpen = true)} />{/if}
-  {:else if e === 'adjustBpm'}
-    {#if me.admin && !onDevice && hasWave}<MenuEntry icon="gauge" label="Adjust BPM" onclick={() => (step = 'tempo')} />{/if}
-  {:else if e === 'betterCopy'}
-    {#if me.admin && t.source === 'cratarr' && t.album_id && findsTracks()}<MenuEntry icon="search" label="Find a better copy…" onclick={() => (betterOpen = true)} />{/if}
   {:else if e === 'alwaysAccept'}
     {#if asker}
       {@const on = mine.autoAccept.includes(asker)}
@@ -561,9 +709,10 @@
     {onclose}
     images={src ? [src] : []}
     title={t.name}
-    chips={[t.artist, t.album].filter((c): c is string => !!c)}
+  item={{ title: t.name, by: t.artist }}
+    chips={line && entity?.state.words ? [entity.state.words] : [t.artist, t.album].filter((c): c is string => !!c)}
     heart={heartKnown ? { on: heartOn, disabled: busy, toggle: heart } : null}
-    actions={step === 'download'
+    actions={step === 'download' || step === 'feel'
       ? []
       : step === 'lists' && onplaylists
       ? [
@@ -590,14 +739,38 @@
             { icon: 'listAdd', label: 'Ask to add to queue', onclick: () => ask('last'), disabled: working },
           ])
         : inOrder('track', [
-            { icon: 'playNext', label: 'Play next', onclick: () => queue('next'), disabled: working },
-            { icon: 'listAdd', label: 'Add to queue', onclick: () => queue('last'), disabled: working },
-            ...(radioFrom ? [{ icon: 'radio' as const, label: 'Start radio', onclick: radio, disabled: working }] : []),
+            ...(startHere ? [{ icon: 'play' as const, label: 'Play from here', onclick: fromHere, disabled: working }] : []),
+            ...(large('play_next') ? [{ icon: 'playNext' as const, label: 'Play next', onclick: () => queue('next'), disabled: working }] : []),
+            ...(large('add_to_queue') ? [{ icon: 'listAdd' as const, label: 'Add to queue', onclick: () => queue('last'), disabled: working }] : []),
+            ...(radioFrom && large('start_radio') ? [{ icon: 'radio' as const, label: 'Start radio', onclick: radio, disabled: working }] : []),
           ])}
-    onback={step === 'menu' ? null : () => (step = 'menu')}
+    onback={step === 'menu' || step === 'feel' ? null : () => (step = 'menu')}
     {step}
   >
-    {#if step === 'menu'}
+    {#if step === 'feel'}
+      <!-- A heart's long-press (TK1, decision 0024): Favourite, the crate Excludes of where it was pressed (none from the Queue
+           sheet's heart), and this track out everywhere as the switch it is in the menu. -->
+      <MenuCards>
+        <MenuGroup>
+          {#if heartKnown}<MenuEntry icon="heart" label="Favourite" switched={heartOn} disabled={busy} onclick={heart} />{/if}
+          {#each feelOuts as o (o.label)}
+            <MenuEntry
+              icon={o.icon}
+              label={o.label}
+              danger
+              onclick={() => {
+                o.run();
+                onclose();
+              }}
+            />
+          {/each}
+          {#if !onDevice && excludedGloballyOf(t.source, t.id) !== null && (!byServer || offers('excludeEverywhere').length)}
+            {@const out = !!excludedGloballyOf(t.source, t.id)}
+            <MenuEntry icon="ban" label="Exclude this track everywhere" switched={out} onclick={() => setExcludedGlobally(t.source, t.id, !out)} />
+          {/if}
+        </MenuGroup>
+      </MenuCards>
+    {:else if step === 'menu'}
       {#if snip}
         <!-- Its snippet (0.12, the owner's mockup A2): its place in the track, and Play snippet from there (again, it
              stops). -->
@@ -608,11 +781,9 @@
         </MenuEntry>
       {/if}
       <!-- The shared groups, in the table's order (decision 0058, lib/menuTable). -->
-      <MenuTable kind="track" {entry} />
+      <MenuTable kind="track" {entry} marks={byServer ? (e) => awayOffered(entity, e) : undefined} />
     {:else if step === 'download'}
       <DownloadStep what={{ kind: 'tracks', name: t.name, tracks: [{ source: t.source, id: t.id }] }} tracks={[t]} {onclose} />
-    {:else if step === 'tempo'}
-      <TempoStep source={t.source} tracks={[{ id: t.id, name: t.name }]} />
     {:else if step === 'lists'}
       {#if listsWait}
         <Asking />

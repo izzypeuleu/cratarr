@@ -5,7 +5,8 @@
 import { inApp, onApp, toApp } from './app.svelte';
 import { toast } from './toast.svelte';
 
-export type KeptKind = 'album' | 'playlist' | 'crate' | 'artist';
+import { keptKey, type KeptKind } from './keptKeys';
+export { keptKey, type KeptKind };
 
 /** One kept item as the app reports it. */
 export type KeptItem = {
@@ -55,7 +56,6 @@ export const kept = $state({
  *  for a reason it would not otherwise see, and whose Remove is the only way to it. */
 export const sharesShow = () => kept.accounts.length > 1 || kept.accounts.some((a) => !a.here);
 
-export const keptKey = (kind: KeptKind, source: string, id: string) => `${kind}:${source}/${id}`;
 
 /** Whether this item is kept on the device. */
 export const isKept = (kind: KeptKind, source: string, id: string) => kept.items.some((i) => i.key === keptKey(kind, source, id));

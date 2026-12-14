@@ -13,11 +13,13 @@
     getAcoustid,
     getBackground,
     getBandcamp,
+    getConnectionStates,
     getDiscogs,
     getLastfmServerKey,
     getLidarrOptions,
     getMusicBrainz,
     getSlskd,
+    getSources,
     missingCall,
     setAcoustid,
     setBackground,
@@ -29,12 +31,15 @@
     setMusicBrainzEnabled,
     setSlskd,
     setSlskdEnabled,
+    setSourceOn,
     type AcoustidSetting,
     type DiscogsSetting,
     type MusicBrainzStatus,
     type SlskdSetting,
   } from '../api';
   import { when } from './when';
+  import { connectionLine, stateTone, stateWord, type ConnectionStates } from '../connectionStates';
+  import { paceLine, plainSources, type SourceSetting } from '../sources';
   import { backgroundPaused, bandcampHeld, bandcampRow, pausedBody, type BackgroundSetting, type BandcampSetting } from '../serverSwitches';
   import FormSheet from './FormSheet.svelte';
   import { toast } from '../toast.svelte';
@@ -62,7 +67,38 @@
   const SLSKD = 'slskd';
   const ACOUSTID = 'acoustid';
   const BANDCAMP = 'bandcamp';
-  const own = (t: string) => t === LIDARR || t === HOME_ASSISTANT || t === MCP || t === LASTFM || t === DISCOGS || t === MUSICBRAINZ || t === SLSKD || t === ACOUSTID || t === BANDCAMP;
+  // Every source the server asks (EQ1, EQ2; the owner, 2026-12-04: treated equally): its switch and its pace now, each a row and
+  // a page; those with no page of their own (lib/sources' `plainSources`) share one.
+  let srcs = $state<SourceSetting[] | null>(null);
+  const loadSources = () =>
+    getSources().then(
+      (r) => (srcs = r.sources),
+      () => (srcs = null),
+    );
+  if (offers('sources_settings')) loadSources();
+  const sourceOf = (name: string) => srcs?.find((x) => x.name === name) ?? null;
+  const paceOf = (name: string) => paceLine(sourceOf(name));
+  const plainSourceOf = (t: string | null) => (t ? (plainSources(srcs).find((x) => x.name === t) ?? null) : null);
+  const reachedLine = (name: string) => {
+    const at = conn?.connections.find((c) => c.name === name)?.last_ok;
+    return at ? `Reached ${when(at)}` : 'Not asked yet';
+  };
+  async function switchSource(name: string, on: boolean) {
+    try {
+      srcs = (await setSourceOn(name, on)).sources;
+    } catch (e) {
+      toast.fail(e, on ? "It wasn't switched on" : "It wasn't switched off");
+    }
+  }
+  const SOURCE_MORE: Record<string, string> = {
+    listenbrainz: "Similar artists for Discover and artist pages, asked without a key. Each person's own scrobbles and imports, in Listening, go on with it off.",
+    wikimedia: 'Artist pictures and facts from Wikidata and Wikimedia Commons, asked without a key.',
+    coverartarchive: "Release covers from MusicBrainz's Cover Art Archive, asked without a key.",
+    theaudiodb: 'Artist biographies and pictures, asked with its free public key.',
+    spotify: 'Asked only for those who connected their own Spotify, in Account › Spotify: no switch here.',
+  };
+  const own = (t: string) =>
+    t === LIDARR || t === HOME_ASSISTANT || t === MCP || t === LASTFM || t === DISCOGS || t === MUSICBRAINZ || t === SLSKD || t === ACOUSTID || t === BANDCAMP || !!plainSourceOf(t);
   const FETCHERS_MORE =
     "What fetches the records asked for, either or both: Lidarr (it also watches your artists for new releases) and Soulseek, which Cratarr searches through slskd itself, each file checked. An approved request goes to each. Each brings its records into an Incoming library of its own (Libraries).";
   const WANT_MORE =
@@ -122,7 +158,7 @@
   // MusicBrainz (the owner, 2026-10-25: visible, without a key): how its questions stand, read as the part opens; a
   // server before it has no row.
   const MB_MORE =
-    "Asked without a key, at its own pace: original years and release types for albums with a MusicBrainz release, Find more music, artists' links and Renumber's track order.";
+    "Asked without a key, at its own pace: original years and release types for albums with a MusicBrainz release, search's Beyond, artists' links and Renumber's track order.";
   let mb = $state<MusicBrainzStatus | null>(null);
   // Asked again a few times when it did not answer (a busy server), so the row never just stays away; a server without
   // the call (missingCall) has none.
@@ -138,16 +174,20 @@
     );
   if (offers('musicbrainz_settings')) loadMb();
   $effect(() => () => clearTimeout(mbRetry));
-  /** Its last answer failed: an error later than the last answer. */
-  const mbFailing = $derived(!!mb?.last_error && (mb.last_ok === null || mb.last_error.at > mb.last_ok));
+  // Each service's state as Health's own row says it (HS01 HL.1's One state, T-HS01-10; lib/connectionStates): the server's word,
+  // read as the part opens; the page works out none of its own.
+  let conn = $state<ConnectionStates | null>(null);
+  getConnectionStates().then(
+    (c) => (conn = c),
+    (e) => toast.fail(e, "The connections' states couldn't be read"),
+  );
+  const mbWord = $derived(stateWord(conn, 'musicbrainz'));
   const mbLine = $derived(
     !mb
       ? null
       : !mb.enabled
         ? 'Off'
-        : [mbFailing ? `Failing since ${when(mb.last_error!.at)}` : mb.last_ok ? `Reached ${when(mb.last_ok)}` : 'Not asked yet', mb.of ? `releases ${mb.asked.toLocaleString()} of ${mb.of.toLocaleString()}` : null]
-            .filter(Boolean)
-            .join(' · '),
+        : connectionLine(mbWord, [mb.last_ok ? `Reached ${when(mb.last_ok)}` : 'Not asked yet', mb.of ? `releases ${mb.asked.toLocaleString()} of ${mb.of.toLocaleString()}` : null].filter(Boolean).join(' · ')),
   );
   // Bandcamp (run 7d, O4; W13): on or off, and until when it is left alone after its browser check; switching it on again lifts
   // that (V8). "Pause background reading" (O5): on while Cratarr reads no outside service on its own. Both the administrators'.
@@ -254,7 +294,7 @@
   const label = (d: Draft) => `${ed.kindOf(d)?.label ?? d.kind}${ed.drafts.filter((x) => x.kind === d.kind).length > 1 ? ` (${d.id})` : ''}`;
   const draft = $derived(thing && !own(thing) ? (ed.drafts.find((d) => d.id === thing) ?? null) : null);
   nameThing(() =>
-    thing === LIDARR ? 'Lidarr' : thing === HOME_ASSISTANT ? 'Home Assistant' : thing === MCP ? 'MCP' : thing === LASTFM ? 'Last.fm' : thing === DISCOGS ? 'Discogs' : thing === MUSICBRAINZ ? 'MusicBrainz' : thing === SLSKD ? 'Soulseek' : thing === ACOUSTID ? 'AcoustID' : thing === BANDCAMP ? 'Bandcamp' : draft ? label(draft) : null,
+    thing === LIDARR ? 'Lidarr' : thing === HOME_ASSISTANT ? 'Home Assistant' : thing === MCP ? 'MCP' : thing === LASTFM ? 'Last.fm' : thing === DISCOGS ? 'Discogs' : thing === MUSICBRAINZ ? 'MusicBrainz' : thing === SLSKD ? 'Soulseek' : thing === ACOUSTID ? 'AcoustID' : thing === BANDCAMP ? 'Bandcamp' : plainSourceOf(thing) ? plainSourceOf(thing)!.label : draft ? label(draft) : null,
   );
   // Last.fm's key and Discogs' app as rows say them.
   const fmOff = $derived(fmKey?.enabled === false);
@@ -276,8 +316,9 @@
       { id: MUSICBRAINZ, shown: !!mb, off: mb?.enabled === false },
       { id: LASTFM, shown: true, off: fmOff },
       { id: DISCOGS, shown: discogsKnown, off: discogsOff },
-      { id: ACOUSTID, shown: acoustidKnown, off: false },
+      { id: ACOUSTID, shown: acoustidKnown, off: sourceOf(ACOUSTID)?.on === false },
       { id: BANDCAMP, shown: !!bandcamp, off: bandcamp?.enabled === false },
+      ...plainSources(srcs).map((x) => ({ id: x.name, shown: true, off: x.on === false })),
     ]
       .filter((r) => r.shown)
       .sort((a, b) => Number(a.off) - Number(b.off)),
@@ -518,17 +559,21 @@
       <Item name="Use Bandcamp" line={bandcampHeld(b, now()) ? bandcampShown?.line : null} toggle={{ checked: b.enabled, onchange: (on) => turn('bandcamp', on) }} />
     </Group>
   {/if}
+  <Group title="Connection">
+    <Item name="Pace" value={paceOf(BANDCAMP)} />
+  </Group>
 {:else if thing === MUSICBRAINZ}
   {#if mb}
     <Group>
       <Item name="Use MusicBrainz" line={mb.enabled ? null : 'Nothing is asked of it until it is on again'} toggle={{ checked: mb.enabled, onchange: (on) => turn('musicbrainz', on) }} />
     </Group>
     <Group title="Connection" more={MB_MORE}>
-      <Item lead={!mb.enabled ? 'off' : mbFailing ? 'bad' : mb.last_ok ? 'on' : 'off'} name={mb.last_ok ? `Reached ${when(mb.last_ok)}` : 'Not reached yet'} line={mb.last_error ? `${when(mb.last_error.at)}: ${mb.last_error.message}` : null} tone={mbFailing ? 'bad' : null} wrap />
-      <Item name="Pace" value={`One question every ${mb.pace_secs} s`} />
+      <Item lead={!mb.enabled ? 'off' : (stateTone(mbWord) ?? (mb.last_ok ? 'on' : 'off'))} name={mb.last_ok ? `Reached ${when(mb.last_ok)}` : 'Not reached yet'} line={connectionLine(mb.enabled ? mbWord : null, mb.last_error ? `${when(mb.last_error.at)}: ${mb.last_error.message}` : null)} tone={mb.enabled ? stateTone(mbWord) : null} wrap />
+      <Item name="Pace" value={paceOf(MUSICBRAINZ)} />
     </Group>
     {#if mb.passes.length}
       <Group title="In the background">
+        <Item name="Pace" value={`One question every ${mb.pace_secs} s`} />
         {#each mb.passes as x (x.name)}
           <Item
             name={x.name}
@@ -547,6 +592,7 @@
   {/if}
   <Group title="Connection" more={LASTFM_MORE}>
     <Item name="API key" line={fmLine} onclick={typeFmKey} />
+    <Item name="Pace" value={paceOf(LASTFM)} />
   </Group>
   {#if fmKey?.saved}
     <Group>
@@ -573,6 +619,7 @@
   {/if}
   <Group title="Connection" more={DISCOGS_MORE}>
     <Item name="App key and secret" line={discogsLine} onclick={() => (discogsForm = { key: '', secret: '', busy: false, error: null })} />
+    <Item name="Pace" value={paceOf(DISCOGS)} />
   </Group>
   {#if discogs?.set || discogsOff}
     <Group>
@@ -598,7 +645,7 @@
     </Group>
   {/if}
   <Group title="Connection" more={SLSKD_MORE}>
-    <Item name="Address" line={slskd?.url || 'Not set'} wrap={!!slskd?.url} onclick={openSlskdForm} />
+    <Item name="slskd's address" line={slskd?.url || 'Not set'} wrap={!!slskd?.url} onclick={openSlskdForm} />
     <Item name="API key" line={slskd?.set ? 'Set' : 'Not set'} onclick={openSlskdForm} />
     <Item name="Folder" line={slskd?.folder || SLSKD_FOLDER} wrap more="Its completed downloads as Cratarr sees them." onclick={openSlskdForm} />
     {#if slskd?.url && !slskdOff}
@@ -607,24 +654,31 @@
   </Group>
   {#if slskdHas}
     <Group>
-      <Item name="Remove slskd" kind="danger" onclick={() => (removing = 'slskd')} />
+      <Item name="Remove Soulseek" kind="danger" onclick={() => (removing = 'slskd')} />
     </Group>
   {/if}
   {#if removing === 'slskd'}
     <ConfirmSheet
-      title="Remove slskd?"
+      title="Remove Soulseek?"
       label="Remove"
       onconfirm={() =>
         setSlskd({ url: '', key: '', folder: slskd?.folder || SLSKD_FOLDER }).then(
           (d) => ((slskd = d), backFromThing('connections')),
-          (e) => toast.fail(e, "slskd wasn't removed"),
+          (e) => toast.fail(e, "Soulseek wasn't removed"),
         )}
       onclose={() => (removing = null)}
     />
   {/if}
 {:else if thing === ACOUSTID}
+  {#if acoustid?.set && sourceOf(ACOUSTID)}
+    {@const on = sourceOf(ACOUSTID)?.on !== false}
+    <Group>
+      <Item name="Use AcoustID" line={on ? null : 'Its key is kept, and nothing is asked of it until it is on again'} toggle={{ checked: on, onchange: (v) => switchSource(ACOUSTID, v) }} />
+    </Group>
+  {/if}
   <Group title="Connection" more={ACOUSTID_MORE}>
     <Item name="API key" line={acoustidLine} onclick={() => (acoustidForm = { key: '', busy: false, error: null })} />
+    <Item name="Pace" value={paceOf(ACOUSTID)} />
   </Group>
   {#if acoustid?.set}
     <Group>
@@ -643,6 +697,18 @@
       onclose={() => (removing = null)}
     />
   {/if}
+{:else if plainSourceOf(thing)}
+  {@const x = plainSourceOf(thing)!}
+  {@const w = x.on === false ? null : stateWord(conn, x.name)}
+  {#if x.on !== null}
+    <Group>
+      <Item name={`Use ${x.label}`} line={x.on ? null : 'Nothing is asked of it until it is on again'} toggle={{ checked: x.on, onchange: (v) => switchSource(x.name, v) }} />
+    </Group>
+  {/if}
+  <Group title="Connection" more={SOURCE_MORE[x.name]}>
+    <Item lead={x.on === false ? 'off' : (stateTone(w) ?? 'on')} name={reachedLine(x.name)} line={x.on === false ? 'Off' : connectionLine(w, null)} />
+    <Item name="Pace" value={paceOf(x.name)} />
+  </Group>
 {:else}
   <Group title="Media servers" more="Shared by everyone who uses Cratarr, not this device's own.">
     {#if s.origin === 'env'}<Item name="From the container's settings" line="Until you save here" />{/if}
@@ -672,7 +738,8 @@
       {/if}
       {#if slskdKnown}
         {#if slskdHas}
-          <Item lead={slskdState.lead} name="Soulseek" line={slskdState.line} tone={slskdState.lead === 'bad' ? 'bad' : null} onclick={() => openThing('connections', SLSKD)} />
+          {@const w = slskdOff ? null : stateWord(conn, 'slskd')}
+          <Item lead={stateTone(w) ?? slskdState.lead} name="Soulseek" line={connectionLine(w, slskdState.line)} tone={stateTone(w) ?? (slskdState.lead === 'bad' ? 'bad' : null)} onclick={() => openThing('connections', SLSKD)} />
         {:else}
           <Item name="Add Soulseek" kind="add" onclick={() => openThing('connections', SLSKD)} />
         {/if}
@@ -683,27 +750,36 @@
   <Group title="Discovery and metadata">
     {#each metaRows as r (r.id)}
       {#if r.id === MUSICBRAINZ && mb}
-        <Item lead={!mb.enabled ? 'off' : mbFailing ? 'bad' : 'on'} name="MusicBrainz" line={mbLine} tone={mbFailing && mb.enabled ? 'bad' : null} onclick={() => openThing('connections', MUSICBRAINZ)} />
+        <Item lead={!mb.enabled ? 'off' : (stateTone(mbWord) ?? 'on')} name="MusicBrainz" line={mbLine} tone={mb.enabled ? stateTone(mbWord) : null} onclick={() => openThing('connections', MUSICBRAINZ)} />
       {:else if r.id === LASTFM}
         {#if fmKey?.saved || fmKey?.set}
-          <Item lead={fmOff ? 'off' : 'on'} name="Last.fm" line={fmLine} onclick={() => openThing('connections', LASTFM)} />
+          {@const w = fmOff ? null : stateWord(conn, 'lastfm')}
+          <Item lead={fmOff ? 'off' : (stateTone(w) ?? 'on')} name="Last.fm" line={connectionLine(w, fmLine)} tone={stateTone(w)} onclick={() => openThing('connections', LASTFM)} />
         {:else}
           <Item name="Add Last.fm" kind="add" onclick={() => openThing('connections', LASTFM)} />
         {/if}
       {:else if r.id === DISCOGS}
         {#if discogs?.set || discogsOff}
-          <Item lead={discogsOff ? 'off' : 'on'} name="Discogs" line={discogsLine} onclick={() => openThing('connections', DISCOGS)} />
+          {@const w = discogsOff ? null : stateWord(conn, 'discogs')}
+          <Item lead={discogsOff ? 'off' : (stateTone(w) ?? 'on')} name="Discogs" line={connectionLine(w, discogsLine)} tone={stateTone(w)} onclick={() => openThing('connections', DISCOGS)} />
         {:else}
           <Item name="Add Discogs" kind="add" onclick={() => openThing('connections', DISCOGS)} />
         {/if}
       {:else if r.id === ACOUSTID}
         {#if acoustid?.set}
-          <Item lead="on" name="AcoustID" line={acoustidLine} onclick={() => openThing('connections', ACOUSTID)} />
+          {@const off = sourceOf(ACOUSTID)?.on === false}
+          {@const w = off ? null : stateWord(conn, 'acoustid')}
+          <Item lead={off ? 'off' : (stateTone(w) ?? 'on')} name="AcoustID" line={off ? 'Off' : connectionLine(w, acoustidLine)} tone={stateTone(w)} onclick={() => openThing('connections', ACOUSTID)} />
         {:else}
           <Item name="Add AcoustID" kind="add" onclick={() => openThing('connections', ACOUSTID)} />
         {/if}
       {:else if r.id === BANDCAMP && bandcampShown}
-        <Item lead={bandcampShown.lead} name="Bandcamp" line={bandcampShown.line} onclick={() => openThing('connections', BANDCAMP)} />
+        {@const w = bandcampShown.lead === 'off' ? null : stateWord(conn, 'bandcamp')}
+        <Item lead={stateTone(w) ?? bandcampShown.lead} name="Bandcamp" line={connectionLine(w, bandcampShown.line)} tone={stateTone(w)} onclick={() => openThing('connections', BANDCAMP)} />
+      {:else if plainSourceOf(r.id)}
+        {@const x = plainSourceOf(r.id)!}
+        {@const w = x.on === false ? null : stateWord(conn, x.name)}
+        <Item lead={x.on === false ? 'off' : (stateTone(w) ?? 'on')} name={x.label} line={x.on === false ? 'Off' : connectionLine(w, reachedLine(x.name))} tone={stateTone(w)} onclick={() => openThing('connections', x.name)} />
       {/if}
     {/each}
     {#if background}
@@ -729,9 +805,9 @@
 {#if slskdForm}
   {@const f = slskdForm}
   <!-- The key typed again only to change it: blank keeps the one kept. -->
-  <FormSheet title="slskd" submitLabel="Save" canSubmit={!!f.url.trim() && (!!f.key.trim() || !!slskd?.set)} busy={f.busy} error={f.error} onsubmit={() => saveSlskd(f)} onclose={() => (slskdForm = null)}>
+  <FormSheet title="Soulseek" submitLabel="Save" canSubmit={!!f.url.trim() && (!!f.key.trim() || !!slskd?.set)} busy={f.busy} error={f.error} onsubmit={() => saveSlskd(f)} onclose={() => (slskdForm = null)}>
     <!-- svelte-ignore a11y_autofocus -->
-    <label>Address<input type="url" bind:value={f.url} placeholder="http://slskd:5030" autocomplete="off" spellcheck="false" autofocus /></label>
+    <label>slskd's address<input type="url" bind:value={f.url} placeholder="http://slskd:5030" autocomplete="off" spellcheck="false" autofocus /></label>
     <label>API key<input type="password" bind:value={f.key} placeholder={slskd?.set ? 'Kept' : ''} autocomplete="off" /></label>
     <label>Folder<input bind:value={f.folder} placeholder={SLSKD_FOLDER} autocomplete="off" spellcheck="false" /></label>
   </FormSheet>

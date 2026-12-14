@@ -48,9 +48,15 @@ test('a record with no artist says none, and one with no copy has no format, no 
   assert.equal('added' in view, false);
 });
 
-test('a library\'s key ending in a slash makes no double slash in a path', () => {
-  const copy = { library: 'k/', dir: 'd', format: null, kbps: null, bits: null, rate: null, size: null, added: null, tracks: 1 };
-  assert.equal(listView({ rev: 1, libraries: [], records: [{ ...record, copies: [copy] }] }, null, 0).sources[0].albums[0].path, 'k/d');
+test("a copy's library is its folder's id, no folder (CU17): a device row makes no path of it", () => {
+  const copy = { library: '3', dir: 'd', format: null, kbps: null, bits: null, rate: null, size: null, added: null, tracks: 1 };
+  assert.equal(listView({ rev: 1, libraries: [], records: [{ ...record, copies: [copy] }] }, null, 0).sources[0].albums[0].path, null);
+});
+
+test('a device row names its artists as the server\'s list does, on every row, one too: by name, no id (3a-3)', () => {
+  const rows = [{ ...record, artist: 'A', artists: ['A'] }, { ...record, id: 'al-2', artist: 'A & B', artists: ['A', 'B'] }];
+  const albums = listView({ rev: 1, libraries: [], records: rows }, null, 0).sources[0].albums;
+  assert.deepEqual(albums.map((a) => a.artists), [[{ id: null, name: 'A' }], [{ id: null, name: 'A' }, { id: null, name: 'B' }]]);
 });
 
 test('nothing a viewer may do is offered from the device: those are Cratarr\'s to say', () => {

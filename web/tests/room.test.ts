@@ -58,3 +58,17 @@ test('out of reach: no room line and no floor, and a Want says it needs Cratarr,
   assert.equal(floorRow(null), null);
   assert.equal(wantFailed(null, true), 'Wanting needs Cratarr.');
 });
+
+// SCENARIOS-DC2 PL4, its Settings half: with no floor saved, `GET /api/settings/floor` answers the default (a tenth of the smallest
+// disk the floor reads, at most 200 GB) with `default: true` and its reason (`why`, room.rs DEFAULT_WHY); Settings shows it as the
+// default with its reason. A saved floor always wins, and says neither.
+test('PL4: the floor where none is saved shows as the default, with its reason', () => {
+  const WHY = '10% of the smallest disk it watches';
+  // (a) one 500 GB disk: 50 GB; (b) a 4 TB and a 1 TB disk: 100 GB.
+  assert.deepEqual(floorRow({ gb: 50, free: 387e9, short: false, default: true, why: WHY }), { value: '50 GB', line: `Default · ${WHY} · 387 GB free`, tone: null });
+  assert.deepEqual(floorRow({ gb: 100, free: 2.4e12, short: false, default: true, why: WHY }), { value: '100 GB', line: `Default · ${WHY} · 2.4 TB free`, tone: null });
+  assert.deepEqual(floorRow({ gb: 50, free: null, short: false, default: true, why: WHY }), { value: '50 GB', line: `Default · ${WHY}`, tone: null }, 'free space unread');
+  assert.deepEqual(floorRow({ gb: 50, free: 40e9, short: true, default: true, why: WHY }), { value: '50 GB', line: `Default · ${WHY} · 40 GB free`, tone: 'warn' }, 'short, warned as before');
+  // (c) the upgrade saved 0.17's 200 GB, and an administrator's floor: saved, no default said.
+  assert.deepEqual(floorRow({ gb: 200, free: 387e9, short: false, default: false }), { value: '200 GB', line: '387 GB free', tone: null });
+});

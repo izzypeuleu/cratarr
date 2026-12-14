@@ -1,0 +1,29 @@
+# The 0.19 foundation's "List values split", its guard: every read of a tag's value as written outside the catalogue, by file and
+# call, with its count and why it may be: it plans what to write into the files and must see the frames as they are (writer:), it
+# names, compares or shows the text as written, or reads only fields that list nothing (as written:), it hands what it read to the
+# one rule (splits:), a namesake of no catalogue read (namesake:), or the fixture library's (fixtures:), each with what it is. Read
+# by cratarr-domain's tests/raw_tags.rs (`every_raw_tag_read_outside_the_catalogue_is_listed_with_why`). A new site fails, and a
+# site gone fails until its line is lowered or taken off. Raw is the catalogue's own (crates/store/src/catalogue/), never listed.
+# FILE | CALL | COUNT | WHY (writer: / as written: / splits: / namesake: / fixtures:)
+crates/api/src/api/records.rs | tags::read( | 1 | as written: a track's file sheet, its tags listed as the file holds them
+crates/base/src/app/file_words.rs | named_values( | 1 | writer: a words field's frames, planned to be written (a joined frame is what it rewrites)
+crates/base/src/app/fixes_base.rs | tags::read( | 1 | writer: a fix's tag values before it, what its writes replace (split by fixes.rs's parts_of to propose)
+crates/base/src/app/library.rs | folder_tags( | 1 | as written: a library's naming template judged by the credit as written (a path is named so)
+crates/base/src/app/shelf.rs | album_facts( | 1 | as written: an album's tracks, formats, bitrate and length; no tag of it read
+crates/base/src/source/cratarr.rs | album_facts( | 1 | namesake: the served library's album_facts (songs, format, bitrate, length)
+crates/crates/src/app/crates.rs | track_rows( | 2 | namesake: a playlist's rows (playlists' track_rows)
+crates/gate/src/retag.rs | tags::read( | 1 | as written: a track's BPM tag, which lists nothing
+crates/incoming/src/analysis/batch.rs | tags::read( | 1 | splits: the batch analysis's genres, by the default encoding's words_of
+crates/incoming/src/app/file_facts.rs | named_values( | 1 | writer: a file's facts planned to be written (FIELDS), its frames as they are
+crates/incoming/src/app/file_runs.rs | tags::read( | 1 | writer: a write run's check that a file's fields hold what was written
+crates/incoming/src/app/fixes.rs | tag_values( | 1 | splits: Health's rule fixes, each value by the core's parts with the install's aliases
+crates/incoming/src/app/incoming.rs | album_facts( | 1 | as written: an album's folder and its release group's id; no list field
+crates/incoming/src/app/incoming/replace.rs | tags::read( | 1 | as written: a replaced copy's tags compared with the new copy's, text with text
+crates/playlists/src/app/playlists.rs | track_rows( | 1 | namesake: a playlist's rows
+crates/records/src/app/discogs.rs | album_facts( | 1 | namesake: Discogs' album facts
+crates/records/src/app/discover.rs | album_facts( | 1 | as written: the library's release groups' ids, which Discover compares with
+crates/records/src/app/insights.rs | track_rows( | 2 | splits: Insights' rows, handed with the folder rules to store/src/insights.rs, which splits each field by them
+crates/requests/src/app/intake_card.rs | tags::read( | 1 | as written: an arrival's card, its comment frames read for a Bandcamp link
+crates/requests/src/app/retention.rs | artist_tags_set_aside( | 1 | splits: the artists of files out of sight, through their folder's rules.values
+crates/store/src/insights.rs | .tag( | 5 | splits: a track's title and year as written, its artist line by credit_line over its folder's artists
+crates/store/src/serve/read.rs | album_facts( | 1 | namesake: the served library's album facts (songs, format, bitrate, length)

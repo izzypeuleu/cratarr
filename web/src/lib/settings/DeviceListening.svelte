@@ -4,7 +4,7 @@
   // settings/ListeningPart): a row each with its state, its own page behind it (`thing`) with its sign-in and Disconnect.
   import { backFromThing, openThing } from '../panel.svelte';
   import { forgetHere, keepListenBrainz, lastFmBack, readHere, scrobbling, signInLastFm } from '../scrobbles.svelte';
-  import type { Service } from '../scrobbleDevice';
+  import type { ScrobbleService } from '../scrobbleDevice';
   import { nameThing } from '../settingsSections.svelte';
   import ConfirmSheet from './ConfirmSheet.svelte';
   import Group from './Group.svelte';
@@ -15,7 +15,7 @@
   const NAMES = { listenbrainz: 'ListenBrainz', lastfm: 'Last.fm' } as const;
   const MORE =
     "Every play this device sounds, from Cratarr and from every server you play here, sent from this device to the services you sign in to here, with what starts as now playing. The sign-ins stay on this device: Cratarr's server never has them.\n\nA service that is down gets them later; one that refuses the sign-in stops until you sign in again.";
-  const service = $derived(thing === 'listenbrainz' || thing === 'lastfm' ? (thing as Service) : null);
+  const service = $derived(thing === 'listenbrainz' || thing === 'lastfm' ? (thing as ScrobbleService) : null);
   nameThing(() => (service ? NAMES[service] : null));
 
   readHere();
@@ -23,7 +23,7 @@
   // Back from Last.fm's sign-in (a browser): its token traded for the session.
   lastFmBack().then((e) => e && (error = e));
 
-  const lineOf = (s: Service) => {
+  const lineOf = (s: ScrobbleService) => {
     const h = scrobbling.here[s];
     if (!h) return 'Not signed in on this device';
     if (h.broken) return h.broken;
@@ -47,7 +47,7 @@
 {#if !service}
   <Group title="This device's listening services" more={MORE}>
     {#each Object.entries(NAMES) as [id, name] (id)}
-      {@const s = id as Service}
+      {@const s = id as ScrobbleService}
       {@const h = scrobbling.here[s]}
       {#if h}
         <Item lead={h.broken ? 'bad' : 'on'} {name} line={lineOf(s)} tone={h.broken ? 'bad' : null} onclick={() => openThing('tracking', s)} />

@@ -1,15 +1,16 @@
 {
-  "about": "Decision 0097's one reader test: one record's words as every reader must see them. `library` is what the rest of the library says (another record's file genres; each kind's aliases), `record` the record's inputs by layer (each track's files' tags and AudioMuse's; the services' words; what is set by hand), `expect.words` the album view's `words`, `expect.crates` the tracks each word's crate holds. The server's words store and the page's tests check theirs against it.",
+  "about": "Decision 0097's one reader test: one record's words as every reader must see them. `library` is what the rest of the library says (another record's file genres; each kind's aliases), `record` the record's inputs by layer (each track's files' tags and AudioMuse's styles with their scores; the services' words; what is set by hand), `expect.words` the album view's `words`, `expect.crates` the tracks each word's crate holds. The server's words store and the page's tests check theirs against it. Sorted as GEN sorts (amended 0097): a word of the 26 is a genre, a word a caller names a genre or style (another file's GENRE here) a style, the rest tags; AudioMuse's style rises to the record by its average score over the heard tracks, but its genres and styles count only for a record no other source gives a genre (FINDINGS-SF, Q-SF-c): Discogs' Religious here, so its Dub Techno is no word of this record, and Dance, its link, goes with it. A style linked to exactly one genre gives it, after the merge, at the record and each track, naming no source; a blend linked to several (Dub) gives none (GEN.64): `library.genres_file` is the map they are read by (the scenarios' fixture map), so an edit of the shipped links changes nothing here.",
   "library": {
-    "genres": ["Techno"],
+    "genres": ["Techno", "Dub Techno"],
+    "genres_file": "server/rules/tests/genres-fixture.json",
     "aliases": { "genre": [{ "to": "Hip Hop", "from": ["rap", "hiphop"] }] }
   },
   "record": {
     "id": "al-1",
     "tracks": [
-      { "id": "t1", "genre": ["Dub"], "style": [], "mood": ["melancholic", "religious"], "tag": [], "heard": true, "heard_styles": ["dub techno"], "heard_moods": ["relaxed"] },
-      { "id": "t2", "genre": ["Dub", "Hip-Hop"], "style": [], "mood": [], "tag": [], "heard": true, "heard_styles": ["dub techno"], "heard_moods": ["relaxed"] },
-      { "id": "t3", "genre": ["Dub"], "style": [], "mood": [], "tag": [], "heard": true, "heard_styles": ["ambient dub"], "heard_moods": ["sad"] }
+      { "id": "t1", "genre": ["Dub"], "style": [], "mood": ["melancholic", "religious"], "tag": [], "heard": true, "heard_styles": [["dub techno", 0.6]], "heard_moods": ["relaxed"] },
+      { "id": "t2", "genre": ["Dub", "Hip-Hop"], "style": [], "mood": [], "tag": [], "heard": true, "heard_styles": [["dub techno", 0.6]], "heard_moods": ["relaxed"] },
+      { "id": "t3", "genre": ["Dub"], "style": [], "mood": [], "tag": [], "heard": true, "heard_styles": [["ambient dub", 0.5]], "heard_moods": ["sad"] }
     ],
     "said": [
       { "source": "discogs", "word": "Religious", "raw_kind": "style", "weight": 1.0 },
@@ -22,28 +23,33 @@
   "expect": {
     "words": {
       "kinds": [
-        { "kind": "genre", "hand": false, "words": [{ "word": "Dub", "sources": ["files", "discogs"] }] },
-        { "kind": "style", "hand": false, "words": [{ "word": "dub techno", "sources": ["audiomuse"] }, { "word": "Religious", "sources": ["discogs"] }] },
-        { "kind": "mood", "hand": false, "words": [{ "word": "relaxed", "sources": ["audiomuse"] }] },
-        { "kind": "tag", "hand": false, "words": [{ "word": "dark", "sources": ["lastfm"] }] }
+        { "kind": "genre", "hand": false, "words": [{ "word": "Religious", "sources": ["discogs"] }] },
+        { "kind": "style", "hand": false, "words": [{ "word": "Dub", "sources": ["files", "discogs"] }] },
+        { "kind": "mood", "hand": false, "words": [{ "word": "Relaxed", "sources": ["audiomuse"] }] },
+        { "kind": "tag", "hand": false, "words": [{ "word": "Dark", "sources": ["lastfm"] }] }
       ],
       "tracks": [
-        { "id": "t1", "kinds": [{ "kind": "tag", "hand": false, "words": [{ "word": "dark", "sources": ["lastfm"] }, { "word": "melancholic", "sources": ["files"] }] }] },
-        { "id": "t2", "kinds": [{ "kind": "genre", "hand": false, "words": [{ "word": "Dub", "sources": ["files", "discogs"] }, { "word": "Hip Hop", "sources": ["files"] }] }] },
+        { "id": "t1", "kinds": [{ "kind": "tag", "hand": false, "words": [{ "word": "Dark", "sources": ["lastfm"] }, { "word": "Melancholic", "sources": ["files"] }] }] },
+        { "id": "t2", "kinds": [{ "kind": "genre", "hand": false, "words": [{ "word": "Religious", "sources": ["discogs"] }, { "word": "Hip Hop", "sources": ["files"] }] }] },
         {
           "id": "t3",
           "kinds": [
-            { "kind": "style", "hand": false, "words": [{ "word": "dub techno", "sources": ["audiomuse"] }, { "word": "Religious", "sources": ["discogs"] }, { "word": "ambient dub", "sources": ["audiomuse"] }] },
-            { "kind": "mood", "hand": false, "words": [{ "word": "sad", "sources": ["audiomuse"] }] }
+            { "kind": "mood", "hand": false, "words": [{ "word": "Sad", "sources": ["audiomuse"] }] },
+            { "kind": "tag", "hand": false, "words": [{ "word": "Dark", "sources": ["lastfm"] }, { "word": "Ambient Dub", "sources": ["audiomuse"] }] }
           ]
         }
       ]
     },
     "crates": {
-      "genre:dub": ["t1", "t2", "t3"],
+      "genre:religious": ["t1", "t2", "t3"],
       "genre:hip hop": ["t2"],
-      "style:religious": ["t1", "t2", "t3"],
-      "style:ambient dub": ["t3"],
+      "genre:dub": [],
+      "genre:electronic": [],
+      "genre:reggae": [],
+      "genre:dance": [],
+      "style:dub": ["t1", "t2", "t3"],
+      "style:dub techno": [],
+      "tag:ambient dub": ["t3"],
       "mood:relaxed": ["t1", "t2"],
       "mood:melancholic": [],
       "tag:melancholic": ["t1"],

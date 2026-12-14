@@ -15,7 +15,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { Readable, Writable } = require('node:stream');
-const { buildOf, ownPage } = require('./page');
+const { buildOf, healthOf, ownPage } = require('./page');
+const { WEB_PREFERENCES } = require('./window');
 
 /** The shell's own settings: the server, the window's place. */
 const SETTINGS = path.join(app.getPath('userData'), 'settings.json');
@@ -59,6 +60,8 @@ const settings = readSettings();
 const origin = originOf(settings.server);
 /** Cratarr's page as its health check last told it (`web`: its release and build), kept for the next start. */
 let told = buildOf(settings.serverPage);
+/** The kind of health answer last said to be unknown (its status and keys), so it is said once, not every ten minutes. */
+let unknownHealth = null;
 /** The app's own copy of the page (copy-page.js put it there). */
 const page = ownPage(app.isPackaged ? path.join(process.resourcesPath, 'page') : path.join(__dirname, 'page'), () => told);
 
@@ -161,10 +164,18 @@ async function hearPage() {
   if (!origin) return;
   try {
     const answer = await net.fetch(`${origin}/api/health`, { bypassCustomProtocolHandlers: true, signal: AbortSignal.timeout(8_000) });
-    const body = await answer.json();
-    if (body?.status !== 'ok' || typeof body.playlists !== 'number') return;
+    const body = await answer.json().catch(() => null);
+    const health = healthOf(body);
+    if (!health) {
+      // Said once per kind of answer, never its values: an answer the app does not know leaves the page it was told before.
+      const kind = `${answer.status} ${body && typeof body === 'object' ? Object.keys(body).sort().join(',') : typeof body}`;
+      if (kind !== unknownHealth) console.warn(`Cratarr's health check answered in a way this app does not know (${kind}): its page's build not taken`);
+      unknownHealth = kind;
+      return;
+    }
+    unknownHealth = null;
     page.reached();
-    const web = buildOf(body.web);
+    const web = health.web;
     if (JSON.stringify(web) === JSON.stringify(told)) return;
     told = web;
     writeSettings({ serverPage: web });
@@ -268,11 +279,7 @@ function createWindow() {
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
-      contextIsolation: true,
-      sandbox: true,
-      nodeIntegration: false,
-      backgroundThrottling: false,
-      spellcheck: false,
+      ...WEB_PREFERENCES,
       additionalArguments: [`--cratarr-desktop=${app.getVersion()}`, `--cratarr-desktop-name=${os.hostname()}`],
     },
   });
@@ -330,8 +337,9 @@ ipcMain.handle('connect', async (event, address) => {
   if (!chosen) return false;
   try {
     const answer = await fetch(`${chosen}/api/health`, { signal: AbortSignal.timeout(8_000) });
+    // Cratarr as the app knows it everywhere (page.js healthOf): its status and its install's id.
     const body = await answer.json();
-    if (body?.status !== 'ok' || typeof body.playlists !== 'number') return false;
+    if (!healthOf(body)) return false;
   } catch {
     return false;
   }

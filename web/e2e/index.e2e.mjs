@@ -1,9 +1,11 @@
+// e2e: stand-in (it drives the stand-in through its own address or reads the stand-in's own data: a real Cratarr has neither)
 // The library on a device in a real browser: index.wasm as Vite serves it, IndexedDB and the door, on the rules crate's own bytes
 // (e2e/standin.mjs). Each account's apart, the first seconds left alone, and with Cratarr gone a page reads what is kept, and a crate
 // is what the device answers.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { device, inModule, PAGE, signIn } from './browser.mjs';
+import { vector } from './standin.mjs';
 
 const SYNC = '/src/lib/deviceSync.svelte.ts';
 const API = '/src/lib/api.ts';
@@ -67,7 +69,8 @@ test('a start leaves its first seconds alone, then the index, the sounds and the
     db.close();
     return { index: indexBytes.length, indexRev: index.rev, sounds: soundsBytes.length, soundsRev: sounds.rev, coversRev: covers.rev };
   });
-  assert.deepEqual(kept, { index: 921, indexRev: 5, sounds: 45, soundsRev: 5, coversRev: 5 });
+  // Kept as served: the rules crate's own vectors' bytes (their sizes move with the index's format, the vectors with it).
+  assert.deepEqual(kept, { index: vector('whole.bin').length, indexRev: 5, sounds: vector('sounds.bin').length, soundsRev: 5, coversRev: 5 });
   assert.equal(await coversHeld(d.page, 'ann'), 2);
 });
 
@@ -97,7 +100,9 @@ test('Cratarr gone: the Crates page, a crate and a Sounds like are what this dev
     const like = await m.crateRows('like:tr-100@10', 0, 20, undefined, undefined, undefined, { order: 'own' });
     return { crates: list.map((c) => [c.id, c.counts]), rows: rows.rows.map((r) => r.id), like: like.rows.map((r) => r.id) };
   });
-  assert.deepEqual(said, { crates: [['hearted', { all: 5, only: 2, none: 3 }]], rows: ['tr-102', 'tr-101'], like: ['tr-100', 'tr-101', 'tr-104', 'tr-102', 'tr-103'] });
+  // A track's Sounds like leaves out its own record (SL1: First Light's tr-100 and tr-101), closest first: tr-103, the one heard,
+  // then the two with no sound.
+  assert.deepEqual(said, { crates: [['hearted', { all: 5, only: 2, none: 3 }]], rows: ['tr-102', 'tr-101'], like: ['tr-103', 'tr-104', 'tr-102'] });
   const picked = await inModule(d.page, API, (m) => m.radioNext({ mode: 'similar', seed: ['tr-101'], exclude: ['tr-101'], last: 'tr-101', count: 5 }));
   assert.deepEqual(picked.tracks, [], 'nothing downloaded here: nothing, and no word');
 });

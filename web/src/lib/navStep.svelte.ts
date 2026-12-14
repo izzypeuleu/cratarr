@@ -29,13 +29,15 @@ function run() {
 }
 
 /** A step: what it leaves let go of when where it goes shows. Called before the move (a tap's), or with `moved` after
- *  it (a page changed, back taken); `until`: the address it goes to, when it takes more than one move. */
-export function leaveOnArrival(leave: Leave, moved = false, until?: string) {
-  pending = arm(pending, leave, untrack(asked), Date.now(), moved, until);
+ *  it (a page changed, back taken); `until`: the address it goes to, when it takes more than one move; `goes`: the panel
+ *  it opens, where it says (a search's result): one showing already lets go within STILL_MS, nothing having moved. */
+export function leaveOnArrival(leave: Leave, moved = false, until?: string, goes?: string) {
+  pending = arm(pending, leave, untrack(asked), Date.now(), moved, until, goes);
   navPlace.layerHeld = !!pending.leave.layer;
   clearTimeout(timer);
   timer = setTimeout(() => untrack(run), MOVE_MS + 50);
   if (moved) untrack(run);
+  else if (goes !== undefined) setTimeout(() => untrack(run), STILL_MS);
 }
 /** How soon a step that moved nothing (what it opens shows already: an album viewed under the player) lets the player
  *  go all the same. */

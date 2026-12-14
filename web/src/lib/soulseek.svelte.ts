@@ -1,7 +1,7 @@
 // Soulseek in Cratarr (decision 0099 and its amendment; the owner, 2026-11-03: on the Requests page, a fetcher beside
 // Lidarr, never reading Lidarr's Wanted): the requests approved in Cratarr, as it searches and fetches them, read while the list shows (often while a search or a fetch is under way), and the
 // administrator's calls on them. Administrators' only, as the server's routes are.
-import { approveSoulseek, clearSoulseekPlaced, dropSoulseekItem, getSoulseek, soulseekNow } from './api';
+import { approveSoulseek, dropSoulseekItem, getSoulseek, soulseekNow, soulseekTrack } from './api';
 import type { SoulseekView } from './soulseekRules';
 import { toast } from './toast.svelte';
 
@@ -16,7 +16,9 @@ export function loadSoulseek() {
 export const fetchFound = (items: { id: string; folder?: number }[]) => approveSoulseek(items).then(took, (e) => toast.fail(e, "They weren't fetched"));
 /** Searched now, whatever its wait. */
 export const searchSoulseekNow = (id: string) => soulseekNow(id).then(took, (e) => toast.fail(e, "It isn't being searched"));
+/** A refused track taken by hand (SKR3.3). */
+export const takeSoulseekTrack = (id: string, disc: number, position: number) => soulseekTrack(id, disc, position, 'take').then(took, (e) => toast.fail(e, "It wasn't taken"));
+/** A refused track's copy let go, another looked for (SKR3.7). */
+export const letGoSoulseekTrack = (id: string, disc: number, position: number) => soulseekTrack(id, disc, position, 'letgo').then(took, (e) => toast.fail(e, "It wasn't let go"));
 /** Out of the list. */
 export const dropSoulseek = (id: string) => dropSoulseekItem(id).then(took, (e) => toast.fail(e, "It wasn't taken out"));
-/** Those placed in Incoming cleared from the list. */
-export const clearPlaced = () => clearSoulseekPlaced().then(took, (e) => toast.fail(e, "They weren't cleared"));

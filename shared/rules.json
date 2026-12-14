@@ -269,5 +269,251 @@
         }
       ]
     }
-  ]
+  ],
+  "level": {
+    "about": "Levelling (decision 0035; SCENARIOS-TP18): a track's level, decided at its start and held to its end. rules::level; the page (rules.wasm) and the app (rules-ffi) check theirs against these rows.",
+    "unknown_db": -6.0,
+    "switch_ms": 1000,
+    "level": [
+      {
+        "row": "L1",
+        "album_wise": false,
+        "track": -3.27,
+        "album": -5.0,
+        "unknown": "typical",
+        "factor": 0.686277878411,
+        "shown_db": -3.3,
+        "known": true
+      },
+      {
+        "row": "L2",
+        "album_wise": true,
+        "track": -3.27,
+        "album": -5.0,
+        "unknown": "typical",
+        "factor": 0.56234132519,
+        "shown_db": -5.0,
+        "known": true
+      },
+      {
+        "row": "L3",
+        "album_wise": true,
+        "track": null,
+        "album": null,
+        "unknown": "typical",
+        "factor": 0.501187233627,
+        "shown_db": -6.0,
+        "known": false
+      },
+      {
+        "row": "L4",
+        "album_wise": true,
+        "track": null,
+        "album": null,
+        "unknown": "untouched",
+        "factor": 1.0,
+        "shown_db": 0.0,
+        "known": false
+      },
+      {
+        "row": "L5",
+        "album_wise": false,
+        "track": null,
+        "album": -4.0,
+        "unknown": "typical",
+        "factor": 0.501187233627,
+        "shown_db": -6.0,
+        "known": false
+      },
+      {
+        "row": "L6",
+        "album_wise": true,
+        "track": null,
+        "album": -4.0,
+        "unknown": "typical",
+        "factor": 0.63095734448,
+        "shown_db": -4.0,
+        "known": true
+      },
+      {
+        "row": "L7",
+        "album_wise": true,
+        "track": -2.0,
+        "album": 0.0,
+        "unknown": "typical",
+        "factor": 1.0,
+        "shown_db": 0.0,
+        "known": true
+      },
+      {
+        "row": "L8",
+        "album_wise": false,
+        "track": 2.0,
+        "album": null,
+        "unknown": "typical",
+        "factor": 1.0,
+        "shown_db": 0.0,
+        "known": true
+      },
+      {
+        "row": "L9",
+        "album_wise": true,
+        "track": null,
+        "album": null,
+        "unknown": "typical",
+        "factor": 0.501187233627,
+        "shown_db": -6.0,
+        "known": false
+      },
+      {
+        "row": "L10",
+        "album_wise": false,
+        "track": -1.58,
+        "album": null,
+        "unknown": "untouched",
+        "factor": 0.83368118462,
+        "shown_db": -1.6,
+        "known": true
+      },
+      {
+        "row": "L11",
+        "album_wise": true,
+        "track": -2.0,
+        "album": null,
+        "unknown": "typical",
+        "factor": 0.794328234724,
+        "shown_db": -2.0,
+        "known": true
+      }
+    ],
+    "turned_down": [
+      {
+        "row": "T1",
+        "gain": -3.27,
+        "peak": 0.9,
+        "down": -3.27
+      },
+      {
+        "row": "T2",
+        "gain": 4.0,
+        "peak": 0.8,
+        "down": 0.0
+      },
+      {
+        "row": "T3",
+        "gain": -1.0,
+        "peak": 1.2,
+        "down": -1.58
+      },
+      {
+        "row": "T4",
+        "gain": 2.0,
+        "peak": null,
+        "down": 0.0
+      },
+      {
+        "row": "T5",
+        "gain": -7.5,
+        "peak": 0.0,
+        "down": -7.5
+      },
+      {
+        "row": "T6",
+        "gain": null,
+        "peak": 0.9,
+        "down": null
+      }
+    ],
+    "album_wise": [
+      {
+        "row": "A1",
+        "album": "a",
+        "prev": {
+          "album": "a",
+          "lane": false
+        },
+        "next": {
+          "album": "x",
+          "lane": false
+        },
+        "shuffled": false,
+        "in_order": true
+      },
+      {
+        "row": "A2",
+        "album": "a",
+        "prev": null,
+        "next": {
+          "album": "a",
+          "lane": false
+        },
+        "shuffled": false,
+        "in_order": true
+      },
+      {
+        "row": "A3",
+        "album": "a",
+        "prev": {
+          "album": "a",
+          "lane": true
+        },
+        "next": {
+          "album": "a",
+          "lane": true
+        },
+        "shuffled": false,
+        "in_order": false
+      },
+      {
+        "row": "A4",
+        "album": "a",
+        "prev": {
+          "album": "a",
+          "lane": false
+        },
+        "next": {
+          "album": "a",
+          "lane": false
+        },
+        "shuffled": true,
+        "in_order": false
+      },
+      {
+        "row": "A5",
+        "album": "",
+        "prev": null,
+        "next": {
+          "album": "",
+          "lane": false
+        },
+        "shuffled": false,
+        "in_order": false
+      },
+      {
+        "row": "A5b",
+        "album": null,
+        "prev": null,
+        "next": {
+          "album": null,
+          "lane": false
+        },
+        "shuffled": false,
+        "in_order": false
+      },
+      {
+        "row": "A6",
+        "album": "a",
+        "prev": {
+          "album": "x",
+          "lane": false
+        },
+        "next": {
+          "album": "y",
+          "lane": false
+        },
+        "shuffled": false,
+        "in_order": false
+      }
+    ]
+  }
 }

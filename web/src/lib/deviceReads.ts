@@ -2,54 +2,22 @@
 // that a page cannot tell one from the other. Pure. What Cratarr says and the index does not hold is left as a list with nothing to
 // say would leave it: what the viewer may do with a copy (nothing, with Cratarr away), a record's own tags, plays, words, verdicts.
 // The rows say which copy plays by their order (`copy_for` stays the server's); lib/copiesRule reads the rest.
-import type { AlbumCopy, AlbumsSource, AlbumsView, AlbumView, ArtistView, LibraryInfo, ListedAlbum, PlaylistRow, SearchKind, ServerSearch } from './api';
+import type { AlbumCopy, AlbumsSource, AlbumsView, AlbumView, ArtistView, LibraryInfo, ListedAlbum, PlaylistRow, SearchKind, SearchAnswer } from './api';
 
-/** Rows as the rules crate writes them (server/rules/src/index/read.rs). */
-export type LibraryRow = { id: number; key: string; name: string; kind: 'main' | 'own' | 'incoming'; order: number; colour: string | null; owner: string | null };
-export type CopyRow = { library: string; dir: string; format: string | null; kbps: number | null; bits: number | null; rate: number | null; size: number | null; added: number | null; tracks: number };
-export type RecordRow = {
-  id: string;
-  title: string;
-  sort: string;
-  artist: string;
-  artists: string[];
-  year: number | null;
-  original_year: number | null;
-  added: number | null;
-  kind: string | null;
-  secondary: string[];
-  genres: string[];
-  whole_tracks: number | null;
-  tracks: number;
-  seconds: number | null;
-  copies: CopyRow[];
-};
-export type TrackRow = {
-  id: string;
-  disc: number | null;
-  number: number | null;
-  title: string;
-  artist: string | null;
-  line: string;
-  seconds: number | null;
-  year: number | null;
-  bpm: number | null;
-  born: number | null;
-};
-export type ListRows = { rev: number; libraries: LibraryRow[]; records: RecordRow[] };
-export type RecordRows = { record: RecordRow; tracks: TrackRow[] };
-/** A track with its record, where it is listed without it. */
-type OfRecord = TrackRow & { record: string; album: string };
-/** An artist's panel as the index answers it: who they are (an index from before W10 says neither), their records and tracks. */
-export type ArtistRows = { id?: string; name?: string; albums: RecordRow[]; appears_on: RecordRow[]; tracks: OfRecord[] };
-/** What found a row: its own name, or what else it goes under. */
-type FoundOn = 'name' | 'artist';
-type FoundArtist = { id: string; name: string; records: number; score: number };
-type FoundRecord = { id: string; title: string; artist: string; year: number | null; score: number; on: FoundOn };
-type FoundTrack = OfRecord & { score: number; on: FoundOn };
-type Found<T> = { total: number; rows: T[] };
-/** Only the kinds asked. */
-export type FoundRows = { artists?: Found<FoundArtist>; records?: Found<FoundRecord>; tracks?: Found<FoundTrack> };
+/** Rows as the rules crate writes them (server/rules/src/index/read.rs, find.rs), its types (rules::index::answers), which a
+ *  rules test reads every answer back as with nothing over. */
+import type { IndexLibrary as LibraryRow } from './generated/IndexLibrary';
+import type { IndexCopy as CopyRow } from './generated/IndexCopy';
+import type { IndexRecord as RecordRow } from './generated/IndexRecord';
+import type { IndexTrack as TrackRow } from './generated/IndexTrack';
+import type { IndexFoundArtist as FoundArtist } from './generated/IndexFoundArtist';
+import type { IndexFoundRecord as FoundRecord } from './generated/IndexFoundRecord';
+import type { IndexFoundTrack as FoundTrack } from './generated/IndexFoundTrack';
+import type { ListRows } from './generated/ListRows';
+import type { RecordRows } from './generated/RecordRows';
+import type { ArtistRows } from './generated/ArtistRows';
+import type { FoundRows } from './generated/FoundRows';
+export type { LibraryRow, CopyRow, RecordRow, TrackRow, ListRows, RecordRows, ArtistRows, FoundRows };
 
 /** Cratarr's own library, the one an index holds, as the pages name it. */
 export const OWN = 'cratarr';
@@ -58,7 +26,7 @@ const YOUR_MUSIC = 'Your music';
 
 function infoOf(l: LibraryRow, account: string | null): LibraryInfo {
   const mine = l.owner !== null && l.owner === account;
-  return { id: l.key, name: mine ? YOUR_MUSIC : l.name, kind: l.kind, fetcher: null, owner: l.owner, mine, colour: l.colour, quality: 'none', seen: true };
+  return { id: l.key, name: mine ? YOUR_MUSIC : l.name, kind: l.kind, fetcher: null, owner: l.owner, mine, colour: l.colour, quality: 'none', seen: true, seen_why: null, naming: null };
 }
 
 const copyOf = (c: CopyRow, at: number): AlbumCopy => ({
@@ -86,14 +54,16 @@ function listedOf(r: RecordRow): ListedAlbum {
     artist: r.artist || null,
     year: r.year,
     added: r.added,
-    path: plays ? `${plays.library.replace(/\/+$/, '')}/${plays.dir}` : null,
+    // A copy's library is its folder's id (CU17), no folder: the device knows no path.
+    path: null,
     tracks: r.tracks,
     format: plays?.format ?? null,
     bitrate_kbps: plays?.kbps ?? null,
     duration_secs: r.seconds,
     tags: [],
     copies: r.copies.map(copyOf),
-    ...(r.artists.length > 1 ? { artists: r.artists } : {}),
+    // As the server's list (3a-3): every row, one artist too; the index has their names alone.
+    artists: r.artists.map((name) => ({ id: null, name })),
     type: r.kind,
     secondary: r.secondary,
     ...(r.whole_tracks === null ? {} : { whole_tracks: r.whole_tracks }),
@@ -205,8 +175,8 @@ const trackFound = (t: FoundTrack) => ({
 });
 
 /** A search's answer from what the index found. `top`, as Cratarr's, on the first page alone. */
-export function foundView(rows: FoundRows, q: string, offset: number): ServerSearch {
-  const groups: ServerSearch['groups'] = {};
+export function foundView(rows: FoundRows, q: string, offset: number): SearchAnswer {
+  const groups: SearchAnswer['groups'] = {};
   if (rows.artists) groups.artist = { total: rows.artists.total, items: rows.artists.rows.map(artistFound) };
   if (rows.records) groups.album = { total: rows.records.total, items: rows.records.rows.map(recordFound) };
   if (rows.tracks) groups.track = { total: rows.tracks.total, items: rows.tracks.rows.map(trackFound) };

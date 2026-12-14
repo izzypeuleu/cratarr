@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const { emptyLine, sectionPlace } = await import('../src/lib/recordNotHad.ts');
+const { emptyLine, sectionPlace } = await import('../src/lib/recordPage.ts');
 const { artistLine, nothingBy, recordsTitle, recordsWord } = await import('../src/lib/recordTypeRules.ts');
 const { when } = await import('../src/lib/settings/when.ts');
 
@@ -59,16 +59,20 @@ test('a read that ended with nothing to show and nothing failed leaves no sectio
   assert.notEqual(sectionPlace({ no_list: [{ source: 'musicbrainz', said: 'unanswered' }] }, 0, when), null);
 });
 
-test('Not in your library: the loader naming the read, its rows, or why; asked again by lookAgainAfter until it is read', () => {
-  assert.match(body, /const missingPlace = \$derived\(searching \? \(missingShown\.length \? 'rows' : null\) : missing && sectionPlace\(missing, missingShown\.length\)\);/);
+test('Not in your library: the loader naming the read, its rows, or why; asked again when the stream tells the artist (LVA.4), never by a timer', () => {
+  // LK.D4 (changed by design): a name no artist here has says the server's words in the section's place.
+  // 0.19.2: a list its own funnel empties says so (FILTERED), its funnel kept in sight; otherwise as before.
+  assert.match(body, /: \(refused \?\? \(filtersOn\(ARTIST_MISSING\) && missingHit\.length && !missingShown\.length \? FILTERED : missing && sectionPlace\(missing, missingShown\.length\)\)\),/);
   assert.match(
     body,
-    /\{#if missingPlace\}\s*<section aria-label="Not in your library">\s*<SectionHead title="Not in your library" \/>\s*\{#if missingPlace === 'rows'\}[\s\S]*?\{:else if 'reading' in missingPlace\}<PageLoading held=\{false\}><p class="opening">\{missingPlace\.reading\}<\/p><\/PageLoading>\{:else\}<p class="empty">\{missingPlace\.line\}<\/p>\{\/if\}\s*<\/section>\s*\{\/if\}/,
+    /\{#if missingPlace\}\s*<section aria-label="Not in your library">\s*<SectionHead title="Not in your library" onfilter=\{funnel\(ARTIST_MISSING, missingHit\.length > 0\)\} filters=\{filtersOn\(ARTIST_MISSING\)\} \/>\s*\{#if missingPlace === 'rows'\}[\s\S]*?\{:else if 'reading' in missingPlace\}<PageLoading held=\{false\}><p class="opening">\{missingPlace\.reading\}<\/p><\/PageLoading>\{:else\}<p class="empty">\{missingPlace\.line\}<\/p>\{\/if\}\s*<\/section>\s*\{\/if\}/,
   );
-  assert.match(body, /if \(r\.looking\) t = window\.setTimeout\(\(\) => ask\(n \+ 1\), lookAgainAfter\(n\)\);/);
-  assert.match(body, /void ask\(0\);/);
-  assert.doesNotMatch(body, /ask\(5\)|left > 0/, 'no last ask');
-  assert.match(source('api.ts'), /quietly<\{ albums: MissingAlbum\[\]; looking: boolean \} & ListRead>\(`\/api\/artists\/missing/);
+  // LVA.4 (changed by design): the poll goes; the read's end is told live.
+  assert.match(body, /const stop = on<Changed>\('changed', \(c\) => namesArtist\(c, told\) && void ask\(\)\);/);
+  assert.doesNotMatch(body, /setTimeout\(\(\) => ask|lookAgainAfter/, 'no timer');
+  assert.match(source('api.ts'), /quietly<ArtistMissing>\(`\/api\/artists\/missing/);
+  // The answer: its rows, whose they are, and the read's state (ListRead's looking, reading, no_list), as the server's type says.
+  assert.match(source('generated/ArtistMissing.ts'), /albums: Array<MissingAlbum>,[\s\S]*?artist\?: string, looking: boolean, reading\?: string, no_list\?: Array<NoList>, \};/);
 });
 
 test('the recommendations: the loader naming the read, their artists, or why; asked again by lookAgainAfter until they are read', () => {
@@ -79,7 +83,8 @@ test('the recommendations: the loader naming the read, their artists, or why; as
   );
   assert.match(related, /if \(r\.looking\) timer = setTimeout\(look, lookAgainAfter\(n\+\+\)\);/);
   assert.doesNotMatch(related, /TRIES|AGAIN_MS/, 'no last ask');
-  assert.match(source('api.ts'), /quietly<\{ artists: RelatedArtist\[\]; looking: boolean \} & ListRead>\(`\/api\/artists\/related/);
+  assert.match(source('api.ts'), /quietly<RelatedAnswer>\(`\/api\/artists\/related/);
+  assert.match(source('generated/RelatedAnswer.ts'), /export type RelatedAnswer = \{ artists: Array<Related>, looking: boolean, reading\?: string, no_list\?: Array<NoList>, \};/);
 });
 
 test("an artist page's sections never hold it: the page shows at once, what is read follows in its place", () => {
@@ -110,7 +115,7 @@ test('SB5.2: "Nothing by X on this server." only when there is nothing anywhere'
   assert.equal(nothingBy({ ...nothing, missing: { looking: false }, rows: 0 }), true, '(d) read with none, no source failing');
   assert.equal(nothingBy({ ...nothing, missing: { looking: false, no_list: [{ source: 'musicbrainz', said: 'unanswered' }] } as never, rows: 0 }), true, '(e) read with none, MusicBrainz unanswered');
   assert.equal(nothingBy({ ...nothing, had: 1, missing: { looking: false }, rows: 0 }), false, 'something had');
-  assert.match(body, /\{:else if nothingBy\(\{ had: albums\.length, appears: appearsOn\.length, top: !!top, missing, rows: missingShown\.length \}\)\}\n {2}<p class="empty">Nothing by \{name\} on this server\.<\/p>/);
+  assert.match(body, /\{:else if nothingBy\(\{ had: albums\.length, appears: appearsOn\.length, top: !!top, missing, rows: missingHit\.length \}\)\}\n {2}<p class="empty">Nothing by \{name\} on this server\.<\/p>/);
   // (e): after the section's why line, as today's order.
   assert.ok(body.indexOf('{#if missingPlace}') < body.indexOf('Nothing by {name} on this server.'), 'after the section');
 });
@@ -121,5 +126,5 @@ test("SB5.3: the header's word and the section's heading are one rule", () => {
     assert.ok(artistLine(types, 1, null).startsWith(`${types.length} ${word}`), `${types}: ${word}`);
     assert.equal(recordsTitle(types).toLowerCase(), `${word.toLowerCase()}s`);
   }
-  assert.match(body, /\{@const heading = recordsTitle\(albumsShown\.map\(\(a\) => a\.type\)\)\}/, 'the section heading over the records shown');
+  assert.match(body, /\{@const heading = recordsTitle\(\(albumsShown\.length \? albumsShown : albums\)\.map\(\(a\) => a\.type\)\)\}/, 'the section heading over the records shown (all of them where the filter leaves none)');
 });

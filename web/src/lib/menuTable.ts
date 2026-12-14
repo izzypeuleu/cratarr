@@ -5,7 +5,7 @@
 
 import { recordWord } from './recordTypeRules';
 
-export type MenuKind = 'track' | 'album' | 'artist' | 'playlist' | 'crate' | 'genre' | 'queue' | 'selection' | 'bandcamp';
+export type MenuKind = 'track' | 'album' | 'artist' | 'label' | 'playlist' | 'crate' | 'queue' | 'selection' | 'bandcamp';
 
 /** 0058's groups, B to H; A is the large actions. `library` is Change's second card (an album's library's own),
  *  `discover` Discover's own card (Want, Not interested; decisions 0070 and 0071), `extra` what a list's own items
@@ -16,6 +16,7 @@ export type EntryId =
   | 'view'
   | 'goAlbum'
   | 'goArtist'
+  | 'goLabel'
   | 'goGenre'
   | 'soundsLike'
   | 'otherVersions'
@@ -24,6 +25,7 @@ export type EntryId =
   | 'rating'
   | 'excludeEverywhere'
   | 'excludeArtist'
+  | 'excludeLabel'
   | 'notInCrate'
   | 'addToPlaylist'
   | 'pin'
@@ -52,7 +54,6 @@ export type EntryId =
   | 'serverCover'
   | 'devicePicture'
   | 'albumPicture'
-  | 'adjustBpm'
   | 'betterCopy'
   | 'alwaysAccept'
   | 'repair'
@@ -77,14 +78,17 @@ export type MenuCard = { group: MenuGroupId; entries: readonly EntryId[]; label?
 type Kind = { actions: readonly string[]; cards: readonly MenuCard[] };
 
 /** The large actions' names in their order (0058's A): a menu shows the ones that apply. */
-const PLAY = ['Play', 'Resume', 'Shuffle', 'Play next', 'Add to queue', 'Ask to play next', 'Ask to add to queue', 'Start radio'];
+/** Resume's name (decision 0030): the page's own large action beside Play, a record's too until the server sends it. */
+export const RESUME = 'Resume';
+const PLAY = ['Play', RESUME, 'Shuffle', 'Play next', 'Add to queue', 'Ask to play next', 'Ask to add to queue', 'Start radio'];
 
 export const MENUS: Record<MenuKind, Kind> = {
   track: {
-    // A queue row's own: Play now, and Play next moving it (or "Play again next", a copy, where it cannot move).
-    actions: ['Play now', 'Play next', 'Play again next', 'Add to queue', 'Ask to play next', 'Ask to add to queue', 'Start radio'],
+    // A queue row's own: Play now, and Play next moving it (or "Play again next", a copy, where it cannot move). From a list:
+    // Play from here, the list from that track (a row's tap plays the track alone, decision 0033 amended).
+    actions: ['Play now', 'Play from here', 'Play next', 'Play again next', 'Add to queue', 'Ask to play next', 'Ask to add to queue', 'Start radio'],
     cards: [
-      { group: 'go', entries: ['goAlbum', 'goArtist', 'goGenre', 'soundsLike', 'otherVersions'] },
+      { group: 'go', entries: ['goAlbum', 'goArtist', 'goLabel', 'goGenre', 'soundsLike', 'otherVersions'] },
       { group: 'discover', entries: ['discover'] },
       // Its artists too (0.10, decision 0083): each credited one out everywhere, or out of the crate it is opened in.
       { group: 'feel', entries: ['favourite', 'excludeEverywhere', 'excludeArtist', 'notInCrate'] },
@@ -93,22 +97,24 @@ export const MENUS: Record<MenuKind, Kind> = {
       { group: 'know', entries: ['info', 'webSearch', 'geniusSearch'] },
       // A track asked for of one's own player (0.10): whoever asked, accepted at once from now on or not.
       // Its own words (decision 0097; administrators'), where they differ from its record's.
-      { group: 'change', entries: ['edit', 'adjustBpm', 'betterCopy', 'alwaysAccept'] },
+      // A line with no playable file: its playlist's Repair… (SCENARIOS-DC1b TK8), where the server offers it.
+      { group: 'change', entries: ['edit', 'betterCopy', 'repair', 'alwaysAccept'] },
       { group: 'remove', entries: ['removeFromQueue', 'removeFromList'] },
     ],
   },
+  // Another server's album and this device's own music (AlbumMenu); a Cratarr record's entries are the server's (RS01: its
+  // words table and when-table, shared/entries.json; SCENARIOS-DC1 RS23).
   album: {
     actions: PLAY,
     cards: [
-      { group: 'go', entries: ['view', 'goArtist', 'goGenre', 'soundsLike'] },
+      { group: 'go', entries: ['view', 'goArtist', 'goGenre'] },
       { group: 'feel', entries: ['favourite', 'rating'] },
       { group: 'collect', entries: ['addToPlaylist'] },
       // Remove from this device beside what put it there (the owner, 2026-10-26: last in the menu it was out of sight).
       { group: 'take', entries: ['download', 'keep', 'removeFromDevice', 'share'] },
       { group: 'know', entries: ['webSearch', 'geniusSearch'] },
-      { group: 'change', entries: ['edit', 'changeCover', 'missingTracks', 'deviceCover', 'serverCover'] },
-      { group: 'library', label: 'Library', entries: ['playFrom', 'cancelConversion', 'moveTo', 'replaceIn'] },
-      { group: 'remove', entries: ['removeResume', 'deleteAlbum'] },
+      { group: 'change', entries: ['deviceCover', 'serverCover'] },
+      { group: 'remove', entries: ['removeResume'] },
     ],
   },
   artist: {
@@ -122,6 +128,18 @@ export const MENUS: Record<MenuKind, Kind> = {
       { group: 'take', entries: ['download', 'keep', 'removeFromDevice', 'share'] },
       { group: 'know', entries: ['webSearch'] },
       { group: 'change', entries: ['devicePicture', 'albumPicture'] },
+    ],
+  },
+  // A label's sheet (SCENARIOS-DC3 LBL.2, OQ-DC3-2 (b)): the artist sheet's rows that need no new store, a heart, Out everywhere (or
+  // Take back) and Go to label where it is opened from elsewhere; each drawn where the server's answer offers it (lib/LabelMenu).
+  label: {
+    actions: ['Play', 'Shuffle', 'Add to queue', 'Start radio'],
+    cards: [
+      { group: 'go', entries: ['goLabel'] },
+      { group: 'feel', entries: ['favourite', 'excludeLabel'] },
+      { group: 'collect', entries: ['addToPlaylist'] },
+      { group: 'take', entries: ['share'] },
+      { group: 'know', entries: ['webSearch'] },
     ],
   },
   // Play next and Add to queue are not a playlist's, a crate's or a genre's (the owner, 2026-10-23).
@@ -150,17 +168,7 @@ export const MENUS: Record<MenuKind, Kind> = {
       { group: 'remove', entries: ['removeWord', 'deleteCrate'] },
     ],
   },
-  genre: {
-    actions: ['Play', 'Shuffle', 'Start radio'],
-    cards: [
-      { group: 'go', entries: ['view'] },
-      // The genre as a crate search's term to refine (0.12; one way to make a crate: the sentence, its Edit the builder).
-      { group: 'collect', entries: ['grabCrate'] },
-      { group: 'take', entries: ['download', 'share'] },
-      { group: 'change', entries: ['renameWord', 'mergeWord'] },
-      { group: 'remove', entries: ['removeWord'] },
-    ],
-  },
+  // A genre's crate is a crate (SCENARIOS-DC1b CT1): no kind of its own, its entries as its entity sends them.
   // A queue's Shuffle and Repeat are at its header's end, not large actions.
   queue: {
     actions: [],
@@ -180,7 +188,6 @@ export const MENUS: Record<MenuKind, Kind> = {
       { group: 'feel', entries: ['excludeEverywhere', 'notInCrate'] },
       { group: 'collect', entries: ['addToPlaylist'] },
       { group: 'take', entries: ['download'] },
-      { group: 'change', entries: ['adjustBpm'] },
       { group: 'extra', entries: ['extra'] },
     ],
   },
@@ -235,7 +242,6 @@ export const ENTRY_NAME: Partial<Record<EntryId, string>> = {
   serverCover: "Use the server's cover",
   devicePicture: 'Change picture on this device',
   albumPicture: 'Use their album cover',
-  adjustBpm: 'Adjust BPM',
   betterCopy: 'Find a better copy…',
   repair: 'Repair…',
   sync: 'Sync…',
@@ -265,6 +271,7 @@ export const ENTRY_WORDS = {
 export const ICON_OF = {
   album: 'disc',
   artist: 'user',
+  label: 'disc',
   playlist: 'playlists',
   crate: 'crates',
   genre: 'swatch',
@@ -291,12 +298,13 @@ export function viewName(kind: 'album' | 'crate' | 'genre' | 'playlist', type?: 
  *  View (F35: named by what it is about; "View album" is back as a record's). */
 export const RETIRED_NAMES = ['Details', 'View', 'Keep on this device', 'Download once', 'Export…', 'Delete album'];
 
-/** What a menu offers out of reach (decision 0085: don't offer what can't be upheld; the owner, 2026-10-30): the entries
- *  that work with Cratarr away. A navigation reads the service worker's last copy (lib/away), a heart, a rating, a
- *  playlist's membership or name and an exclusion are kept on the device and sent later (lib/later), the queue and what
- *  is on this device are the device's own, and a web search needs the internet, not Cratarr. Every other entry needs
- *  Cratarr and is left out while it is away; one not named here is too, so a new entry is offline only once listed. */
-export const WORKS_AWAY: ReadonlySet<EntryId> = new Set<EntryId>([
+/** What a sheet the device draws itself offers out of reach (decision 0085: don't offer what can't be upheld; the owner,
+ *  2026-10-30): DOMAIN-CORE §14's (the device's own music, another server's mode, a Bandcamp preview) and the sheets not drawn from
+ *  an entity yet. A navigation reads the service worker's last copy (lib/away), a heart, a rating, a playlist's membership or name
+ *  and an exclusion are kept on the device and sent later (lib/later), the queue and what is on this device are the device's own,
+ *  and a web search needs the internet, not Cratarr. A sheet drawn from its entity offers what the server marked `away` instead
+ *  (SCENARIOS-DC1b TK12: no away set of the page's own for it), and the device's own entries beside it (`DEVICE_OWN`). */
+export const DEVICE_AWAY: ReadonlySet<EntryId> = new Set<EntryId>([
   'view',
   'goAlbum',
   'goArtist',
@@ -324,8 +332,14 @@ export const WORKS_AWAY: ReadonlySet<EntryId> = new Set<EntryId>([
 /** The large actions that need Cratarr itself (Play and the queue's play what is on this device out of reach, lib/play). */
 export const ACTIONS_NEED_SERVER: ReadonlySet<string> = new Set(['Start radio', 'Ask to play next', 'Ask to add to queue']);
 
-/** Whether a menu shows entry `e` (`away`: Cratarr out of reach). */
-export const offeredAway = (e: EntryId, away: boolean) => !away || WORKS_AWAY.has(e);
+/** The entries the device draws beside an entity's (the player's 0.19 entries, what is on this device, a selection's own): its own,
+ *  so they work away whatever the server sent. */
+export const DEVICE_OWN: ReadonlySet<EntryId> = new Set<EntryId>(['queues', 'removeFromQueue', 'clearQueue', 'removeFromDevice', 'removeResume', 'extra']);
+
+/** Whether a menu shows entry `e` (`away`: Cratarr out of reach): a sheet drawn from its entity by the server's `away` marks
+ *  (`marks`, TK12), the device's own beside them; one the device draws itself by `DEVICE_AWAY`. */
+export const offeredAway = (e: EntryId, away: boolean, marks?: (e: EntryId) => boolean) =>
+  !away || (marks ? marks(e) || DEVICE_OWN.has(e) : DEVICE_AWAY.has(e));
 
 /** Whether a menu shows the large action named `label`. */
 export const actionAway = (label: string, away: boolean) => !away || !ACTIONS_NEED_SERVER.has(label);
@@ -345,3 +359,10 @@ export function inOrder<T extends { label: string }>(kind: MenuKind, actions: re
     .sort((x, y) => at(x.a) - at(y.a) || x.i - y.i)
     .map((x) => x.a);
 }
+
+/** The entries that keep music: Download… (to this device, or as files) and Sync to this device, each needing the "Offline"
+ *  right (SCENARIOS-DC1b RI3: every door that keeps music refuses without it; playback never does). */
+const KEEPS_MUSIC: ReadonlySet<EntryId> = new Set<EntryId>(['download', 'keep']);
+
+/** Whether a menu offers entry `e` to the viewer's rights (RI3): one that keeps music only with "Offline". */
+export const offeredTo = (e: EntryId, p: { offline: boolean }) => p.offline || !KEEPS_MUSIC.has(e);

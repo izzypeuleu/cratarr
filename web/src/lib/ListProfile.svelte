@@ -22,7 +22,8 @@
     fixed = false,
     windows = {},
     open = $bindable(),
-  }: { data: ListProfileData | null; fixed?: boolean; windows?: Partial<Record<string, Window>>; open?: boolean } = $props();
+    styles = true,
+  }: { data: ListProfileData | null; fixed?: boolean; windows?: Partial<Record<string, Window>>; open?: boolean; styles?: boolean } = $props();
   const own = $derived(open !== undefined);
   const isOpen = $derived(own ? !!open : prefs.profileOpen);
   const toggle = () => (own ? (open = !open) : (prefs.profileOpen = !prefs.profileOpen));
@@ -33,7 +34,7 @@
   const rows = $derived(
     prefs.profileRows.flatMap((id) => PROFILE_ROWS.filter((r) => r.id === id)).filter((r) => {
       if (!data) return false;
-      if (r.id === 'style') return data.styles.length > 0;
+      if (r.id === 'style') return styles && data.styles.length > 0;
       if (r.id === 'mood') return data.moods.length > 0;
       return data.numbers.some((n) => n.key === r.id);
     }),

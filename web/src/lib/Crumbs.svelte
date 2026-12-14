@@ -101,6 +101,13 @@
     white-space: nowrap;
   }
 
+  /* Never an empty glass (the top bar's glass, plans.md 0.19): with every level gone for want of room, the line is not laid
+     out, so its glass is back's and up's alone, no empty title's extension beside them. Its levels are still measured whole
+     by their row (lib/glassRow takes a level's mark off while it measures, which lays the line out again for that). */
+  .crumbs:not(:has(> :not([data-row-gone]))) {
+    display: none;
+  }
+
   .level {
     display: flex;
     flex: none;

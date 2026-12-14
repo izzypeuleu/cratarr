@@ -37,17 +37,17 @@ class TracksTest {
 
     @Test
     fun a_track_names_a_copy_only_where_it_has_one() {
-        assertEquals(COPY, copyNamed(JSONObject().put("from", COPY)))
-        assertNull(copyNamed(JSONObject()))
-        assertNull(copyNamed(JSONObject().put("from", "")))
-        assertNull(copyNamed(JSONObject().put("from", JSONObject.NULL)))
-        assertNull(copyNamed(null))
+        assertEquals(COPY, copyNamed(JSONObject().put("from", COPY), RulesStandIn))
+        assertNull(copyNamed(JSONObject(), RulesStandIn))
+        assertNull(copyNamed(JSONObject().put("from", ""), RulesStandIn))
+        assertNull(copyNamed(JSONObject().put("from", JSONObject.NULL), RulesStandIn))
+        assertNull(copyNamed(null, RulesStandIn))
     }
 
     @Test
     fun a_copy_named_is_asked_of_the_file_its_id_whole_in_either_form() {
-        assertEquals("http://nas/api/file/cratarr/tr-1?from=cratarr%2F%2Fnew%20music%2Fin", Downloads.fileUri("http://nas", "cratarr/tr-1", false, COPY))
-        assertEquals("http://nas/api/file/cratarr/tr-1?as=opus&from=cratarr%2F%2Fnew%20music%2Fin", Downloads.fileUri("http://nas", "cratarr/tr-1", true, COPY))
+        assertEquals("http://nas/api/file/cratarr/tr-1?from=3", Downloads.fileUri("http://nas", "cratarr/tr-1", false, COPY))
+        assertEquals("http://nas/api/file/cratarr/tr-1?as=opus&from=3", Downloads.fileUri("http://nas", "cratarr/tr-1", true, COPY))
     }
 
     @Test
@@ -82,7 +82,7 @@ class TracksTest {
     }
 
     private companion object {
-        /** A library's id is its folder, so it holds slashes, and here a space. */
-        const val COPY = "cratarr//new music/in"
+        /** A copy is named by its library's folder id, bare (CU17, LI10: the page's copy's library, the server's `from=`). */
+        const val COPY = "3"
     }
 }

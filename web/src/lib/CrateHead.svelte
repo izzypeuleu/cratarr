@@ -12,7 +12,7 @@
 
   let { crate, name }: { crate: string; name: string } = $props();
 
-  let read = $state<{ chips: Chip[]; min: number; count: number; modes: Modes; names: Record<string, Named>; rest: import('./api').Condition[]; brief: { text: string; condition: import('./api').Condition } | null } | null>(null);
+  let read = $state<{ off: string[]; rev?: number; chips: Chip[]; min: number; count: number; modes: Modes; names: Record<string, Named>; rest: import('./api').Condition[]; brief: { text: string; condition: import('./api').Condition } | null } | null>(null);
   let chips = $state<Chip[]>([]);
   let min = $state(0);
   let count = $state(LIKE_MOST);
@@ -27,7 +27,8 @@
         const names = d.names ?? {};
         const r = chipsOf(d.conditions, names, untrack(() => name));
         [chips, min, count, modes] = [r.chips, r.min, r.count, r.modes];
-        read = { chips: r.chips, min: r.min, count: r.count, modes: r.modes, names, rest: r.rest, brief: r.brief };
+        // Its libraries left out and the rev it was read at go with a change into its draft (0.18.12): its save says the rev.
+        read = { off: d.off ?? [], rev: d.rev, chips: r.chips, min: r.min, count: r.count, modes: r.modes, names, rest: r.rest, brief: r.brief };
       },
       () => {},
     );
@@ -39,7 +40,7 @@
     const r = read;
     if (!r) return;
     const conditions = [...conditionsOf(chips, min, modes, count), ...(r.brief ? [r.brief.condition] : []), ...r.rest];
-    keepDraft(crate, { name, conditions, names: r.names });
+    keepDraft(crate, { name, conditions, names: r.names, off: r.off, rev: r.rev });
     viewPlaylist(EDIT_CRATE + crate);
   }
   // A change in the sentence (words typed at its end too, once read: Enter or a comma): the crate being changed.

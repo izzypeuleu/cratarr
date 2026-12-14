@@ -1,3 +1,4 @@
+// e2e: stand-in (it drives the stand-in through its own address or reads the stand-in's own data: a real Cratarr has neither)
 // The queue kept on the device (decision 0101, points 14 and 19), in a real browser: taken up where Cratarr cannot give it back,
 // and what Play On then hears. What the player does with its sound is tests/isolated's: the stand-in has no streams.
 import assert from 'node:assert/strict';
@@ -96,4 +97,21 @@ test('Cratarr gone as the page opens: the copy in step is taken up all the same,
     await new Promise((go) => setTimeout(go, 250));
   }
   assert.fail('Cratarr heard nothing');
+});
+
+test('on a playing album, Play next and then Add to queue put their tracks in two places: next, and after the album (AQ10)', async () => {
+  // The page plays it itself; each track goes where rules.wasm's add_place says, the rule Cratarr's queue places by.
+  const order = await inModule(
+    d.page,
+    PLAYER,
+    async (m, album) => {
+      m.playQueue(album, 0, 'An album');
+      m.enqueue([{ ...album[0], entry: 'e-p', id: 'p', name: 'p' }], 'next');
+      m.enqueue([{ ...album[0], entry: 'e-q', id: 'q', name: 'q' }], 'last');
+      return m.local.queue.map((t) => t.id);
+    },
+    ['t1', 't2', 't3', 't4'].map((id) => song(id)),
+  );
+  // Play is play now (0033, amended): the queue an earlier test left goes on, its tracks kept before the album's.
+  assert.deepEqual(order.slice(order.indexOf('t1')), ['t1', 'p', 't2', 't3', 't4', 'q']);
 });

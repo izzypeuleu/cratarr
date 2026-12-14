@@ -190,7 +190,7 @@ impl Index {
     }
 
     /// What the words find, of each kind asked: `{artists, records, tracks}`, each `{total, rows}`. As rows, for the page to say them in
-    /// its own shapes (lib/deviceReads).
+    /// its own shapes (lib/deviceReads); an artist's row carries its picture field (PIC.2), never a record's cover.
     pub fn found_json(&self, finder: &Finder, ask: &Ask) -> String {
         let p = &self.packed;
         let (a, r, t, w) = (&p.artists, &p.records, &p.tracks, &p.words);
@@ -209,6 +209,7 @@ impl Index {
                 o.text("id", &artist_id(a.id[row]));
                 o.text("name", w.word(a.name[row]));
                 o.number("records", Some(records.get(&a.id[row]).copied().unwrap_or(0)));
+                o.picture("picture", a.picture.get(row));
                 o.number("score", Some(rank));
             });
         }
@@ -239,7 +240,8 @@ impl Index {
 
     /// An artist as their panel shows them, by their id for life (`ar-<n>`, the page's artist since W10) or by any name the files give
     /// them: who they are, the records credited to them and those they only appear on, newest first, and their tracks record by
-    /// record: `{id, name, albums, appears_on, tracks}`. None where no artist has the id or goes by the name.
+    /// record: `{id, name, picture, albums, appears_on, tracks}`, `picture` the server's one field as the index keeps it (PIC.2). None
+    /// where no artist has the id or goes by the name.
     pub fn artist_json(&self, name: &str, without: &[String]) -> Option<String> {
         let p = &self.packed;
         let (a, r, t) = (&p.artists, &p.records, &p.tracks);
@@ -266,6 +268,8 @@ impl Index {
         quoted(&mut out, &artist_id(id));
         out.push_str(",\"name\":");
         quoted(&mut out, p.words.word(a.name[at]));
+        out.push_str(",\"picture\":");
+        super::read::picture(&mut out, a.picture.get(at));
         out.push_str(",\"albums\":");
         p.say_records(&mut out, &own, &keys, &made);
         out.push_str(",\"appears_on\":");
@@ -325,8 +329,8 @@ mod tests {
                 Library { id: 2, key: "lib/two".into(), name: "Two".into(), ..Library::default() },
             ],
             artists: vec![
-                Artist { id: 7, name: "Miles Davis".into(), sort: "davis".into(), spelled: vec!["Davis Quintet".into()] },
-                Artist { id: 8, name: "Björk".into(), sort: "bjork".into(), spelled: Vec::new() },
+                Artist { id: 7, name: "Miles Davis".into(), sort: "davis".into(), spelled: vec!["Davis Quintet".into()], picture: None },
+                Artist { id: 8, name: "Björk".into(), sort: "bjork".into(), spelled: Vec::new(), picture: None },
             ],
             records: vec![
                 record(3, "Kind of Blue", "Miles Davis", &[7], 1959, 1),
@@ -362,6 +366,54 @@ mod tests {
         assert_eq!(names(&found, "artists", "name"), ["Miles Davis"]);
         assert_eq!(found["artists"]["rows"][0]["id"], "ar-7");
         assert_eq!(found["artists"]["rows"][0]["records"], 1);
+    }
+
+    /// PIC.2 in device mode (search's rows and the artist's panel with Cratarr out of reach): every artist answer carries the server's
+    /// one picture field, its versioned address (PIC.5), kept in the index as the server wrote it and read back the same after a save
+    /// and a load; an artist with none shows the stand-in, never a record's cover ("Debut"'s for Björk). Red first: the index's
+    /// artists carried no picture, so the device's rows had none and the page worked one out (heroArt, Cover's record mark).
+    #[test]
+    fn every_artist_answer_on_the_device_carries_its_picture() {
+        const SHOWN: &str = "/api/artists/ar-7/photo?v=00f1a2b3c4d5e6f7";
+        let mut rows = rows();
+        rows.artists[0].picture = Some(SHOWN.into());
+        let index = Index::load(&Index::build(4, &rows).unwrap().save()).unwrap();
+        assert_eq!(index.artist(7).and_then(|a| a.picture), Some(SHOWN.to_string()), "the picture kept as the server wrote it");
+        assert_eq!(index.artist(8).map(|a| a.picture), Some(None), "none: the stand-in");
+        let stand_in = serde_json::json!({ "stand_in": true });
+        let shown = serde_json::json!({ "url": SHOWN, "stand_in": false });
+        let found: serde_json::Value = serde_json::from_str(&index.found_json(&index.finder(), &ask("miles"))).unwrap();
+        assert_eq!(found["artists"]["rows"][0]["picture"], shown, "search's row, device mode");
+        let found: serde_json::Value = serde_json::from_str(&index.found_json(&index.finder(), &ask("bjork"))).unwrap();
+        assert_eq!(found["artists"]["rows"][0]["picture"], stand_in, "Björk: the stand-in, never Debut's cover");
+        let panel: serde_json::Value = serde_json::from_str(&index.artist_json("ar-7", &[]).unwrap()).unwrap();
+        assert_eq!(panel["picture"], shown, "the artist's panel");
+        let panel: serde_json::Value = serde_json::from_str(&index.artist_json("Björk", &[]).unwrap()).unwrap();
+        assert_eq!(panel["picture"], stand_in);
+    }
+
+    /// What the index answers is its types field for field (lib/deviceReads' rows): each answer read back with none left over, every
+    /// field there. The JSON is written by hand (`read`), so this is what holds it to the page's shape.
+    #[test]
+    fn every_answer_the_index_gives_reads_back_as_its_type_with_nothing_over() {
+        use super::super::answers::{ArtistRows, FoundRows, ListRows, RecordRows};
+        let mut rows = rows();
+        rows.artists[0].picture = Some("/api/artists/ar-7/photo?v=1".into());
+        let index = Index::build(4, &rows).unwrap();
+        let list: ListRows = serde_json::from_str(&index.list_json()).unwrap();
+        assert_eq!((list.rev, list.libraries.len(), list.records.len()), (4.0, 2, 3));
+        let record: RecordRows = serde_json::from_str(&index.record_json(3).unwrap()).unwrap();
+        assert_eq!((record.record.id.as_str(), record.tracks.len()), ("al-3", 2));
+        for who in ["ar-7", "Bj\u{f6}rk"] {
+            let panel: ArtistRows = serde_json::from_str(&index.artist_json(who, &[]).unwrap()).unwrap();
+            assert!(!panel.albums.is_empty() && !panel.tracks.is_empty(), "{who}");
+        }
+        for q in ["miles", "blue", "bjork"] {
+            let found: FoundRows = serde_json::from_str(&index.found_json(&index.finder(), &ask(q))).unwrap();
+            assert!(found.artists.is_some() && found.records.is_some() && found.tracks.is_some(), "{q}");
+        }
+        let only: FoundRows = serde_json::from_str(&index.found_json(&index.finder(), &Ask { kinds: vec!["track".into()], ..ask("blue") })).unwrap();
+        assert!(only.artists.is_none() && only.records.is_none() && only.tracks.is_some_and(|t| t.total >= 1.0));
     }
 
     #[test]
@@ -430,8 +482,8 @@ mod tests {
     #[test]
     fn a_records_exact_title_brings_its_tracks_above_a_near_spelling() {
         let mut more = rows();
-        more.artists.push(Artist { id: 9, name: "Chassol".into(), sort: "chassol".into(), spelled: Vec::new() });
-        more.artists.push(Artist { id: 10, name: "India Jordan".into(), sort: "india jordan".into(), spelled: Vec::new() });
+        more.artists.push(Artist { id: 9, name: "Chassol".into(), sort: "chassol".into(), spelled: Vec::new(), picture: None });
+        more.artists.push(Artist { id: 10, name: "India Jordan".into(), sort: "india jordan".into(), spelled: Vec::new(), picture: None });
         more.records.push(record(6, "Emerald Alley", "India Jordan", &[10], 2021, 1));
         more.records.push(record(7, "Indiamore", "Chassol", &[9], 2013, 1));
         // The near spelling's row comes first, so only the rank can put it below.

@@ -37,8 +37,8 @@ export function followRename(from: string, to: string) {
 }
 
 /** What the page kept by the keys 0.15 knew playlists by follows them to their ids (decision 0101), as the server says
- *  where each leads: on the Playlists page's first showing in a page's life (a key followed once is not kept any more,
- *  so a later showing changes nothing). */
+ *  where each leads: at the page's start (App), whatever page opens first, as pins and crate views are read on any page
+ *  (UG3); once in a page's life (a key followed once is not kept any more). */
 let movedAsked = false;
 export async function followMoved() {
   if (movedAsked) return;

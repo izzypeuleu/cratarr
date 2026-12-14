@@ -10,7 +10,8 @@ export type Knob = 'R' | 'L';
 /** At a track's edge while held: stand there, or wind on through the queue (`startStop.edges`). */
 export type Edges = 'stop' | 'queue';
 /** Repeat: off, this track again, or round the queue. */
-export type Repeat = 'off' | 'one' | 'all';
+import type { Repeat } from '../generated/Repeat';
+export type { Repeat };
 
 /** The deck's settings, as the machine takes them: each motion winds only where the tape engine is on and that motion
  *  is (off, it is a cut); Start and stop, and whether it brakes skips out; the edges; repeat. */

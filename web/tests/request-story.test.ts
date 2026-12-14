@@ -314,8 +314,8 @@ test('Soulseek: each source named by its peer with its folderLine, the one fetch
   const f = rows(fetching);
   assert.deepEqual(f.map((x) => x.progress ?? null), [null, 0.37, null, null], 'peer-a, the one fetching, with its fill');
   assert.deepEqual(rows(both).map((x) => x.progress ?? null), [null, null, 0.6, null], 'the one chosen');
-  assert.equal(rows(held)[0].name, 'slskd could not be reached · again within the hour · 1 folder set aside');
-  assert.equal(rows(checkHeld)[0].name, 'AcoustID could not be asked · again within the hour · 1 folder set aside');
+  assert.equal(rows(held)[0].name, 'slskd could not be reached · again in 5 minutes · 1 folder set aside');
+  assert.equal(rows(checkHeld)[0].name, 'AcoustID could not be asked · again in 10 minutes · 1 folder set aside');
   assert.equal(rows(waiting)[0].name, 'Not found · 3 times · again tomorrow · 1 folder set aside');
   assert.equal(rows(stuck)[0].name, 'MusicBrainz has no list of it · 1 folder set aside');
   assert.deepEqual(rows(story(wanted({ state: 'found' }), { soulseek: slsk({ state: 'found', sources: [peerA], failed: [] }) })).map((x) => x.name), [listWords(slsk({ state: 'found', sources: [peerA], failed: [] })), 'peer-a'], 'no failed peers, no row of them');

@@ -319,13 +319,15 @@ by a later record that says so in its header. A new decision takes the next numb
   server through a peer account and its key, its catalogue mirrored with its analysis, its streams relayed; read-only,
   dimmed while away, your plays and favourites kept by your own ids. Reverses "modes only" for Cratarr peers; Jellyfin
   and Navidrome stay modes. Then playlists, offline, a bounded cache and a record shown once; iroh after a trial.
-- [0104: The domain core](0104-the-domain-core.md): accepted, for 0.18. One home per object; the request, the Soulseek
+- [0104: The domain core](0104-the-domain-core.md): accepted, for 0.18; amended. One home per object; the request, the Soulseek
   item and the arrival each move by one pure `next()`; facts keep their sources; one `can()` on the server; one view per
   object with its actions and a version; one sheet per object kind, its state deciding the sections and the opening
-  place adding only its context; one command path with one Undo; one identity matcher; live updates per object.
-- [0105: No source ranks above another](0105-no-source-ranks-above-another.md): accepted, 0.17 in part. The counting
+  place adding only its context; one command path with one Undo; one identity matcher; live updates per object;
+  every outside lookup a job; every error shown is in the log; a pure core.
+- [0105: No source ranks above another](0105-no-source-ranks-above-another.md): accepted, 0.17 in part; amended. The counting
   order only says who is asked first; a busy source is passed over, never an answer; disagreeing sources are versions,
-  none chosen; the hand, then the files, then the services as equals; Bandcamp only through MusicBrainz's link.
+  none chosen; the hand, then the files, then the services as equals; Bandcamp only through links, never by a name;
+  an artist's name from its own id; Cratarr's own data never depending on tags it wrote.
 - [0106: The server crate split](0106-the-server-crate-split.md): accepted, 0.18's first change. Nine crates in a graph
   with no cycles, moves only, each step green with the same test counts; `app` cut by area with the domain core.
 - [0107: Pictures are facts, with one picker](0107-pictures-are-facts-with-one-picker.md): accepted, for 0.18. Covers,
@@ -334,3 +336,22 @@ by a later record that says so in its header. A new decision takes the next numb
 - [0108: A request loop never reaches the server](0108-a-request-loop-never-reaches-the-server.md): accepted, 0.17.
   One guard holds back a GET sent over 60 times in 10 s, for as long as a loop keeps asking; a page test fails a new
   effect that reads and writes one state; a failure is never read as "nothing".
+- [0109: The Bandcamp rule](0109-the-bandcamp-rule.md): accepted, 2026-11-21. Bandcamp is reached only through a link, never by
+  its own search; a web search's hit, its tracklist matching, is a link (2026-12-03). Its text lives in 0105's amendment of
+  2026-11-27.
+- [0110: Linked by id = named by it](0110-linked-by-id-is-named-by-it.md): accepted, 0.18.7. A track, artist or work linked by id
+  carries that entity's name in every view (classical: the work; else the recording); 0105 governs descriptions; the hand beats
+  both.
+- [0111: Each area owns its search](0111-each-area-owns-its-search.md): accepted, its version with navigation's. The page and the panel each own their
+  words and scope, one pill per area showing (two on a wide window, one on a phone); global its own layer; long lists filter,
+  all else finds and marks ("2 of 7"); nothing to find, global only; each area's words in its own history. Amends 0072.
+- [0112: How the runway is planned](0112-how-the-runway-is-planned.md): accepted. Only the current version and the next two
+  numbered, each with its file in docs/versions; the runway one line per item; one theme per version; self-contained page or
+  app items in point releases; no unplaced bin.
+- [0113: Code, then data, then identity](0113-code-then-data-then-identity.md): accepted. 0.19 moves no outside data; 0.20 holds
+  derived data as jobs, answers apart from conclusions and state on disk; identity is 0.21.
+- [0114: Proof as code](0114-proof-as-code.md): accepted. Invariants into types; one hermetic gate in the repository and smaller
+  landings in 0.19; mutation testing and a deterministic clock and scheduler in 0.20.
+- [0115: Owners by meaning; every call points down](0115-owners-by-meaning-calls-point-down.md): accepted. A typed handle per
+  owner over shared files; open steps and cross-owner writes at the top; an upward call fixed by moving code or claim to its
+  meaning's owner, never by who calls it.

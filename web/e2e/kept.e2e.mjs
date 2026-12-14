@@ -1,3 +1,4 @@
+// e2e: stand-in (it drives the stand-in through its own address or reads the stand-in's own data: a real Cratarr has neither)
 // The installed page's own kept list, in a real browser (e2e/standin.mjs; the owner, 2026-11-07): one this browser cannot read
 // says so, and starts again from the streams the browser holds, which stay.
 import assert from 'node:assert/strict';

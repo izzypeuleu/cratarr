@@ -82,8 +82,7 @@ class InsightsStore {
   renamed(from: string, to: string) {
     const point = this.data?.proximity.playlists.find((x) => pidOf(x) === from);
     if (!point) return;
-    if (point.id) point.id = to;
-    else point.name = to;
+    point.name = to;
   }
   deleted(id: string) {
     this.removed = [...this.removed, id];

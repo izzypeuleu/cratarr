@@ -6,6 +6,7 @@ import { ApiError, UNREACHED, pickCollection, type Collection, type CrateLook, t
 import { away, pickHere } from './away.svelte';
 import { crates, withoutFor } from './crates.svelte';
 import { hiddenLibraries } from './listFilter.svelte';
+import { notStarted, recordOf, startingPlay } from './didNotStart';
 import { choosePlayer, port } from './player/port.svelte';
 import { prefs } from './prefs.svelte';
 
@@ -46,7 +47,13 @@ export async function playCollection(what: Collection, how: PlayHow, name: strin
   // The page queues the server's pick (or, out of reach, its own of what is on this device); with no player to play
   // on, it says so (0.12: no longer handed to the media server's player).
   if (!port().holdsQueue) return choosePlayer();
-  const got = await pickHereOr(shown(what, look), how, from, source);
+  startingPlay(name, recordOf(what));
+  let got: Picked;
+  try {
+    got = await pickHereOr(shown(what, look), how, from, source);
+  } catch (e) {
+    throw notStarted(e, name, recordOf(what), from ?? null);
+  }
   // A list of one is one track: it plays now and the queue stays (the owner, 2026-11-02); else the server's shuffle is
   // in its pick already, played as it comes, not shuffled again.
   const one = got.tracks.length === 1 && (how === 'play' || how === 'shuffle' || how === 'now');

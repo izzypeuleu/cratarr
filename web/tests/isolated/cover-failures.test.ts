@@ -107,3 +107,18 @@ test('the cover and the player keep their failures here, so both are asked again
   assert.match(cover, /const why = answered\(at\);\s*if \(src\) coverBroke\(src, why\);\s*coverBroke\(at, why\);/);
   assert.match(read('../../src/lib/remote.svelte.ts'), /const misses = failures\(\);[\s\S]*coverFailed = \(src: string\) => misses\.note\(src\)/);
 });
+
+// PIC.5 (SCENARIOS-DC3): an artist's picture is never in the "no cover" memory. Its address is versioned, so a changed picture is a
+// new address; one that fails is asked again after a pause, as any failure but a cover's 404.
+test("PIC.5: an artist's picture is never kept as \"no cover\", even on a 404", () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 5_000_000 });
+  const misses = failures();
+  const src = '/api/artists/ar-361/photo?v=4a252010469a34ad';
+  misses.note(src, NO_COVER);
+  assert.equal(misses.failed[src], true, 'its stand-in for a pause');
+  mock.timers.tick(AGAIN_AFTER[0]);
+  assert.equal(misses.failed[src], undefined, 'then asked again: never held');
+  misses.note('/api/albums/cratarr/al-351/cover', NO_COVER);
+  mock.timers.tick(24 * 3600_000);
+  assert.equal(misses.failed['/api/albums/cratarr/al-351/cover'], true, "a record's 404 is still kept");
+});
