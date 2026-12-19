@@ -183,6 +183,10 @@ pub struct Suggestion {
     /// The look's own rank as it is kept; as it is read, its mode's fit (`modes`).
     #[serde(default)]
     pub score: f64,
+    /// How far the account's own genres moved its rank (0116), kept so a mode's order carries it too (`modes`); never sent.
+    #[serde(skip, default)]
+    #[cfg_attr(any(test, feature = "test-utils"), ts(skip))]
+    pub taste: f64,
 }
 
 /// Discover's modes (the owner, 2026-10-29): each suggestion shows once, in the mode whose reason
@@ -1363,6 +1367,7 @@ pub fn one_list(candidates: Vec<Candidate>, have: &dyn Fn(&Candidate) -> bool, a
                     artist_plays: None,
                     mode: None,
                     score: 0.0,
+                    taste: 0.0,
                 },
                 HashSet::new(),
             )
@@ -1455,6 +1460,36 @@ fn own_genres(lib: &cratarr_store::serve::library::Library) -> HashSet<String> {
     lib.genres().map(own_genres_of).unwrap_or_default()
 }
 
+/// Each card's genres from Discogs, where ListenBrainz gave fewer than a card shows (0.9.8): the release group's genres and
+/// styles, read the outside's paced way and kept a while per group. Apart from the look, whose own reading is at its ratchet (0114).
+async fn fill_genres_from_discogs(
+    serve: &Arc<cratarr_served::serve::Serve>,
+    albums: &mut [Suggestion],
+    by: cratarr_outside::app::outside::By,
+) {
+    for s in albums.iter_mut().filter(|s| s.genres.len() < GENRES) {
+        let Some(group) = s.release_group.clone() else { continue };
+        match super::discogs_facts::release_group(serve, &group, by.clone()).await {
+            Ok(Some(f)) => {
+                for g in f.genres.into_iter().chain(f.styles) {
+                    if s.genres.len() < GENRES && !s.genres.iter().any(|x| x.eq_ignore_ascii_case(&g)) {
+                        s.genres.push(g);
+                    }
+                }
+            }
+            Ok(None) => {}
+            Err(e) => tracing::debug!("discover: Discogs on {group}: {e:#}"),
+        }
+    }
+}
+
+/// The account's own genres, read off the library on a thread of its own (0116): `own_genres`, nothing where the library cannot
+/// be read. Apart from the look, whose own reading is complex enough (0114's ratchet).
+async fn own_taste(serve: &Arc<cratarr_served::serve::Serve>) -> HashSet<String> {
+    let lib = serve.library.clone();
+    cratarr_core::run::spawn_blocking(move || own_genres(&lib)).await.unwrap_or_default()
+}
+
 /// Each suggestion's score by the account's own genres (0116), and so the order kept: a card sharing a genre with them is
 /// lifted `TASTE_LIFT` a shared genre, `TASTE_MOST` at most; one with genres and none shared sinks by `TASTE_PENALTY`; one
 /// without genres stays as the sources ranked it (unknown is not off-taste). Never a filter: every card stays. An account
@@ -1465,7 +1500,9 @@ fn on_taste(albums: &mut Vec<Suggestion>, own: &HashSet<String>) {
     }
     for s in albums.iter_mut().filter(|s| !s.genres.is_empty()) {
         let shared = s.genres.iter().filter(|g| own.contains(&genre_key(g))).count();
-        s.score += if shared > 0 { (TASTE_LIFT * shared as f64).min(TASTE_MOST) } else { -TASTE_PENALTY };
+        let move_ = if shared > 0 { (TASTE_LIFT * shared as f64).min(TASTE_MOST) } else { -TASTE_PENALTY };
+        s.taste = move_;
+        s.score += move_;
     }
     albums.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.artist.cmp(&b.artist)));
 }
@@ -1567,7 +1604,8 @@ pub fn modes(found: &mut Found, since: &str) {
             _ => Some((m, x)),
         }).unwrap_or((Mode::Alike, 0.0));
         s.mode = Some(mode);
-        s.score = fit;
+        // The account's taste moves a card within its mode too (0116): the mode decides where it shows, taste the order.
+        s.score = fit + s.taste;
     }
     let mut by: HashMap<String, NewArtist> = HashMap::new();
     let mut order: Vec<String> = Vec::new();
@@ -1998,27 +2036,10 @@ pub async fn look(
         Err(e) => tracing::info!("discover: ListenBrainz's facts of the albums could not be read: {e:#}"),
     }
     // Discogs' genres and styles where ListenBrainz gave fewer than a card shows (0.9.8), kept a while per release group.
-    {
-        let served = serve;
-        for s in albums.iter_mut().filter(|s| s.genres.len() < GENRES) {
-            let Some(group) = s.release_group.clone() else { continue };
-            match super::discogs_facts::release_group(&served, &group, by.clone()).await {
-                Ok(Some(f)) => {
-                    for g in f.genres.into_iter().chain(f.styles) {
-                        if s.genres.len() < GENRES && !s.genres.iter().any(|x| x.eq_ignore_ascii_case(&g)) {
-                            s.genres.push(g);
-                        }
-                    }
-                }
-                Ok(None) => {}
-                Err(e) => tracing::debug!("discover: Discogs on {group}: {e:#}"),
-            }
-        }
-    }
+    fill_genres_from_discogs(serve, &mut albums, by.clone()).await;
     // Ranked on the account's own taste, not only on what the services know of it (0116): the library's genres move each card's
     // score, now that its genres are read, and so the order kept; never a filter.
-    let lib = serve.library.clone();
-    let taste = cratarr_core::run::spawn_blocking(move || own_genres(&lib)).await.unwrap_or_default();
+    let taste = own_taste(serve).await;
     on_taste(&mut albums, &taste);
     // LF.7: how many listen to each, from ListenBrainz's popularity by release group, in a few questions a look.
     let listened: Vec<String> = albums.iter().filter_map(|s| s.release_group.clone()).collect();
