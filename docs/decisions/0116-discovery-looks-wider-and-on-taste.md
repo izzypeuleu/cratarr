@@ -31,6 +31,11 @@ MusicBrainz-timeout note from ListenBrainz beside them. Three things in `app::di
    (`Library::genres`, a tally the library already keeps; no new query). Once a look has read each card's genres, a card sharing a
    genre with them is lifted 0.3 a shared genre, 0.6 at most; a card with genres and none shared sinks 0.5; a card without genres
    stays as the sources ranked it, since unknown is not off-taste. An account whose library has no genres ranks as before.
+   Genres are compared as the rules read them (`cratarr_rules::genres::key`), so "Drum & Bass" and "Drum n Bass" are one genre,
+   and the twenty are twenty names whatever the tags' spelling.
+   The move a card earns is kept with the list and carried into whichever mode ranks it, so a mode's order is on taste too: an
+   artist whose every card is off-taste ranks below zero rather than at it, or the noise the taste sinks would rise back to where
+   it was.
 4. **An ordering, never a filter.** The taste moves scores and so the order kept; no card leaves for its genres, so the page can
    never come out empty or thin for an account whose tags and MusicBrainz's disagree. The cap, by contrast, is the one place cards
    are left out, and only an artist's own surplus.

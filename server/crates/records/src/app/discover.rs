@@ -183,8 +183,9 @@ pub struct Suggestion {
     /// The look's own rank as it is kept; as it is read, its mode's fit (`modes`).
     #[serde(default)]
     pub score: f64,
-    /// How far the account's own genres moved its rank (0116), kept so a mode's order carries it too (`modes`); never sent.
-    #[serde(skip, default)]
+    /// How far the account's own genres moved its rank (0116), kept with the list so a mode's order carries it too (`modes`)
+    /// as it is read back. The web reads the ordered cards, never this.
+    #[serde(default)]
     #[cfg_attr(any(test, feature = "test-utils"), ts(skip))]
     pub taste: f64,
 }
@@ -1441,18 +1442,17 @@ fn spread(mut out: Vec<Suggestion>) -> Vec<Suggestion> {
     out
 }
 
-/// A genre as one name across the library's tags and MusicBrainz's genres: lowercase, "&" as "and", whatever separates words one
-/// space ("Deep House", "Drum & Bass" and "Hip-Hop" are "deep house", "drum and bass" and "hip hop").
-fn genre_key(g: &str) -> String {
-    let lower: String = g.chars().flat_map(char::to_lowercase).collect::<String>().replace('&', " and ");
-    lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
-}
-
 /// The account's own genres, as Discover ranks by them (0116): the library's genres (`Library::genres`, each with its
 /// track and album counts), the `OWN_GENRES` most tracked first, equals by name, each as one name (`genre_key`).
-fn own_genres_of(mut genres: Vec<(String, u32, u32)>) -> HashSet<String> {
-    genres.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    genres.into_iter().take(OWN_GENRES).map(|(g, ..)| genre_key(&g)).collect()
+fn own_genres_of(genres: Vec<(String, u32, u32)>) -> HashSet<String> {
+    // As one name first (the rules' `key`), then the most tracked: "Drum & Bass" and "Drum n Bass" are one genre, and the
+    // twenty are twenty names, not the twenty tags that happen to be spelled differently. Equals by name.
+    let mut named: Vec<(String, u32)> = genres
+        .into_iter()
+        .map(|(g, tracks, _)| (cratarr_rules::genres::key(&g), tracks))
+        .collect();
+    named.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    named.into_iter().take(OWN_GENRES).map(|(g, _)| g).collect()
 }
 
 /// The account's own genres from its library (`own_genres_of`); none read, none.
@@ -1499,7 +1499,14 @@ fn on_taste(albums: &mut Vec<Suggestion>, own: &HashSet<String>) {
         return;
     }
     for s in albums.iter_mut().filter(|s| !s.genres.is_empty()) {
-        let shared = s.genres.iter().filter(|g| own.contains(&genre_key(g))).count();
+        // A card naming one genre twice ("Drum & Bass", "Drum n Bass") shares it once.
+        let shared: HashSet<String> = s
+            .genres
+            .iter()
+            .map(|g| cratarr_rules::genres::key(g))
+            .filter(|g| own.contains(g))
+            .collect();
+        let shared = shared.len();
         let move_ = if shared > 0 { (TASTE_LIFT * shared as f64).min(TASTE_MOST) } else { -TASTE_PENALTY };
         s.taste = move_;
         s.score += move_;
@@ -1612,7 +1619,8 @@ pub fn modes(found: &mut Found, since: &str) {
     for s in found.albums.iter().filter(|s| s.mode == Some(Mode::Artists)) {
         let a = by.entry(s.artist_key.clone()).or_insert_with(|| {
             order.push(s.artist_key.clone());
-            NewArtist { name: s.artist.clone(), artist_key: s.artist_key.clone(), photo: None, why: Vec::new(), score: 0.0, records: Vec::new() }
+            // An off-taste card sinks below zero (0116), so the first one cannot start the artist at zero: it would clamp it.
+            NewArtist { name: s.artist.clone(), artist_key: s.artist_key.clone(), photo: None, why: Vec::new(), score: f64::NEG_INFINITY, records: Vec::new() }
         });
         if a.photo.is_none() && s.artist_photo {
             let mut u = reqwest::Url::parse("http://cratarr/api/discover/artist/photo").expect("a fixed URL");
@@ -4988,6 +4996,9 @@ mod tests {
         assert!(none[0].url.contains("search_query=Bonobo+Migration"));
     }
 
+    /// The first day still fresh in a mode's fit: a test that only ranks has no card that came out recently.
+    const SINCE: &str = "2020-01-01";
+
     fn c(album: &str, artist: &str, rg: Option<&str>, source: &'static str, why: &str, score: f64) -> Candidate {
         Candidate { album: album.into(), artist: artist.into(), release_group: rg.map(Into::into), source, why: why.into(), score, ..Candidate::default() }
     }
@@ -5507,7 +5518,8 @@ mod tests {
     /// 0116: the account's own genres are its library's, the twenty most tracked, each as one name whatever the tag's spelling.
     #[test]
     fn a_wider_look_ranks_on_the_librarys_twenty_most_tracked_genres() {
-        assert_eq!(["Deep House", "Drum & Bass", "Hip-Hop", "  house "].map(genre_key), ["deep house", "drum and bass", "hip hop", "house"]);
+        assert_eq!(["Deep House", "Drum & Bass", "Hip-Hop", "  house "].map(cratarr_rules::genres::key), ["deep house", "drum bass", "hip hop", "house"]);
+        assert_eq!(cratarr_rules::genres::key("Drum n Bass"), cratarr_rules::genres::key("Drum & Bass"), "and the one name the library's tags and MusicBrainz's genres share");
         let genres = (0..OWN_GENRES + 5).map(|i| (format!("G{i:02}"), (100 - i) as u32, 1)).collect();
         let own = own_genres_of(genres);
         assert_eq!(own.len(), OWN_GENRES, "twenty");
@@ -5542,6 +5554,10 @@ mod tests {
         assert!((score("Two shared") - (0.5 + 2.0 * TASTE_LIFT)).abs() < 1e-9, "+0.3 a shared genre");
         assert!((score("Three shared") - (0.5 + TASTE_MOST)).abs() < 1e-9, "+0.6 at most");
         assert!((score("Off taste") - (0.5 - TASTE_PENALTY)).abs() < 1e-9, "−0.5, genres and none shared");
+        // One genre spelled two ways is one shared genre, not two.
+        let mut twice = vec![card("Twice", &["House", "house"])];
+        on_taste(&mut twice, &own);
+        assert!((twice[0].score - (0.5 + TASTE_LIFT)).abs() < 1e-9, "+0.3, once");
         assert_eq!(score("Unknown"), before[4], "no genres: as the sources ranked it");
         let order: Vec<&str> = albums.iter().map(|s| s.album.as_str()).collect();
         assert_eq!(order, ["Two shared", "Three shared", "One shared", "Unknown", "Off taste"], "lifted first, the unknown above the sunk");
@@ -5551,6 +5567,45 @@ mod tests {
         assert_eq!(plain.iter().map(|s| s.score).collect::<Vec<_>>(), before, "no genres of the account's own: as the sources ranked them");
         let look = cratarr_test_utils::code::production(include_str!("discover.rs"));
         assert_eq!(look.matches("on_taste(&mut albums, &taste)").count(), 1, "the look ranks on it");
+    }
+
+    /// 0116: the taste a look worked out is kept with the list, so a mode's order still carries it as the list is read back: the
+    /// kept JSON is what `discover_kept` deserialises, and a card read back with its taste at zero would rank as the sources did.
+    #[test]
+    fn a_wider_look_keeps_its_taste_with_the_list() {
+        let own = HashSet::from(["house".to_string()]);
+        let card = |album: &str, genres: &[&str], score: f64| {
+            let mut s = listed(vec![c(album, "X", Some(&format!("rg-{album}")), "discography", "Missing from X's albums", score)]).remove(0);
+            s.genres = genres.iter().map(|g| g.to_string()).collect();
+            s
+        };
+        let mut found = Found { at: 0, albums: vec![card("Off taste", &["polka"], 0.9), card("On taste", &["House"], 0.5)], notes: Vec::new(), artists: Vec::new() };
+        on_taste(&mut found.albums, &own);
+        assert_eq!(found.albums.iter().map(|s| s.album.as_str()).collect::<Vec<_>>(), ["On taste", "Off taste"], "lifted first at the look");
+        let kept = serde_json::to_string(&found).expect("the list as it is kept");
+        let mut back: Found = serde_json::from_str(&kept).expect("the list as it is read back");
+        let taste = |f: &Found, a: &str| f.albums.iter().find(|s| s.album == a).expect("a card").taste;
+        assert!(taste(&back, "On taste") > 0.0 && taste(&back, "Off taste") < 0.0, "each card's taste came back with it");
+        modes(&mut back, SINCE);
+        found.artists.clear();
+        modes(&mut found, SINCE);
+        assert_eq!(back.albums.iter().map(|s| s.album.as_str()).collect::<Vec<_>>(), ["On taste", "Off taste"], "and still orders the list");
+        assert_eq!(back.artists.iter().map(|a| a.name.clone()).collect::<Vec<_>>(), found.artists.iter().map(|a| a.name.clone()).collect::<Vec<_>>(), "the artists in the same order as before it was kept");
+    }
+
+    /// 0116: an off-taste card sinks below zero, and its artist with it: the artist mode may not clamp that at zero, or the noise
+    /// the taste was meant to sink would come back up to where the taste had never been.
+    #[test]
+    fn a_wider_look_sinks_an_off_taste_artist_below_zero() {
+        let mut s = listed(vec![c("Off taste", "X", Some("rg-x"), "discography", "Missing from X's albums", 0.3)]).remove(0);
+        s.fits = Fits { artists: Some(0.3), ..Fits::default() };
+        s.new_artist = true;
+        s.taste = -TASTE_PENALTY;
+        s.score = 0.3 - TASTE_PENALTY;
+        let mut found = Found { at: 0, albums: vec![s], notes: Vec::new(), artists: Vec::new() };
+        modes(&mut found, SINCE);
+        assert_eq!(found.artists.len(), 1, "mode {:?} new {} fits {:?}", found.albums[0].mode, found.albums[0].new_artist, found.albums[0].fits);
+        assert!((found.artists[0].score - (0.3 - TASTE_PENALTY)).abs() < 1e-9, "the artist's own card's rank, below zero: {} ", found.artists[0].score);
     }
 
     /// 0116 (the owner, 2026-12-19: Discovery "feels based on only 25 albums"): a look asks MusicBrainz for `DISCOGRAPHIES_PER_LOOK`
