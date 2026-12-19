@@ -6,7 +6,8 @@
   // from the left as the track plays, in the cover's colour. Tap or swipe up: the full player (beside the page when
   // there is room, else over it). Swipe left or right: next or previous; the bar follows the finger and springs
   // back. Swipe down does nothing (Finamp stops and clears the queue; not on a remote across the room). The title does
-  // not scroll (Finamp's default).
+  // not scroll (Finamp's default). Skip buttons beside the text and a thin strip along the bottom edge (tap or drag it
+  // to seek) mean the track can be skipped or jumped without first opening the full player.
   // Where it plays sits on the bar, as Spotify's device button beside the heart (the owner, 2026-10-17): it opens the
   // output's sheet, and is in the accent while the music plays on another player. The pills at the top give it up
   // while the bar is there (lib/ContentControls). Left of it, where the bar has room, the queue (the owner, 2026-10-24): it opens
@@ -28,7 +29,7 @@
   import { panel } from './panel.svelte';
   import { prefs } from './prefs.svelte';
   import Cover from './Cover.svelte';
-  import { art, clockText, coverFailed, coverSrc, shownCover, duration, favorite, paused, pending, playing, shownPlaying, position, seekTo, send, toggleFavorite, playPause, rampInert, shownPaused, waveStill, playingKey } from './remote.svelte';
+  import { art, clockText, coverFailed, coverSrc, shownCover, duration, favorite, paused, pending, playing, shownPlaying, position, seekTo, send, toggleFavorite, playPause, rampInert, shownPaused, waveStill, playingKey, hasNext } from './remote.svelte';
   import SeekWave from './SeekWave.svelte';
   import { Seek } from './seekState.svelte';
   import { askedOf, playerShown } from './following.svelte';
@@ -65,12 +66,17 @@
   const whereName = $derived(playsHere() ? 'This device' : (drivenName() ?? 'This device'));
   /** The bar's width from which the queue button has room beside the title. */
   const QUEUE_ROOM = 420;
+  /** The bar's width from which the skip buttons have room beside the title, before the queue's asks for more. */
+  const SKIP_ROOM = 340;
   /** How long the queue button shows what went in. */
   const ANSWER_MS = 1400;
   let queueOpen = $state(false);
   /** The bar's width: the queue button shows where there is room for it beside the title. */
   let barWidth = $state(0);
   const roomForQueue = $derived(barWidth >= QUEUE_ROOM);
+  /** The skip buttons show where there is room for them beside the title, as the queue button does (the same
+   *  mechanism, a narrower bar). */
+  const roomForSkips = $derived(barWidth >= SKIP_ROOM);
   /** What the queue button answers now: a Play next or an Add to queue a moment ago, else nothing. */
   let answer = $state<'next' | 'last' | null>(null);
   let answered: ReturnType<typeof setTimeout> | undefined;
@@ -174,6 +180,35 @@
 
   /** A long press on the play button: Start and stop's controls (lib/StartStopSheet; the owner, 2026-10-26). */
   let startStopOpen = $state(false);
+
+  // Seeking on the strip: a tap seeks at once and a drag keeps seeking while the pointer moves, so a jump needs no
+  // trip through the full player (decision 0019's slider, simplified onto the bar's edge). Stopped here, the swipe and
+  // the grab on the bar's body never see the touch; while the waveform holds the bar (lib/SeekWave) the strip gives
+  // way to it, and without a seekable player it takes no touches at all.
+  let strip = $state<HTMLElement>();
+  let stripPointer: number | null = null;
+  /** Where the pointer is on the strip, as seconds of the track, kept inside it and the track's length. */
+  function stripAt(e: PointerEvent): number {
+    if (!dur) return 0;
+    const rect = strip!.getBoundingClientRect();
+    const frac = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+    return Math.max(0, Math.min(dur, frac * dur));
+  }
+  function stripDown(e: PointerEvent) {
+    if (!canSeek || grabbing) return;
+    e.stopPropagation();
+    stripPointer = e.pointerId;
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    seekTo(stripAt(e));
+  }
+  function stripMove(e: PointerEvent) {
+    if (stripPointer === null || e.pointerId !== stripPointer || !canSeek || grabbing) return;
+    e.stopPropagation();
+    seekTo(stripAt(e));
+  }
+  function stripUp(e: PointerEvent) {
+    if (stripPointer === e.pointerId) stripPointer = null;
+  }
 </script>
 
 {#if np}
@@ -220,6 +255,14 @@
           {#if np.progress}<span class="time">{clockText(pos)} / {dur ? clockText(dur) : '–:––'}</span>{/if}
         </div>
       </div>
+      {#if roomForSkips}
+        <button class="own skip" aria-label="Previous track" onclick={() => send('previous')}
+          ><Icon name="previous" size={24} /></button
+        >
+        <button class="own skip" aria-label="Next track" disabled={!hasNext()} onclick={() => send('next')}
+          ><Icon name="next" size={24} /></button
+        >
+      {/if}
       {#if roomForQueue}
         <button class="own queue" class:answer={!!answer} aria-haspopup="dialog" aria-label="Queue" onclick={() => (queueOpen = true)}
           >{#key answer}<Icon name={answer === 'next' ? 'listStart' : answer === 'last' ? 'listEnd' : 'playlists'} size={24} />{/key}{#if askedOf(playerShown())}<span class="asked-count"
@@ -245,6 +288,35 @@
           use:longpress={() => (heartMenu = true)}><Icon name="heart" size={28} /></button
         >
       {/if}
+      {/if}
+      <!-- The strip along the bottom edge: tap or drag it to seek (decision 0019's slider on the bar). Not while the
+           waveform holds the bar (lib/SeekWave): the bar belongs to the grab, not the strip. -->
+      {#if !grabbing}
+        <div
+          class="strip"
+          class:live={canSeek}
+          bind:this={strip}
+          role="slider"
+          tabindex={canSeek ? 0 : -1}
+          aria-label="Seek in {np.name}"
+          aria-valuemin={0}
+          aria-valuemax={dur || 0}
+          aria-valuenow={Math.round(pos)}
+          aria-valuetext={clockText(pos)}
+          onpointerdown={stripDown}
+          onpointermove={stripMove}
+          onpointerup={stripUp}
+          onpointercancel={stripUp}
+          onkeydown={(e) => {
+            if (!canSeek || !dur) return;
+            const step = e.shiftKey ? 30 : 5;
+            const at = pos ?? 0;
+            if (e.key === 'ArrowLeft') (e.preventDefault(), e.stopPropagation(), seekTo(Math.max(0, at - step)));
+            else if (e.key === 'ArrowRight') (e.preventDefault(), e.stopPropagation(), seekTo(Math.min(dur, at + step)));
+          }}
+        >
+          <div class="strip-fill" aria-hidden="true"></div>
+        </div>
       {/if}
     </div>
   </div>
@@ -440,6 +512,52 @@
   .queue,
   .device {
     width: 40px;
+  }
+
+  /* The skip buttons sit with the other bar buttons; too little room and they give way, the queue before them. */
+  .skip {
+    position: relative;
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 40px;
+    height: 64px;
+    padding: 0;
+    background: none;
+    border: 0;
+    color: var(--text);
+    cursor: pointer;
+  }
+
+  .skip:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+
+  /* The strip: a few pixels along the bottom edge, the played part in the cover's colour. Not seekable, it takes no
+     touches or keys (pointer-events none) and reads as nothing but a line. */
+  .strip {
+    position: absolute;
+    inset: auto 0 0 0;
+    height: 6px;
+    background: rgb(0 0 0 / 0.2);
+    cursor: pointer;
+    touch-action: none;
+  }
+
+  .strip:not(.live) {
+    pointer-events: none;
+  }
+
+  .strip-fill {
+    width: calc(var(--share) * 100%);
+    height: 100%;
+    background: var(--art-accent);
+  }
+
+  .strip:focus-visible {
+    outline: 2px solid var(--art-accent, var(--accent));
+    outline-offset: -2px;
   }
 
   /* Tracks went in: the queue's answer, in the accent, with a small pop. */
