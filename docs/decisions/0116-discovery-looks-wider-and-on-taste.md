@@ -1,0 +1,49 @@
+# 0116: Discovery looks wider, and ranks on the account's own taste
+
+- Status: accepted (the owner, 2026-12-19: Discovery "feels based on only 25 albums and is full of noise from artists they
+  barely play"; measured on the live instance the same day)
+- Date: 2026-12-19
+- Builds on: 0069 (Discover, its 0.9 amendment: the discographies), 0094 (taste in sequences and lists)
+
+## Context
+
+A Discover look kept 500 suggestions from 87 artists: Frits Wentink 17 cards, Coldplay 11, Declan McKenna 8, Chromatics 5, and a
+MusicBrainz-timeout note from ListenBrainz beside them. Three things in `app::discover` made the page what it was:
+
+- **The look was narrow.** `DISCOGRAPHIES_PER_LOOK` was 25: MusicBrainz was asked for the 25 most played library artists'
+  discographies a look, the rest over the days after, so a first look drew on 25 artists' gaps.
+- **One artist could fill the page.** The kept list was every candidate by its sources' score, cut at `MOST` (500). A prolific
+  artist's every missing album scored alike (by how much the account plays them), so 17 of one artist's cards stood among the 500
+  and 87 artists had to share the rest.
+- **The score knew what the services know, not the account.** A card ranked by its sources' own measures (ListenBrainz's
+  confidence, Last.fm's likeness, the account's plays of the artist, a second source's agreement). A card's genres were read for
+  the card to show and weighed nothing: an album of music the account never plays ranked beside one it does.
+
+## Decision
+
+1. **A wider look:** `DISCOGRAPHIES_PER_LOOK` is 100, from 25. MusicBrainz is still asked one request a second, in its turn, as a
+   background task; the step's progress total is that budget.
+2. **Spread across artists:** `MAX_PER_ARTIST` is 5. The kept list is every candidate by score, with the strongest five cards of each
+   artist alone; an artist's cards past that make room for the other artists' that follow them in score, and the list is cut at
+   `MOST` as before. So a prolific artist fills neither the page nor the places the other artists could have filled, and where the
+   others cannot fill `MOST`, the list is what they supply.
+3. **Ranked on the account's taste:** the account's own genres are its library's, the twenty with the most tracks
+   (`Library::genres`, a tally the library already keeps; no new query). Once a look has read each card's genres, a card sharing a
+   genre with them is lifted 0.3 a shared genre, 0.6 at most; a card with genres and none shared sinks 0.5; a card without genres
+   stays as the sources ranked it, since unknown is not off-taste. An account whose library has no genres ranks as before.
+4. **An ordering, never a filter.** The taste moves scores and so the order kept; no card leaves for its genres, so the page can
+   never come out empty or thin for an account whose tags and MusicBrainz's disagree. The cap, by contrast, is the one place cards
+   are left out, and only an artist's own surplus.
+
+## Consequences
+
+- A look takes up to about 100 seconds of paced MusicBrainz calls for the discographies (one a second, 100 artists), still in the
+  background; the page shows the previous look meanwhile and fills in as this one keeps.
+- A prolific artist shows at most 5 cards; the 500 are spread over more artists (a library of 87 artists with gaps shows up to 435
+  from them, the rest from the services).
+- Suggestions without genres keep their place; those off the account's taste sink below them, those on it rise, and every card
+  stays on the page.
+- A library tagged with several genres in one tag ("Rock; Pop") counts that as one genre of its own spelling, which shares with
+  nothing; splitting a tag is the library's business (its encoding), not Discover's.
+- The genres are read after the list is cut, so taste orders the 500 and does not choose them; choosing by taste would ask
+  ListenBrainz and Discogs for every candidate's genres before the cut.
