@@ -1445,12 +1445,13 @@ fn spread(mut out: Vec<Suggestion>) -> Vec<Suggestion> {
 /// The account's own genres, as Discover ranks by them (0116): the library's genres (`Library::genres`, each with its
 /// track and album counts), the `OWN_GENRES` most tracked first, equals by name, each as one name (`genre_key`).
 fn own_genres_of(genres: Vec<(String, u32, u32)>) -> HashSet<String> {
-    // As one name first (the rules' `key`), then the most tracked: "Drum & Bass" and "Drum n Bass" are one genre, and the
-    // twenty are twenty names, not the twenty tags that happen to be spelled differently. Equals by name.
-    let mut named: Vec<(String, u32)> = genres
-        .into_iter()
-        .map(|(g, tracks, _)| (cratarr_rules::genres::key(&g), tracks))
-        .collect();
+    // As one name first (the rules' `key`), their tracks summed: "Drum & Bass" and "Drum n Bass" are one genre with both tags'
+    // tracks, and the twenty are twenty names, not the twenty tags that happen to be spelled differently. Equals by name.
+    let mut by_name: HashMap<String, u32> = HashMap::new();
+    for (g, tracks, _) in genres {
+        *by_name.entry(cratarr_rules::genres::key(&g)).or_insert(0) += tracks;
+    }
+    let mut named: Vec<(String, u32)> = by_name.into_iter().collect();
     named.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     named.into_iter().take(OWN_GENRES).map(|(g, _)| g).collect()
 }
@@ -5580,8 +5581,13 @@ mod tests {
             s
         };
         let mut found = Found { at: 0, albums: vec![card("Off taste", &["polka"], 0.9), card("On taste", &["House"], 0.5)], notes: Vec::new(), artists: Vec::new() };
+        // An artist the library has not carries the artists mode, whose order and records are on taste too.
+        let mut newcomer = card("New one", &["House"], 0.4);
+        newcomer.new_artist = true;
+        newcomer.fits = Fits { artists: Some(0.4), ..Fits::default() };
+        found.albums.push(newcomer);
         on_taste(&mut found.albums, &own);
-        assert_eq!(found.albums.iter().map(|s| s.album.as_str()).collect::<Vec<_>>(), ["On taste", "Off taste"], "lifted first at the look");
+        assert_eq!(found.albums.iter().map(|s| s.album.as_str()).collect::<Vec<_>>(), ["On taste", "New one", "Off taste"], "lifted first at the look");
         let kept = serde_json::to_string(&found).expect("the list as it is kept");
         let mut back: Found = serde_json::from_str(&kept).expect("the list as it is read back");
         let taste = |f: &Found, a: &str| f.albums.iter().find(|s| s.album == a).expect("a card").taste;
@@ -5589,8 +5595,15 @@ mod tests {
         modes(&mut back, SINCE);
         found.artists.clear();
         modes(&mut found, SINCE);
-        assert_eq!(back.albums.iter().map(|s| s.album.as_str()).collect::<Vec<_>>(), ["On taste", "Off taste"], "and still orders the list");
-        assert_eq!(back.artists.iter().map(|a| a.name.clone()).collect::<Vec<_>>(), found.artists.iter().map(|a| a.name.clone()).collect::<Vec<_>>(), "the artists in the same order as before it was kept");
+        // Alike and the other modes rank a card as its fit plus its taste, which the kept list has to carry or the order is the
+        // sources' again: every card's rank, and the artists mode's own.
+        let rank = |f: &Found, a: &str| f.albums.iter().find(|s| s.album == a).expect("a card").score;
+        for a in ["On taste", "New one", "Off taste"] {
+            assert!((rank(&back, a) - rank(&found, a)).abs() < 1e-9, "{a} ranks as it did before the list was kept");
+        }
+        assert_eq!(back.artists.len(), 1, "the newcomer's artist");
+        assert_eq!(back.artists[0].records, found.artists[0].records, "its records in the same order");
+        assert!((back.artists[0].score - found.artists[0].score).abs() < 1e-9, "and its own rank");
     }
 
     /// 0116: an off-taste card sinks below zero, and its artist with it: the artist mode may not clamp that at zero, or the noise
