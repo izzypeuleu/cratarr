@@ -56,7 +56,22 @@ test('the switch applies only beside the sidebar, where the pages are; the rows 
   assert.ok(row.includes('disabled={!side}'), 'dimmed where there is no sidebar: a narrow window, the pages in the bar');
   assert.ok(row.includes('more={side ? null : NARROW}'), 'its (i) says why where it does not apply');
   assert.ok(row.includes("line={side ? 'Library, Discover' : 'Only on a wide window'}"));
+  assert.ok(row.includes('toggle={{ checked: prefs.sidebarStaysOpen && side, onchange:'), 'the switch shows the value only where it applies');
   // Reset offers it where the page shows it: after the Mini player, not before.
   const reset = part.slice(part.indexOf("offerReset('layout'"), part.indexOf(']);'));
   assert.ok(reset.indexOf("pref('miniAt'") < reset.indexOf("pref('sidebarStaysOpen'"), 'in the order of the rows');
+});
+
+test('a page change and focus leaving follow the switch, and the switch does not touch them', () => {
+  const app = source('App.svelte');
+  // A page change folds every section, unless the person chose that they stay open.
+  const from = app.indexOf('// Gone to (one of its links');
+  const change = app.slice(from, app.indexOf('});', from));
+  assert.ok(change.includes('if (!prefs.sidebarStaysOpen) opened = null;'), 'a page change follows the switch');
+  assert.ok(!change.includes('prefs.navFolded'), 'folded or not, the page change is the switch\'s to follow');
+  // Focus leaving a section is a decision made away from it: it folds whatever the switch says.
+  const left = app.indexOf('function sectionLeft');
+  const leave = app.slice(left, app.indexOf('}', left));
+  assert.ok(leave.includes('if (opened === id &&'), 'a section left behind folds');
+  assert.ok(!leave.includes('prefs.sidebarStaysOpen'), "focus leaving is not the switch's to follow");
 });

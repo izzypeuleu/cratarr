@@ -15,8 +15,9 @@
   ];
 
   // From 1024 px the pages are in the sidebar on the left (App: one glass only below it): the bar's own rows (its edge, when it
-  // slides away) and the sidebar's "Keep the sidebar section open" do not apply, so they are dimmed, each its (i) saying
-  // why (the owner, 2026-10-25). The mini-player's and the controls' edges apply at any width, beside the sidebar too
+  // slides away) apply below that width only, so they are dimmed above it, each its (i) saying why (the owner, 2026-10-25).
+  // The sidebar's "Keep the sidebar section open" is the other way round: it needs a sidebar, so it is dimmed below 1024 px
+  // and its (i) says why there. The mini-player's and the controls' edges apply at any width, beside the sidebar too
   // (0.19.1, the owner, 2026-12-08).
   const side = $derived(!glass.one);
   const WHY = 'With a window this wide the pages are in the sidebar on the left, so this applies only to a narrower window (under 1024 px), where the bar of pages runs along the top or the bottom.';
