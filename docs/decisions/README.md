@@ -355,3 +355,6 @@ by a later record that says so in its header. A new decision takes the next numb
 - [0115: Owners by meaning; every call points down](0115-owners-by-meaning-calls-point-down.md): accepted. A typed handle per
   owner over shared files; open steps and cross-owner writes at the top; an upward call fixed by moving code or claim to its
   meaning's owner, never by who calls it.
+- [0116: Discovery looks wider, and ranks on the account's own taste](0116-discovery-looks-wider-and-on-taste.md): accepted.
+  A look reads 100 discographies (it was 25); an artist shows at most 5 cards, the others filling the page; each card's score
+  moves by the library's own genres (an ordering, never a filter).

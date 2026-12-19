@@ -10,14 +10,16 @@
 //!   Last.fm, the artists like them (`artist.getSimilar`), and of each such artist the library has not got their best
 //!   known album (`artist.getTopAlbums`).
 //! - **The library's artists' discographies** (0.9, no service needed): each artist's albums and EPs on MusicBrainz the
-//!   library has none of, the account's most played first (`from_discographies`, read a few artists a look and kept).
+//!   library has none of, the account's most played first (`from_discographies`, `DISCOGRAPHIES_PER_LOOK` artists a look
+//!   and kept).
 //! - **ListenBrainz's fresh releases** for its user: new albums and EPs by artists they listen to (`from_fresh`).
 //!
 //! An album the library has (Music or Incoming) is left out: by its MusicBrainz release group where both know it, else
 //! by its name and artist through the import's matcher. So is one the account answered (Not interested, or wanted), and
 //! every album of an artist it said no to twice. The same album from more than one source is one suggestion with all
-//! their reasons, ranked higher. Looked up once a day for an account that opens Discover, as a task (`app::tasks`), and
-//! kept in between.
+//! their reasons, ranked higher; the strongest `MAX_PER_ARTIST` cards of each artist alone are kept, and once its genres
+//! are read each is ranked on the account's own (0116). Looked up once a day for an account that opens Discover, as a task
+//! (`app::tasks`), and kept in between.
 
 use cratarr_domain::ids::ArtistId;
 use cratarr_domain::ids::AccountId;
@@ -44,6 +46,17 @@ pub const ALBUMS_KIND: &str = "discover:albums";
 /// How many suggestions are kept: everything the sources bring, as far as is sensible (the owner, 2026-10-24: "are
 /// you 100% sure that we have all the recommendations that come to us?"; it was 60).
 const MOST: usize = 500;
+/// How many cards one artist has, at most (0116; the owner, 2026-12-19: 500 kept from 87 artists, one of them 17 cards,
+/// "full of noise from artists they barely play"): the strongest of each artist alone are kept, so a prolific one fills
+/// neither the page nor the places the other artists could have filled (`spread`).
+const MAX_PER_ARTIST: usize = 5;
+/// The account's own genres, as Discover ranks by them (0116): the library's `OWN_GENRES` genres by their track count
+/// (`own_genres`), a card's score lifted `TASTE_LIFT` a genre it shares with them (`TASTE_MOST` at most) and sunk
+/// `TASTE_PENALTY` with genres and none shared (`on_taste`); one without genres stays as the sources ranked it.
+const OWN_GENRES: usize = 20;
+const TASTE_LIFT: f64 = 0.3;
+const TASTE_MOST: f64 = 0.6;
+const TASTE_PENALTY: f64 = 0.5;
 /// How many of ListenBrainz's Weekly Explorations are read, the newest first (the owner: two, it was one).
 const EXPLORATIONS: usize = 2;
 const LB_API: &str = "https://api.listenbrainz.org/1";
@@ -56,9 +69,9 @@ const NEW_ARTISTS: usize = 30;
 const META_BATCH: usize = 25;
 /// A card's genres, at most (0069 amended: "two or three").
 const GENRES: usize = 3;
-/// The discographies (0069 amended, 0.9): MusicBrainz is asked for this many artists a look (one request a second),
-/// and an artist's is read again after this long.
-const DISCOGRAPHIES_PER_LOOK: usize = 25;
+/// The discographies (0069 amended, 0.9; 0116: 100, it was 25): MusicBrainz is asked for this many artists a look (one
+/// request a second, in its turn, the task's progress the same total), and an artist's is read again after this long.
+const DISCOGRAPHIES_PER_LOOK: usize = 100;
 const DISCOGRAPHY_FRESH_SECS: i64 = 30 * 86_400;
 /// MusicBrainz's "Various Artists": no discography of its own.
 pub(crate) const VARIOUS_ARTISTS: &str = "89ad4ac3-39f7-470e-963a-56509c546377";
@@ -170,6 +183,11 @@ pub struct Suggestion {
     /// The look's own rank as it is kept; as it is read, its mode's fit (`modes`).
     #[serde(default)]
     pub score: f64,
+    /// How far the account's own genres moved its rank (0116), kept with the list so a mode's order carries it too (`modes`)
+    /// as it is read back. The web reads the ordered cards, never this.
+    #[serde(default)]
+    #[cfg_attr(any(test, feature = "test-utils"), ts(skip))]
+    pub taste: f64,
 }
 
 /// Discover's modes (the owner, 2026-10-29): each suggestion shows once, in the mode whose reason
@@ -1350,6 +1368,7 @@ pub fn one_list(candidates: Vec<Candidate>, have: &dyn Fn(&Candidate) -> bool, a
                     artist_plays: None,
                     mode: None,
                     score: 0.0,
+                    taste: 0.0,
                 },
                 HashSet::new(),
             )
@@ -1402,10 +1421,98 @@ pub fn one_list(candidates: Vec<Candidate>, have: &dyn Fn(&Candidate) -> bool, a
         // A second source counts extra; more of one source's recordings on the album, a little.
         s.score += if sources.insert(c.source) { c.score + if sources.len() > 1 { 1.0 } else { 0.0 } } else { c.score * 0.25 };
     }
-    let mut out: Vec<Suggestion> = order.into_iter().filter_map(|k| by.remove(&k).map(|e| e.0)).collect();
+    let out: Vec<Suggestion> = order.into_iter().filter_map(|k| by.remove(&k).map(|e| e.0)).collect();
+    spread(out)
+}
+
+/// The kept list (0116): by score, the strongest `MAX_PER_ARTIST` cards of each artist alone, `MOST` at most. An artist's
+/// cards past that make room for the other artists' that follow them in score, so one prolific artist fills neither the page
+/// nor the places the others could have filled; where the others cannot fill `MOST`, the list is what they supply.
+fn spread(mut out: Vec<Suggestion>) -> Vec<Suggestion> {
     out.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.artist.cmp(&b.artist)));
+    let mut per: HashMap<String, usize> = HashMap::new();
+    out.retain(|s| {
+        let n = per.entry(s.artist_key.clone()).or_default();
+        (*n < MAX_PER_ARTIST) && {
+            *n += 1;
+            true
+        }
+    });
     out.truncate(MOST);
     out
+}
+
+/// The account's own genres, as Discover ranks by them (0116): the library's genres (`Library::genres`, each with its
+/// track and album counts), the `OWN_GENRES` most tracked first, equals by name, each as one name (`genre_key`).
+fn own_genres_of(genres: Vec<(String, u32, u32)>) -> HashSet<String> {
+    // As one name first (the rules' `key`), their tracks summed: "Drum & Bass" and "Drum n Bass" are one genre with both tags'
+    // tracks, and the twenty are twenty names, not the twenty tags that happen to be spelled differently. Equals by name.
+    let mut by_name: HashMap<String, u32> = HashMap::new();
+    for (g, tracks, _) in genres {
+        *by_name.entry(cratarr_rules::genres::key(&g)).or_insert(0) += tracks;
+    }
+    let mut named: Vec<(String, u32)> = by_name.into_iter().collect();
+    named.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    named.into_iter().take(OWN_GENRES).map(|(g, _)| g).collect()
+}
+
+/// The account's own genres from its library (`own_genres_of`); none read, none.
+fn own_genres(lib: &cratarr_store::serve::library::Library) -> HashSet<String> {
+    lib.genres().map(own_genres_of).unwrap_or_default()
+}
+
+/// Each card's genres from Discogs, where ListenBrainz gave fewer than a card shows (0.9.8): the release group's genres and
+/// styles, read the outside's paced way and kept a while per group. Apart from the look, whose own reading is at its ratchet (0114).
+async fn fill_genres_from_discogs(
+    serve: &Arc<cratarr_served::serve::Serve>,
+    albums: &mut [Suggestion],
+    by: cratarr_outside::app::outside::By,
+) {
+    for s in albums.iter_mut().filter(|s| s.genres.len() < GENRES) {
+        let Some(group) = s.release_group.clone() else { continue };
+        match super::discogs_facts::release_group(serve, &group, by.clone()).await {
+            Ok(Some(f)) => {
+                for g in f.genres.into_iter().chain(f.styles) {
+                    if s.genres.len() < GENRES && !s.genres.iter().any(|x| x.eq_ignore_ascii_case(&g)) {
+                        s.genres.push(g);
+                    }
+                }
+            }
+            Ok(None) => {}
+            Err(e) => tracing::debug!("discover: Discogs on {group}: {e:#}"),
+        }
+    }
+}
+
+/// The account's own genres, read off the library on a thread of its own (0116): `own_genres`, nothing where the library cannot
+/// be read. Apart from the look, whose own reading is complex enough (0114's ratchet).
+async fn own_taste(serve: &Arc<cratarr_served::serve::Serve>) -> HashSet<String> {
+    let lib = serve.library.clone();
+    cratarr_core::run::spawn_blocking(move || own_genres(&lib)).await.unwrap_or_default()
+}
+
+/// Each suggestion's score by the account's own genres (0116), and so the order kept: a card sharing a genre with them is
+/// lifted `TASTE_LIFT` a shared genre, `TASTE_MOST` at most; one with genres and none shared sinks by `TASTE_PENALTY`; one
+/// without genres stays as the sources ranked it (unknown is not off-taste). Never a filter: every card stays. An account
+/// whose library has no genres ranks as the sources did. Equals keep the order they came in.
+fn on_taste(albums: &mut Vec<Suggestion>, own: &HashSet<String>) {
+    if own.is_empty() {
+        return;
+    }
+    for s in albums.iter_mut().filter(|s| !s.genres.is_empty()) {
+        // A card naming one genre twice ("Drum & Bass", "Drum n Bass") shares it once.
+        let shared: HashSet<String> = s
+            .genres
+            .iter()
+            .map(|g| cratarr_rules::genres::key(g))
+            .filter(|g| own.contains(g))
+            .collect();
+        let shared = shared.len();
+        let move_ = if shared > 0 { (TASTE_LIFT * shared as f64).min(TASTE_MOST) } else { -TASTE_PENALTY };
+        s.taste = move_;
+        s.score += move_;
+    }
+    albums.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.artist.cmp(&b.artist)));
 }
 
 /// Whether a candidate proves its artist had (0.19.4, the owner 2026-12-11): a gap in their albums ("Missing from X's albums",
@@ -1505,14 +1612,16 @@ pub fn modes(found: &mut Found, since: &str) {
             _ => Some((m, x)),
         }).unwrap_or((Mode::Alike, 0.0));
         s.mode = Some(mode);
-        s.score = fit;
+        // The account's taste moves a card within its mode too (0116): the mode decides where it shows, taste the order.
+        s.score = fit + s.taste;
     }
     let mut by: HashMap<String, NewArtist> = HashMap::new();
     let mut order: Vec<String> = Vec::new();
     for s in found.albums.iter().filter(|s| s.mode == Some(Mode::Artists)) {
         let a = by.entry(s.artist_key.clone()).or_insert_with(|| {
             order.push(s.artist_key.clone());
-            NewArtist { name: s.artist.clone(), artist_key: s.artist_key.clone(), photo: None, why: Vec::new(), score: 0.0, records: Vec::new() }
+            // An off-taste card sinks below zero (0116), so the first one cannot start the artist at zero: it would clamp it.
+            NewArtist { name: s.artist.clone(), artist_key: s.artist_key.clone(), photo: None, why: Vec::new(), score: f64::NEG_INFINITY, records: Vec::new() }
         });
         if a.photo.is_none() && s.artist_photo {
             let mut u = reqwest::Url::parse("http://cratarr/api/discover/artist/photo").expect("a fixed URL");
@@ -1936,23 +2045,11 @@ pub async fn look(
         Err(e) => tracing::info!("discover: ListenBrainz's facts of the albums could not be read: {e:#}"),
     }
     // Discogs' genres and styles where ListenBrainz gave fewer than a card shows (0.9.8), kept a while per release group.
-    {
-        let served = serve;
-        for s in albums.iter_mut().filter(|s| s.genres.len() < GENRES) {
-            let Some(group) = s.release_group.clone() else { continue };
-            match super::discogs_facts::release_group(&served, &group, by.clone()).await {
-                Ok(Some(f)) => {
-                    for g in f.genres.into_iter().chain(f.styles) {
-                        if s.genres.len() < GENRES && !s.genres.iter().any(|x| x.eq_ignore_ascii_case(&g)) {
-                            s.genres.push(g);
-                        }
-                    }
-                }
-                Ok(None) => {}
-                Err(e) => tracing::debug!("discover: Discogs on {group}: {e:#}"),
-            }
-        }
-    }
+    fill_genres_from_discogs(serve, &mut albums, by.clone()).await;
+    // Ranked on the account's own taste, not only on what the services know of it (0116): the library's genres move each card's
+    // score, now that its genres are read, and so the order kept; never a filter.
+    let taste = own_taste(serve).await;
+    on_taste(&mut albums, &taste);
     // LF.7: how many listen to each, from ListenBrainz's popularity by release group, in a few questions a look.
     let listened: Vec<String> = albums.iter().filter_map(|s| s.release_group.clone()).collect();
     match lb_listeners(&listened, by.clone()).await {
@@ -4900,6 +4997,9 @@ mod tests {
         assert!(none[0].url.contains("search_query=Bonobo+Migration"));
     }
 
+    /// The first day still fresh in a mode's fit: a test that only ranks has no card that came out recently.
+    const SINCE: &str = "2020-01-01";
+
     fn c(album: &str, artist: &str, rg: Option<&str>, source: &'static str, why: &str, score: f64) -> Candidate {
         Candidate { album: album.into(), artist: artist.into(), release_group: rg.map(Into::into), source, why: why.into(), score, ..Candidate::default() }
     }
@@ -5380,5 +5480,186 @@ mod tests {
             let mb = mb_urls(GROUP, by).await.unwrap();
             assert_eq!(mb.bandcamp.as_deref(), Some(WHEN_CAN), "the group's one page");
         }
+    }
+
+    /// 0116 (the owner, 2026-12-19: 500 kept from 87 artists, Frits Wentink 17 cards, Coldplay 11): an artist's cards past
+    /// `MAX_PER_ARTIST` make room for the other artists' that follow them in score, so a prolific one fills neither the page nor
+    /// the places the others could have filled; its strongest are the ones kept, and where the others cannot fill `MOST`, the list
+    /// is what they supply, no card of theirs lost.
+    #[test]
+    fn a_wider_look_caps_a_prolific_artist_at_five_cards_and_the_others_fill_the_list() {
+        let cards = |artist: &str, n: usize, top: f64| -> Vec<Candidate> {
+            (0..n).map(|i| c(&format!("{artist} {i}"), artist, Some(&format!("rg-{artist}-{i}")), "discography", "Missing from X's albums", top - f64::from(i as u32) / 100.0)).collect()
+        };
+        let of = |list: &[Suggestion], artist: &str| list.iter().filter(|s| s.artist == artist).count();
+        // Ten of one, the strongest; ninety-nine others of six each, one past the cap apiece: five of One and five of each fill the page.
+        let others = (0..99).map(|i| format!("A{i:03}")).flat_map(|a| cards(&a, 6, 0.5));
+        let list = listed(cards("One", 10, 1.0).into_iter().chain(others).collect());
+        assert_eq!(list.len(), MOST, "the list is full");
+        assert_eq!(of(&list, "One"), MAX_PER_ARTIST, "a prolific artist shows five, not ten");
+        let one: Vec<&str> = list.iter().filter(|s| s.artist == "One").map(|s| s.album.as_str()).collect();
+        assert_eq!(one, ["One 0", "One 1", "One 2", "One 3", "One 4"], "its strongest");
+        assert_eq!((0..99).map(|i| of(&list, &format!("A{i:03}"))).collect::<HashSet<_>>(), HashSet::from([MAX_PER_ARTIST]), "the others' five each fill the places it left");
+        assert!(list.iter().take(5).all(|s| s.artist == "One") && list[5].score < list[4].score, "by score still");
+        // A hundred others: more than the page holds, cut at MOST as before, and still five of One: its cap cost the others nothing.
+        let others = (0..100).map(|i| format!("A{i:03}")).flat_map(|a| cards(&a, 6, 0.5));
+        let list = listed(cards("One", 10, 1.0).into_iter().chain(others).collect());
+        assert_eq!((list.len(), of(&list, "One")), (MOST, MAX_PER_ARTIST));
+        assert_eq!(list.iter().filter(|s| s.artist.starts_with("A")).count(), MOST - MAX_PER_ARTIST);
+        // Ten of one, one each of five others: the list is what they supply, none of theirs lost for the cap.
+        let list = listed(cards("One", 10, 1.0).into_iter().chain(["Two", "Three", "Four", "Five", "Six"].into_iter().flat_map(|a| cards(a, 1, 0.5))).collect());
+        assert_eq!(list.len(), 10, "five of One and the five others");
+        assert_eq!(of(&list, "One"), MAX_PER_ARTIST);
+        // No artist past the cap: the list as it was.
+        let list = listed(cards("One", 5, 1.0).into_iter().chain(cards("Two", 3, 0.5)).collect());
+        assert_eq!(list.len(), 8);
+        assert_eq!((of(&list, "One"), of(&list, "Two")), (5, 3));
+    }
+
+    /// 0116: the account's own genres are its library's, the twenty most tracked, each as one name whatever the tag's spelling.
+    #[test]
+    fn a_wider_look_ranks_on_the_librarys_twenty_most_tracked_genres() {
+        assert_eq!(["Deep House", "Drum & Bass", "Hip-Hop", "  house "].map(cratarr_rules::genres::key), ["deep house", "drum bass", "hip hop", "house"]);
+        assert_eq!(cratarr_rules::genres::key("Drum n Bass"), cratarr_rules::genres::key("Drum & Bass"), "and the one name the library's tags and MusicBrainz's genres share");
+        let genres = (0..OWN_GENRES + 5).map(|i| (format!("G{i:02}"), (100 - i) as u32, 1)).collect();
+        let own = own_genres_of(genres);
+        assert_eq!(own.len(), OWN_GENRES, "twenty");
+        assert!(own.contains("g00") && own.contains("g19") && !own.contains("g20") && !own.contains("g24"), "the most tracked first");
+        let own = own_genres_of(vec![("House".into(), 9, 1), ("Deep House".into(), 9, 1), ("Polka".into(), 1, 1)]);
+        assert_eq!(own, HashSet::from(["house".to_string(), "deep house".to_string(), "polka".to_string()]), "as one name, whatever the tag's spelling");
+        // Equals by track count at the cut: by name, so the one after the twentieth is out.
+        let tie = (0..OWN_GENRES).map(|i| (format!("a{i:02}"), 5, 99)).chain([("z00".to_string(), 5, 1), ("y00".to_string(), 5, 1)]).collect();
+        let own = own_genres_of(tie);
+        assert_eq!(own.len(), OWN_GENRES);
+        assert!(own.contains("a19") && !own.contains("y00") && !own.contains("z00"), "album counts weigh nothing; a tie by name");
+        assert!(own_genres_of(Vec::new()).is_empty());
+    }
+
+    /// 0116: a card sharing a genre with the account's own is lifted (+0.3 a shared genre, +0.6 at most), one with genres and
+    /// none shared sinks (−0.5), one without genres stays as the sources ranked it (unknown is not off-taste); the order follows,
+    /// nothing leaves, and an account with no genres of its own ranks as the sources did.
+    #[test]
+    fn a_wider_look_ranks_cards_on_the_accounts_own_genres_and_none_leaves() {
+        let own = HashSet::from(["house".to_string(), "electronic".to_string(), "techno".to_string()]);
+        let card = |album: &str, genres: &[&str]| {
+            let mut s = listed(vec![c(album, "X", Some(&format!("rg-{album}")), "discography", "Missing from X's albums", 0.5)]).remove(0);
+            s.genres = genres.iter().map(|g| g.to_string()).collect();
+            s
+        };
+        let mut albums = vec![card("One shared", &["House"]), card("Two shared", &["electronic", "House"]), card("Three shared", &["house", "Electronic", "Techno"]), card("Off taste", &["polka"]), card("Unknown", &[])];
+        let before: Vec<f64> = albums.iter().map(|s| s.score).collect();
+        on_taste(&mut albums, &own);
+        let score = |a: &str| albums.iter().find(|s| s.album == a).unwrap().score;
+        assert_eq!(albums.len(), 5, "never a filter");
+        assert!((score("One shared") - (0.5 + TASTE_LIFT)).abs() < 1e-9, "+0.3, matched as names are");
+        assert!((score("Two shared") - (0.5 + 2.0 * TASTE_LIFT)).abs() < 1e-9, "+0.3 a shared genre");
+        assert!((score("Three shared") - (0.5 + TASTE_MOST)).abs() < 1e-9, "+0.6 at most");
+        assert!((score("Off taste") - (0.5 - TASTE_PENALTY)).abs() < 1e-9, "−0.5, genres and none shared");
+        // One genre spelled two ways is one shared genre, not two.
+        let mut twice = vec![card("Twice", &["House", "house"])];
+        on_taste(&mut twice, &own);
+        assert!((twice[0].score - (0.5 + TASTE_LIFT)).abs() < 1e-9, "+0.3, once");
+        assert_eq!(score("Unknown"), before[4], "no genres: as the sources ranked it");
+        let order: Vec<&str> = albums.iter().map(|s| s.album.as_str()).collect();
+        assert_eq!(order, ["Two shared", "Three shared", "One shared", "Unknown", "Off taste"], "lifted first, the unknown above the sunk");
+        let mut plain = vec![card("Off taste", &["polka"]), card("Unknown", &[])];
+        let before: Vec<f64> = plain.iter().map(|s| s.score).collect();
+        on_taste(&mut plain, &HashSet::new());
+        assert_eq!(plain.iter().map(|s| s.score).collect::<Vec<_>>(), before, "no genres of the account's own: as the sources ranked them");
+        let look = cratarr_test_utils::code::production(include_str!("discover.rs"));
+        assert_eq!(look.matches("on_taste(&mut albums, &taste)").count(), 1, "the look ranks on it");
+    }
+
+    /// 0116: the taste a look worked out is kept with the list, so a mode's order still carries it as the list is read back: the
+    /// kept JSON is what `discover_kept` deserialises, and a card read back with its taste at zero would rank as the sources did.
+    #[test]
+    fn a_wider_look_keeps_its_taste_with_the_list() {
+        let own = HashSet::from(["house".to_string()]);
+        let card = |album: &str, genres: &[&str], score: f64| {
+            let mut s = listed(vec![c(album, "X", Some(&format!("rg-{album}")), "discography", "Missing from X's albums", score)]).remove(0);
+            s.genres = genres.iter().map(|g| g.to_string()).collect();
+            s
+        };
+        let mut found = Found { at: 0, albums: vec![card("Off taste", &["polka"], 0.9), card("On taste", &["House"], 0.5)], notes: Vec::new(), artists: Vec::new() };
+        // An artist the library has not carries the artists mode, whose order and records are on taste too.
+        let mut newcomer = card("New one", &["House"], 0.4);
+        newcomer.new_artist = true;
+        newcomer.fits = Fits { artists: Some(0.4), ..Fits::default() };
+        found.albums.push(newcomer);
+        on_taste(&mut found.albums, &own);
+        assert_eq!(found.albums.iter().map(|s| s.album.as_str()).collect::<Vec<_>>(), ["On taste", "New one", "Off taste"], "lifted first at the look");
+        let kept = serde_json::to_string(&found).expect("the list as it is kept");
+        let mut back: Found = serde_json::from_str(&kept).expect("the list as it is read back");
+        let taste = |f: &Found, a: &str| f.albums.iter().find(|s| s.album == a).expect("a card").taste;
+        assert!(taste(&back, "On taste") > 0.0 && taste(&back, "Off taste") < 0.0, "each card's taste came back with it");
+        modes(&mut back, SINCE);
+        found.artists.clear();
+        modes(&mut found, SINCE);
+        // Alike and the other modes rank a card as its fit plus its taste, which the kept list has to carry or the order is the
+        // sources' again: every card's rank, and the artists mode's own.
+        let rank = |f: &Found, a: &str| f.albums.iter().find(|s| s.album == a).expect("a card").score;
+        for a in ["On taste", "New one", "Off taste"] {
+            assert!((rank(&back, a) - rank(&found, a)).abs() < 1e-9, "{a} ranks as it did before the list was kept");
+        }
+        assert_eq!(back.artists.len(), 1, "the newcomer's artist");
+        assert_eq!(back.artists[0].records, found.artists[0].records, "its records in the same order");
+        assert!((back.artists[0].score - found.artists[0].score).abs() < 1e-9, "and its own rank");
+    }
+
+    /// 0116: an off-taste card sinks below zero, and its artist with it: the artist mode may not clamp that at zero, or the noise
+    /// the taste was meant to sink would come back up to where the taste had never been.
+    #[test]
+    fn a_wider_look_sinks_an_off_taste_artist_below_zero() {
+        let mut s = listed(vec![c("Off taste", "X", Some("rg-x"), "discography", "Missing from X's albums", 0.3)]).remove(0);
+        s.fits = Fits { artists: Some(0.3), ..Fits::default() };
+        s.new_artist = true;
+        s.taste = -TASTE_PENALTY;
+        s.score = 0.3 - TASTE_PENALTY;
+        let mut found = Found { at: 0, albums: vec![s], notes: Vec::new(), artists: Vec::new() };
+        modes(&mut found, SINCE);
+        assert_eq!(found.artists.len(), 1, "mode {:?} new {} fits {:?}", found.albums[0].mode, found.albums[0].new_artist, found.albums[0].fits);
+        assert!((found.artists[0].score - (0.3 - TASTE_PENALTY)).abs() < 1e-9, "the artist's own card's rank, below zero: {} ", found.artists[0].score);
+    }
+
+    /// 0116 (the owner, 2026-12-19: Discovery "feels based on only 25 albums"): a look asks MusicBrainz for `DISCOGRAPHIES_PER_LOOK`
+    /// discographies, the most played first, in its turn, and reports that many as the step's total; it was 25.
+    #[tokio::test(start_paused = true)]
+    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
+    async fn a_wider_look_reads_a_hundred_discographies_in_its_turn() {
+        use cratarr_outside::app::outside::Source;
+        use cratarr_store::app::reach::stand_ins::Asked;
+        use cratarr_store::app::switches::{BACKGROUND, MUSICBRAINZ, TEST_STATE, set_for_tests};
+        assert_eq!(DISCOGRAPHIES_PER_LOOK, 100);
+        let _one = TEST_STATE.write().await;
+        let (reading, on) = (set_for_tests(BACKGROUND, true), set_for_tests(MUSICBRAINZ, true));
+        let stand = cratarr_store::app::reach::stand_ins::StandIns::set(Arc::new(|asked: &Asked| {
+            (asked.path == "/ws/2/release-group").then(|| (200, r#"{"release-group-count":1,"release-group-offset":0,"release-groups":[{"id":"rg","title":"Album","primary-type":"Album","first-release-date":"2020-01-01"}]}"#.to_string()))
+        }))
+        .await
+        .with_musicbrainz_ws();
+        cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
+        let serve = cratarr_served::serve::Serve::open(None, cratarr_domain::list_values::Rules::default(), &|_| None).unwrap();
+        let mbid = |i: usize| format!("00000000-0000-4000-8000-{i:012}");
+        let artists: Vec<OwnArtist> = (0..DISCOGRAPHIES_PER_LOOK + 50).map(|i| OwnArtist { name: format!("A{i:03}"), mbid: Some(mbid(i)), plays: (DISCOGRAPHIES_PER_LOOK + 50 - i) as u32 }).collect();
+        let steps = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = steps.clone();
+        let progress = move |name: &str, done: u64, total: Option<u64>| {
+            if name == "Reading your artists' albums" {
+                seen.lock().unwrap().push((done, total));
+            }
+        };
+        let found = from_discographies(&serve, &artists, &progress, cratarr_outside::app::outside::By::background_for_tests()).await.unwrap();
+        cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
+        set_for_tests(BACKGROUND, reading);
+        set_for_tests(MUSICBRAINZ, on);
+        assert_eq!(stand.count(Source::MusicBrainz.name()), DISCOGRAPHIES_PER_LOOK, "one discography a question, the budget asked for");
+        assert_eq!(found.len(), DISCOGRAPHIES_PER_LOOK, "a card each");
+        let asked: HashSet<String> = stand.asked().into_iter().filter_map(|a| a.query.split('&').find(|k| k.starts_with("artist=")).map(|k| k["artist=".len()..].to_string())).collect();
+        assert_eq!(asked.len(), DISCOGRAPHIES_PER_LOOK);
+        assert!(asked.contains(&mbid(0)) && asked.contains(&mbid(DISCOGRAPHIES_PER_LOOK - 1)) && !asked.contains(&mbid(DISCOGRAPHIES_PER_LOOK)) && !asked.contains(&mbid(DISCOGRAPHIES_PER_LOOK + 49)), "the most played first");
+        let steps = steps.lock().unwrap();
+        assert_eq!(steps.len(), DISCOGRAPHIES_PER_LOOK, "a step a discography");
+        assert!(steps.iter().all(|(_, total)| *total == Some(DISCOGRAPHIES_PER_LOOK as u64)), "the step's total follows the budget");
+        assert_eq!((steps.first().unwrap().0, steps.last().unwrap().0), (0, DISCOGRAPHIES_PER_LOOK as u64 - 1));
     }
 }
