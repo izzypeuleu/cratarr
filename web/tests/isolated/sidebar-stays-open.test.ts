@@ -62,16 +62,16 @@ test('the switch applies only beside the sidebar, where the pages are; the rows 
   assert.ok(reset.indexOf("pref('miniAt'") < reset.indexOf("pref('sidebarStaysOpen'"), 'in the order of the rows');
 });
 
-test('a page change and focus leaving follow the switch, and the switch does not touch them', () => {
+test('a page change follows the switch; focus leaving folds whatever the switch says', () => {
   const app = source('App.svelte');
   // A page change folds every section, unless the person chose that they stay open.
   const from = app.indexOf('// Gone to (one of its links');
   const change = app.slice(from, app.indexOf('});', from));
-  assert.ok(change.includes('if (!prefs.sidebarStaysOpen) opened = null;'), 'a page change follows the switch');
+  assert.ok(change.includes('if (!prefs.sidebarStaysOpen) opened = null;'), 'a page change follows the switch, folding the section when it is off');
   assert.ok(!change.includes('prefs.navFolded'), 'folded or not, the page change is the switch\'s to follow');
   // Focus leaving a section is a decision made away from it: it folds whatever the switch says.
   const left = app.indexOf('function sectionLeft');
   const leave = app.slice(left, app.indexOf('}', left));
-  assert.ok(leave.includes('if (opened === id &&'), 'a section left behind folds');
+  assert.ok(leave.includes('if (opened === id &&') && leave.includes('opened = null;'), 'a section left behind folds, and says so by clearing it');
   assert.ok(!leave.includes('prefs.sidebarStaysOpen'), "focus leaving is not the switch's to follow");
 });
