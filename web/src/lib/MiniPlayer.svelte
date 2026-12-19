@@ -539,8 +539,11 @@
   .strip {
     position: absolute;
     inset: auto 0 0 0;
-    height: 6px;
-    background: rgb(0 0 0 / 0.2);
+    /* A line of three pixels, with room to hit it: the bar's own tap opens the player, so anything thinner than this
+       was missed and the tap went to the bar (the owner, 2026-12-19: "ik kan daar in die balk niet in een track klikken"). */
+    height: 14px;
+    background: transparent;
+    box-shadow: inset 0 -3px 0 0 color-mix(in srgb, var(--text) 22%, transparent);
     cursor: pointer;
     touch-action: none;
   }
@@ -550,8 +553,11 @@
   }
 
   .strip-fill {
+    position: absolute;
+    left: 0;
+    bottom: 0;
     width: calc(var(--share) * 100%);
-    height: 100%;
+    height: 3px;
     background: var(--art-accent);
   }
 
