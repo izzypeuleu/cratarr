@@ -976,24 +976,47 @@
   // One section open at a time, and only while one of its links is being chosen (0.18.6; the owner, 2026-12-02: "it is only
   // expanded for the user to make a decision", and the sidebar unfolded "should also keep the library section collapsed and
   // definitely not automatically open it"): a tap on its name opens it (no page change; one of its links goes there), a second
-  // folds it; a pick, a tap or the pointer elsewhere, focus leaving it or another page folds it. Never opened by itself: not the
-  // page's own section, not the sidebar unfolding (decided 2026-10-30 the other way: the page's own stayed open). Folded, the
-  // sidebar unfolds for it (peek). The page's title names the kind shown.
+  // folds it. What folds it besides is decided per trigger (lib/prefs sidebarStaysOpen holds the why of the default): with
+  // the preference off, everything does — a pick, a click elsewhere on the page, the pointer leaving, focus leaving it or
+  // another page. With it on, a pick, the pointer leaving and a page change leave the section open, as the switch promises;
+  // a click elsewhere on the page and focus leaving it still fold it, as a decision made elsewhere on the page counts as one
+  // made about the section too. Never opened by itself: not the page's own section, not the sidebar unfolding (decided
+  // 2026-10-30 the other way: the page's own stayed open). Folded, the sidebar unfolds for it (peek). The page's title names
+  // the kind shown.
   let opened = $state<string | null>(null);
-  const openSection = $derived(opened);
+  /** What shows as open. A section kept by the preference while the sidebar is folded back onto its strip is hidden all
+   *  the same (folded, the styles hide its links), so it does not count as open: its name must not say expanded. */
+  const openSection = $derived(opened && (peek || !navFoldedNow) ? opened : null);
   function sectionTap(e: MouseEvent, id: string) {
     e.preventDefault();
     if (prefs.navFolded && !peek) peek = true;
     opened = opened === id ? null : id;
   }
-  /** Focus left section `id` (a keyboard's Tab out of it): folded, as a tap elsewhere folds it. */
+  /** Focus left section `id` (a keyboard's Tab out of it): folded, as a tap elsewhere folds it — whatever the
+   *  preference says, as a decision made away from the section counts as one made about it too. */
   function sectionLeft(e: FocusEvent, id: string) {
     const to = e.relatedTarget as Node | null;
     if (opened === id && !(to && (e.currentTarget as Element).contains(to))) opened = null;
   }
+  /** The pointer left the sidebar: back onto the strip when folded, which is its own job and stays (peek). The section
+   *  it had open folds, unless the person chose that sections stay open — that is what the switch promises. Kept while
+   *  folded, it shows as closed all the same (openSection). */
+  function pointerLeft() {
+    peek = false;
+    if (!prefs.sidebarStaysOpen) opened = null;
+  }
+  /** One of a section's links picked: the peeked sidebar goes back onto its strip, and the section folds unless the
+   *  person chose that sections stay open — folded, it goes all the same, as its links are hidden there and its name
+   *  must not say expanded (why off is the default: lib/prefs sidebarStaysOpen). */
+  function subPicked(s: Sub) {
+    peek = false;
+    if (!prefs.sidebarStaysOpen || prefs.navFolded) opened = null;
+    s.pick();
+  }
   // Folded on the tap's click, not its press (the owner, 2026-10-30: a tap below landed elsewhere): folding moves what
   // lies under the finger, and between press and release that sent the click to another link. At the click, what it
-  // hit is already settled.
+  // hit is already settled. This fold stands with the preference on too: a click elsewhere on the page is a decision
+  // made away from the section, not a link of it picked.
   $effect(() => {
     if (opened === null) return;
     const away = (e: MouseEvent) => {
@@ -1138,7 +1161,7 @@
     onclickcapture={collapse}
     onclick={stripTap}
     onpointerenter={(e) => prefs.navFolded && navDrag === null && e.pointerType === 'mouse' && (peek = true)}
-    onpointerleave={(e) => e.pointerType === 'mouse' && navDrag === null && ((peek = false), (opened = null))}
+    onpointerleave={(e) => e.pointerType === 'mouse' && navDrag === null && pointerLeft()}
   >
     <aside class="sidebar" class:peek bind:this={sidebarEl}>
       <!-- The mode switcher with a local folder on (decision 0052, mock B); otherwise the mark and the connection line. -->
@@ -1173,7 +1196,7 @@
               {#if openSection === p.id}
                 <div class="subs" role="group" aria-label="{p.label} shows" transition:slide={{ duration: reducedMotion() ? 0 : 150 }}>
                   {#each subs as s (s.id)}
-                    <a class="sub" href={keepViewed(p.id)} aria-current={page === p.id && s.on ? 'true' : undefined} onclick={() => ((peek = false), (prefs.sidebarStaysOpen || (opened = null)), s.pick())}>{s.label}</a>
+                    <a class="sub" href={keepViewed(p.id)} aria-current={page === p.id && s.on ? 'true' : undefined} onclick={() => subPicked(s)}>{s.label}</a>
                   {/each}
                 </div>
               {/if}
