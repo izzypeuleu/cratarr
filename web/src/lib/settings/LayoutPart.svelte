@@ -21,6 +21,8 @@
   const side = $derived(!glass.one);
   const WHY = 'With a window this wide the pages are in the sidebar on the left, so this applies only to a narrower window (under 1024 px), where the bar of pages runs along the top or the bottom.';
   const why = $derived(side ? WHY : null);
+  /** The other way round: a section of the sidebar to keep open means nothing where the pages are in a bar along an edge. */
+  const NARROW = 'With a window this narrow the pages are in the bar along an edge, so there is no sidebar section to keep open.';
 
   // What Reset puts back (lib/settings/reset): each as its row names it, its default the prefs'.
   const EDGE = (v: string) => (v === 'bottom' ? 'Bottom' : 'Top');
@@ -57,14 +59,14 @@
   />
   <ChoiceRow name="Mini player" options={EDGES} value={prefs.miniAt} onchange={(v) => (prefs.miniAt = v)} />
   <!-- A section the person opened stays expanded through picking its links and page changes (App); off, it folds as soon
-       as a link is chosen, which is the default (why: lib/prefs sidebarStaysOpen). Like the bar's rows above, it does
-       not apply beside the sidebar, which only a wide window has. -->
+       as a link is chosen, which is the default (why: lib/prefs sidebarStaysOpen). It applies only beside the sidebar,
+       which only a wide window has: the rows of the bar above it are the other way round. -->
   <Item
     name="Keep the sidebar section open"
-    line={side ? 'Only on a narrower window' : 'Library, Discover'}
-    more={why}
-    disabled={side}
-    toggle={{ checked: prefs.sidebarStaysOpen && !side, onchange: (on) => (prefs.sidebarStaysOpen = on) }}
+    line={side ? 'Library, Discover' : 'Only on a wide window'}
+    more={side ? null : NARROW}
+    disabled={!side}
+    toggle={{ checked: prefs.sidebarStaysOpen && side, onchange: (on) => (prefs.sidebarStaysOpen = on) }}
   />
   <ChoiceRow name="Navigation controls" line="Back, Home and the title" options={EDGES} value={prefs.navControlsAt} onchange={(v) => (prefs.navControlsAt = v)} />
   <ChoiceRow name="Content controls" line="The search, the filter and View" options={EDGES} value={prefs.contentControlsAt} onchange={(v) => (prefs.contentControlsAt = v)} />

@@ -37,7 +37,7 @@ test('with the preference on, the pointer leaving keeps the section; a click els
   const app = source('App.svelte');
   const leave = app.slice(app.indexOf('function pointerLeft'), app.indexOf('}', app.indexOf('function pointerLeft')));
   assert.ok(leave.includes('peek = false;'), 'back onto the strip, folded or not');
-  assert.ok(leave.includes('if (!prefs.sidebarStaysOpen) opened = null;'), 'only the section fold follows the switch');
+  assert.ok(leave.includes('if (!prefs.sidebarStaysOpen || prefs.navFolded) opened = null;'), 'only the section fold follows the switch, and folded it goes as a pick does');
   assert.ok(app.includes('onpointerleave={(e) => e.pointerType === \'mouse\' && navDrag === null && pointerLeft()}'));
   // The click outside the section is not gated: a decision made elsewhere on the page folds it whatever the switch says.
   const away = app.slice(app.indexOf('const away = (e: MouseEvent) =>'), app.indexOf("removeEventListener('click', away, true)"));
@@ -50,12 +50,12 @@ test('folded, a section kept by the preference shows as closed, not expanded', (
   assert.ok(!app.includes('aria-expanded={opened === p.id}'), "a section's name says what shows, not what is kept");
 });
 
-test('the switch does not apply beside the sidebar, as the rows of the bar above it do not either', () => {
+test('the switch applies only beside the sidebar, where the pages are; the rows of the bar above it are the other way round', () => {
   const part = source('lib/settings/LayoutPart.svelte');
   const row = part.slice(part.indexOf('name="Keep the sidebar section open"'), part.indexOf('/>', part.indexOf('name="Keep the sidebar section open"')));
-  assert.ok(row.includes('disabled={side}'), 'dimmed beside the sidebar');
-  assert.ok(row.includes('more={why}'), 'its (i) says why');
-  assert.ok(row.includes("line={side ? 'Only on a narrower window' : 'Library, Discover'}"));
+  assert.ok(row.includes('disabled={!side}'), 'dimmed where there is no sidebar: a narrow window, the pages in the bar');
+  assert.ok(row.includes('more={side ? null : NARROW}'), 'its (i) says why where it does not apply');
+  assert.ok(row.includes("line={side ? 'Library, Discover' : 'Only on a wide window'}"));
   // Reset offers it where the page shows it: after the Mini player, not before.
   const reset = part.slice(part.indexOf("offerReset('layout'"), part.indexOf(']);'));
   assert.ok(reset.indexOf("pref('miniAt'") < reset.indexOf("pref('sidebarStaysOpen'"), 'in the order of the rows');

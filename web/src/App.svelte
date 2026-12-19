@@ -999,11 +999,11 @@
     if (opened === id && !(to && (e.currentTarget as Element).contains(to))) opened = null;
   }
   /** The pointer left the sidebar: back onto the strip when folded, which is its own job and stays (peek). The section
-   *  it had open folds, unless the person chose that sections stay open — that is what the switch promises. Kept while
-   *  folded, it shows as closed all the same (openSection). */
+   *  it had open folds unless the person chose that sections stay open — that is what the switch promises; folded, it
+   *  goes all the same, as its links are hidden there (the same rule as a pick's). */
   function pointerLeft() {
     peek = false;
-    if (!prefs.sidebarStaysOpen) opened = null;
+    if (!prefs.sidebarStaysOpen || prefs.navFolded) opened = null;
   }
   /** One of a section's links picked: the peeked sidebar goes back onto its strip, and the section folds unless the
    *  person chose that sections stay open — folded, it goes all the same, as its links are hidden there and its name
