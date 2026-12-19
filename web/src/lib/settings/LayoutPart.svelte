@@ -27,6 +27,7 @@
     pref('navAt', 'Navigation bar', EDGE),
     pref('navHidesOnItem', 'Hide when opening a library item'),
     pref('navHides', 'Hide when scrolling'),
+    pref('sidebarStaysOpen', 'Keep the sidebar section open'),
     pref('miniAt', 'Mini player', EDGE),
     pref('navControlsAt', 'Navigation controls', EDGE),
     pref('contentControlsAt', 'Content controls', EDGE),
@@ -54,6 +55,9 @@
     toggle={{ checked: prefs.navHides && prefs.navAt !== 'bottom', onchange: (on) => (prefs.navHides = on) }}
   />
   <ChoiceRow name="Mini player" options={EDGES} value={prefs.miniAt} onchange={(v) => (prefs.miniAt = v)} />
+  <!-- A section the person opened stays expanded through picking its links and page changes (App); off, it folds as soon
+       as a link is chosen, which is the default (0.18.6, the owner, 2026-12-02). -->
+  <Item name="Keep the sidebar section open" line="Library, Discover" toggle={{ checked: prefs.sidebarStaysOpen, onchange: (on) => (prefs.sidebarStaysOpen = on) }} />
   <ChoiceRow name="Navigation controls" line="Back, Home and the title" options={EDGES} value={prefs.navControlsAt} onchange={(v) => (prefs.navControlsAt = v)} />
   <ChoiceRow name="Content controls" line="The search, the filter and View" options={EDGES} value={prefs.contentControlsAt} onchange={(v) => (prefs.contentControlsAt = v)} />
 </Group>

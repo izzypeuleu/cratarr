@@ -1018,10 +1018,14 @@
     }, id ? 160 : 0);
     return () => clearTimeout(t);
   });
-  // Gone to (one of its links, or the page changed otherwise): every section folded.
+  // Gone to (one of its links, or the page changed otherwise): every section folded. Kept open when the person chose
+  // that the sections stay open (lib/prefs sidebarStaysOpen), so several of a section's links can be picked in a row;
+  // off, the owner's way (0.18.6, 2026-12-02: a section is only expanded to make a decision), as the default.
   $effect(() => {
     void page;
-    untrack(() => (opened = null));
+    untrack(() => {
+      if (!prefs.sidebarStaysOpen) opened = null;
+    });
   });
   // Apart, at the bottom of the sidebar: Insights beside Health, then Settings.
   // Health is the library's, so its administrators' (decision 0051). In Local mode, Settings only.
@@ -1169,7 +1173,7 @@
               {#if openSection === p.id}
                 <div class="subs" role="group" aria-label="{p.label} shows" transition:slide={{ duration: reducedMotion() ? 0 : 150 }}>
                   {#each subs as s (s.id)}
-                    <a class="sub" href={keepViewed(p.id)} aria-current={page === p.id && s.on ? 'true' : undefined} onclick={() => ((peek = false), (opened = null), s.pick())}>{s.label}</a>
+                    <a class="sub" href={keepViewed(p.id)} aria-current={page === p.id && s.on ? 'true' : undefined} onclick={() => ((peek = false), (prefs.sidebarStaysOpen || (opened = null)), s.pick())}>{s.label}</a>
                   {/each}
                 </div>
               {/if}

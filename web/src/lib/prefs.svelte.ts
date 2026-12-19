@@ -275,6 +275,11 @@ export type Prefs = {
   radioLast: { where: 'within' | 'like'; mode: 'similar' | 'artist' | 'era' | 'random' | 'taste'; albums: boolean };
   /** The navigation folded to a strip of icons on a wide window (decision 0042). */
   navFolded: boolean;
+  /** A sidebar section (Library, Discover) stays open once one of its links is chosen (and through a page change), so
+   *  several of them can be picked in a row without opening the section again. Off, today's way: the section folds as
+   *  soon as a link is chosen (0.18.6, the owner, 2026-12-02: it is only expanded for the user to make a decision), so
+   *  this keeps that way the default. */
+  sidebarStaysOpen: boolean;
   /** The part of the settings last open: Settings opens on it beside its list on a roomy window ('' = the first). */
   settingsPart: string;
   /** The Health problem last open beside its list. */
@@ -525,6 +530,7 @@ export const DEFAULTS: Prefs = {
   panelLocked: false,
   radioLast: { where: 'like', mode: 'similar', albums: false },
   navFolded: false,
+  sidebarStaysOpen: false,
   settingsPart: '',
   healthPart: '',
   settingsAdvanced: null,
@@ -712,6 +718,7 @@ function parse(kept: string | null): Prefs {
       if (r && (r.where === 'within' || r.where === 'like') && ['similar', 'artist', 'era', 'random', 'taste'].includes(r.mode) && typeof r.albums === 'boolean')
         p.radioLast = { where: r.where, mode: r.mode, albums: r.albums };
       if (typeof saved.navFolded === 'boolean') p.navFolded = saved.navFolded;
+      if (typeof saved.sidebarStaysOpen === 'boolean') p.sidebarStaysOpen = saved.sidebarStaysOpen;
       if (typeof saved.settingsPart === 'string') p.settingsPart = saved.settingsPart;
       if (typeof saved.healthPart === 'string') p.healthPart = saved.healthPart;
       takeChoices(saved, p);
