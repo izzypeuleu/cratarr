@@ -1,0 +1,42 @@
+# Upstream work that is waiting
+
+This folder is ours. Nothing here is a candidate for a pull request to `ozdeboz/cratarr`, and nothing leaves this fork without the owner's explicit yes for that one item. The rule is written in `AGENTS.md` (§ "De poort") and in the skill `cratarr-upstream-contribution` (§ "The gate"): seven points, and the gate line said out loud before anything is opened.
+
+Why keep this: a new session should not re-investigate what is already settled, and nobody should rediscover the traps — a `Red-Test:` naming a test that is new in the same commit is not a red for `scripts/gate.sh`, and our own install is never the proof.
+
+## Waiting
+
+### 1. Discover: MusicBrainz is asked by a MusicBrainz id alone
+
+| | |
+|---|---|
+| What | An artist row's `mbid` can hold a Discogs id, a Discogs number, a Bandcamp page or the empty string. Every discography asked MusicBrainz with it, was answered `400`, and spent one of the look's discography slots — so the artist was never read and came up first again, every look, for ever. |
+| Gate | **6 of 7.** Reproduced on unit fixtures (no VM, no our data); red/green proven by hand — with the four production guards reverted and the tests kept, both named tests fail on `assert_eq`, intact they pass. Plan check done: decision 0116, accepted by the owner 2026-12-19. A fix, not a preference; no dependence on our setup. |
+| Branch | `upstream/mbid-shape`: `42acf674` (tests only, red: 56 passed / 2 failed) → `d81e56f6` (fix, green: 59 passed). The tree after the second commit is byte-identical to the merged `9f0a20d0`, and the second commit reuses that message and its two trailers verbatim. |
+| Blocker | The branch sits on **our** `main`, where `discover.rs` is +1641/−100 lines ahead of upstream. It cannot be the pull request. |
+| What a real one needs | A branch off `upstream/main` (`8c5f4644`): the function plus guards at `own()`, `similar_seeds` and `from_discographies` — **three** sites, because `played_seeds` is our own feature and does not exist upstream (`from_discographies` asks by `a.mbid` unguarded at `discover.rs:940,944`; `DISCOGRAPHIES_PER_LOOK` is **25** there, not our hundred). One test ports (`a_discography_is_asked_by_a_musicbrainz_id_alone`); `an_id_that_is_no_musicbrainz_id_is_no_seed` cannot, it tests `played_seeds`. The justification must cite his budget of 25, not 0116's hundred. Then `scripts/gate.sh full` on the two-commit shape. |
+| Then | The owner's yes, per item. |
+
+### 2. Lidarr says it is looking for something that is not monitored
+
+| | |
+|---|---|
+| What | Lidarr reports "is looking for it" while nothing in the library is monitored. |
+| Gate | **0 of 7.** Not reproduced on a clean install; it may well be our configuration again — twice before, an apparent bug was ours. |
+| Needs | A clean install with Lidarr, the exact step that shows the message, and the request it names. Only then is it a fix or a feature. |
+
+## Never going up (kept in this fork on purpose)
+
+| Work | Why not |
+|---|---|
+| The labels you collect, and the artists beside yours (#7) | A feature, and label-based Discover is already in his plan (D2, LBA, SLB) — a PR would duplicate a plan, and an issue would only ask what the plan already answers |
+| Deezer 30-second previews (#9) | A feature, and it exists because Bandcamp answers `403` from cloud IPs — our environment, not his code |
+| A seed is an artist the account plays (#8) | A feature |
+| The account's own taste seeds the look (#6) | A feature |
+| Play count as the seed weight (`fix/discover-seed-weight`) | A scoring decision, not a defect; his call, and he has not asked |
+| The mini player's skip, the sidebar that stays open | UI is his. The sidebar is with him already (PR #13, taken 2026-12-19, "with you as the author") |
+| Issue concepts for the label source and for Deezer | Dropped on 2026-12-20: both are features, one is already planned, one only compensates for our blocked cloud IPs |
+
+## Adding an entry
+
+Give it: what changes for a user, the gate line (`Poort: … | Bewijs: … | Toestemming: …`), the branch and shas, the test names, what is still missing, and the date. If the gate is not seven, it is not waiting — it is unfinished, and it says so.
