@@ -201,7 +201,10 @@ async fn make_now(cat: &Arc<cratarr_store::catalogue::Catalogue>, serve: &Arc<cr
         return Ok(());
     }
     let Some((have, _)) = own(cat, serve, account).await? else { return Ok(()) };
-    let candidates = cratarr_records::app::discover::from_related(serve, &seeds, &|_, _, _| {}, by).await;
+    // The kept groups are names and ids alone: Around's cards are its tiles' arrangement, not the look's ranking, so no
+    // seed there carries plays to be weighed by (they all stand at one weight).
+    let weighed: Vec<cratarr_records::app::discover::Seed> = seeds.iter().map(|(name, mbid)| cratarr_records::app::discover::Seed::unplayed(name, mbid)).collect();
+    let candidates = cratarr_records::app::discover::from_related(serve, &weighed, &|_, _, _| {}, by).await;
     let (s, a) = (serve.clone(), account.to_string());
     let (answered, no_artists, everywhere) = cratarr_core::run::spawn_blocking(move || cratarr_records::app::discover::leaves_out(&s, &a)).await??;
     let mut albums = cratarr_records::app::discover::one_list(candidates, &|c| have.has(c), &have.known, &answered, &no_artists);
@@ -256,7 +259,9 @@ async fn look_ahead(cat: &Arc<cratarr_store::catalogue::Catalogue>, serve: &Arc<
             .await??;
             // Asked again where it was picked before: what was kept is read (nothing asked), what was not is looked up.
             if !st.next.is_empty() {
-                cratarr_records::app::discover::from_related(&serve, &st.next, &|_, _, _| {}, by).await;
+                let asked: Vec<cratarr_records::app::discover::Seed> =
+                    st.next.iter().map(|(name, mbid)| cratarr_records::app::discover::Seed::unplayed(name, mbid)).collect();
+                cratarr_records::app::discover::from_related(&serve, &asked, &|_, _, _| {}, by).await;
             }
             anyhow::Ok(())
         };

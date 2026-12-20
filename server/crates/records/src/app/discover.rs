@@ -94,6 +94,11 @@ const OWN_SEEDS_ENOUGH: usize = 5;
 /// (`app::around`, 0.9.7), this many of its related artists new to the library, an album each; sixteen run a group past
 /// the screen's edge.
 const RELATED_PER_SEED: usize = 16;
+/// The most a card a seed spawns fits by how alike it is (the most alike 1), before the seed's own weight (`seed_weight`):
+/// what a seed the account plays finds is worth as much as the account plays it, and a seed it plays four times of six
+/// hundred is a card's worth of influence, not a look's. The alike value kept beside it stays the relatedness itself, which
+/// is what the page groups the cards by.
+const ALIKE_FIT: f64 = 0.8;
 /// ListenBrainz's popularity asked for this many release groups at a time (SCENARIOS-LF LF.7).
 const LISTENERS_BATCH: usize = 100;
 /// ListenBrainz's fresh releases: of the last this many days (90, the owner 2026-10-25: the row "New from artists you
@@ -568,9 +573,9 @@ async fn from_listenbrainz(user: &str, progress: &Progress, by: cratarr_outside:
 
 /// ListenBrainz's part of the look: its recommendations where the account's own taste is short of the seeds
 /// (`its_own_taste_leads`) — never beside it, so nothing a model of the linked account's old history made can lead — and
-/// its new releases of the account's own artists whatever leads it, those not being recommendations. Each failure is its own
-/// note; the look goes on without it.
-async fn listenbrainz_jobs(user: &str, own_taste_leads: bool, progress: &Progress, by: cratarr_outside::app::outside::By) -> (Vec<Candidate>, Vec<String>) {
+/// its new releases, which follow the same gate (`from_fresh`: the played artists' alone once the account leads its look,
+/// every one while it does not). Each failure is its own note; the look goes on without it.
+async fn listenbrainz_jobs(user: &str, own_taste_leads: bool, played: &HashSet<String>, progress: &Progress, by: cratarr_outside::app::outside::By) -> (Vec<Candidate>, Vec<String>) {
     let mut candidates = Vec::new();
     let mut notes = Vec::new();
     if !own_taste_leads {
@@ -582,11 +587,18 @@ async fn listenbrainz_jobs(user: &str, own_taste_leads: bool, progress: &Progres
             Err(e) => notes.push(format!("ListenBrainz could not be asked: {e:#}")),
         }
     }
-    match from_fresh(user, by).await {
+    match from_fresh(user, own_taste_leads.then_some(played), by).await {
         Ok(c) => candidates.extend(c),
         Err(e) => notes.push(format!("ListenBrainz's new releases could not be read: {e:#}")),
     }
     (candidates, notes)
+}
+
+/// The MusicBrainz ids (lowercased) of the artists the account plays: its own taste by id, which the sources that ask by
+/// credit (`from_fresh`) keep to. Ids alone, as CI.1 judges the fresh releases: a credit line names several artists, and
+/// another's name is not its id.
+fn played_ids(artists: &[OwnArtist]) -> HashSet<String> {
+    artists.iter().filter(|a| a.plays > 0).filter_map(|a| a.mbid.as_deref()).filter(|m| !m.is_empty()).map(str::to_ascii_lowercase).collect()
 }
 
 // ---- Last.fm
@@ -1055,33 +1067,36 @@ async fn from_discographies(serve: &Arc<cratarr_served::serve::Serve>, artists: 
 
 // ---- The masonry's artists: related artists as suggestions
 
-/// For each seed (its name and MusicBrainz id), its related artists new to the library (app::related, kept a month for
+/// For each seed (its name, MusicBrainz id and plays), its related artists new to the library (app::related, kept a month for
 /// every account, looked up now where none are), an album each: the one that plays on Bandcamp where they have one
 /// (it plays at once), else their newest album on MusicBrainz with its cover. Each says "Like <seed>" and how related
-/// (the most related 1), as Last.fm's suggestions do, so the page groups them with that seed's.
-pub async fn from_related(serve: &Arc<cratarr_served::serve::Serve>, seeds: &[(String, String)], progress: &Progress, by: cratarr_outside::app::outside::By) -> Vec<Candidate> {
+/// (the most related 1), as Last.fm's suggestions do, so the page groups them with that seed's — and is worth as much as
+/// the seed is played (`seed_weight`), a card from a stray play being a card the account barely plays.
+pub async fn from_related(serve: &Arc<cratarr_served::serve::Serve>, seeds: &[Seed], progress: &Progress, by: cratarr_outside::app::outside::By) -> Vec<Candidate> {
     let today = today();
+    let most = seeds.iter().map(|s| s.plays).max().unwrap_or(0);
     let mut out = Vec::new();
-    for (i, (seed, mbid)) in seeds.iter().enumerate() {
+    for (i, seed) in seeds.iter().enumerate() {
         progress("Finding artists related to yours", i as u64, Some(seeds.len() as u64));
-        let found = match super::related::kept_or_look(serve, seed, mbid, by.clone()).await {
+        let weight = seed_weight(seed.plays, most);
+        let found = match super::related::kept_or_look(serve, &seed.name, &seed.mbid, by.clone()).await {
             Ok(f) => f,
             Err(e) => {
-                tracing::info!("discover: {seed}'s related artists: {e:#}");
+                tracing::info!("discover: {}'s related artists: {e:#}", seed.name);
                 continue;
             }
         };
         let new: Vec<&super::related::Related> = found.artists.iter().filter(|r| r.id.is_none()).take(RELATED_PER_SEED).collect();
-        let most = new.iter().map(|r| r.score).fold(0.0, f64::max).max(f64::EPSILON);
+        let related_most = new.iter().map(|r| r.score).fold(0.0, f64::max).max(f64::EPSILON);
         for r in new {
-            let value = (r.score / most).clamp(0.0, 1.0);
+            let value = (r.score / related_most).clamp(0.0, 1.0);
             let base = Candidate {
                 artist: r.name.clone(),
                 artist_mbid: r.mbid.clone(),
                 source: "related",
-                why: format!("Like {seed}"),
-                alike: vec![Alike { seed: seed.clone(), value: value as f32 }],
-                score: 0.8 * value,
+                why: format!("Like {}", seed.name),
+                alike: vec![Alike { seed: seed.name.clone(), value: value as f32 }],
+                score: ALIKE_FIT * value * weight,
                 ..Candidate::default()
             };
             if let (Some(page), Some(title)) = (&r.bandcamp, &r.album) {
@@ -1117,23 +1132,53 @@ pub async fn from_related(serve: &Arc<cratarr_served::serve::Serve>, seeds: &[(S
 /// played: an artist whose album merely sits in the library is no seed, however many of its albums are there, so no "alike"
 /// card is found for a taste the account does not have (the owner, 2026-12-20: DJ Snake's album in `/music` is not what it
 /// plays, and seeding off it brought pop back). Few played artists mean few seeds, and that is the honest list.
-fn played_seeds(artists: &[OwnArtist]) -> Vec<(String, String)> {
+fn played_seeds(artists: &[OwnArtist]) -> Vec<Seed> {
     let mut played: Vec<&OwnArtist> = artists.iter().filter(|a| a.plays > 0 && a.mbid.as_deref().is_some_and(|m| !m.is_empty())).collect();
     // The most played first, equals by name, so the list never turns on the order artists came in. `albums` settles nothing:
     // the shelf's size is not the account's taste.
     played.sort_by(|a, b| b.plays.cmp(&a.plays).then_with(|| a.name.cmp(&b.name)));
-    let mut out: Vec<(String, String)> = Vec::new();
+    let mut out: Vec<Seed> = Vec::new();
     for a in played {
         if out.len() >= OWN_SEEDS {
             break;
         }
         // An id empty is no id, whatever the caller did not filter.
         let Some(mbid) = a.mbid.as_deref().map(str::to_ascii_lowercase) else { continue };
-        if !out.iter().any(|(_, m)| *m == mbid) {
-            out.push((a.name.clone(), mbid));
+        if !out.iter().any(|s| s.mbid == mbid) {
+            out.push(Seed { name: a.name.clone(), mbid, plays: a.plays });
         }
     }
     out
+}
+
+/// A seed: the artist whose like the look seeks (its name, its MusicBrainz id lowercased), and how much the account plays
+/// it — the weight of the cards it spawns (`seed_weight`). Another service's seed is one the account plays not at all.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Seed {
+    pub name: String,
+    pub mbid: String,
+    pub plays: u32,
+}
+
+impl Seed {
+    /// A seed the account's plays say nothing of: Around's groups keep names alone, and another service's top artists are the
+    /// linked account's history rather than this one's plays.
+    pub fn unplayed(name: &str, mbid: &str) -> Self {
+        Seed { name: name.to_string(), mbid: mbid.to_string(), plays: 0 }
+    }
+}
+
+/// How much a seed weighs into the cards it spawns: its plays over the most played seed's, so that a seed the account plays
+/// four times of six hundred and twenty-six is a stray play and not a taste, and its cards are as slight as it is played
+/// (the owner, 2026-12-20: "Ik wil dat mijn kanten gevolgd worden" — a seed is a seed however little it is played, but a
+/// seed is not a taste). Nothing played among the seeds is nothing to weigh any of them by, and a seed with no plays is not
+/// a stray play at all: it is another service's taste, standing where the account's own was too short to lead, and so at full
+/// weight — there is nothing of the account's there for it to outrank.
+fn seed_weight(plays: u32, most: u32) -> f64 {
+    if plays == 0 || most == 0 {
+        return 1.0;
+    }
+    f64::from(plays) / f64::from(most)
 }
 
 /// Whether the account's own taste is enough to lead its look (`OWN_SEEDS_ENOUGH` own seeds): ListenBrainz's recommendations
@@ -1150,7 +1195,7 @@ fn its_own_taste_leads(own_seeds: usize) -> bool {
 /// where those are short of `OWN_SEEDS` does the ListenBrainz user's top artists (`theirs`) top the list up, each once by
 /// id, and never past `OWN_SEEDS`: another service's taste fills the gaps the account's own leaves, and neither outnumbers
 /// nor outranks it (the owner, 2026-12-20: "niet de pop kant want die is van Ilse. Ik wil dat mijn kanten gevolgd worden").
-pub fn similar_seeds(artists: &[OwnArtist], theirs: &[(String, String)]) -> Vec<(String, String)> {
+pub fn similar_seeds(artists: &[OwnArtist], theirs: &[(String, String)]) -> Vec<Seed> {
     let mut out = played_seeds(artists);
     // Another service's only here: what its own taste is short of, never above it, never past the cap.
     for (name, mbid) in theirs {
@@ -1158,8 +1203,8 @@ pub fn similar_seeds(artists: &[OwnArtist], theirs: &[(String, String)]) -> Vec<
             break;
         }
         let mbid = mbid.to_ascii_lowercase();
-        if !out.iter().any(|(_, m)| *m == mbid) {
-            out.push((name.clone(), mbid));
+        if !out.iter().any(|s| s.mbid == mbid) {
+            out.push(Seed::unplayed(name, &mbid));
         }
     }
     out
@@ -1237,8 +1282,12 @@ async fn lb_listeners(groups: &[String], by: cratarr_outside::app::outside::By) 
 // ---- ListenBrainz's fresh releases
 
 /// ListenBrainz's fresh releases for `user` (0069 amended, 0.9): new albums and EPs (no singles, no compilations or
-/// remixes) by artists they listen to, of the last `FRESH_DAYS` days.
-async fn from_fresh(user: &str, by: cratarr_outside::app::outside::By) -> Result<Vec<Candidate>> {
+/// remixes) by artists they listen to, of the last `FRESH_DAYS` days. It is the linked account's artists' news, so it obeys
+/// the same gate the recommendations do (`its_own_taste_leads`, `only`): once this account has a taste of its own, the new
+/// records of artists it actually plays are kept and the rest are not (`played_only`) — kept rather than dropped whole,
+/// because a new album by an artist the account plays is its own taste's news, the one row ListenBrainz can still fill, where
+/// its recommendations and top artists are not asked at all.
+async fn from_fresh(user: &str, only: Option<&HashSet<String>>, by: cratarr_outside::app::outside::By) -> Result<Vec<Candidate>> {
     let body: serde_json::Value = cratarr_outside::app::outside::ask(cratarr_outside::app::outside::Source::ListenBrainz, by, |c| c
         .get(format!("{LB_API}/user/{user}/fresh_releases"))
         .query(&[("days", FRESH_DAYS), ("past", "true"), ("future", "false")]))
@@ -1248,13 +1297,24 @@ async fn from_fresh(user: &str, by: cratarr_outside::app::outside::By) -> Result
         .json()
         .await
         .context("ListenBrainz's fresh releases could not be read")?;
-    Ok(body["payload"]["releases"]
+    let releases: Vec<Candidate> = body["payload"]["releases"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|r| matches!(r["release_group_primary_type"].as_str(), Some("Album" | "EP")) && r["release_group_secondary_type"].as_str().is_none_or(str::is_empty))
         .filter_map(fresh_candidate)
-        .collect())
+        .collect();
+    Ok(played_only(releases, only))
+}
+
+/// The fresh releases the account's own taste keeps, where it leads (`only`, the MusicBrainz ids it plays): the ones one of
+/// those artists made. A new record of an artist the account plays is news of its own taste; one of an artist it knows only
+/// through the linked account's history is that account's taste, with no plays here to weigh it by — dropped rather than
+/// scored low, as the recommendations are, and the call still made, where asking nothing would lose the row that is the
+/// account's. None (`None`): every release, a fresh account's look being filled from ListenBrainz.
+fn played_only(releases: Vec<Candidate>, only: Option<&HashSet<String>>) -> Vec<Candidate> {
+    let Some(played) = only else { return releases };
+    releases.into_iter().filter(|c| c.credited.iter().any(|a| played.contains(&a.mbid))).collect()
 }
 
 /// One fresh release as a candidate: its credit line is the card's words alone; its artists are its `artist_mbids`, in order,
@@ -2059,13 +2119,15 @@ pub async fn look(
     // recommendations, not its top artists (`its_own_taste_leads`). A fresh account, short of the handful, is filled from
     // there instead.
     let own_taste_leads = its_own_taste_leads(played_seeds(&artists).len());
+    // The ids it plays, for the source that keeps by credit (`from_fresh`): its own taste, by id.
+    let played = played_ids(&artists);
     // The library's artists' discographies first: they need no service (0069 amended, 0.9).
     match from_discographies(serve, &artists, progress, by.clone()).await {
         Ok(c) => candidates.extend(c),
         Err(e) => notes.push(format!("MusicBrainz could not be asked for your artists' albums: {e:#}")),
     }
     if let Some(user) = &who.listenbrainz {
-        let (c, n) = listenbrainz_jobs(user, own_taste_leads, progress, by.clone()).await;
+        let (c, n) = listenbrainz_jobs(user, own_taste_leads, &played, progress, by.clone()).await;
         candidates.extend(c);
         notes.extend(n);
     }
@@ -5185,6 +5247,11 @@ mod tests {
         assert_eq!(lastfm_note(&anyhow::anyhow!("Last.fm did not answer")).as_deref(), Some("Last.fm could not be asked: Last.fm did not answer"));
     }
 
+    /// The seeds' names and MusicBrainz ids, as the list's order and cap are read.
+    fn pairs(seeds: &[Seed]) -> Vec<(String, String)> {
+        seeds.iter().map(|s| (s.name.clone(), s.mbid.clone())).collect()
+    }
+
     /// SCENARIOS-LF LF.5: the artists like the account's come from ListenBrainz's similar artists (`from_related`, judged by id),
     /// seeded by the account's own first — the library artists it plays by their MusicBrainz ids — and only where those are
     /// short, the ListenBrainz user's top artists.
@@ -5200,7 +5267,7 @@ mod tests {
         let theirs = vec![("Most".to_string(), "M-MOST".to_string()), ("Theirs".to_string(), "m-theirs".to_string())];
         let pair = |n: &str, m: &str| (n.to_string(), m.to_string());
         assert_eq!(
-            similar_seeds(&artists, &theirs),
+            pairs(&similar_seeds(&artists, &theirs)),
             [pair("Most", "m-most"), pair("Less", "m-less"), pair("Theirs", "m-theirs")],
             "the account's own, the ones it plays, then ListenBrainz's, once, lower case; held and never played is no seed"
         );
@@ -5223,15 +5290,15 @@ mod tests {
 
         let seeds = similar_seeds(&artists, &pop);
         assert_eq!(seeds.len(), OWN_SEEDS, "never more than the cap, whatever ListenBrainz answers");
-        assert_eq!(seeds[0], ("Techno 00".to_string(), "m-tech-00".to_string()), "the most played first");
-        assert!(seeds.iter().all(|(_, m)| m.starts_with("m-tech-")), "the account's own alone fill it: its pop history is no seed at all: {seeds:?}");
+        assert_eq!((seeds[0].name.as_str(), seeds[0].mbid.as_str()), ("Techno 00", "m-tech-00"), "the most played first");
+        assert!(seeds.iter().all(|s| s.mbid.starts_with("m-tech-")), "the account's own alone fill it: its pop history is no seed at all: {seeds:?}");
 
         // The day its own taste is short: its own first, then ListenBrainz's, to the cap and no further.
         artists.truncate(5);
         let seeds = similar_seeds(&artists, &pop);
         assert_eq!(seeds.len(), OWN_SEEDS, "the pop history tops it up, never past the cap");
-        assert!(seeds[..5].iter().all(|(_, m)| m.starts_with("m-tech-")), "the account's own five first: {seeds:?}");
-        assert!(seeds[5..].iter().all(|(_, m)| m.starts_with("m-pop-")), "ListenBrainz's fill in below them, never above");
+        assert!(seeds[..5].iter().all(|s| s.mbid.starts_with("m-tech-")), "the account's own five first: {seeds:?}");
+        assert!(seeds[5..].iter().all(|s| s.mbid.starts_with("m-pop-")), "ListenBrainz's fill in below them, never above");
     }
 
     /// The account's own seeds are the artists it plays and has a MusicBrainz id for: few played artists, few seeds. What its
@@ -5251,7 +5318,7 @@ mod tests {
         ];
         let pair = |n: &str, m: &str| (n.to_string(), m.to_string());
         assert_eq!(
-            similar_seeds(&artists, &[]),
+            pairs(&similar_seeds(&artists, &[])),
             [pair("Alarico", "m-alarico"), pair("Temudo", "m-temudo")],
             "the played alone, equals by name; one it never plays is no seed by the shelf it holds, and one with no id is none"
         );
@@ -5259,7 +5326,7 @@ mod tests {
         // Few played artists, few seeds: a look of eight is eight, not twenty-five filled from a shelf.
         let eight: Vec<OwnArtist> = (0..8).map(|i| own(&format!("Played {i}"), Some(&format!("m-p{i}")), 9 - i as u32, 1)).collect();
         assert_eq!(similar_seeds(&eight, &[]).len(), 8);
-        assert_eq!(similar_seeds(&eight, &[])[7], pair("Played 7", "m-p7"), "the least played last");
+        assert_eq!(pairs(&similar_seeds(&eight, &[]))[7], pair("Played 7", "m-p7"), "the least played last");
     }
 
     /// The DJ Snake case (the owner, 2026-12-20): one of a pop act's albums sits in `/music`, so the account owns the artist
@@ -5276,9 +5343,66 @@ mod tests {
         ];
         let pair = |n: &str, m: &str| (n.to_string(), m.to_string());
         let seeds = similar_seeds(&artists, &[]);
-        assert_eq!(seeds, [pair("Alarico", "m-alarico"), pair("Temudo", "m-temudo")], "what the account plays alone: {seeds:?}");
-        assert!(!seeds.iter().any(|(name, _)| name == "DJ Snake"), "owned, never played: no seed");
-        assert!(!seeds.iter().any(|(_, m)| m == "m-dvs1"), "the fullest shelf is no seed either");
+        assert_eq!(pairs(&seeds), [pair("Alarico", "m-alarico"), pair("Temudo", "m-temudo")], "what the account plays alone: {seeds:?}");
+        assert!(!seeds.iter().any(|s| s.name == "DJ Snake"), "owned, never played: no seed");
+        assert!(!seeds.iter().any(|s| s.mbid == "m-dvs1"), "the fullest shelf is no seed either");
+    }
+
+    /// A serve whose related artists are kept already: the seed (its MusicBrainz id) has these alike, each new to the library
+    /// and with an album on Bandcamp, so finding its card asks nothing — the look of them is the cache's, and the test's is
+    /// the scoring alone.
+    fn serve_with_related(seeds: &[(&str, &[&str])]) -> Arc<cratarr_served::serve::Serve> {
+        let serve = cratarr_served::serve::Serve::open(None, cratarr_domain::list_values::Rules::default(), &|_| None).unwrap();
+        serve.attach_catalogue(Arc::new(cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap()));
+        let now = cratarr_store::app::moment::now_secs();
+        for (seed, alike) in seeds {
+            let artists = alike
+                .iter()
+                .enumerate()
+                .map(|(i, name)| crate::app::related::Related {
+                    name: (*name).into(),
+                    mbid: Some(format!("{seed}-{i}")),
+                    why: vec!["Listened alongside".into()],
+                    id: None,
+                    number: None,
+                    picture: None,
+                    bandcamp: Some(format!("https://{}.bandcamp.com/album/x", name.to_lowercase().replace(' ', "-"))),
+                    album: Some(format!("{name}'s album")),
+                    score: 0.5,
+                })
+                .collect();
+            let kept = crate::app::related::Found { at: now, artists };
+            serve.userdata.set_related_artists(seed, now, &serde_json::to_string(&kept).unwrap()).unwrap();
+        }
+        serve
+    }
+
+    /// The third piece of following the account's taste (the owner, 2026-12-20: "Ik wil dat mijn kanten gevolgd worden"): a
+    /// seed is a seed however little it is played, but its influence must not be. DJ Snake is 4 of Ismael's 626 plays and
+    /// Frits Wentink 54; a card the one spawns must not outrank one the other does, at the same relatedness. The seed list
+    /// keeps its order and its cap: what changes is the weight a seed's cards are made at. Red first: on the old chain both
+    /// scored the same, the stray play's with the taste's.
+    #[tokio::test]
+    async fn a_seed_the_account_barely_plays_weighs_barely_into_its_cards() {
+        const TASTE: &str = "00000000-0000-4000-8000-0000000d0054";
+        const STRAY: &str = "00000000-0000-4000-8000-0000000d0004";
+        let serve = serve_with_related(&[(TASTE, &["Frits Alike"]), (STRAY, &["Snake Alike"])]);
+        let artists = vec![
+            OwnArtist { name: "Taste".into(), mbid: Some(TASTE.into()), plays: 54, albums: 1 },
+            OwnArtist { name: "Stray".into(), mbid: Some(STRAY.into()), plays: 4, albums: 1 },
+        ];
+        let none = |_: &str, _: u64, _: Option<u64>| {};
+        let cards = from_related(&serve, &similar_seeds(&artists, &[]), &none, cratarr_outside::app::outside::By::background_for_tests()).await;
+        let albums = one_list(cards, &|_: &Candidate| false, &HashSet::new(), &HashSet::new(), &HashSet::new());
+        let score = |artist: &str| albums.iter().find(|s| s.artist == artist).map(|s| s.score).unwrap_or(-1.0);
+        assert_eq!(albums.len(), 2, "a card each seed: {albums:?}");
+        assert!(
+            score("Snake Alike") < score("Frits Alike"),
+            "a four-play seed's card ranks below a fifty-four-play seed's, at the same relatedness: {} vs {}",
+            score("Snake Alike"),
+            score("Frits Alike")
+        );
+        assert!(score("Frits Alike") > 0.7, "the most played seed keeps the weight it had: {}", score("Frits Alike"));
     }
 
     /// The other half of the owner's complaint ("die is van Ilse"): ListenBrainz's own recommendations
@@ -5310,12 +5434,33 @@ mod tests {
         let seeds = similar_seeds(&artists, &pop);
         assert_eq!(seeds.len(), OWN_SEEDS, "topped up to the cap");
         assert_eq!(
-            seeds[..2],
+            pairs(&seeds[..2]),
             [("Alarico".to_string(), "m-alarico".to_string()), ("Temudo".to_string(), "m-temudo".to_string())],
             "its own first"
         );
-        assert!(seeds[2..].iter().all(|(_, m)| m.starts_with("m-pop-")), "ListenBrainz's fill in below them: {seeds:?}");
+        assert!(seeds[2..].iter().all(|s| s.mbid.starts_with("m-pop-")), "ListenBrainz's fill in below them: {seeds:?}");
         assert_eq!(similar_seeds(&[], &pop).len(), OWN_SEEDS, "an account with none of its own is left nothing: no look at all");
+    }
+
+    /// ListenBrainz's fresh releases are the linked account's artists' new records, and the last piece of the owner's taste
+    /// is that they obey the same gate the recommendations do: once the account has a taste of its own, a new record of an
+    /// artist it plays is its own taste's news and kept, one of an artist it only knows through the linked account is not.
+    /// Red first: `from_fresh` had no gate at all, and the live payload's eighteen cards were another's pop.
+    #[test]
+    fn fresh_releases_follow_the_accounts_own_taste() {
+        let release = |line: &str, ids: &[&str]| {
+            serde_json::json!({ "release_group_mbid": "rg-fc", "release_name": "For Clarinets", "release_date": "2026-11-20",
+                "release_group_primary_type": "Album", "artist_credit_name": line, "artist_mbids": ids })
+        };
+        let mine = fresh_candidate(&release("Mine", &["m-mine"])).unwrap();
+        let theirs = fresh_candidate(&release("Theirs", &["m-theirs"])).unwrap();
+        let played: HashSet<String> = ["m-mine".to_string()].into();
+        let kept = played_only(vec![mine.clone(), theirs.clone()], Some(&played));
+        assert_eq!(kept.len(), 1, "the artist the account plays alone: {kept:?}");
+        assert_eq!(kept[0].artist, "Mine", "its own taste's new record, not the linked account's");
+        assert_eq!(played_only(vec![mine, theirs], None).len(), 2, "a fresh account is still filled from ListenBrainz");
+        let look = cratarr_test_utils::code::production(include_str!("discover.rs"));
+        assert_eq!(look.matches("own_taste_leads.then_some(").count(), 1, "the gate is the account's own taste leading");
     }
 
     /// The owner's complaint's other half ("die is van Ilse"): the household's music and the account's own music are what its
