@@ -37,6 +37,12 @@ Why keep this: a new session should not re-investigate what is already settled, 
 | The mini player's skip, the sidebar that stays open | UI is his. The sidebar is with him already (PR #13, taken 2026-12-19, "with you as the author") — and shipped in 0.19.9 on 2026-12-20: "A sidebar section can stay open" in `docs/whats-new-0.19.md` |
 | Issue concepts for the label source and for Deezer | Dropped on 2026-12-20: both are features, one is already planned, one only compensates for our blocked cloud IPs |
 
+## Known reds that are not ours
+
+- `web/tests/isolated/golden-frames.test.ts` — 3 of 28 (`standard`, `standard-metered`, `example:fire`) fail on **pristine 0.19.9** (`8db8fb3c`, clean worktree, nothing of ours): `points.flame.1.x at frame 24 is 0.3545146195100217, was 0.351043` and `chain.carry.forces.5.dy at frame 24 is -0.026845360416720317, was -0.0309404`. Bit-identical over two runs, so it is his reference or engine drift. Never quote these as our damage.
+- The web suite needs **Node ≥ 24** (`npx -y node@24`). On Node 22 it reports ~30 failures and 49 cancellations that are pure environment.
+- Our own Discover tests (`links_tests`, `missing_tests` in `discover.rs`) fail **intermittently on our own main**, before any merge: 3, then 4 failures in different combinations, and 5 in serial mode — a different set every run. Cause is visible: the helpers keep process-wide state (`READINGS`, `TURNS`, `HELD`, keyed by `(turn, artist, source)`, `discover.rs:3159-3176` and `:3466`) with nothing that separates one test from the next. **A green Discover run is worth less than it looks**, and the gate's red/green on this file is not trustworthy until the helpers are per-test.
+
 ## Adding an entry
 
 Give it: what changes for a user, the gate line (`Poort: … | Bewijs: … | Toestemming: …`), the branch and shas, the test names, what is still missing, and the date. If the gate is not seven, it is not waiting — it is unfinished, and it says so.
