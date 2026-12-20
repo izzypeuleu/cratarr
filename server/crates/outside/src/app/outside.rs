@@ -47,11 +47,14 @@ pub enum Source {
     CoverArtArchive,
     TheAudioDb,
     Spotify,
+    /// Deezer (the owner, 2026-12-20): an album's thirty seconds, played from a Discover card before it is asked for. Asked only
+    /// while someone waits, so no switch of the server's own (as Spotify's).
+    Deezer,
 }
 
 impl Source {
     /// Every outside source.
-    pub const ALL: [Source; 12] = [
+    pub const ALL: [Source; 13] = [
         Source::MusicBrainz,
         Source::Discogs,
         Source::AcoustId,
@@ -64,6 +67,7 @@ impl Source {
         Source::CoverArtArchive,
         Source::TheAudioDb,
         Source::Spotify,
+        Source::Deezer,
     ];
 
     /// Its connection's name, as `reach` notes it and Health says it.
@@ -79,6 +83,7 @@ impl Source {
             Source::CoverArtArchive => "coverartarchive",
             Source::TheAudioDb => "theaudiodb",
             Source::Spotify => "spotify",
+            Source::Deezer => "deezer",
         }
     }
 
@@ -206,6 +211,7 @@ pub static SERVICES: Services = Services {
         client: Client::new(Purpose::Metadata, 30),
     },
     Service { source: Source::Spotify, switch: None, policy: super::turn::SPOTIFY, patience: Some(PATIENCE), client: Client::new(Purpose::Metadata, 30) },
+    Service { source: Source::Deezer, switch: None, policy: super::turn::DEEZER, patience: Some(PATIENCE), client: Client::new(Purpose::Previews, 20) },
     ],
     covers: Client::new(Purpose::Covers, 30),
     photos: Client::new(Purpose::ArtistPhotos, 20),
@@ -213,7 +219,7 @@ pub static SERVICES: Services = Services {
 
 /// The services' table (OS4, O5): a row a source, and the pictures' clients, which are no source's API.
 pub struct Services {
-    rows: [Service; 12],
+    rows: [Service; 13],
     covers: Client,
     photos: Client,
 }
@@ -800,6 +806,7 @@ mod tests {
             Source::CoverArtArchive => "https://coverartarchive.org",
             Source::TheAudioDb => "https://www.theaudiodb.com",
             Source::Spotify => "https://api.spotify.com",
+            Source::Deezer => "https://api.deezer.com",
         }
     }
 
@@ -1052,7 +1059,8 @@ mod tests {
                 Source::Wikimedia,
                 Source::CoverArtArchive,
                 Source::TheAudioDb,
-                Source::Spotify
+                Source::Spotify,
+                Source::Deezer
             ],
             "a page's patience: the five paced now too (PC4)"
         );

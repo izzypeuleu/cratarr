@@ -1,5 +1,5 @@
 //! Whether Cratarr reaches what it calls out to (0.9.6, the owner: every connection gets a Health signal when it
-//! fails): MusicBrainz, Discogs, Last.fm, ListenBrainz, the Cover Art Archive, Bandcamp, TheAudioDB, Wikimedia. Each
+//! fails): MusicBrainz, Discogs, Last.fm, ListenBrainz, the Cover Art Archive, Bandcamp, TheAudioDB, Wikimedia, Deezer. Each
 //! request sent through `Sent` notes, by its host, whether the service answered (any answer but busy or refusing)
 //! or not. Kept in memory since the server started.
 
@@ -48,6 +48,8 @@ pub fn name_of(url: &reqwest::Url) -> Option<&'static str> {
         "acoustid"
     } else if is("spotify.com") || is("scdn.co") || is("spotifycdn.com") {
         "spotify"
+    } else if is("deezer.com") || is("dzcdn.net") {
+        "deezer"
     } else {
         return None;
     })
@@ -115,6 +117,7 @@ pub fn label(name: &str) -> &'static str {
         "theaudiodb" => "TheAudioDB",
         "wikimedia" => "Wikimedia",
         "spotify" => "Spotify",
+        "deezer" => "Deezer",
         "acoustid" => "AcoustID",
         "slskd" => "Soulseek",
         "github" => "GitHub",
@@ -220,13 +223,15 @@ pub enum Purpose {
     Covers,
     /// Artists' photos: TheAudioDB's, Wikimedia's, Discogs'.
     ArtistPhotos,
+    /// A Discover card's thirty seconds (the owner, 2026-12-20): Deezer's album API and the preview host its answers name.
+    Previews,
     /// The metadata services, at their fixed hosts.
     Metadata,
 }
 
 impl Purpose {
     /// Every purpose: what Cratarr may reach, all of it (O1).
-    pub const ALL: [Purpose; 5] = [Purpose::BandcampPages, Purpose::BandcampMedia, Purpose::Covers, Purpose::ArtistPhotos, Purpose::Metadata];
+    pub const ALL: [Purpose; 6] = [Purpose::BandcampPages, Purpose::BandcampMedia, Purpose::Covers, Purpose::ArtistPhotos, Purpose::Previews, Purpose::Metadata];
 
     /// The purpose's hosts, exactly or as their subdomains.
     pub fn hosts(self) -> &'static [&'static str] {
@@ -235,6 +240,9 @@ impl Purpose {
             Purpose::BandcampMedia => &["bcbits.com"],
             Purpose::Covers => &["coverartarchive.org", "archive.org", "discogs.com", "scdn.co", "spotifycdn.com", "bcbits.com"],
             Purpose::ArtistPhotos => &["theaudiodb.com", "wikimedia.org", "discogs.com"],
+            // Deezer's album API, and the one host its preview addresses are on: `cdnt-preview.dzcdn.net` (its `cdn-preview`
+            // twin older answers name), never the `dzcdn.net` that carries its covers and its own pages.
+            Purpose::Previews => &["api.deezer.com", "cdnt-preview.dzcdn.net", "cdn-preview.dzcdn.net"],
             Purpose::Metadata => &[
                 "musicbrainz.org",
                 "listenbrainz.org",
@@ -1033,6 +1041,37 @@ mod tests {
         assert!(read_image(ask("/page").await.unwrap(), 100_000).await.unwrap_err().to_string().contains("not an image"));
         assert!(read_image(ask("/big").await.unwrap(), 100_000).await.unwrap_err().to_string().contains("cut there"));
         assert_eq!(read_image(ask("/small").await.unwrap(), 100_000).await.unwrap().len(), 1_000);
+    }
+
+    /// The previews' reach (the owner, 2026-12-20): Deezer's album API and the two names its preview addresses are on, by name and
+    /// https; a name that only looks like one (`notdeezer.com`, `deezer.com.evil.tld`) and the rest of Deezer's own hosts
+    /// (`www.deezer.com`, its covers' `cdn-images.dzcdn.net`) are not the purpose's.
+    #[test]
+    fn a_preview_is_asked_only_on_deezers_own_hosts() {
+        let url = |u: &str| reqwest::Url::parse(u).unwrap();
+        let previews = Purpose::Previews;
+        for u in [
+            "https://api.deezer.com/search/album?q=Mandar+Shrim&limit=10",
+            "https://api.deezer.com/album/78277252",
+            "https://cdnt-preview.dzcdn.net/api/1/1/c/3/7/0/c37616fad409cc86b5803178be7cdc4a.mp3?hdnea=exp=1",
+            "https://cdn-preview.dzcdn.net/api/1/1/c/3/7/0/c37616fad409cc86b5803178be7cdc4a.mp3",
+        ] {
+            assert!(previews.allows(&url(u)), "{u}");
+            assert_eq!(name_of(&url(u)), Some("deezer"), "{u} is the Deezer connection of Health");
+        }
+        for u in [
+            "https://notdeezer.com/search/album",
+            "https://deezer.com.evil.tld/search/album",
+            "https://api.deezer.com.evil.tld/album/1",
+            "http://api.deezer.com/search/album",
+            "https://www.deezer.com/album/78277252",
+            "https://cdn-images.dzcdn.net/images/cover/x/250x250-000000-80-0-0.jpg",
+            "https://192.0.2.10/search/album",
+        ] {
+            assert!(!previews.allows(&url(u)), "{u}");
+        }
+        assert!(!Purpose::Covers.allows(&url("https://cdnt-preview.dzcdn.net/api/1/1/c/3/7/0/x.mp3")), "a preview is no cover");
+        assert_eq!(label("deezer"), "Deezer");
     }
 
     #[tokio::test]
