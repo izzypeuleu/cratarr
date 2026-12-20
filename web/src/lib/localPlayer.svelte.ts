@@ -768,10 +768,12 @@ async function appendTrack(index: number, from: number, gen: number, whole = fal
       // played from the top while its clock ran 2:24 ahead, to 3:20 of a 2:38 track); Cratarr's own MP3 form (it sends
       // x-pre-skip) is made from the place asked, its first frame there.
       // An MP3 sent from its frame there (mp3_from): its first sample where that frame lies in the track, the window
-      // cutting the frame or two before the place asked.
+      // cutting the frame or two before the place asked — except on a managed stream, which holds nothing below 0
+      // (measured 2026-12 on the iPhone), so there that frame is placed at 0 and the frame or two before the place plays
+      // untrimmed, tens of milliseconds, more at lower sample rates.
       const made = kind !== MPEG ? 0 : sentFrom !== null ? sentFrom : res.headers.has('x-pre-skip') ? from : 0;
       const offset = start + made - skip / rate;
-      sb.timestampOffset = kind === MPEG ? mp3Offset(offset, start, made) : offset;
+      sb.timestampOffset = kind === MPEG ? mp3Offset(offset, start, made, !!Managed) : offset;
       if (kind === MPEG)
         playback('info', 'mp3 placed', { index, rate, skip, sentFrom, offset: Math.round(offset * 1000) / 1000, set: Math.round(sb.timestampOffset * 1000) / 1000, from: sb.appendWindowStart, to: Number.isFinite(sb.appendWindowEnd) ? Math.round(sb.appendWindowEnd * 10) / 10 : null });
       segment.length = length;
