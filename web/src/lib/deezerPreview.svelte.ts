@@ -9,6 +9,7 @@
 // answer) and forgotten the moment a play fails, since Deezer's signature is spent by then.
 import { previewDiscover } from './api';
 import { Hearing } from './hearing';
+import { errorWords, Said } from './said';
 
 /** What plays, by the card's key: `heard` the one sounding, `asking` the one still being resolved. */
 export const thirty = $state({ heard: null as string | null, asking: null as string | null });
@@ -59,7 +60,7 @@ export async function hear(key: string, artist: string, album: string) {
       // A tap that came while this one started has stopped it already (its pause and its own src): the address kept is good
       // still — it is the newer tap's, or the next one's — so only the play that counts forgets it, a spent signature then.
       if (!hearing.forgetIf(mine, key)) throw e;
-      throw new Error('It could not be played here.');
+      throw new Said('It could not be played here.');
     });
     // The play that started is the one that counts: a tap that came while it started has already stopped and replaced it.
     if (!hearing.current(mine)) return;
@@ -67,7 +68,7 @@ export async function hear(key: string, artist: string, album: string) {
     thirty.heard = key;
   } catch (e) {
     if (!hearing.current(mine)) return;
-    thirtyFailed[key] = e instanceof Error && e.message ? e.message : 'It could not be played.';
+    thirtyFailed[key] = errorWords(e, 'It could not be played.');
   } finally {
     if (hearing.current(mine)) thirty.asking = null;
   }
