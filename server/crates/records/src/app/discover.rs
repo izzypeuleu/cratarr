@@ -79,6 +79,19 @@ const DISCOGRAPHY_RETRY_SECS: i64 = 20 * 60;
 /// Reads failing this many in a row and the look stops asking, keeping what it has: MusicBrainz is busy, and the rest of
 /// the walk waits for the next look rather than the batch being spent on refusals.
 const FAILURES_IN_A_ROW: usize = 5;
+/// The labels the account collects (2026-12-20, the owner: "labels you collect yourself", Discover's own side of the
+/// taste, no service's history): how many labels a look reads, and how many of the library's records one must hold to be
+/// a label it collects at all (a label named by one record is a credit, not a collection).
+const TOP_LABELS: usize = 8;
+const LABEL_HELD_LEAST: usize = 2;
+/// Of a label's releases, how many are kept as cards: one page of MusicBrainz's hundred, so a label is one question
+/// (`mb_label_releases`), never a question a release.
+const LABEL_RELEASES: usize = 100;
+/// The artists who stand beside the ones the account plays (`Catalogue::standing_beside`, 2026-12-20: "wie er naast
+/// elkaar op je platen staat"): how many are suggested, and how many of their discographies a look reads from
+/// MusicBrainz — a few, not a hundred, as the library's own artists' come first and the rest are kept from before.
+const TOP_COMPANY: usize = 8;
+const COMPANY_DISCOGRAPHIES: usize = 8;
 /// MusicBrainz's "Various Artists": no discography of its own.
 pub(crate) const VARIOUS_ARTISTS: &str = "89ad4ac3-39f7-470e-963a-56509c546377";
 /// Of the account's own most played artists (Cratarr's plays), how many seed Last.fm's artists like them.
@@ -211,12 +224,13 @@ pub enum Mode {
 }
 
 impl Mode {
-    /// The reason a source gives: the discographies a gap; Last.fm's and the related artists an artist like the
-    /// account's; ListenBrainz's fresh releases a new record; its recommendations and Weekly Exploration, a record alike.
+    /// The reason a source gives: the discographies a gap; Last.fm's, the related artists' and the ones standing beside
+    /// the artists the account plays an artist like the account's; ListenBrainz's fresh releases a new record; its
+    /// recommendations, its Weekly Exploration and a label the account collects, a record alike.
     fn of_source(source: &str) -> Self {
         match source {
             "discography" => Self::Gaps,
-            "lastfm" | "related" => Self::Artists,
+            "lastfm" | "related" | "company" => Self::Artists,
             "fresh" => Self::Fresh,
             _ => Self::Alike,
         }
@@ -945,6 +959,21 @@ pub(super) async fn mb_label_releases(label: &str, offset: usize, by: cratarr_ou
 /// so the list fills over a few days. A read that fails is kept as an attempt due again in `DISCOGRAPHY_RETRY_SECS`, and
 /// `FAILURES_IN_A_ROW` of them in a row ends the walk for this look.
 async fn from_discographies(serve: &Arc<cratarr_served::serve::Serve>, artists: &[OwnArtist], progress: &Progress, by: cratarr_outside::app::outside::By) -> Result<Vec<Candidate>> {
+    from_discographies_of(serve, artists, DISCOGRAPHIES_PER_LOOK, "Reading your artists' albums", progress, by).await
+}
+
+/// The same for `most` of them: the library's own artists' gaps (`from_discographies`), and the artists who stand beside
+/// the ones the account plays (`from_company`, a few of theirs). One walk either way, so a discography kept and fresh is
+/// read from what is kept and MusicBrainz is asked only for the rest, a read that fails is dated for its retry, and
+/// `FAILURES_IN_A_ROW` of them ends the walk.
+async fn from_discographies_of(
+    serve: &Arc<cratarr_served::serve::Serve>,
+    artists: &[OwnArtist],
+    most: usize,
+    said: &str,
+    progress: &Progress,
+    by: cratarr_outside::app::outside::By,
+) -> Result<Vec<Candidate>> {
     let ids: Vec<String> = artists.iter().filter_map(|a| a.mbid.clone()).collect();
     let ud = serve.userdata.clone();
     let mut kept: HashMap<String, (i64, Vec<Group>)> = cratarr_core::run::spawn_blocking(move || -> Result<_> {
@@ -962,11 +991,11 @@ async fn from_discographies(serve: &Arc<cratarr_served::serve::Serve>, artists: 
         artists.iter().filter(|a| a.mbid.as_ref().is_some_and(|m| kept.get(m).is_none_or(|k| now - k.0 > DISCOGRAPHY_FRESH_SECS))).collect();
     // Never read before read long ago; the sort keeps the most played first among equals.
     due.sort_by_key(|a| a.mbid.as_ref().and_then(|m| kept.get(m)).map_or(i64::MIN, |k| k.0));
-    due.truncate(DISCOGRAPHIES_PER_LOOK);
+    due.truncate(most);
     let today = today();
     let mut failed = 0;
     for (i, a) in due.iter().enumerate() {
-        progress("Reading your artists' albums", i as u64, Some(due.len() as u64));
+        progress(said, i as u64, Some(due.len() as u64));
         let Some(id) = a.mbid.clone() else { continue };
         match mb_discography(&id, &today, by.clone()).await {
             Ok(groups) => {
@@ -1015,6 +1044,138 @@ async fn from_discographies(serve: &Arc<cratarr_served::serve::Serve>, artists: 
                 artist_mbid: a.mbid.clone(),
                 ..Candidate::default()
             });
+        }
+    }
+    Ok(out)
+}
+
+// ---- The labels the library collects, and the artists who stand beside the ones it plays
+
+/// The labels the account collects, as suggestions (2026-12-20, the owner: Discover leans on ListenBrainz, whose history
+/// for the linked account is stale pop; "labels you collect yourself"): the labels two or more of the library's records
+/// are on (`Catalogue::labels_held`), the most held `TOP_LABELS` of them by how many records it holds, each resolved to
+/// its MusicBrainz id by its name (`mb_label_by_name`, C56's own search) and one page of its releases read
+/// (`mb_label_releases`, `LABEL_RELEASES` kept): what it does not hold is a card, saying which label. Nothing here needs
+/// an artist's MusicBrainz id — the label's own list names its artists — so a record the library has never heard of still
+/// comes, which is the point of asking the label rather than the account's listening. What the library has and what the
+/// account answered are left out as every source's are, before the shared list. A label whose search or page fails, and
+/// one MusicBrainz does not know, is left for the next look; the rest stand.
+async fn from_labels(serve: &Arc<cratarr_served::serve::Serve>, have: &Have, progress: &Progress, by: cratarr_outside::app::outside::By) -> Result<Vec<Candidate>> {
+    let cat = serve.catalogue().clone();
+    let labels = cratarr_core::run::spawn_blocking(move || cat.labels_held(LABEL_HELD_LEAST)).await??;
+    let read = labels.len().min(TOP_LABELS) as u64;
+    let most = labels.iter().map(|(_, _, held)| *held).max().unwrap_or(1).max(1) as f64;
+    let mut out = Vec::new();
+    for (i, (_, name, held)) in labels.iter().take(TOP_LABELS).enumerate() {
+        progress("Reading the labels you collect", i as u64, Some(read));
+        let mbid = match mb_label_by_name(name, by.clone()).await {
+            Ok(Some(id)) => id,
+            Ok(None) => {
+                tracing::info!("discover: the label {name} is not on MusicBrainz");
+                continue;
+            }
+            Err(e) => {
+                tracing::info!("discover: the label {name} could not be found on MusicBrainz: {e:#}");
+                continue;
+            }
+        };
+        let listings = match mb_label_releases(&mbid, 0, by.clone()).await {
+            Ok((listings, _)) => listings,
+            Err(e) => {
+                tracing::info!("discover: {name}'s releases could not be read from MusicBrainz: {e:#}");
+                continue;
+            }
+        };
+        // How much the account collects the label, on the scale the other sources' scores share.
+        let score = played_fit(u32::try_from(*held).unwrap_or(u32::MAX), most);
+        for l in listings.into_iter().take(LABEL_RELEASES) {
+            // Its release group is what every filter and link reads; a row without one is no card.
+            let Some(group) = l.refs.iter().find(|r| r.source == "musicbrainz" && r.kind == "release-group").map(|r| r.value.clone()) else { continue };
+            let c = Candidate {
+                album: l.title,
+                artist: l.artist,
+                year: l.year,
+                release_group: Some(group.clone()),
+                cover: Some(format!("/api/covers/release-group/{group}")),
+                kind: l.kind,
+                genres: l.genres,
+                released: l.released,
+                source: "label",
+                why: format!("Label you collect: {name}"),
+                score,
+                // The artist the label's credit names, where it names one id (CI.1): "New to you" then decides by it.
+                artist_mbid: l.says.iter().find(|r| r.source == "musicbrainz" && r.kind == "artist").map(|r| r.value.clone()),
+                ..Candidate::default()
+            };
+            if have.has(&c) {
+                continue;
+            }
+            out.push(c);
+        }
+    }
+    Ok(out)
+}
+
+/// An artist the account plays, as `from_company` asks them: their name here, and the catalogue's id for it.
+type Seed = (String, i64);
+/// An artist standing beside one the account plays, as `from_company` ranks them: their name, their MusicBrainz id where
+/// the catalogue keeps one, how many of those artists' records they share in all, the one they stand beside most, and how
+/// many of theirs that is.
+type Standing = (String, Option<String>, usize, String, usize);
+
+/// The artists who stand beside the ones the account plays (2026-12-20, the owner: "wie er naast elkaar op je platen
+/// staat"): the other artists credited on the same records as the artists the account plays most (`Catalogue::standing_beside`
+/// over `record_artists`), by how many of those artists' records they share, the closest `TOP_COMPANY` of them; each one's
+/// albums through `from_discographies_of`, so a discography already kept and fresh is reused and MusicBrainz is asked only
+/// for what is missing (`COMPANY_DISCOGRAPHIES` a look), a failed read dated for its retry as the walk does. An artist the
+/// library already has is none of these: its gaps are `from_discographies`' own. Their MusicBrainz id is the one the
+/// catalogue keeps as their reference — no name is looked up, a look asks MusicBrainz for albums, not identities — and one
+/// the catalogue keeps none of is no suggestion. The reason names the artist the account plays that they stand beside most.
+async fn from_company(serve: &Arc<cratarr_served::serve::Serve>, have: &Have, artists: &[OwnArtist], progress: &Progress, by: cratarr_outside::app::outside::By) -> Result<Vec<Candidate>> {
+    let mut played: Vec<&OwnArtist> = artists.iter().filter(|a| a.plays > 0).collect();
+    played.sort_by(|a, b| b.plays.cmp(&a.plays).then_with(|| a.name.cmp(&b.name)));
+    let seeds: Vec<String> = played.iter().take(OWN_SEEDS).map(|a| a.name.clone()).collect();
+    let cat = serve.catalogue().clone();
+    // The seeds' ids here, and who stands beside them, in one read of the catalogue.
+    let (pairs, beside) = cratarr_core::run::spawn_blocking(move || -> Result<(Vec<Seed>, Vec<cratarr_store::catalogue::Beside>)> {
+        let pairs: Vec<Seed> = seeds.iter().filter_map(|n| cat.artist_of(n).ok().flatten().map(|id| (n.clone(), id))).collect();
+        let ids: Vec<ArtistId> = pairs.iter().map(|(_, id)| ArtistId::from_raw(*id)).collect();
+        let beside = cat.standing_beside(&ids)?;
+        Ok((pairs, beside))
+    })
+    .await??;
+    // One artist however many seeds it stands beside: the records of each seed's counted together for the rank, and the
+    // seed it stands beside most for the reason.
+    let mut standing: Vec<Standing> = Vec::new();
+    for b in beside {
+        let seed = pairs.iter().find(|(_, id)| *id == b.seed).map_or_else(String::new, |(name, _)| name.clone());
+        match standing.iter_mut().find(|(name, ..)| *name == b.name) {
+            Some(f) => {
+                f.2 += b.shared;
+                if b.shared > f.4 {
+                    f.3 = seed;
+                    f.4 = b.shared;
+                }
+            }
+            None => standing.push((b.name, b.mbid, b.shared, seed, b.shared)),
+        }
+    }
+    // The closest first, with the id their albums are read by; the library's own are `from_discographies`'.
+    standing.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+    let kept: Vec<Standing> =
+        standing.into_iter().filter(|(name, mbid, ..)| mbid.is_some() && !have.artists.contains(&loose(name))).take(TOP_COMPANY).collect();
+    if kept.is_empty() {
+        return Ok(Vec::new());
+    }
+    let own: Vec<OwnArtist> = kept
+        .iter()
+        .map(|(name, mbid, shared, ..)| OwnArtist { name: name.clone(), mbid: mbid.clone(), plays: u32::try_from(*shared).unwrap_or(u32::MAX) })
+        .collect();
+    let mut out = from_discographies_of(serve, &own, COMPANY_DISCOGRAPHIES, "Reading the artists beside yours", progress, by).await?;
+    for c in out.iter_mut() {
+        if let Some((.., seed, _)) = kept.iter().find(|(name, ..)| *name == c.artist) {
+            c.source = "company";
+            c.why = format!("Stands beside {seed}");
         }
     }
     Ok(out)
@@ -1404,7 +1565,8 @@ pub fn one_list(candidates: Vec<Candidate>, have: &dyn Fn(&Candidate) -> bool, a
         }
         let named = match c.source {
             "lastfm" => "Last.fm",
-            "discography" => "MusicBrainz",
+            // A discography, a label's list and who stands beside an artist are all MusicBrainz's.
+            "discography" | "label" | "company" => "MusicBrainz",
             _ => "ListenBrainz",
         };
         if !s.sources.iter().any(|x| x == named) {
@@ -1978,6 +2140,17 @@ pub async fn look(
     match from_discographies(serve, &artists, progress, by.clone()).await {
         Ok(c) => candidates.extend(c),
         Err(e) => notes.push(format!("MusicBrainz could not be asked for your artists' albums: {e:#}")),
+    }
+    // Then what the catalogue knows of the account's own taste (2026-12-20): the labels it collects, and the artists who
+    // stand beside the ones it plays. Both ask MusicBrainz only for what it does not keep, and neither needs the account's
+    // listening services at all, so they stand where a stale history does not reach.
+    match from_labels(serve, &have, progress, by.clone()).await {
+        Ok(c) => candidates.extend(c),
+        Err(e) => notes.push(format!("MusicBrainz could not be asked for your labels' albums: {e:#}")),
+    }
+    match from_company(serve, &have, &artists, progress, by.clone()).await {
+        Ok(c) => candidates.extend(c),
+        Err(e) => notes.push(format!("MusicBrainz could not be asked for the artists beside yours: {e:#}")),
     }
     if let Some(user) = &who.listenbrainz {
         match from_listenbrainz(user, progress, by.clone()).await {
@@ -5772,5 +5945,246 @@ mod tests {
         set_for_tests(BACKGROUND, reading);
         set_for_tests(MUSICBRAINZ, on);
         assert_eq!(artists_asked(&stand), (FAILURES_IN_A_ROW..2 * FAILURES_IN_A_ROW).map(mbid).collect::<Vec<_>>(), "the next look asks the artists it did not reach");
+    }
+
+    // ---- The labels the library collects, and the artists who stand beside the ones it plays (2026-12-20)
+
+    /// The label the tests make the library collect, the artist its releases credit, and two release groups: one the
+    /// library holds (`OWNED_GROUP`), one it does not.
+    const LABEL_MBID: &str = "46f0f4cd-8aab-4b33-b698-f459faf64190";
+    const LABEL_ARTIST: &str = "0a0b0c0d-0e0f-4a1b-8c2d-3e4f5a6b7c8d";
+    const OWNED_GROUP: &str = "10101010-1111-4111-8111-111111111111";
+    const FREE_GROUP: &str = "20202020-2222-4222-8222-222222222222";
+    /// The artist the account plays in the company tests, the one who stands beside them, and the release group their
+    /// albums list.
+    const SEED_MBID: &str = "30303030-3333-4333-8333-333333333333";
+    const MALIN_MBID: &str = "40404040-4444-4444-8444-444444444444";
+    const COMPANY_GROUP: &str = "50505050-5555-4555-8555-555555555555";
+
+    /// The library as one of these sources sees it: the release groups it has (`have`), nothing else.
+    fn had(groups: &[&str]) -> Have {
+        Have {
+            release_groups: groups.iter().map(|g| g.to_string()).collect(),
+            matcher: Arc::new(Matcher::default()),
+            artists: HashSet::new(),
+            known: HashSet::new(),
+        }
+    }
+
+    /// A catalogue where the library holds `held` records of `label`, each with a present file in the main library
+    /// (`labels_held` counts only what the library holds, never a row a listing made).
+    fn a_label_held(label: &str, held: usize) -> Arc<cratarr_store::catalogue::Catalogue> {
+        let cat = Arc::new(cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap());
+        let id = cat.label_for(label).unwrap();
+        for n in 0..held {
+            let record = cat.record_for_tests(&format!("{label} {n}"), 0);
+            let track = cat.track_for_tests(record, 1);
+            cat.file_for_tests(cratarr_domain::ids::FolderKey::of_row(0), &format!("{label}/{n}.flac"), track, 90_000, &[]);
+            cat.tie_label(record, id, "").unwrap();
+        }
+        cat
+    }
+
+    /// MusicBrainz's answers for the label `label` and a page of its releases, one `(release group, title)` a release as
+    /// `mb_label_releases` reads them.
+    async fn a_label_on_musicbrainz(label: &str, releases: &[(&str, &str)]) -> cratarr_store::app::reach::stand_ins::StandIns {
+        use cratarr_store::app::reach::stand_ins::{Asked, StandIns};
+        let search = format!(r#"{{"labels":[{{"id":"{LABEL_MBID}","name":"{label}","score":100}}]}}"#);
+        let rows: Vec<String> = releases
+            .iter()
+            .map(|(group, title)| {
+                format!(
+                    r#"{{"id":"{group}-1","title":"{title}","release-group":{{"id":"{group}","title":"{title}","primary-type":"Album","first-release-date":"2021-05-01"}},"artist-credit":[{{"name":"Kite Theory","artist":{{"id":"{LABEL_ARTIST}"}}}}]}}"#
+                )
+            })
+            .collect();
+        let page = format!(r#"{{"release-count":{},"release-offset":0,"releases":[{}]}}"#, rows.len(), rows.join(","));
+        StandIns::set(Arc::new(move |asked: &Asked| {
+            Some((
+                200,
+                match asked.path.as_str() {
+                    "/ws/2/label" => search.clone(),
+                    "/ws/2/release" => page.clone(),
+                    _ => "{}".to_string(),
+                },
+            ))
+        }))
+        .await
+        .with_musicbrainz_ws()
+    }
+
+    /// 2026-12-20 (the owner: Discover leans on ListenBrainz, whose history for the linked account is stale pop, so
+    /// discovery should come from his own side: "labels you collect yourself"): a label two of the library's records are
+    /// on is a label the account collects, and the rest of its catalogue is a card, saying which label. Red first.
+    #[tokio::test(start_paused = true)]
+    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
+    async fn a_label_the_library_collects_lists_the_rest_of_its_catalogue() {
+        use cratarr_outside::app::outside::Source;
+        use cratarr_store::app::switches::{BACKGROUND, MUSICBRAINZ, TEST_STATE, set_for_tests};
+        assert_eq!((TOP_LABELS, LABEL_HELD_LEAST), (8, 2));
+        let _one = TEST_STATE.write().await;
+        let (reading, on) = (set_for_tests(BACKGROUND, true), set_for_tests(MUSICBRAINZ, true));
+        let stand = a_label_on_musicbrainz("Mord", &[(FREE_GROUP, "Tide Table")]).await;
+        cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
+        let serve = cratarr_served::serve::Serve::with_catalogue_for_tests(a_label_held("Mord", LABEL_HELD_LEAST));
+        let none = |_: &str, _: u64, _: Option<u64>| {};
+        let found = from_labels(&serve, &had(&[]), &none, cratarr_outside::app::outside::By::background_for_tests()).await.unwrap();
+        cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
+        set_for_tests(BACKGROUND, reading);
+        set_for_tests(MUSICBRAINZ, on);
+        let shown: Vec<(&str, &str, &str)> = found.iter().map(|c| (c.album.as_str(), c.source, c.why.as_str())).collect();
+        assert_eq!(shown, [("Tide Table", "label", "Label you collect: Mord")]);
+        assert_eq!((found[0].artist.as_str(), found[0].artist_mbid.as_deref()), ("Kite Theory", Some(LABEL_ARTIST)), "the label's own credit names the artist, by its id");
+        assert_eq!(found[0].release_group.as_deref(), Some(FREE_GROUP));
+        assert!(found[0].cover.as_deref().is_some_and(|c| c.ends_with(FREE_GROUP)), "its cover, by its release group: {:?}", found[0].cover);
+        assert_eq!(found[0].kind.as_deref(), Some("album"), "what it is, as the label's list says");
+        assert!(found[0].score > 0.0 && found[0].score <= 1.0, "a score on the other sources' scale: {}", found[0].score);
+        assert_eq!(stand.count(Source::MusicBrainz.name()), 2, "one search and one page, never a question a release");
+    }
+
+    /// A label's releases that the library has are left out, as every source's are: only the rest is a suggestion.
+    /// Red first.
+    #[tokio::test(start_paused = true)]
+    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
+    async fn an_album_the_library_has_is_no_label_suggestion() {
+        use cratarr_outside::app::outside::Source;
+        use cratarr_store::app::switches::{BACKGROUND, MUSICBRAINZ, TEST_STATE, set_for_tests};
+        let _one = TEST_STATE.write().await;
+        let (reading, on) = (set_for_tests(BACKGROUND, true), set_for_tests(MUSICBRAINZ, true));
+        let stand = a_label_on_musicbrainz("Mord", &[(FREE_GROUP, "Tide Table"), (OWNED_GROUP, "Warehouse")]).await;
+        cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
+        let serve = cratarr_served::serve::Serve::with_catalogue_for_tests(a_label_held("Mord", LABEL_HELD_LEAST));
+        let none = |_: &str, _: u64, _: Option<u64>| {};
+        let found = from_labels(&serve, &had(&[OWNED_GROUP]), &none, cratarr_outside::app::outside::By::background_for_tests()).await.unwrap();
+        cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
+        set_for_tests(BACKGROUND, reading);
+        set_for_tests(MUSICBRAINZ, on);
+        assert_eq!(found.iter().map(|c| c.album.as_str()).collect::<Vec<_>>(), ["Tide Table"], "the album it has is no suggestion");
+        assert_eq!(stand.count(Source::MusicBrainz.name()), 2, "the page is read either way");
+    }
+
+    /// A label one of the library's records is on is a credit, not a label the account collects: it is not read at all,
+    /// so a look spends no question on it. Red first.
+    #[tokio::test(start_paused = true)]
+    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
+    async fn a_label_the_library_holds_once_is_no_collection() {
+        use cratarr_outside::app::outside::Source;
+        use cratarr_store::app::switches::{BACKGROUND, MUSICBRAINZ, TEST_STATE, set_for_tests};
+        let _one = TEST_STATE.write().await;
+        let (reading, on) = (set_for_tests(BACKGROUND, true), set_for_tests(MUSICBRAINZ, true));
+        let stand = a_label_on_musicbrainz("Mord", &[(FREE_GROUP, "Tide Table")]).await;
+        cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
+        let serve = cratarr_served::serve::Serve::with_catalogue_for_tests(a_label_held("Mord", LABEL_HELD_LEAST - 1));
+        let none = |_: &str, _: u64, _: Option<u64>| {};
+        let found = from_labels(&serve, &had(&[]), &none, cratarr_outside::app::outside::By::background_for_tests()).await.unwrap();
+        cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
+        set_for_tests(BACKGROUND, reading);
+        set_for_tests(MUSICBRAINZ, on);
+        assert!(found.is_empty(), "no label collected: nothing to list");
+        assert_eq!(stand.count(Source::MusicBrainz.name()), 0, "no question for a label on one record");
+    }
+
+    /// A catalogue where `them` is credited on `shared` records `one` (an artist the account plays) is credited on too,
+    /// `them`'s MusicBrainz id kept as the reference a read gives them.
+    fn stands_beside(one: &str, them: &str, mbid: &str, shared: usize) -> Arc<cratarr_store::catalogue::Catalogue> {
+        let cat = Arc::new(cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap());
+        let (a, b) = (cat.artist_for(one).unwrap(), cat.artist_for(them).unwrap());
+        cat.set_reference(&cratarr_library::ids::artist(b), &cratarr_store::catalogue::records::Ref::new("musicbrainz", "artist", mbid), "search").unwrap();
+        for n in 0..shared {
+            let record = cat.record_for_tests(&format!("{one} and {them} {n}"), 0);
+            cat.db_for_tests().execute(&format!("INSERT INTO record_artists (record, artist, position, how) VALUES ({record}, {a}, 0, 'files')"), []).unwrap();
+            cat.db_for_tests().execute(&format!("INSERT INTO record_artists (record, artist, position, how) VALUES ({record}, {b}, 1, 'files')"), []).unwrap();
+        }
+        cat
+    }
+
+    /// MusicBrainz's one release group of `mbid`'s albums, `title` and `group`.
+    async fn a_discography_of(mbid: &str, title: &str, group: &str) -> cratarr_store::app::reach::stand_ins::StandIns {
+        use cratarr_store::app::reach::stand_ins::{Asked, StandIns};
+        let _ = mbid;
+        let body = format!(
+            r#"{{"release-group-count":1,"release-group-offset":0,"release-groups":[{{"id":"{group}","title":"{title}","primary-type":"Album","first-release-date":"2020-02-02"}}]}}"#
+        );
+        StandIns::set(Arc::new(move |asked: &Asked| (asked.path == "/ws/2/release-group").then(|| (200, body.clone()))))
+            .await
+            .with_musicbrainz_ws()
+    }
+
+    /// 2026-12-20 (the owner: "wie er naast elkaar op je platen staat"): the other artist credited on the records an
+    /// artist the account plays is credited on is a suggestion, their albums read as a discography is, and the reason
+    /// names the artist they stand beside. Red first.
+    #[tokio::test(start_paused = true)]
+    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
+    async fn an_artist_credited_beside_one_the_account_plays_is_suggested() {
+        use cratarr_outside::app::outside::Source;
+        use cratarr_store::app::switches::{BACKGROUND, MUSICBRAINZ, TEST_STATE, set_for_tests};
+        assert_eq!(TOP_COMPANY, 8);
+        let _one = TEST_STATE.write().await;
+        let (reading, on) = (set_for_tests(BACKGROUND, true), set_for_tests(MUSICBRAINZ, true));
+        let stand = a_discography_of(MALIN_MBID, "Night Walks", COMPANY_GROUP).await;
+        cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
+        let serve = cratarr_served::serve::Serve::with_catalogue_for_tests(stands_beside("Yaleesa Hall", "Malin Genie", MALIN_MBID, 3));
+        let artists = [OwnArtist { name: "Yaleesa Hall".into(), mbid: Some(SEED_MBID.into()), plays: 30 }];
+        let none = |_: &str, _: u64, _: Option<u64>| {};
+        let found = from_company(&serve, &had(&[]), &artists, &none, cratarr_outside::app::outside::By::background_for_tests()).await.unwrap();
+        cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
+        set_for_tests(BACKGROUND, reading);
+        set_for_tests(MUSICBRAINZ, on);
+        assert_eq!(artists_asked(&stand), [MALIN_MBID], "their albums, and no other artist's");
+        let shown: Vec<(&str, &str, &str, &str)> = found.iter().map(|c| (c.album.as_str(), c.artist.as_str(), c.source, c.why.as_str())).collect();
+        assert_eq!(shown, [("Night Walks", "Malin Genie", "company", "Stands beside Yaleesa Hall")]);
+        assert!(found[0].score > 0.0 && found[0].score <= 1.0, "a score on the other sources' scale: {}", found[0].score);
+    }
+
+    /// An artist never credited beside one the account plays is no one to stand beside: nothing is suggested and
+    /// MusicBrainz is not asked for anybody's albums. Red first.
+    #[tokio::test(start_paused = true)]
+    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
+    async fn an_artist_never_credited_beside_another_is_no_suggestion() {
+        use cratarr_outside::app::outside::Source;
+        use cratarr_store::app::switches::{BACKGROUND, MUSICBRAINZ, TEST_STATE, set_for_tests};
+        let _one = TEST_STATE.write().await;
+        let (reading, on) = (set_for_tests(BACKGROUND, true), set_for_tests(MUSICBRAINZ, true));
+        let stand = a_discography_of(MALIN_MBID, "Night Walks", COMPANY_GROUP).await;
+        cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
+        // The played artist alone on their own record: no one beside them.
+        let cat = Arc::new(cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap());
+        let a = cat.artist_for("Yaleesa Hall").unwrap();
+        let record = cat.record_for_tests("Alone", 0);
+        cat.db_for_tests().execute(&format!("INSERT INTO record_artists (record, artist, position, how) VALUES ({record}, {a}, 0, 'files')"), []).unwrap();
+        let serve = cratarr_served::serve::Serve::with_catalogue_for_tests(cat);
+        let artists = [OwnArtist { name: "Yaleesa Hall".into(), mbid: Some(SEED_MBID.into()), plays: 30 }];
+        let none = |_: &str, _: u64, _: Option<u64>| {};
+        let found = from_company(&serve, &had(&[]), &artists, &none, cratarr_outside::app::outside::By::background_for_tests()).await.unwrap();
+        cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
+        set_for_tests(BACKGROUND, reading);
+        set_for_tests(MUSICBRAINZ, on);
+        assert!(found.is_empty(), "no one stands beside them");
+        assert_eq!(stand.count(Source::MusicBrainz.name()), 0, "and no album is asked for");
+    }
+
+    /// A discography kept and fresh is not asked of MusicBrainz again: the artist is still suggested, from what is kept
+    /// (the same rule the library's own artists' gaps follow). Red first.
+    #[tokio::test(start_paused = true)]
+    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
+    async fn a_discography_kept_and_fresh_is_not_asked_again() {
+        use cratarr_outside::app::outside::Source;
+        use cratarr_store::app::switches::{BACKGROUND, MUSICBRAINZ, TEST_STATE, set_for_tests};
+        let _one = TEST_STATE.write().await;
+        let (reading, on) = (set_for_tests(BACKGROUND, true), set_for_tests(MUSICBRAINZ, true));
+        let stand = a_discography_of(MALIN_MBID, "Night Walks", COMPANY_GROUP).await;
+        cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
+        let serve = cratarr_served::serve::Serve::with_catalogue_for_tests(stands_beside("Yaleesa Hall", "Malin Genie", MALIN_MBID, 2));
+        let kept = format!(r#"[{{"id":"{COMPANY_GROUP}","title":"Night Walks","kind":"Album","year":2020}}]"#);
+        serve.userdata.set_discography(MALIN_MBID, cratarr_store::app::moment::now_secs(), &kept).unwrap();
+        let artists = [OwnArtist { name: "Yaleesa Hall".into(), mbid: Some(SEED_MBID.into()), plays: 30 }];
+        let none = |_: &str, _: u64, _: Option<u64>| {};
+        let found = from_company(&serve, &had(&[]), &artists, &none, cratarr_outside::app::outside::By::background_for_tests()).await.unwrap();
+        cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
+        set_for_tests(BACKGROUND, reading);
+        set_for_tests(MUSICBRAINZ, on);
+        assert_eq!(artists_asked(&stand), Vec::<String>::new(), "kept and fresh: not a question");
+        assert_eq!(found.len(), 1, "and still suggested, from what is kept");
+        assert_eq!((found[0].album.as_str(), found[0].why.as_str()), ("Night Walks", "Stands beside Yaleesa Hall"));
     }
 }
