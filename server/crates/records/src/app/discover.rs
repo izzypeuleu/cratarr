@@ -73,6 +73,12 @@ const GENRES: usize = 3;
 /// request a second, in its turn, the task's progress the same total), and an artist's is read again after this long.
 const DISCOGRAPHIES_PER_LOOK: usize = 100;
 const DISCOGRAPHY_FRESH_SECS: i64 = 30 * 86_400;
+/// A read that failed is asked again after this long, not after the freshness: MusicBrainz's global limit (its 503,
+/// `x-ratelimit-zone: global`) is a busy moment of minutes, and an artist left never read would be asked first forever.
+const DISCOGRAPHY_RETRY_SECS: i64 = 20 * 60;
+/// Reads failing this many in a row and the look stops asking, keeping what it has: MusicBrainz is busy, and the rest of
+/// the walk waits for the next look rather than the batch being spent on refusals.
+const FAILURES_IN_A_ROW: usize = 5;
 /// MusicBrainz's "Various Artists": no discography of its own.
 pub(crate) const VARIOUS_ARTISTS: &str = "89ad4ac3-39f7-470e-963a-56509c546377";
 /// Of the account's own most played artists (Cratarr's plays), how many seed Last.fm's artists like them.
@@ -936,7 +942,8 @@ pub(super) async fn mb_label_releases(label: &str, offset: usize, by: cratarr_ou
 /// MusicBrainz lists them, ranked by how much the account plays the artist (`artists`, the most played first); the
 /// library's own are left out later, as every source's are. MusicBrainz is asked for `DISCOGRAPHIES_PER_LOOK` artists a
 /// look, those never read first (the most played first), then those read longest ago; the rest are kept from before,
-/// so the list fills over a few days.
+/// so the list fills over a few days. A read that fails is kept as an attempt due again in `DISCOGRAPHY_RETRY_SECS`, and
+/// `FAILURES_IN_A_ROW` of them in a row ends the walk for this look.
 async fn from_discographies(serve: &Arc<cratarr_served::serve::Serve>, artists: &[OwnArtist], progress: &Progress, by: cratarr_outside::app::outside::By) -> Result<Vec<Candidate>> {
     let ids: Vec<String> = artists.iter().filter_map(|a| a.mbid.clone()).collect();
     let ud = serve.userdata.clone();
@@ -957,6 +964,7 @@ async fn from_discographies(serve: &Arc<cratarr_served::serve::Serve>, artists: 
     due.sort_by_key(|a| a.mbid.as_ref().and_then(|m| kept.get(m)).map_or(i64::MIN, |k| k.0));
     due.truncate(DISCOGRAPHIES_PER_LOOK);
     let today = today();
+    let mut failed = 0;
     for (i, a) in due.iter().enumerate() {
         progress("Reading your artists' albums", i as u64, Some(due.len() as u64));
         let Some(id) = a.mbid.clone() else { continue };
@@ -965,8 +973,25 @@ async fn from_discographies(serve: &Arc<cratarr_served::serve::Serve>, artists: 
                 let (ud, json, key) = (serve.userdata.clone(), serde_json::to_string(&groups)?, id.clone());
                 cratarr_core::run::spawn_blocking(move || ud.set_discography(&key, now, &json)).await??;
                 kept.insert(id, (now, groups));
+                failed = 0;
             }
-            Err(e) => tracing::info!("discover: {}'s albums could not be read from MusicBrainz: {e:#}", a.name),
+            Err(e) => {
+                tracing::info!("discover: {}'s albums could not be read from MusicBrainz: {e:#}", a.name);
+                // The failed attempt is kept too, or the artist would still count as never read and every look would
+                // ask it first again: dated a retry window short of fresh, it is due again in `DISCOGRAPHY_RETRY_SECS`
+                // (the table's own timestamp is the only state there is, no schema for an attempt), and whatever was
+                // read before, if anything, stands.
+                let at = now - DISCOGRAPHY_FRESH_SECS + DISCOGRAPHY_RETRY_SECS;
+                let (ud, key) = (serve.userdata.clone(), id.clone());
+                let json = serde_json::to_string(kept.get(&id).map_or(&[][..], |k| k.1.as_slice()))?;
+                cratarr_core::run::spawn_blocking(move || ud.set_discography(&key, at, &json)).await??;
+                kept.entry(id).or_insert((at, Vec::new())).0 = at;
+                failed += 1;
+                if failed >= FAILURES_IN_A_ROW {
+                    tracing::info!("discover: {FAILURES_IN_A_ROW} artists' albums in a row could not be read, MusicBrainz is busy: the look stops asking, keeping what it has");
+                    break;
+                }
+            }
         }
     }
     let most = artists.iter().map(|a| a.plays).max().unwrap_or(0).max(1) as f64;
@@ -5661,5 +5686,91 @@ mod tests {
         assert_eq!(steps.len(), DISCOGRAPHIES_PER_LOOK, "a step a discography");
         assert!(steps.iter().all(|(_, total)| *total == Some(DISCOGRAPHIES_PER_LOOK as u64)), "the step's total follows the budget");
         assert_eq!((steps.first().unwrap().0, steps.last().unwrap().0), (0, DISCOGRAPHIES_PER_LOOK as u64 - 1));
+    }
+
+    /// The ids a look asked MusicBrainz's release groups for, in the order it asked them.
+    fn artists_asked(stand: &cratarr_store::app::reach::stand_ins::StandIns) -> Vec<String> {
+        stand
+            .asked()
+            .into_iter()
+            .filter(|a| a.path == "/ws/2/release-group")
+            .filter_map(|a| a.query.split('&').find_map(|k| k.strip_prefix("artist=")).map(str::to_string))
+            .collect()
+    }
+
+    /// MusicBrainz's discographies answered with a body that is not a page, so every read of one fails, each counted; the
+    /// background and MusicBrainz switched on by the test, which puts them back. A 200 the read cannot use, not the gate's
+    /// own busy answer (a 503, asked again up to `REFUSALS_MOST` times): one question is one failed read.
+    async fn failing_musicbrainz() -> cratarr_store::app::reach::stand_ins::StandIns {
+        use cratarr_outside::app::outside::Source;
+        use cratarr_store::app::reach::stand_ins::{Asked, StandIns};
+        let stand = StandIns::set(Arc::new(|asked: &Asked| (asked.path == "/ws/2/release-group").then(|| (200, "not a page".to_string()))))
+            .await
+            .with_musicbrainz_ws();
+        cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
+        stand
+    }
+
+    /// 0116 (the owner, 2026-12-20: a busy MusicBrainz left the walk on the same artists: 8 discographies kept of 245 ids,
+    /// after many looks): a read that fails is kept as an attempt, dated a retry window short of fresh, so the artist is not
+    /// never read again; before, nothing was stored and the same artists came due first at every look. Red first.
+    #[tokio::test(start_paused = true)]
+    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
+    async fn a_failed_discography_is_kept_and_the_next_look_moves_on() {
+        use cratarr_outside::app::outside::Source;
+        use cratarr_store::app::switches::{BACKGROUND, MUSICBRAINZ, TEST_STATE, set_for_tests};
+        assert!((15 * 60..=30 * 60).contains(&DISCOGRAPHY_RETRY_SECS), "a busy moment of minutes, not the freshness: {DISCOGRAPHY_RETRY_SECS}");
+        let _one = TEST_STATE.write().await;
+        let (reading, on) = (set_for_tests(BACKGROUND, true), set_for_tests(MUSICBRAINZ, true));
+        let stand = failing_musicbrainz().await;
+        let serve = cratarr_served::serve::Serve::open(None, cratarr_domain::list_values::Rules::default(), &|_| None).unwrap();
+        let mbid = |i: usize| format!("00000000-0000-4000-8000-{i:012}");
+        let artists: Vec<OwnArtist> = (0..3).map(|i| OwnArtist { name: format!("A{i:03}"), mbid: Some(mbid(i)), plays: (3 - i) as u32 }).collect();
+        let none = |_: &str, _: u64, _: Option<u64>| {};
+        let by = cratarr_outside::app::outside::By::background_for_tests();
+        let first = from_discographies(&serve, &artists, &none, by.clone()).await.unwrap();
+        assert!(first.is_empty(), "nothing read: no album to list");
+        assert_eq!(artists_asked(&stand), (0..3).map(mbid).collect::<Vec<_>>(), "each never read artist asked once");
+        stand.clear();
+        let second = from_discographies(&serve, &artists, &none, by).await.unwrap();
+        cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
+        set_for_tests(BACKGROUND, reading);
+        set_for_tests(MUSICBRAINZ, on);
+        assert!(second.is_empty());
+        assert_eq!(stand.count(Source::MusicBrainz.name()), 0, "the failed reads are kept: the next look does not ask them again");
+        let now = cratarr_store::app::moment::now_secs();
+        let (at, kept) = serve.userdata.discography(&mbid(0)).unwrap().expect("the attempt is kept");
+        assert_eq!(kept, "[]", "an attempt, no discography");
+        assert!((now - at - (DISCOGRAPHY_FRESH_SECS - DISCOGRAPHY_RETRY_SECS)).abs() <= 2, "dated a retry window short of fresh: {} s ago", now - at);
+        assert!(now + DISCOGRAPHY_RETRY_SECS / 2 - at <= DISCOGRAPHY_FRESH_SECS, "not due again before the retry window");
+        assert!(now + DISCOGRAPHY_RETRY_SECS + 1 - at > DISCOGRAPHY_FRESH_SECS, "and due again after it, not after the freshness");
+    }
+
+    /// 0116 (the owner, 2026-12-20: MusicBrainz's global 503 spent a look's whole batch): `FAILURES_IN_A_ROW` reads failing
+    /// in a row end the look, which keeps what it has; the next look asks the artists it did not reach, not the same five.
+    /// Red first.
+    #[tokio::test(start_paused = true)]
+    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
+    async fn a_musicbrainz_that_keeps_failing_stops_the_look_after_five_reads() {
+        use cratarr_outside::app::outside::Source;
+        use cratarr_store::app::switches::{BACKGROUND, MUSICBRAINZ, TEST_STATE, set_for_tests};
+        assert_eq!(FAILURES_IN_A_ROW, 5);
+        let _one = TEST_STATE.write().await;
+        let (reading, on) = (set_for_tests(BACKGROUND, true), set_for_tests(MUSICBRAINZ, true));
+        let stand = failing_musicbrainz().await;
+        let serve = cratarr_served::serve::Serve::open(None, cratarr_domain::list_values::Rules::default(), &|_| None).unwrap();
+        let mbid = |i: usize| format!("00000000-0000-4000-8000-{i:012}");
+        let artists: Vec<OwnArtist> = (0..DISCOGRAPHIES_PER_LOOK).map(|i| OwnArtist { name: format!("A{i:03}"), mbid: Some(mbid(i)), plays: (DISCOGRAPHIES_PER_LOOK - i) as u32 }).collect();
+        let none = |_: &str, _: u64, _: Option<u64>| {};
+        let by = cratarr_outside::app::outside::By::background_for_tests();
+        let first = from_discographies(&serve, &artists, &none, by.clone()).await.unwrap();
+        assert!(first.is_empty(), "nothing read: no album to list");
+        assert_eq!(artists_asked(&stand), (0..FAILURES_IN_A_ROW).map(mbid).collect::<Vec<_>>(), "five refusals in a row end the look, not the batch's hundred");
+        stand.clear();
+        from_discographies(&serve, &artists, &none, by).await.unwrap();
+        cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
+        set_for_tests(BACKGROUND, reading);
+        set_for_tests(MUSICBRAINZ, on);
+        assert_eq!(artists_asked(&stand), (FAILURES_IN_A_ROW..2 * FAILURES_IN_A_ROW).map(mbid).collect::<Vec<_>>(), "the next look asks the artists it did not reach");
     }
 }
