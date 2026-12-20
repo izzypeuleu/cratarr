@@ -97,7 +97,7 @@ via `score / most` so even ~`0.0007` raw scores reached `1.0`) still led the loo
 - Extracting `listenbrainz_jobs` and `top_artists_for_seeds` lowers `look`'s cognitive complexity from 74 to 70 in
   `complexity.txt`.
 
-## Amendment (2026-12-20, PR #7 / `5f29131a`)
+## Amendment (2026-12-20, PR #7 / `e0ffb275`)
 
 Two sources that answer from the catalogue's own shelves, never from the account's listening history (the owner: "de labels die
 je zelf verzamelt", "wie er naast elkaar op je platen staat"), which was the half of a taste ListenBrainz's stale history could
