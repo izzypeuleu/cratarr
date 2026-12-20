@@ -48,6 +48,7 @@ import { brakeGain, curveSpeed, letGoPlans, releaseOf, takeBack, type LetGo, typ
 import { afterLetGo, holdInReverse, knobFor, letGoTo, notSounding, skipWay } from './player/knob';
 import { resumePlace } from './player/resumePlace';
 import { metadataDue, metadataOf, positionDue, type Placed, type Shown } from './player/mediaSession';
+import { mp3Offset } from './player/mp3Offset';
 import { drivenHold, NO_DRIVEN_HOLD, NO_OWN_RAMP, NO_PENDING_NEXT, ownRamp, pendingNext, type DrivenHold, type OwnRamp, type PendingNext } from './player/tapeParts';
 import { due, entered, NO_DEADLINES, type Deadlines } from './player/graces';
 import { heldAt, holdAfterCut, type HeldFor } from './player/holdOn';
@@ -770,7 +771,7 @@ async function appendTrack(index: number, from: number, gen: number, whole = fal
       // cutting the frame or two before the place asked.
       const made = kind !== MPEG ? 0 : sentFrom !== null ? sentFrom : res.headers.has('x-pre-skip') ? from : 0;
       const offset = start + made - skip / rate;
-      sb.timestampOffset = kind === MPEG ? Math.max(Math.min(0, start + made), offset) : offset;
+      sb.timestampOffset = kind === MPEG ? mp3Offset(offset, start, made) : offset;
       if (kind === MPEG)
         playback('info', 'mp3 placed', { index, rate, skip, sentFrom, offset: Math.round(offset * 1000) / 1000, set: Math.round(sb.timestampOffset * 1000) / 1000, from: sb.appendWindowStart, to: Number.isFinite(sb.appendWindowEnd) ? Math.round(sb.appendWindowEnd * 10) / 10 : null });
       segment.length = length;
