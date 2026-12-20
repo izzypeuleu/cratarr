@@ -52,3 +52,15 @@ MusicBrainz-timeout note from ListenBrainz beside them. Three things in `app::di
   nothing; splitting a tag is the library's business (its encoding), not Discover's.
 - The genres are read after the list is cut, so taste orders the 500 and does not choose them; choosing by taste would ask
   ListenBrainz and Discogs for every candidate's genres before the cut.
+
+## Amendment (2026-12-20, PR #5 / `243c5bb5`)
+
+A failed MusicBrainz discography read previously stored nothing, leaving the artist *never read* and pinning the walk to the same
+handful of artists whenever MusicBrainz returned global 503s (measured on the live host: 8 kept discographies out of 245 artists
+with a MusicBrainz id).
+
+- Failed reads are now recorded with `set_discography` dated `now - DISCOGRAPHY_FRESH_SECS + DISCOGRAPHY_RETRY_SECS`
+  (`DISCOGRAPHY_RETRY_SECS = 20 * 60`), preserving any previously cached groups and retrying after 20 minutes with no schema
+  change. Unread artists still sort ahead of failed attempts.
+- `FAILURES_IN_A_ROW` (5) consecutive failures end the walk for that look so a busy MusicBrainz does not spend the 100-artist
+  batch on refusals; the next look continues with the artists it did not reach.
