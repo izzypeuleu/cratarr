@@ -1091,8 +1091,9 @@ pub async fn from_related(serve: &Arc<cratarr_served::serve::Serve>, seeds: &[(S
 /// outranks it (the owner, 2026-12-20: "niet de pop kant want die is van Ilse. Ik wil dat mijn kanten gevolgd worden").
 pub fn similar_seeds(artists: &[OwnArtist], theirs: &[(String, String)]) -> Vec<(String, String)> {
     // Its own first: the most played, then the fullest library, then by name, so the list never turns on the order artists
-    // came in. `artists` is its own library's (`own`), so every one of them is held.
-    let mut held: Vec<&OwnArtist> = artists.iter().filter(|a| a.mbid.is_some()).collect();
+    // came in. `artists` is its own library's (`own`), so every one of them is held; an id empty is no id, whatever the
+    // caller did not filter.
+    let mut held: Vec<&OwnArtist> = artists.iter().filter(|a| a.mbid.as_deref().is_some_and(|m| !m.is_empty())).collect();
     held.sort_by(|a, b| b.plays.cmp(&a.plays).then_with(|| b.albums.cmp(&a.albums)).then_with(|| a.name.cmp(&b.name)));
     let mut out: Vec<(String, String)> = Vec::new();
     for a in held {
@@ -2198,10 +2199,15 @@ fn artist_plays(ud: &cratarr_store::userdata::UserData, account: &str) -> Result
 
 /// The catalogue folders whose albums are `account`'s own taste: the main libraries' (the household's, every account's) and
 /// its own music's — the own-music folder's subfolder named after it (0101 point 9), read as `Active::libraries` reads it.
-/// Another account's own music is not the account's taste, nor is Incoming's: music on its way is not heard yet. No kinds
-/// known (a library nothing has built): none counted, and every album kept (`mine`).
-fn shelves_of(kinds: &[(i64, cratarr_store::settings::LibraryKind)], roots: &[(FolderKey, String)], own_music: Option<&Path>, account: &str) -> HashSet<i64> {
+/// Another account's own music is not the account's taste, nor is Incoming's: music on its way is not heard yet. None where
+/// no kind is known at all (a library nothing has built), as nothing then says which folder is whose and every album is kept
+/// (`mine`). Some even where it holds no folder — kinds known, and none of them the account's: then another's albums are
+/// another's, and none of them is kept.
+fn shelves_of(kinds: &[(i64, cratarr_store::settings::LibraryKind)], roots: &[(FolderKey, String)], own_music: Option<&Path>, account: &str) -> Option<HashSet<i64>> {
     use cratarr_store::settings::LibraryKind;
+    if kinds.is_empty() {
+        return None;
+    }
     // The own-music folder as a path, without a trailing slash: its subfolders' parent, compared as one.
     let own = own_music.map(|o| Path::new(o.to_string_lossy().trim_end_matches('/')).to_path_buf());
     let mut out = HashSet::new();
@@ -2219,26 +2225,30 @@ fn shelves_of(kinds: &[(i64, cratarr_store::settings::LibraryKind)], roots: &[(F
             out.insert(*folder);
         }
     }
-    out
+    Some(out)
 }
 
 /// Whether an album, by the catalogue folders its copies lie in, is the account's own taste (`shelves_of`): one in a counted
 /// folder. One with no copy row counts, as the library holds it and nothing says whose it is; so does every album where the
-/// libraries' kinds are unknown (an empty `shelves`), as Discover counted them all before.
-fn mine(copies: &[i64], shelves: &HashSet<i64>) -> bool {
-    shelves.is_empty() || copies.is_empty() || copies.iter().any(|f| shelves.contains(f))
+/// libraries' kinds are unknown (`shelves` none), as Discover counted them all before. Where the kinds are known and none of
+/// the folders is the account's (`Some` of no folder), an album with a copy is another's: not its own taste, and never kept.
+fn mine(copies: &[i64], shelves: Option<&HashSet<i64>>) -> bool {
+    shelves.is_none_or(|counted| copies.is_empty() || copies.iter().any(|f| counted.contains(f)))
 }
 
 /// The library's artists, the account's most played first (its own plays, 0064, `artist_plays`), and what the library
 /// has. Only the account's own taste is gathered: the household's music's albums and its own music's (`shelves_of`), never
 /// another account's own music's nor Incoming's — those are theirs or still arriving, and neither seeds its Discover nor
-/// is one of the gaps it is shown (the owner, 2026-12-20: "die is van Ilse").
+/// is one of the gaps it is shown (the owner, 2026-12-20: "die is van Ilse"). What `have` says of the library stays whole on
+/// purpose — its `release_groups`, `Matcher::library_albums` and the `known` names of every track's artists: what already
+/// sits on the server anywhere is not suggested back, and an artist heard anywhere is no "new to you". `artists` and
+/// `have.artists`, which seed the look and the gaps it is shown, are the account's shelves alone.
 pub async fn own(serve: &Arc<cratarr_served::serve::Serve>, cat: Arc<cratarr_store::catalogue::Catalogue>, account: &str) -> Result<(Have, Vec<OwnArtist>)> {
     let dir = serve.data_dir.clone().context("Discover needs Cratarr's data folder")?;
     let (lib, ud, a, s) = (serve.library.clone(), serve.userdata.clone(), account.to_string(), serve.clone());
     cratarr_core::run::spawn_blocking(move || -> Result<(Have, Vec<OwnArtist>)> {
         let shelves = shelves_of(&lib.kinds(), &lib.roots(), s.own_music().as_deref(), &a);
-        let rows: Vec<_> = lib.artist_albums()?.into_iter().filter(|r| mine(&r.4, &shelves)).collect();
+        let rows: Vec<_> = lib.artist_albums()?.into_iter().filter(|r| mine(&r.4, shelves.as_ref())).collect();
         let plays = artist_plays(&ud, &a)?;
         let mut by_id: HashMap<&str, OwnArtist> = HashMap::new();
         for (id, name, mbid, _, _, _) in &rows {
@@ -5197,7 +5207,8 @@ mod tests {
     }
 
     /// The owner's complaint's other half ("die is van Ilse"): the household's music and the account's own music are what its
-    /// Discover follows; another account's own music and Incoming's are not.
+    /// Discover follows; another account's own music and Incoming's are not — not even where the account has no folder of its
+    /// own among the kinds known (then it has nothing there, rather than the filter letting everyone's through).
     #[test]
     fn another_persons_own_music_is_not_the_accounts_own_taste() {
         use cratarr_store::settings::LibraryKind::{Incoming, Main, Own};
@@ -5205,13 +5216,20 @@ mod tests {
         let kinds = [(0, Main), (1, Incoming), (2, Own), (3, Own)];
         let roots = [(0, "/music"), (1, "/incoming"), (2, "/music-ilse/ilse"), (3, "/music-ilse/Ismael")].map(|(f, p)| (FolderKey::of_row(f), p.to_string()));
         let shelves = shelves_of(&kinds, &roots, Some(Path::new("/music-ilse")), "Ismael");
-        assert_eq!(shelves, [0, 3].into(), "the household's and its own music's");
-        assert!(mine(&[0], &shelves), "in the household's music: everyone's");
-        assert!(mine(&[3, 2], &shelves), "also in its own: the account's");
-        assert!(!mine(&[2], &shelves), "only in Ilse's own music: not Ismael's");
-        assert!(!mine(&[1], &shelves), "only in Incoming: not heard yet");
-        assert!(mine(&[], &shelves), "no copy row to say otherwise: kept, as the library holds it");
-        assert!(mine(&[2], &HashSet::new()), "kinds unknown: nothing left out, as before");
+        assert_eq!(shelves, Some([0, 3].into()), "the household's and its own music's");
+        assert!(mine(&[0], shelves.as_ref()), "in the household's music: everyone's");
+        assert!(mine(&[3, 2], shelves.as_ref()), "also in its own: the account's");
+        assert!(!mine(&[2], shelves.as_ref()), "only in Ilse's own music: not Ismael's");
+        assert!(!mine(&[1], shelves.as_ref()), "only in Incoming: not heard yet");
+        assert!(mine(&[], shelves.as_ref()), "no copy row to say otherwise: kept, as the library holds it");
+        // Kinds known, and none of the account's: no household library, no folder named after it. Empty is not "unknown".
+        let theirs = shelves_of(&[(1, Incoming), (2, Own)], &roots, Some(Path::new("/music-ilse")), "Ismael");
+        assert_eq!(theirs, Some(HashSet::new()), "some, though no folder of its own");
+        assert!(!mine(&[1], theirs.as_ref()), "Incoming's is none of its own, with nothing of its to compare");
+        assert!(!mine(&[2], theirs.as_ref()), "nor Ilse's, however well it holds it");
+        assert!(mine(&[], theirs.as_ref()), "no copy row: still kept, as the library holds it");
+        assert_eq!(shelves_of(&[], &roots, Some(Path::new("/music-ilse")), "Ismael"), None, "kinds unknown: nothing said");
+        assert!(mine(&[2], None), "kinds unknown: nothing left out, as before");
     }
 
     /// LF.5: a ListenBrainz user's top artists read by their MusicBrainz ids; one without an id is no seed.
