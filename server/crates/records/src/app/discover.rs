@@ -6118,18 +6118,27 @@ mod tests {
         }
     }
 
-    /// A catalogue where the library holds `held` records of `label`, each with a present file in the main library
+    /// A catalogue where the library holds `held` records of each of `labels`, each with a present file in the main library
     /// (`labels_held` counts only what the library holds, never a row a listing made).
-    fn a_label_held(label: &str, held: usize) -> Arc<cratarr_store::catalogue::Catalogue> {
+    fn a_library_of(labels: &[&str], held: usize) -> Arc<cratarr_store::catalogue::Catalogue> {
         let cat = Arc::new(cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap());
-        let id = cat.label_for(label).unwrap();
-        for n in 0..held {
-            let record = cat.record_for_tests(&format!("{label} {n}"), 0);
-            let track = cat.track_for_tests(record, 1);
-            cat.file_for_tests(cratarr_domain::ids::FolderKey::of_row(0), &format!("{label}/{n}.flac"), track, 90_000, &[]);
-            cat.tie_label(record, id, "").unwrap();
+        for label in labels {
+            let id = cat.label_for(label).unwrap();
+            for n in 0..held {
+                let record = cat.record_for_tests(&format!("{label} {n}"), 0);
+                let track = cat.track_for_tests(record, 1);
+                cat.file_for_tests(cratarr_domain::ids::FolderKey::of_row(0), &format!("{label}/{n}.flac"), track, 90_000, &[]);
+                cat.tie_label(record, id, "").unwrap();
+            }
         }
         cat
+    }
+
+    /// A catalogue where the library holds `held` records of `label`, and the label's id here.
+    fn a_label_held(label: &str, held: usize) -> (Arc<cratarr_store::catalogue::Catalogue>, i64) {
+        let cat = a_library_of(&[label], held);
+        let id = cat.label_for(label).unwrap();
+        (cat, id)
     }
 
     /// MusicBrainz's answers for the label `label` and a page of its releases, one `(release group, title)` a release as
@@ -6173,7 +6182,7 @@ mod tests {
         let (reading, on) = (set_for_tests(BACKGROUND, true), set_for_tests(MUSICBRAINZ, true));
         let stand = a_label_on_musicbrainz("Mord", &[(FREE_GROUP, "Tide Table")]).await;
         cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
-        let serve = cratarr_served::serve::Serve::with_catalogue_for_tests(a_label_held("Mord", LABEL_HELD_LEAST));
+        let serve = cratarr_served::serve::Serve::with_catalogue_for_tests(a_label_held("Mord", LABEL_HELD_LEAST).0);
         let none = |_: &str, _: u64, _: Option<u64>| {};
         let found = from_labels(&serve, &had(&[]), &none, cratarr_outside::app::outside::By::background_for_tests()).await.unwrap();
         cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
@@ -6200,7 +6209,7 @@ mod tests {
         let (reading, on) = (set_for_tests(BACKGROUND, true), set_for_tests(MUSICBRAINZ, true));
         let stand = a_label_on_musicbrainz("Mord", &[(FREE_GROUP, "Tide Table"), (OWNED_GROUP, "Warehouse")]).await;
         cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
-        let serve = cratarr_served::serve::Serve::with_catalogue_for_tests(a_label_held("Mord", LABEL_HELD_LEAST));
+        let serve = cratarr_served::serve::Serve::with_catalogue_for_tests(a_label_held("Mord", LABEL_HELD_LEAST).0);
         let none = |_: &str, _: u64, _: Option<u64>| {};
         let found = from_labels(&serve, &had(&[OWNED_GROUP]), &none, cratarr_outside::app::outside::By::background_for_tests()).await.unwrap();
         cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
@@ -6221,7 +6230,7 @@ mod tests {
         let (reading, on) = (set_for_tests(BACKGROUND, true), set_for_tests(MUSICBRAINZ, true));
         let stand = a_label_on_musicbrainz("Mord", &[(FREE_GROUP, "Tide Table")]).await;
         cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
-        let serve = cratarr_served::serve::Serve::with_catalogue_for_tests(a_label_held("Mord", LABEL_HELD_LEAST - 1));
+        let serve = cratarr_served::serve::Serve::with_catalogue_for_tests(a_label_held("Mord", LABEL_HELD_LEAST - 1).0);
         let none = |_: &str, _: u64, _: Option<u64>| {};
         let found = from_labels(&serve, &had(&[]), &none, cratarr_outside::app::outside::By::background_for_tests()).await.unwrap();
         cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
@@ -6333,5 +6342,80 @@ mod tests {
         assert_eq!(artists_asked(&stand), Vec::<String>::new(), "kept and fresh: not a question");
         assert_eq!(found.len(), 1, "and still suggested, from what is kept");
         assert_eq!((found[0].album.as_str(), found[0].why.as_str()), ("Night Walks", "Stands beside Yaleesa Hall"));
+    }
+
+    /// A label whose MusicBrainz id the catalogue keeps is read from that id, never searched for again: a look spends a
+    /// page on it, not a page and a search, as the label's own page does. Red first.
+    #[tokio::test(start_paused = true)]
+    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
+    async fn a_label_whose_id_is_kept_is_not_searched_for_again() {
+        use cratarr_outside::app::outside::Source;
+        use cratarr_store::app::switches::{BACKGROUND, MUSICBRAINZ, TEST_STATE, set_for_tests};
+        let _one = TEST_STATE.write().await;
+        let (reading, on) = (set_for_tests(BACKGROUND, true), set_for_tests(MUSICBRAINZ, true));
+        let stand = a_label_on_musicbrainz("Mord", &[(FREE_GROUP, "Tide Table")]).await;
+        cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
+        let (cat, label) = a_label_held("Mord", LABEL_HELD_LEAST);
+        // The id its page's `find` kept (C56).
+        cat.set_reference(&cratarr_library::ids::label(label), &cratarr_store::catalogue::records::Ref::new("musicbrainz", "label", LABEL_MBID), "search").unwrap();
+        let serve = cratarr_served::serve::Serve::with_catalogue_for_tests(cat);
+        let none = |_: &str, _: u64, _: Option<u64>| {};
+        let found = from_labels(&serve, &had(&[]), &none, cratarr_outside::app::outside::By::background_for_tests()).await.unwrap();
+        cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
+        set_for_tests(BACKGROUND, reading);
+        set_for_tests(MUSICBRAINZ, on);
+        assert_eq!(found.iter().map(|c| c.album.as_str()).collect::<Vec<_>>(), ["Tide Table"]);
+        assert_eq!(stand.count(Source::MusicBrainz.name()), 1, "its page alone: the id it knows is not searched for again");
+    }
+
+    /// The id a look resolved by searching is kept as the reference a label's page keeps one by, so the next look reads
+    /// it rather than searching again. Red first.
+    #[tokio::test(start_paused = true)]
+    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
+    async fn a_label_a_look_resolved_has_its_id_kept() {
+        use cratarr_outside::app::outside::Source;
+        use cratarr_store::app::switches::{BACKGROUND, MUSICBRAINZ, TEST_STATE, set_for_tests};
+        let _one = TEST_STATE.write().await;
+        let (reading, on) = (set_for_tests(BACKGROUND, true), set_for_tests(MUSICBRAINZ, true));
+        let stand = a_label_on_musicbrainz("Mord", &[(FREE_GROUP, "Tide Table")]).await;
+        cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
+        let (cat, label) = a_label_held("Mord", LABEL_HELD_LEAST);
+        let serve = cratarr_served::serve::Serve::with_catalogue_for_tests(cat.clone());
+        let none = |_: &str, _: u64, _: Option<u64>| {};
+        from_labels(&serve, &had(&[]), &none, cratarr_outside::app::outside::By::background_for_tests()).await.unwrap();
+        cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
+        set_for_tests(BACKGROUND, reading);
+        set_for_tests(MUSICBRAINZ, on);
+        assert_eq!(stand.count(Source::MusicBrainz.name()), 2, "a search, then a page");
+        let kept = cat.references_of(&cratarr_library::ids::label(label)).unwrap();
+        assert!(
+            kept.iter().any(|(r, _)| r.source == "musicbrainz" && r.kind == "label" && r.value == LABEL_MBID),
+            "the id it resolved is kept, as the page's own find keeps it: {kept:?}"
+        );
+    }
+
+    /// A MusicBrainz that refuses the label reads stops the look after `FAILURES_IN_A_ROW` of them: the labels it did not
+    /// reach wait for the next look, and what it has stands (as the discographies' walk does). Red first.
+    #[tokio::test(start_paused = true)]
+    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
+    async fn a_musicbrainz_that_keeps_failing_stops_the_labels_look() {
+        use cratarr_outside::app::outside::Source;
+        use cratarr_store::app::reach::stand_ins::{Asked, StandIns};
+        use cratarr_store::app::switches::{BACKGROUND, MUSICBRAINZ, TEST_STATE, set_for_tests};
+        assert_eq!(FAILURES_IN_A_ROW, 5);
+        assert!(TOP_LABELS > FAILURES_IN_A_ROW, "more labels than refusals, or the cap could not be seen");
+        let _one = TEST_STATE.write().await;
+        let (reading, on) = (set_for_tests(BACKGROUND, true), set_for_tests(MUSICBRAINZ, true));
+        let stand = StandIns::set(Arc::new(|asked: &Asked| Some((200, format!("not a page: {}", asked.path))))).await.with_musicbrainz_ws();
+        cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
+        let names: Vec<String> = (0..TOP_LABELS).map(|i| format!("Mord {i}")).collect();
+        let serve = cratarr_served::serve::Serve::with_catalogue_for_tests(a_library_of(&names.iter().map(String::as_str).collect::<Vec<_>>(), LABEL_HELD_LEAST));
+        let none = |_: &str, _: u64, _: Option<u64>| {};
+        let found = from_labels(&serve, &had(&[]), &none, cratarr_outside::app::outside::By::background_for_tests()).await.unwrap();
+        cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
+        set_for_tests(BACKGROUND, reading);
+        set_for_tests(MUSICBRAINZ, on);
+        assert!(found.is_empty(), "nothing read: no label's releases to list");
+        assert_eq!(stand.count(Source::MusicBrainz.name()), FAILURES_IN_A_ROW, "five refusals in a row end the look, not the eight labels");
     }
 }
