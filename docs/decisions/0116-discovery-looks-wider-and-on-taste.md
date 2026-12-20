@@ -64,3 +64,19 @@ with a MusicBrainz id).
   change. Unread artists still sort ahead of failed attempts.
 - `FAILURES_IN_A_ROW` (5) consecutive failures end the walk for that look so a busy MusicBrainz does not spend the 100-artist
   batch on refusals; the next look continues with the artists it did not reach.
+
+## Amendment (2026-12-20, PR #6 / `506494f8`)
+
+`similar_seeds` previously took up to `OWN_SEEDS` (25) played library artists with a MusicBrainz id and then appended every
+ListenBrainz top artist uncapped, allowing a stale or pop-heavy ListenBrainz history to outnumber and outrank the account's own
+plays (where only about a third of top played artists carried a MusicBrainz id).
+
+- `similar_seeds` now seeds from the account's own library artists with a non-empty MusicBrainz id — most played first, then
+  most albums held (`OwnArtist.albums`), then by name — up to `OWN_SEEDS` (25). ListenBrainz's top artists only top the list up
+  while it is short of `OWN_SEEDS` and never past it.
+- `shelves_of` / `mine` filter `own()`'s rows to the account's own shelves: `Main` libraries (household) plus `Own` subfolders
+  named after the account (matching `Active::libraries`). `Incoming` and other accounts' `Own` folders are excluded.
+  `shelves_of` returns `Option<HashSet<i64>>` so unknown kinds (`None`) keep every album as before, whereas known kinds with no
+  matching folder (`Some(empty)`) exclude albums in other folders (rows with no copy row stay). `have.release_groups`,
+  `Matcher::library_albums`, and `have.known` deliberately remain whole-library so music already on the server is not suggested
+  back as new.
