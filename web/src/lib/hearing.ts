@@ -53,4 +53,12 @@ export class Hearing {
   forget(key: string) {
     this.#urls.delete(key);
   }
+
+  /** Forgets a card's address only while `token` is still the play that counts: a play the next tap stopped (its pause, its own
+   *  src) says nothing of an address it never spent, so the newer tap plays the one kept. False: nothing was forgotten. */
+  forgetIf(token: number, key: string): boolean {
+    if (!this.current(token)) return false;
+    this.#urls.delete(key);
+    return true;
+  }
 }

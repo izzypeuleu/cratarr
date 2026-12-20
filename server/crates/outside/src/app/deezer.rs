@@ -70,7 +70,13 @@ pub async fn preview_kept(artist: &str, album: &str, by: By, now: i64) -> Result
         return Ok(before.flatten());
     }
     let found = preview(artist, album, by).await?;
-    kept().insert(key, (now, found.clone()));
+    {
+        let mut answers = kept();
+        // The answers past their keep go as this one comes in: read, a spent one is only skipped, and nothing else would ever take
+        // it out — a process left running would hold every card ever played. One pass over what the last ten minutes tapped.
+        answers.retain(|_, (at, _)| now - *at < KEPT_SECS);
+        answers.insert(key, (now, found.clone()));
+    }
     Ok(found)
 }
 
@@ -81,6 +87,7 @@ pub fn forget_for_tests() {
 }
 
 /// The answers kept, by the card's names (`key_of`): when looked at, and what was found (none: nothing of Deezer's is that album).
+/// Bounded by [`KEPT_SECS`]: an answer past its keep is skipped by a look and dropped as the next one is inserted (`preview_kept`).
 fn kept() -> MutexGuard<'static, HashMap<String, (i64, Option<Preview>)>> {
     static KEPT: OnceLock<Mutex<HashMap<String, (i64, Option<Preview>)>>> = OnceLock::new();
     KEPT.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner())
@@ -253,6 +260,28 @@ mod tests {
         let count = stand.count(Source::Deezer.name());
         assert_eq!(preview_kept("Mandar", "Sonora", By::for_tests(), 2_001).await.unwrap(), None);
         assert_eq!(stand.count(Source::Deezer.name()), count, "a kept absence costs nothing either");
+    }
+
+    /// Red first: an answer past its ten minutes is dropped as the next one is kept, so the map holds only what was tapped in the
+    /// last ten minutes however long the process runs.
+    #[tokio::test(start_paused = true)]
+    async fn a_spent_answer_is_dropped_as_a_new_one_is_kept() {
+        let _one = TEST_STATE.read().await;
+        forget_for_tests();
+        let (search, album) = (search(), album());
+        let stand = StandIns::set(Arc::new(move |a: &Asked| match a.path.as_str() {
+            "/search/album" => Some((200, search.to_string())),
+            p if p.starts_with("/album/") => Some((200, album.to_string())),
+            _ => None,
+        }))
+        .await;
+        preview_kept("Mandar", "Shrim", By::for_tests(), 1_000).await.expect("answered");
+        assert_eq!(kept().len(), 1, "the card played is kept");
+        // A second card, asked past the first's keep: it goes as this one comes in.
+        preview_kept("Mandar", "Sonora", By::for_tests(), 1_000 + KEPT_SECS).await.expect("answered");
+        let left: Vec<String> = kept().keys().cloned().collect();
+        assert_eq!(left, [key_of("Mandar", "Sonora")], "the spent one is gone, never carried for the process's life");
+        assert_eq!(stand.count(Source::Deezer.name()), 3, "one search and one fetch, then the second card's search");
     }
 
     /// A card's names with nothing in them are no question at all: no search is sent, and nothing is found.

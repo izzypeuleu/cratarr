@@ -55,9 +55,10 @@ export async function hear(key: string, artist: string, album: string) {
     el.onended = () => {
       if (thirty.heard === key) thirty.heard = null;
     };
-    await el.play().catch(() => {
-      // Deezer's signature is spent (it lasts about a quarter of an hour): the next tap asks the server again.
-      hearing.forget(key);
+    await el.play().catch((e) => {
+      // A tap that came while this one started has stopped it already (its pause and its own src): the address kept is good
+      // still — it is the newer tap's, or the next one's — so only the play that counts forgets it, a spent signature then.
+      if (!hearing.forgetIf(mine, key)) throw e;
       throw new Error('It could not be played here.');
     });
     // The play that started is the one that counts: a tap that came while it started has already stopped and replaced it.

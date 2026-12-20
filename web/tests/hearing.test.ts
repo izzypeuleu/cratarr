@@ -36,3 +36,14 @@ test('a play that failed forgets its address, so the next tap asks again', () =>
   h.forget('k');
   assert.equal(h.url('k', 5_000), null);
 });
+
+test('only the play that counts forgets an address: a tap a newer one stopped evicts nothing', () => {
+  const h = new Hearing();
+  const first = h.begin();
+  h.keepUrl('k', 'u', 1_000);
+  const second = h.begin();
+  assert.equal(h.forgetIf(first, 'k'), false, 'the play the newer tap stopped: its rejection says nothing of the address');
+  assert.equal(h.url('k', 1_001), 'u', 'the address kept is still good for the card tapped now');
+  assert.equal(h.forgetIf(second, 'k'), true, 'the play that counts evicts it');
+  assert.equal(h.url('k', 1_002), null, 'a spent signature: the next tap asks the server again');
+});

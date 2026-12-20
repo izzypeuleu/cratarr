@@ -47,6 +47,7 @@
   import { progressOf, tasks } from './lib/tasks.svelte';
   import { me } from './lib/me.svelte';
   import { bandcampPlay, playOnBandcamp, bandcampFailed } from './lib/bandcampFound.svelte';
+  import { local, togglePlay } from './lib/localPlayer.svelte';
   import { ON_ITS_WAY } from './lib/requestState';
   import { toast } from './lib/toast.svelte';
 
@@ -230,12 +231,21 @@
   // Play (decision 0071): lib/bandcampFound's, one place for every cover that plays an album on Bandcamp.
   const previewing = $derived(bandcampPlay.key);
   // A card with a Bandcamp page plays it (decision 0071); one without plays its thirty seconds from Deezer (the owner, 2026-12-20),
-  // the same corner of the same cover. Whichever plays, the other is stopped first, so the corner is never two sounds at once.
+  // the same corner of the same cover. Whichever plays, the other is stopped first, so the corner is never two sounds at once: a
+  // Bandcamp card stops the thirty seconds (lib/deezerPreview's `stop`), a Deezer one pauses the player a Bandcamp preview plays over —
+  // the pattern a held cover uses (lib/preview, its `resume`) — so the one asked for after the other sounds alone, both ways.
   const preview = (a: DiscoverAlbum) => {
-    if (!a.bandcamp) return hear(a.key, a.artist, a.album);
-    stopHearing();
-    return playOnBandcamp(a.key, a.bandcamp, a.album);
+    if (a.bandcamp) {
+      stopHearing();
+      return playOnBandcamp(a.key, a.bandcamp, a.album);
+    }
+    // Paused for it, not resumed by it: these thirty seconds are no queue's, and the player's own Play goes on where it was. A tap
+    // that stops the preview it started (the same card again) plays nothing, so it leaves the player as it is.
+    if (thirty.heard !== a.key && local.index >= 0 && !local.paused) togglePlay();
+    return hear(a.key, a.artist, a.album);
   };
+  // The page left: its thirty seconds stop with it (its audio is the page's own, unlike the player's queue a Bandcamp preview fills).
+  $effect(() => () => stopHearing());
   // What went wrong with a card's request or its play (the owner, 2026-10-26): its round mark a red "!", the message
   // in a sheet with Try again, never the card's words.
   const problemOf = (a: DiscoverAlbum) => {
