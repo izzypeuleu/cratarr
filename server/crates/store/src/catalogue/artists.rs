@@ -460,6 +460,22 @@ pub(super) fn by_reference_in(tx: &Connection, r: &super::records::Ref, name: &s
     Ok(artist)
 }
 
+/// An artist credited on a record one of a set of artists is credited on too (`record_artists`): who stands beside them.
+/// One row per pair, the artist and the one they are found beside, with how many of that artist's records they share.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Beside {
+    /// The artist standing beside one of the asked ones, by their id here.
+    pub artist: i64,
+    /// Their name, as the catalogue keeps it.
+    pub name: String,
+    /// Their MusicBrainz id, where they hold one (a reference, never a name's guess).
+    pub mbid: Option<String>,
+    /// The asked artist whose records they were found on.
+    pub seed: i64,
+    /// How many of `seed`'s records they are credited on.
+    pub shared: usize,
+}
+
 impl Catalogue {
     /// Who an open of a source's id and a name is, as the catalogue stands (`Opening`, RF13): what an open asks the source of, and
     /// when not at all. Blocking.
@@ -738,6 +754,40 @@ impl Catalogue {
                  FROM artists a LEFT JOIN artist_numbers n ON n.artist = a.id WHERE a.id = ?1",
             )?;
             Ok(st.query_row([artist.number()], |r| Ok(Named { id: artist.number(), name: r.get(0)?, number: r.get(1)?, namesakes: r.get(2)? })).optional()?)
+        };
+        read(&*self.reader()?)
+    }
+
+    /// Who stands beside these artists (`Beside`): each other artist credited on a record one of them is credited on
+    /// (`record_artists`), one row per pair, the most of that artist's records shared first. `record_artists` is the one store
+    /// of a record's main artists, a hand's credit and a file's alike, so a pair is two artists on one record however it was
+    /// credited; an artist merged into another or forgotten is none. On a reader. Blocking.
+    pub fn standing_beside(&self, seeds: &[ArtistId]) -> Result<Vec<Beside>> {
+        // SE2: the records' tables read here, made as the records.
+        let _records = cratarr_core::db::owned::acting::<cratarr_discography::Mark>();
+        if seeds.is_empty() {
+            return Ok(Vec::new());
+        }
+        let read = |db: &Connection| -> Result<Vec<Beside>> {
+            let list = seeds.iter().map(|a| a.number().to_string()).collect::<Vec<_>>().join(",");
+            let mut st = db.prepare(&format!(
+                "SELECT o.artist, a.name, (SELECT v.value FROM \"references\" v WHERE v.subject = 'ar-' || o.artist AND v.source = 'musicbrainz'
+                    AND v.kind = 'artist' ORDER BY v.at, v.value LIMIT 1), s.artist, count(DISTINCT o.record)
+                 FROM record_artists s JOIN record_artists o ON o.record = s.record AND o.artist <> s.artist
+                 JOIN artists a ON a.id = o.artist
+                 WHERE s.artist IN ({list}) AND a.merged_into IS NULL
+                 GROUP BY o.artist, s.artist ORDER BY count(DISTINCT o.record) DESC, o.artist"
+            ))?;
+            let rows = st.query_map([], |r| {
+                Ok(Beside {
+                    artist: r.get(0)?,
+                    name: r.get(1)?,
+                    mbid: r.get(2)?,
+                    seed: r.get(3)?,
+                    shared: usize::try_from(r.get::<_, i64>(4)?).unwrap_or(0),
+                })
+            })?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
         };
         read(&*self.reader()?)
     }
