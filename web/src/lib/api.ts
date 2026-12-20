@@ -2041,6 +2041,13 @@ export const previewBandcampArtist = (name: string, page?: string | null) =>
     `/api/preview/bandcamp/artist?${new URLSearchParams({ name, ...(page ? { page } : {}) })}`,
   );
 
+import type { DiscoverPreview } from './generated/DiscoverPreview';
+/** A Discover card's thirty seconds (the owner, 2026-12-20: heard before an album is asked for): the album's one preview on
+ *  Deezer, none where it has no album that is both this title and this artist (204, the card's button gone). Kept on the
+ *  server ten minutes, hits and misses alike. */
+export const previewDiscover = (artist: string, album: string) =>
+  request<DiscoverPreview | undefined>(`/api/discover/preview?${new URLSearchParams({ artist, album })}`);
+
 import type { ListenBrainzKeptAnswer } from './generated/ListenBrainzKeptAnswer';
 /** A ListenBrainz user's listens into the asking account's history (decisions 0064 and 0067), as a task. */
 /** The ListenBrainz user the account imported from last (kept on the server). */

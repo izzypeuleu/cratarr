@@ -3,6 +3,7 @@
 
 #[cfg(any(test, feature = "test-utils"))]
 pub mod fake;
+pub mod deezer;
 pub mod musicbrainz;
 pub mod outside;
 pub mod references_turn;

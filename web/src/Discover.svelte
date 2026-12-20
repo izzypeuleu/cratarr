@@ -14,6 +14,9 @@
   import { getDiscover, openDiscover, hideDiscover, notDiscover, notDiscoverArtist, refreshDiscover, wantDiscover, type AlbumRequest, type DiscoverAlbum, type DiscoverView } from './lib/api';
   import Cover from './lib/Cover.svelte';
   import CoverPlay from './lib/CoverPlay.svelte';
+  import Icon from './lib/Icon.svelte';
+  import ProgressRing from './lib/ProgressRing.svelte';
+  import { canHear, hear, thirty } from './lib/deezerPreview.svelte';
   import CoverStatus from './lib/CoverStatus.svelte';
   import { markOf } from './lib/requests.svelte';
   import { cardStanding, requestOpen, standingTone } from './lib/requestState';
@@ -331,6 +334,28 @@
     <span class="text">
         <b>{a.album}</b>
         <span class="by">{a.artist}{a.year ? ` · ${a.year}` : ''}{#if a.new_artist}<span class="new">New to you</span>{/if}</span>
+        {#if canHear(a.key)}
+          <!-- Thirty seconds before it is asked for (the owner, 2026-12-20: "Hoe weet ik dan of het vet is voor dat ik besluit
+               te downloaden?"): the album's own preview from Deezer, played in a small element of this page's own (lib/deezerPreview),
+               never the player. A card whose album has no preview loses the button as the server says so (a 204). -->
+          <button
+            class="hear"
+            class:heard={thirty.heard === a.key}
+            aria-label={thirty.heard === a.key ? `Stop ${a.album}` : `Hear ${a.album} for thirty seconds`}
+            title={thirty.heard === a.key ? 'Stop' : 'Hear it first'}
+            disabled={thirty.asking === a.key}
+            onclick={(e) => {
+              e.stopPropagation();
+              hear(a.key, a.artist, a.album);
+            }}
+          >
+            {#if thirty.asking === a.key}<ProgressRing progress={null} size={13} spin />{:else}<Icon
+                name={thirty.heard === a.key ? 'pause' : 'play'}
+                size={12}
+              />{/if}
+            <span>{thirty.heard === a.key ? 'Playing 30 s' : 'Hear 30 s'}</span>
+          </button>
+        {/if}
         {#if facts(a)}<small class="facts">{facts(a)}</small>{/if}
         {#if a.genres?.length}<span class="tags">{#each a.genres as g (g)}<span class="tag">{g}</span>{/each}</span>{/if}
         {#each a.why as w (w)}<small class="why">{w}</small>{/each}
@@ -508,6 +533,7 @@
   }
 
   .text a,
+  .text .hear,
   .cover :global(.cover-play) {
     pointer-events: auto;
   }
@@ -559,6 +585,32 @@
   .why {
     color: var(--muted);
     font-size: 13px;
+  }
+
+  /* Hear it first (the owner, 2026-12-20): the card's thirty seconds, a small pill under the album's name; while it plays, the
+     accent deeper and the words say so. */
+  .hear {
+    display: inline-flex;
+    align-self: flex-start;
+    align-items: center;
+    gap: 5px;
+    margin: 2px 0 1px;
+    padding: 2px 9px 2px 7px;
+    border: 0;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+    color: var(--accent-ink);
+    font-size: 12px;
+    cursor: pointer;
+  }
+
+  .hear.heard {
+    background: color-mix(in srgb, var(--accent) 32%, transparent);
+  }
+
+  .hear:disabled {
+    opacity: 0.7;
+    cursor: progress;
   }
 
   /* Where an asked-for album stands. */

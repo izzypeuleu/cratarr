@@ -10,7 +10,7 @@
 //!
 //! The answer is kept, hits and misses alike, so looking at the same card again costs nothing: ten minutes, because the preview
 //! address carries a token of Deezer's own that is spent within the hour (`hdnea=exp=…`), and an address kept past it plays
-//! nothing. Kept in memory, as a new artist's album count is (`super::super::records`' `albums_kept`; M4's pattern): a restart asks
+//! nothing. Kept in memory, as a new artist's album count is (`cratarr-records`' `discover::kept_albums`, M4's pattern): a restart asks
 //! twice, which is what one card's play costs anyway.
 
 use std::collections::HashMap;
@@ -58,7 +58,7 @@ pub async fn preview(artist: &str, album: &str, by: By) -> Result<Option<Preview
     let Some(id) = picked(&rows, artist, album) else { return Ok(None) };
     // The album itself, asked by the id its row names: its tracks, the first with a preview.
     let found = get(&format!("/album/{id}"), &[], by).await?;
-    Ok(heard(&found, artist, album))
+    Ok(preview_of(&found, artist, album))
 }
 
 /// A card's thirty seconds as kept at `now` (within [`KEPT_SECS`]): the one looked for before, its absence too; none kept, a look
@@ -108,7 +108,7 @@ fn picked(answer: &serde_json::Value, artist: &str, album: &str) -> Option<u64> 
 /// The thirty seconds in an album's answer (`GET /album/<id>`), where that answer is the album asked for: its title and artist
 /// matched again (an album moved under the id since the search), and its first track carrying a preview on Deezer's own preview
 /// hosts (an address elsewhere is never played).
-fn heard(answer: &serde_json::Value, artist: &str, album: &str) -> Option<Preview> {
+fn preview_of(answer: &serde_json::Value, artist: &str, album: &str) -> Option<Preview> {
     if !is_it(answer, artist, album) {
         return None;
     }
@@ -193,16 +193,16 @@ mod tests {
         assert_eq!(picked(&found, "Mandrake", "Shrim"), None, "nor is another artist's");
         assert_eq!(picked(&serde_json::json!({ "data": [] }), "Mandar", "Shrim"), None, "nothing found");
         assert_eq!(picked(&serde_json::json!({ "error": { "code": 4 } }), "Mandar", "Shrim"), None, "no rows at all");
-        let heard = heard(&album(), "Mandar", "Shrim").expect("the second track's thirty seconds");
-        assert_eq!((heard.track.as_str(), heard.album.as_str(), heard.artist.as_str()), ("Lawed Mack", "Shrim", "Mandar"));
-        assert_eq!(heard.url, PREVIEW);
-        assert!(heard(&album(), "Mandar", "Shrim (Deluxe)").is_none(), "an album that is not the one asked for");
-        assert!(heard(&album(), "Mandrake", "Shrim").is_none(), "nor is another artist's");
+        let second = preview_of(&album(), "Mandar", "Shrim").expect("the second track's thirty seconds");
+        assert_eq!((second.track.as_str(), second.album.as_str(), second.artist.as_str()), ("Lawed Mack", "Shrim", "Mandar"));
+        assert_eq!(second.url, PREVIEW);
+        assert!(preview_of(&album(), "Mandar", "Shrim (Deluxe)").is_none(), "an album that is not the one asked for");
+        assert!(preview_of(&album(), "Mandrake", "Shrim").is_none(), "nor is another artist's");
         let elsewhere = serde_json::json!({
             "title": "Shrim", "artist": { "name": "Mandar" },
             "tracks": { "data": [ { "title": "Shrim", "preview": "https://preview.example.org/x.mp3" } ] }
         });
-        assert!(heard(&elsewhere, "Mandar", "Shrim").is_none(), "an address off Deezer's preview hosts is never played");
+        assert!(preview_of(&elsewhere, "Mandar", "Shrim").is_none(), "an address off Deezer's preview hosts is never played");
     }
 
     /// The gate's two questions, answered by the stand-ins: the album search and the album's own answer, and nothing else.
