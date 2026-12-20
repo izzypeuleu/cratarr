@@ -978,9 +978,19 @@ async fn from_discographies_of(
     progress: &Progress,
     by: cratarr_outside::app::outside::By,
 ) -> Result<Vec<Candidate>> {
+    let now = cratarr_store::app::moment::now_secs();
+    let mut kept = discographies_kept(serve, artists).await?;
+    let due = discographies_due(artists, &kept, now, most);
+    discographies_walk(serve, &due, &mut kept, now, said, progress, by).await?;
+    Ok(discographies_cards(artists, &kept))
+}
+
+/// The discographies the account's store keeps of these artists (`UserData::discography`), by MusicBrainz id, each with
+/// when it was read: what a look reads a kept and fresh one from, and asks MusicBrainz only for the rest.
+async fn discographies_kept(serve: &Arc<cratarr_served::serve::Serve>, artists: &[OwnArtist]) -> Result<HashMap<String, (i64, Vec<Group>)>> {
     let ids: Vec<String> = artists.iter().filter_map(|a| a.mbid.clone()).collect();
     let ud = serve.userdata.clone();
-    let mut kept: HashMap<String, (i64, Vec<Group>)> = cratarr_core::run::spawn_blocking(move || -> Result<_> {
+    cratarr_core::run::spawn_blocking(move || -> Result<_> {
         let mut out = HashMap::new();
         for id in ids {
             if let Some((at, json)) = ud.discography(&id)? {
@@ -989,44 +999,97 @@ async fn from_discographies_of(
         }
         Ok(out)
     })
-    .await??;
-    let now = cratarr_store::app::moment::now_secs();
+    .await?
+}
+
+/// Of these artists, the ones whose discography is due from MusicBrainz: never read, or read longer ago than
+/// `DISCOGRAPHY_FRESH_SECS`. Never read before read long ago, and the most played first among equals, so the walk keeps
+/// its order (`most` of them at most).
+fn discographies_due<'a>(artists: &'a [OwnArtist], kept: &HashMap<String, (i64, Vec<Group>)>, now: i64, most: usize) -> Vec<&'a OwnArtist> {
     let mut due: Vec<&OwnArtist> =
         artists.iter().filter(|a| a.mbid.as_ref().is_some_and(|m| kept.get(m).is_none_or(|k| now - k.0 > DISCOGRAPHY_FRESH_SECS))).collect();
-    // Never read before read long ago; the sort keeps the most played first among equals.
     due.sort_by_key(|a| a.mbid.as_ref().and_then(|m| kept.get(m)).map_or(i64::MIN, |k| k.0));
     due.truncate(most);
+    due
+}
+
+/// A look's walk over the artists whose discography is due: each asked of MusicBrainz in its turn and kept, a read that
+/// fails kept as an attempt due again in `DISCOGRAPHY_RETRY_SECS`, and `FAILURES_IN_A_ROW` of them in a row ending the
+/// walk (MusicBrainz is busy: the rest waits for the next look rather than the batch being spent on refusals).
+async fn discographies_walk(
+    serve: &Arc<cratarr_served::serve::Serve>,
+    due: &[&OwnArtist],
+    kept: &mut HashMap<String, (i64, Vec<Group>)>,
+    now: i64,
+    said: &str,
+    progress: &Progress,
+    by: cratarr_outside::app::outside::By,
+) -> Result<()> {
     let today = today();
     let mut failed = 0;
     for (i, a) in due.iter().enumerate() {
         progress(said, i as u64, Some(due.len() as u64));
         let Some(id) = a.mbid.clone() else { continue };
-        match mb_discography(&id, &today, by.clone()).await {
-            Ok(groups) => {
-                let (ud, json, key) = (serve.userdata.clone(), serde_json::to_string(&groups)?, id.clone());
-                cratarr_core::run::spawn_blocking(move || ud.set_discography(&key, now, &json)).await??;
-                kept.insert(id, (now, groups));
-                failed = 0;
-            }
-            Err(e) => {
-                tracing::info!("discover: {}'s albums could not be read from MusicBrainz: {e:#}", a.name);
-                // The failed attempt is kept too, or the artist would still count as never read and every look would
-                // ask it first again: dated a retry window short of fresh, it is due again in `DISCOGRAPHY_RETRY_SECS`
-                // (the table's own timestamp is the only state there is, no schema for an attempt), and whatever was
-                // read before, if anything, stands.
-                let at = now - DISCOGRAPHY_FRESH_SECS + DISCOGRAPHY_RETRY_SECS;
-                let (ud, key) = (serve.userdata.clone(), id.clone());
-                let json = serde_json::to_string(kept.get(&id).map_or(&[][..], |k| k.1.as_slice()))?;
-                cratarr_core::run::spawn_blocking(move || ud.set_discography(&key, at, &json)).await??;
-                kept.entry(id).or_insert((at, Vec::new())).0 = at;
-                failed += 1;
-                if failed >= FAILURES_IN_A_ROW {
-                    tracing::info!("discover: {FAILURES_IN_A_ROW} artists' albums in a row could not be read, MusicBrainz is busy: the look stops asking, keeping what it has");
-                    break;
-                }
+        if discography_read(serve, a, &id, kept, now, &today, by.clone()).await? {
+            failed = 0;
+        } else {
+            failed += 1;
+            if failed >= FAILURES_IN_A_ROW {
+                tracing::info!("discover: {FAILURES_IN_A_ROW} artists' albums in a row could not be read, MusicBrainz is busy: the look stops asking, keeping what it has");
+                break;
             }
         }
     }
+    Ok(())
+}
+
+/// One artist's discography read and kept (`discography_keep`), or, a read MusicBrainz refused, dated for its retry
+/// (`discography_keep_retry`) with what was read before, if anything, standing: whether MusicBrainz gave it.
+async fn discography_read(
+    serve: &Arc<cratarr_served::serve::Serve>,
+    a: &OwnArtist,
+    id: &str,
+    kept: &mut HashMap<String, (i64, Vec<Group>)>,
+    now: i64,
+    today: &str,
+    by: cratarr_outside::app::outside::By,
+) -> Result<bool> {
+    match mb_discography(id, today, by).await {
+        Ok(groups) => {
+            discography_keep(serve, id, now, &groups).await?;
+            kept.insert(id.to_string(), (now, groups));
+            Ok(true)
+        }
+        Err(e) => {
+            tracing::info!("discover: {}'s albums could not be read from MusicBrainz: {e:#}", a.name);
+            let before = kept.get(id).map_or(&[][..], |k| k.1.as_slice());
+            let at = discography_keep_retry(serve, id, now, before).await?;
+            kept.entry(id.to_string()).or_insert((at, Vec::new())).0 = at;
+            Ok(false)
+        }
+    }
+}
+
+/// A discography MusicBrainz gave, kept for its artist at `now`: what the next look reads instead of asking.
+async fn discography_keep(serve: &Arc<cratarr_served::serve::Serve>, id: &str, now: i64, groups: &[Group]) -> Result<()> {
+    let (ud, key, json) = (serve.userdata.clone(), id.to_string(), serde_json::to_string(groups)?);
+    cratarr_core::run::spawn_blocking(move || ud.set_discography(&key, now, &json)).await??;
+    Ok(())
+}
+
+/// A read that failed, kept as an attempt dated a retry window short of fresh: the artist is due again in
+/// `DISCOGRAPHY_RETRY_SECS`, not at every look (the table's own timestamp is the only state there is, no schema for an
+/// attempt), and whatever was read before, if anything, stands. The date it was kept.
+async fn discography_keep_retry(serve: &Arc<cratarr_served::serve::Serve>, id: &str, now: i64, before: &[Group]) -> Result<i64> {
+    let at = now - DISCOGRAPHY_FRESH_SECS + DISCOGRAPHY_RETRY_SECS;
+    let (ud, key, json) = (serve.userdata.clone(), id.to_string(), serde_json::to_string(before)?);
+    cratarr_core::run::spawn_blocking(move || ud.set_discography(&key, at, &json)).await??;
+    Ok(at)
+}
+
+/// These artists' cards: every album of the discography kept for them, ranked by how much the account plays them (0.4 to
+/// 0.9, `played_fit`), saying whose album it is missing from.
+fn discographies_cards(artists: &[OwnArtist], kept: &HashMap<String, (i64, Vec<Group>)>) -> Vec<Candidate> {
     let most = artists.iter().map(|a| a.plays).max().unwrap_or(0).max(1) as f64;
     let mut out = Vec::new();
     for a in artists {
@@ -1050,124 +1113,170 @@ async fn from_discographies_of(
             });
         }
     }
-    Ok(out)
+    out
 }
 
 // ---- The labels the library collects, and the artists who stand beside the ones it plays
 
+/// A label the library collects, as a look reads it (`Catalogue::labels_held`): its id here, its name, how many of its
+/// records the library holds, and the MusicBrainz id the catalogue keeps for it — what its page's `find` resolved, or what
+/// an earlier look resolved — `None` until one is known.
+struct Collected {
+    id: i64,
+    name: String,
+    held: usize,
+    mbid: Option<String>,
+}
+
 /// The labels the account collects, as suggestions (2026-12-20, the owner: Discover leans on ListenBrainz, whose history
 /// for the linked account is stale pop; "labels you collect yourself"): the labels two or more of the library's records
-/// are on (`Catalogue::labels_held`), the most held `TOP_LABELS` of them by how many records it holds, each resolved to
-/// its MusicBrainz id by its name (`mb_label_by_name`, C56's own search) and one page of its releases read
-/// (`mb_label_releases`, `LABEL_RELEASES` kept): what it does not hold is a card, saying which label. Nothing here needs
-/// an artist's MusicBrainz id — the label's own list names its artists — so a record the library has never heard of still
-/// comes, which is the point of asking the label rather than the account's listening. What the library has and what the
-/// account answered are left out as every source's are, before the shared list. A label whose search or page fails, and
-/// one MusicBrainz does not know, is left for the next look; the rest stand.
+/// are on (`Catalogue::labels_held`), the most held `TOP_LABELS` of them by how many records it holds, each read from the
+/// MusicBrainz id the catalogue keeps for it — by its name only where none is kept yet, and that id then kept — and one
+/// page of its releases read (`mb_label_releases`, `LABEL_RELEASES` kept): what it does not hold is a card, saying which
+/// label. Nothing here needs an artist's MusicBrainz id — the label's own list names its artists — so a record the library
+/// has never heard of still comes, which is the point of asking the label rather than the account's listening. What the
+/// library has and what the account answered are left out as every source's are, before the shared list. A label
+/// MusicBrainz does not know is left for the next look, and `FAILURES_IN_A_ROW` refusals in a row end the walk for this
+/// look, as they end the discographies' — MusicBrainz is busy, and the rest waits.
 async fn from_labels(serve: &Arc<cratarr_served::serve::Serve>, have: &Have, progress: &Progress, by: cratarr_outside::app::outside::By) -> Result<Vec<Candidate>> {
-    let cat = serve.catalogue().clone();
-    let labels = cratarr_core::run::spawn_blocking(move || cat.labels_held(LABEL_HELD_LEAST)).await??;
-    let read = labels.len().min(TOP_LABELS) as u64;
-    let most = labels.iter().map(|(_, _, held)| *held).max().unwrap_or(1).max(1) as f64;
+    let labels = collected_labels(serve).await?;
+    let most = labels.iter().map(|l| l.held).max().unwrap_or(1).max(1) as f64;
     let mut out = Vec::new();
-    for (i, (_, name, held)) in labels.iter().take(TOP_LABELS).enumerate() {
-        progress("Reading the labels you collect", i as u64, Some(read));
-        let mbid = match mb_label_by_name(name, by.clone()).await {
-            Ok(Some(id)) => id,
-            Ok(None) => {
-                tracing::info!("discover: the label {name} is not on MusicBrainz");
-                continue;
+    let mut failed = 0;
+    for (i, label) in labels.iter().enumerate() {
+        progress("Reading the labels you collect", i as u64, Some(labels.len() as u64));
+        match label_cards(serve, label, have, most, by.clone()).await {
+            Ok(cards) => {
+                failed = 0;
+                out.extend(cards);
             }
-            Err(e) => {
-                tracing::info!("discover: the label {name} could not be found on MusicBrainz: {e:#}");
-                continue;
+            Err(_) => {
+                failed += 1;
+                if failed >= FAILURES_IN_A_ROW {
+                    tracing::info!("discover: {FAILURES_IN_A_ROW} labels' releases in a row could not be read, MusicBrainz is busy: the look stops asking, keeping what it has");
+                    break;
+                }
             }
-        };
-        let listings = match mb_label_releases(&mbid, 0, by.clone()).await {
-            Ok((listings, _)) => listings,
-            Err(e) => {
-                tracing::info!("discover: {name}'s releases could not be read from MusicBrainz: {e:#}");
-                continue;
-            }
-        };
-        // How much the account collects the label, on the scale the other sources' scores share.
-        let score = played_fit(u32::try_from(*held).unwrap_or(u32::MAX), most);
-        for l in listings.into_iter().take(LABEL_RELEASES) {
-            // Its release group is what every filter and link reads; a row without one is no card.
-            let Some(group) = l.refs.iter().find(|r| r.source == "musicbrainz" && r.kind == "release-group").map(|r| r.value.clone()) else { continue };
-            let c = Candidate {
-                album: l.title,
-                artist: l.artist,
-                year: l.year,
-                release_group: Some(group.clone()),
-                cover: Some(format!("/api/covers/release-group/{group}")),
-                kind: l.kind,
-                genres: l.genres,
-                released: l.released,
-                source: "label",
-                why: format!("Label you collect: {name}"),
-                score,
-                // The artist the label's credit names, where it names one id (CI.1): "New to you" then decides by it.
-                artist_mbid: l.says.iter().find(|r| r.source == "musicbrainz" && r.kind == "artist").map(|r| r.value.clone()),
-                ..Candidate::default()
-            };
-            if have.has(&c) {
-                continue;
-            }
-            out.push(c);
         }
     }
     Ok(out)
 }
 
-/// An artist the account plays, as `from_company` asks them: their name here, and the catalogue's id for it.
-type Seed = (String, i64);
+/// The labels the library collects (`Catalogue::labels_held`, `LABEL_HELD_LEAST` records at least), the most held
+/// `TOP_LABELS` of them, each with the MusicBrainz id the catalogue keeps as its reference: a label resolved once is read
+/// from that, never searched for again.
+async fn collected_labels(serve: &Arc<cratarr_served::serve::Serve>) -> Result<Vec<Collected>> {
+    let cat = serve.catalogue().clone();
+    cratarr_core::run::spawn_blocking(move || -> Result<Vec<Collected>> {
+        let mut out = Vec::new();
+        for (id, name, held) in cat.labels_held(LABEL_HELD_LEAST)?.into_iter().take(TOP_LABELS) {
+            let refs = cat.references_of(&cratarr_library::ids::label(id))?;
+            let mbid = refs.into_iter().find_map(|(r, _)| (r.source == "musicbrainz" && r.kind == "label").then_some(r.value));
+            out.push(Collected { id, name, held, mbid });
+        }
+        Ok(out)
+    })
+    .await?
+}
+
+/// A label's MusicBrainz id: the one the catalogue keeps for it, else MusicBrainz's search by its name, which the look
+/// then keeps as a label's page keeps one (C56: `search`), so a label is resolved once and read from its id after. `None`:
+/// MusicBrainz knows no label of that name — no refusal, nothing was lost — and the look asks again another day.
+async fn label_mbid(serve: &Arc<cratarr_served::serve::Serve>, label: &Collected, by: cratarr_outside::app::outside::By) -> Result<Option<String>> {
+    if let Some(mbid) = &label.mbid {
+        return Ok(Some(mbid.clone()));
+    }
+    let Some(found) = mb_label_by_name(&label.name, by).await? else {
+        tracing::info!("discover: the label {} is not on MusicBrainz", label.name);
+        return Ok(None);
+    };
+    let (cat, id, keeping) = (serve.catalogue().clone(), label.id, found.clone());
+    cratarr_core::run::spawn_blocking(move || {
+        cat.set_reference(&cratarr_library::ids::label(id), &cratarr_store::catalogue::records::Ref::new("musicbrainz", "label", &keeping), "search")
+    })
+    .await??;
+    Ok(Some(found))
+}
+
+/// One page of a label's releases (`mb_label_releases`), the rest of the pages left: `Err` is MusicBrainz's refusal, with
+/// what happened in the log, and the look counts it and stops on it.
+async fn label_page(mbid: &str, name: &str, by: cratarr_outside::app::outside::By) -> Result<Vec<cratarr_store::catalogue::records::Listing>> {
+    match mb_label_releases(mbid, 0, by).await {
+        Ok((listings, _)) => Ok(listings),
+        Err(e) => {
+            tracing::info!("discover: {name}'s releases could not be read from MusicBrainz: {e:#}");
+            Err(e)
+        }
+    }
+}
+
+/// One collected label's cards: one page of its releases (`LABEL_RELEASES` kept), each of them what the library does not
+/// have, saying which label, ranked by how much the account collects it (`most` the most held). `Err`: MusicBrainz refused a
+/// read, which the look counts and stops on; a label it knows no id of is `Ok`, with nothing.
+async fn label_cards(
+    serve: &Arc<cratarr_served::serve::Serve>,
+    label: &Collected,
+    have: &Have,
+    most: f64,
+    by: cratarr_outside::app::outside::By,
+) -> Result<Vec<Candidate>> {
+    let Some(mbid) = label_mbid(serve, label, by.clone()).await? else { return Ok(Vec::new()) };
+    let listings = label_page(&mbid, &label.name, by).await?;
+    let score = played_fit(u32::try_from(label.held).unwrap_or(u32::MAX), most);
+    Ok(listings.into_iter().take(LABEL_RELEASES).filter_map(|l| label_card(l, &label.name, score)).filter(|c| !have.has(c)).collect())
+}
+
+/// One of a label's releases as a card, where it names its MusicBrainz release group (what every filter and link reads).
+fn label_card(l: cratarr_store::catalogue::records::Listing, label: &str, score: f64) -> Option<Candidate> {
+    let group = l.refs.iter().find(|r| r.source == "musicbrainz" && r.kind == "release-group")?.value.clone();
+    Some(Candidate {
+        album: l.title,
+        artist: l.artist,
+        year: l.year,
+        release_group: Some(group.clone()),
+        cover: Some(format!("/api/covers/release-group/{group}")),
+        kind: l.kind,
+        genres: l.genres,
+        released: l.released,
+        source: "label",
+        why: format!("Label you collect: {label}"),
+        score,
+        // The artist the label's credit names, where it names one id (CI.1): "New to you" then decides by it.
+        artist_mbid: l.says.iter().find(|r| r.source == "musicbrainz" && r.kind == "artist").map(|r| r.value.clone()),
+        ..Candidate::default()
+    })
+}
+
 /// An artist standing beside one the account plays, as `from_company` ranks them: their name, their MusicBrainz id where
 /// the catalogue keeps one, how many of those artists' records they share in all, the one they stand beside most, and how
 /// many of theirs that is.
 type Standing = (String, Option<String>, usize, String, usize);
 
 /// The artists who stand beside the ones the account plays (2026-12-20, the owner: "wie er naast elkaar op je platen
-/// staat"): the other artists credited on the same records as the artists the account plays most (`Catalogue::standing_beside`
-/// over `record_artists`), by how many of those artists' records they share, the closest `TOP_COMPANY` of them; each one's
-/// albums through `from_discographies_of`, so a discography already kept and fresh is reused and MusicBrainz is asked only
-/// for what is missing (`COMPANY_DISCOGRAPHIES` a look), a failed read dated for its retry as the walk does. An artist the
-/// library already has is none of these: its gaps are `from_discographies`' own. Their MusicBrainz id is the one the
-/// catalogue keeps as their reference — no name is looked up, a look asks MusicBrainz for albums, not identities — and one
-/// the catalogue keeps none of is no suggestion. The reason names the artist the account plays that they stand beside most.
-async fn from_company(serve: &Arc<cratarr_served::serve::Serve>, have: &Have, artists: &[OwnArtist], progress: &Progress, by: cratarr_outside::app::outside::By) -> Result<Vec<Candidate>> {
-    let mut played: Vec<&OwnArtist> = artists.iter().filter(|a| a.plays > 0).collect();
+/// staat"): the other artists credited on the same records as the artists the account plays most, by their MusicBrainz id
+/// (`Catalogue::standing_beside` over `record_artists`; a name is no id, so a namesake is no risk), by how many of those
+/// artists' records they share, the closest `TOP_COMPANY` of them; each one's albums through `from_discographies_of`, so
+/// a discography already kept and fresh is reused and MusicBrainz is asked only for what is missing
+/// (`COMPANY_DISCOGRAPHIES` a look), a failed read dated for its retry as the walk does. An artist the library already has
+/// is none of these — by id (`Beside::library`), never a name's compare: its gaps are `from_discographies`' own — and
+/// neither is one the catalogue keeps no MusicBrainz id of (nothing is looked up by its name). The reason names the artist
+/// the account plays that they stand beside most.
+async fn from_company(serve: &Arc<cratarr_served::serve::Serve>, artists: &[OwnArtist], progress: &Progress, by: cratarr_outside::app::outside::By) -> Result<Vec<Candidate>> {
+    let mut played: Vec<&OwnArtist> = artists.iter().filter(|a| a.plays > 0 && a.mbid.is_some()).collect();
     played.sort_by(|a, b| b.plays.cmp(&a.plays).then_with(|| a.name.cmp(&b.name)));
-    let seeds: Vec<String> = played.iter().take(OWN_SEEDS).map(|a| a.name.clone()).collect();
+    let seeds: Vec<(String, String)> =
+        played.iter().take(OWN_SEEDS).filter_map(|a| Some((a.name.clone(), a.mbid.as_ref()?.to_ascii_lowercase()))).collect();
+    let mbids: Vec<String> = seeds.iter().map(|(_, mbid)| mbid.clone()).collect();
     let cat = serve.catalogue().clone();
-    // The seeds' ids here, and who stands beside them, in one read of the catalogue.
-    let (pairs, beside) = cratarr_core::run::spawn_blocking(move || -> Result<(Vec<Seed>, Vec<cratarr_store::catalogue::Beside>)> {
-        let pairs: Vec<Seed> = seeds.iter().filter_map(|n| cat.artist_of(n).ok().flatten().map(|id| (n.clone(), id))).collect();
-        let ids: Vec<ArtistId> = pairs.iter().map(|(_, id)| ArtistId::from_raw(*id)).collect();
-        let beside = cat.standing_beside(&ids)?;
-        Ok((pairs, beside))
-    })
-    .await??;
-    // One artist however many seeds it stands beside: the records of each seed's counted together for the rank, and the
-    // seed it stands beside most for the reason.
-    let mut standing: Vec<Standing> = Vec::new();
-    for b in beside {
-        let seed = pairs.iter().find(|(_, id)| *id == b.seed).map_or_else(String::new, |(name, _)| name.clone());
-        match standing.iter_mut().find(|(name, ..)| *name == b.name) {
-            Some(f) => {
-                f.2 += b.shared;
-                if b.shared > f.4 {
-                    f.3 = seed;
-                    f.4 = b.shared;
-                }
-            }
-            None => standing.push((b.name, b.mbid, b.shared, seed, b.shared)),
-        }
-    }
-    // The closest first, with the id their albums are read by; the library's own are `from_discographies`'.
-    standing.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
-    let kept: Vec<Standing> =
-        standing.into_iter().filter(|(name, mbid, ..)| mbid.is_some() && !have.artists.contains(&loose(name))).take(TOP_COMPANY).collect();
+    let beside = cratarr_core::run::spawn_blocking(move || cat.standing_beside(&mbids)).await??;
+    // The library's own are `from_discographies`' gaps, by id (`Beside::library`), so only strangers stand here; the closest
+    // first, with the id their albums are read by, and one the catalogue keeps no MusicBrainz id of is no suggestion.
+    let strangers: Vec<cratarr_store::catalogue::Beside> = beside.into_iter().filter(|b| !b.library).collect();
+    let kept: Vec<Standing> = standing_by(&strangers, &seeds)
+        .into_iter()
+        .filter(|(_, mbid, ..)| mbid.is_some())
+        .take(TOP_COMPANY)
+        .collect();
     if kept.is_empty() {
         return Ok(Vec::new());
     }
@@ -1183,6 +1292,27 @@ async fn from_company(serve: &Arc<cratarr_served::serve::Serve>, have: &Have, ar
         }
     }
     Ok(out)
+}
+
+/// `standing_beside`'s pairs, one row an artist (`Standing`): their records shared with each artist the account plays
+/// counted together for the rank, and the one they stand beside most for the reason. The closest first.
+fn standing_by(beside: &[cratarr_store::catalogue::Beside], seeds: &[(String, String)]) -> Vec<Standing> {
+    let mut standing: Vec<Standing> = Vec::new();
+    for b in beside {
+        let seed = seeds.iter().find(|(_, mbid)| *mbid == b.seed).map_or_else(String::new, |(name, _)| name.clone());
+        match standing.iter_mut().find(|(name, ..)| *name == b.name) {
+            Some(f) => {
+                f.2 += b.shared;
+                if b.shared > f.4 {
+                    f.3 = seed;
+                    f.4 = b.shared;
+                }
+            }
+            None => standing.push((b.name.clone(), b.mbid.clone(), b.shared, seed, b.shared)),
+        }
+    }
+    standing.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+    standing
 }
 
 // ---- The masonry's artists: related artists as suggestions
@@ -2132,6 +2262,48 @@ async fn mb_release_group(artist: &str, album: &str, by: cratarr_outside::app::o
 /// TheAudioDB asked for a look's new artists a little over a second apart: outside its builder's, it has no turn of its own.
 const AUDIODB_PAUSE: Duration = Duration::from_millis(1100);
 
+/// Albums a source named without their MusicBrainz id (Last.fm's mostly), looked up there by artist and title: each given
+/// the release group found, and the cover and year it does not have yet, a read that fails leaving it as it was.
+async fn name_albums(candidates: &mut [Candidate], progress: &Progress, by: cratarr_outside::app::outside::By) {
+    let unknown = candidates.iter().filter(|c| c.release_group.is_none()).count() as u64;
+    let mut n = 0;
+    for c in candidates.iter_mut().filter(|c| c.release_group.is_none()) {
+        progress("Finding albums on MusicBrainz", n, Some(unknown));
+        n += 1;
+        if let Ok(Some((g, year))) = mb_release_group(&c.artist, &c.album, by.clone()).await {
+            if c.cover.is_none() {
+                c.cover = Some(format!("/api/covers/release-group/{g}"));
+            }
+            c.year = c.year.or(year);
+            c.release_group = Some(g);
+        }
+    }
+}
+
+/// The sources the catalogue answers on its own (2026-12-20, the owner: his own side of a taste ListenBrainz's history no
+/// longer is): the labels the account collects, and the artists who stand beside the ones it plays. Neither asks the
+/// listening services, and MusicBrainz is asked only for what the catalogue does not keep. Each adds what it finds, and
+/// says so where MusicBrainz could not be asked; neither stops the look.
+async fn from_the_catalogue(
+    serve: &Arc<cratarr_served::serve::Serve>,
+    have: &Have,
+    artists: &[OwnArtist],
+    progress: &Progress,
+    by: cratarr_outside::app::outside::By,
+) -> (Vec<Candidate>, Vec<String>) {
+    let mut found = Vec::new();
+    let mut notes = Vec::new();
+    match from_labels(serve, have, progress, by.clone()).await {
+        Ok(c) => found.extend(c),
+        Err(e) => notes.push(format!("MusicBrainz could not be asked for your labels' albums: {e:#}")),
+    }
+    match from_company(serve, artists, progress, by).await {
+        Ok(c) => found.extend(c),
+        Err(e) => notes.push(format!("MusicBrainz could not be asked for the artists beside yours: {e:#}")),
+    }
+    (found, notes)
+}
+
 /// Looks up the account's suggestions now (blocking parts apart) and keeps them.
 pub async fn look(
     serve: &Arc<cratarr_served::serve::Serve>,
@@ -2166,14 +2338,9 @@ pub async fn look(
     // Then what the catalogue knows of the account's own taste (2026-12-20): the labels it collects, and the artists who
     // stand beside the ones it plays. Both ask MusicBrainz only for what it does not keep, and neither needs the account's
     // listening services at all, so they stand where a stale history does not reach.
-    match from_labels(serve, &have, progress, by.clone()).await {
-        Ok(c) => candidates.extend(c),
-        Err(e) => notes.push(format!("MusicBrainz could not be asked for your labels' albums: {e:#}")),
-    }
-    match from_company(serve, &have, &artists, progress, by.clone()).await {
-        Ok(c) => candidates.extend(c),
-        Err(e) => notes.push(format!("MusicBrainz could not be asked for the artists beside yours: {e:#}")),
-    }
+    let (found, said) = from_the_catalogue(serve, &have, &artists, progress, by.clone()).await;
+    candidates.extend(found);
+    notes.extend(said);
     if let Some(user) = &who.listenbrainz {
         match from_listenbrainz(user, progress, by.clone()).await {
             Ok((c, n)) => {
@@ -2210,19 +2377,7 @@ pub async fn look(
     candidates.extend(from_related(serve, &similar_seeds(&artists, &theirs), progress, by.clone()).await);
     // The masonry's artists are Around's own (0.9.7, `app::around`): the look waits on none of their seeds.
     // Albums named without their MusicBrainz id (Last.fm's mostly): looked up there.
-    let unknown = candidates.iter().filter(|c| c.release_group.is_none()).count() as u64;
-    let mut n = 0;
-    for c in candidates.iter_mut().filter(|c| c.release_group.is_none()) {
-        progress("Finding albums on MusicBrainz", n, Some(unknown));
-        n += 1;
-        if let Ok(Some((g, year))) = mb_release_group(&c.artist, &c.album, by.clone()).await {
-            if c.cover.is_none() {
-                c.cover = Some(format!("/api/covers/release-group/{g}"));
-            }
-            c.year = c.year.or(year);
-            c.release_group = Some(g);
-        }
-    }
+    name_albums(&mut candidates, progress, by.clone()).await;
     // CI.1: each credited artist judged by their MusicBrainz id, once a look, never by the credit line.
     let ids: Vec<String> = candidates.iter().flat_map(|c| c.credited.iter().map(|a| a.mbid.clone())).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
     let had: HashMap<String, (String, String)> = cratarr_core::run::spawn_blocking(move || -> Result<HashMap<String, (String, String)>> {
@@ -6240,11 +6395,13 @@ mod tests {
         assert_eq!(stand.count(Source::MusicBrainz.name()), 0, "no question for a label on one record");
     }
 
-    /// A catalogue where `them` is credited on `shared` records `one` (an artist the account plays) is credited on too,
-    /// `them`'s MusicBrainz id kept as the reference a read gives them.
+    /// A catalogue where `them` is credited on `shared` records `one` (an artist the account plays, `SEED_MBID` theirs) is
+    /// credited on too, both MusicBrainz ids kept as the references a read gives them (`standing_beside` is by id, never by
+    /// a name).
     fn stands_beside(one: &str, them: &str, mbid: &str, shared: usize) -> Arc<cratarr_store::catalogue::Catalogue> {
         let cat = Arc::new(cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap());
         let (a, b) = (cat.artist_for(one).unwrap(), cat.artist_for(them).unwrap());
+        cat.set_reference(&cratarr_library::ids::artist(a), &cratarr_store::catalogue::records::Ref::new("musicbrainz", "artist", SEED_MBID), "search").unwrap();
         cat.set_reference(&cratarr_library::ids::artist(b), &cratarr_store::catalogue::records::Ref::new("musicbrainz", "artist", mbid), "search").unwrap();
         for n in 0..shared {
             let record = cat.record_for_tests(&format!("{one} and {them} {n}"), 0);
@@ -6282,7 +6439,7 @@ mod tests {
         let serve = cratarr_served::serve::Serve::with_catalogue_for_tests(stands_beside("Yaleesa Hall", "Malin Genie", MALIN_MBID, 3));
         let artists = [OwnArtist { name: "Yaleesa Hall".into(), mbid: Some(SEED_MBID.into()), plays: 30, albums: 1 }];
         let none = |_: &str, _: u64, _: Option<u64>| {};
-        let found = from_company(&serve, &had(&[]), &artists, &none, cratarr_outside::app::outside::By::background_for_tests()).await.unwrap();
+        let found = from_company(&serve, &artists, &none, cratarr_outside::app::outside::By::background_for_tests()).await.unwrap();
         cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
         set_for_tests(BACKGROUND, reading);
         set_for_tests(MUSICBRAINZ, on);
@@ -6311,7 +6468,7 @@ mod tests {
         let serve = cratarr_served::serve::Serve::with_catalogue_for_tests(cat);
         let artists = [OwnArtist { name: "Yaleesa Hall".into(), mbid: Some(SEED_MBID.into()), plays: 30, albums: 1 }];
         let none = |_: &str, _: u64, _: Option<u64>| {};
-        let found = from_company(&serve, &had(&[]), &artists, &none, cratarr_outside::app::outside::By::background_for_tests()).await.unwrap();
+        let found = from_company(&serve, &artists, &none, cratarr_outside::app::outside::By::background_for_tests()).await.unwrap();
         cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
         set_for_tests(BACKGROUND, reading);
         set_for_tests(MUSICBRAINZ, on);
@@ -6335,13 +6492,43 @@ mod tests {
         serve.userdata.set_discography(MALIN_MBID, cratarr_store::app::moment::now_secs(), &kept).unwrap();
         let artists = [OwnArtist { name: "Yaleesa Hall".into(), mbid: Some(SEED_MBID.into()), plays: 30, albums: 1 }];
         let none = |_: &str, _: u64, _: Option<u64>| {};
-        let found = from_company(&serve, &had(&[]), &artists, &none, cratarr_outside::app::outside::By::background_for_tests()).await.unwrap();
+        let found = from_company(&serve, &artists, &none, cratarr_outside::app::outside::By::background_for_tests()).await.unwrap();
         cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
         set_for_tests(BACKGROUND, reading);
         set_for_tests(MUSICBRAINZ, on);
         assert_eq!(artists_asked(&stand), Vec::<String>::new(), "kept and fresh: not a question");
         assert_eq!(found.len(), 1, "and still suggested, from what is kept");
         assert_eq!((found[0].album.as_str(), found[0].why.as_str()), ("Night Walks", "Stands beside Yaleesa Hall"));
+    }
+
+    /// An artist the library already has albums by is no one to stand beside: their gaps are Discover's missing list's,
+    /// and it is by id (`Beside::library`), never a name's compare — so a credited spelling the shelves' names do not
+    /// spell is still theirs. Red first.
+    #[tokio::test(start_paused = true)]
+    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
+    async fn an_artist_the_library_has_is_no_one_to_stand_beside() {
+        use cratarr_outside::app::outside::Source;
+        use cratarr_store::app::switches::{BACKGROUND, MUSICBRAINZ, TEST_STATE, set_for_tests};
+        let _one = TEST_STATE.write().await;
+        let (reading, on) = (set_for_tests(BACKGROUND, true), set_for_tests(MUSICBRAINZ, true));
+        let stand = a_discography_of(MALIN_MBID, "Night Walks", COMPANY_GROUP).await;
+        cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
+        let cat = stands_beside("Yaleesa Hall", "Malin Genie", MALIN_MBID, 3);
+        // Their own album here: credited first on a live record of theirs that holds a live track, so the shelves have them.
+        let them = cat.artist_for("Malin Genie").unwrap();
+        let own = cat.record_for_tests("Alone in the Dark", 1);
+        cat.db_for_tests()
+            .execute(&format!("INSERT INTO record_artists (record, artist, position, how) VALUES ({own}, {them}, 0, 'files')"), [])
+            .unwrap();
+        let serve = cratarr_served::serve::Serve::with_catalogue_for_tests(cat);
+        let artists = [OwnArtist { name: "Yaleesa Hall".into(), mbid: Some(SEED_MBID.into()), plays: 30, albums: 1 }];
+        let none = |_: &str, _: u64, _: Option<u64>| {};
+        let found = from_company(&serve, &artists, &none, cratarr_outside::app::outside::By::background_for_tests()).await.unwrap();
+        cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
+        set_for_tests(BACKGROUND, reading);
+        set_for_tests(MUSICBRAINZ, on);
+        assert!(found.is_empty(), "the library has them: no suggestion");
+        assert_eq!(stand.count(Source::MusicBrainz.name()), 0, "and no album is asked for");
     }
 
     /// A label whose MusicBrainz id the catalogue keeps is read from that id, never searched for again: a look spends a

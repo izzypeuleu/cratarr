@@ -5086,7 +5086,8 @@ pub(super) const LAST_CREDIT_WENT: &str =
 pub(super) const FORGOTTEN: &str = "INSERT OR REPLACE INTO forgotten (subject, at) VALUES (?1, ?2)";
 /// The artists with albums here: each credited first on a live record that holds live tracks. Discover's missing list is theirs
 /// (C53b), and the paced re-read comes to them (RT01c), but for those with no list of their own (`library_artists_in`, Z1).
-const LIBRARY_ARTISTS: &str = "SELECT b.artist FROM record_artists b JOIN records h ON h.id = b.record
+/// Also what `standing_beside` asks of each artist it finds (`Beside::library`): an artist here's gaps are its own.
+pub(super) const LIBRARY_ARTISTS: &str = "SELECT b.artist FROM record_artists b JOIN records h ON h.id = b.record
     WHERE b.position = 0 AND h.merged_into IS NULL AND h.retired_at IS NULL AND EXISTS (SELECT 1 FROM tracks u WHERE u.record = h.id AND u.retired_at IS NULL)";
 /// The lists the paced re-read reads, in its order (RT01c): Bandcamp's is read only when a page is opened.
 const REREAD_SOURCES: [&str; 2] = ["musicbrainz", "discogs"];

@@ -12,6 +12,7 @@ use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{Catalogue, now};
+use super::records::LIBRARY_ARTISTS;
 use cratarr_library::ids;
 // SE2: an artist given, their number and the alias holder are the discography crate's.
 use cratarr_discography::artists::{next_number, number};
@@ -470,10 +471,13 @@ pub struct Beside {
     pub name: String,
     /// Their MusicBrainz id, where they hold one (a reference, never a name's guess).
     pub mbid: Option<String>,
-    /// The asked artist whose records they were found on.
-    pub seed: i64,
+    /// The MusicBrainz id of the asked artist whose records they were found on.
+    pub seed: String,
     /// How many of `seed`'s records they are credited on.
     pub shared: usize,
+    /// Whether the library has albums by them (`LIBRARY_ARTISTS`): an artist here's gaps are Discover's missing list's,
+    /// never the company's, and one is `library` by id rather than by its name's compare.
+    pub library: bool,
 }
 
 impl Catalogue {
@@ -758,33 +762,43 @@ impl Catalogue {
         read(&*self.reader()?)
     }
 
-    /// Who stands beside these artists (`Beside`): each other artist credited on a record one of them is credited on
-    /// (`record_artists`), one row per pair, the most of that artist's records shared first. `record_artists` is the one store
-    /// of a record's main artists, a hand's credit and a file's alike, so a pair is two artists on one record however it was
-    /// credited; an artist merged into another or forgotten is none. On a reader. Blocking.
-    pub fn standing_beside(&self, seeds: &[ArtistId]) -> Result<Vec<Beside>> {
+    /// Who stands beside these artists, each given by their MusicBrainz id (`mbids`, any case): each other artist credited
+    /// on a record one of them is credited on (`record_artists`), one row per pair, the most of that artist's records shared
+    /// first. Never by a name (CI.1: a name may be two artists', an id is one's). `record_artists` is the one store of a
+    /// record's main artists, a hand's credit and a file's alike, so a pair is two artists on one record however it was
+    /// credited; an artist merged into another or forgotten is none, and so is an id no artist here holds. On a reader.
+    /// Blocking.
+    pub fn standing_beside(&self, mbids: &[String]) -> Result<Vec<Beside>> {
         // SE2: the records' tables read here, made as the records.
         let _records = cratarr_core::db::owned::acting::<cratarr_discography::Mark>();
-        if seeds.is_empty() {
+        if mbids.is_empty() {
             return Ok(Vec::new());
         }
         let read = |db: &Connection| -> Result<Vec<Beside>> {
-            let list = seeds.iter().map(|a| a.number().to_string()).collect::<Vec<_>>().join(",");
+            let asked: Vec<String> = mbids.iter().map(|m| m.to_ascii_lowercase()).collect();
+            let list = (1..=asked.len()).map(|i| format!("?{i}")).collect::<Vec<_>>().join(",");
             let mut st = db.prepare(&format!(
-                "SELECT o.artist, a.name, (SELECT v.value FROM \"references\" v WHERE v.subject = 'ar-' || o.artist AND v.source = 'musicbrainz'
-                    AND v.kind = 'artist' ORDER BY v.at, v.value LIMIT 1), s.artist, count(DISTINCT o.record)
-                 FROM record_artists s JOIN record_artists o ON o.record = s.record AND o.artist <> s.artist
+                "WITH seed (artist, mbid) AS (
+                   SELECT DISTINCT CAST(substr(v.subject, 4) AS INTEGER), lower(v.value) FROM \"references\" v
+                   WHERE v.source = 'musicbrainz' AND v.kind = 'artist' AND lower(v.value) IN ({list})
+                 )
+                 SELECT o.artist, a.name, (SELECT w.value FROM \"references\" w WHERE w.subject = 'ar-' || o.artist
+                    AND w.source = 'musicbrainz' AND w.kind = 'artist' ORDER BY w.at, w.value LIMIT 1), seed.mbid,
+                    count(DISTINCT o.record), o.artist IN ({LIBRARY_ARTISTS})
+                 FROM seed JOIN record_artists s ON s.artist = seed.artist
+                 JOIN record_artists o ON o.record = s.record AND o.artist <> s.artist
                  JOIN artists a ON a.id = o.artist
-                 WHERE s.artist IN ({list}) AND a.merged_into IS NULL
-                 GROUP BY o.artist, s.artist ORDER BY count(DISTINCT o.record) DESC, o.artist"
+                 WHERE a.merged_into IS NULL
+                 GROUP BY o.artist, seed.mbid ORDER BY count(DISTINCT o.record) DESC, o.artist"
             ))?;
-            let rows = st.query_map([], |r| {
+            let rows = st.query_map(rusqlite::params_from_iter(asked.iter()), |r| {
                 Ok(Beside {
                     artist: r.get(0)?,
                     name: r.get(1)?,
                     mbid: r.get(2)?,
                     seed: r.get(3)?,
                     shared: usize::try_from(r.get::<_, i64>(4)?).unwrap_or(0),
+                    library: r.get(5)?,
                 })
             })?;
             Ok(rows.collect::<rusqlite::Result<_>>()?)
