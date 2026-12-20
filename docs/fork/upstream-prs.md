@@ -14,7 +14,7 @@ Why keep this: a new session should not re-investigate what is already settled, 
 | Gate | **6 of 7.** Reproduced on unit fixtures (no VM, no our data); red/green proven by hand — with the four production guards reverted and the tests kept, both named tests fail on `assert_eq`, intact they pass. Plan check done: decision 0116, accepted by the owner 2026-12-19. A fix, not a preference; no dependence on our setup. |
 | Branch | `upstream/mbid-shape`: `42acf674` (tests only, red: 56 passed / 2 failed) → `d81e56f6` (fix, green: 59 passed). The tree after the second commit is byte-identical to the merged `9f0a20d0`, and the second commit reuses that message and its two trailers verbatim. |
 | Blocker | The branch sits on **our** `main`, where `discover.rs` is +1641/−100 lines ahead of upstream. It cannot be the pull request. |
-| What a real one needs | A branch off `upstream/main` (`8c5f4644`): the function plus guards at `own()`, `similar_seeds` and `from_discographies` — **three** sites, because `played_seeds` is our own feature and does not exist upstream (`from_discographies` asks by `a.mbid` unguarded at `discover.rs:940,944`; `DISCOGRAPHIES_PER_LOOK` is **25** there, not our hundred). One test ports (`a_discography_is_asked_by_a_musicbrainz_id_alone`); `an_id_that_is_no_musicbrainz_id_is_no_seed` cannot, it tests `played_seeds`. The justification must cite his budget of 25, not 0116's hundred. Then `scripts/gate.sh full` on the two-commit shape. |
+| What a real one needs | A branch off `upstream/main` (`8db8fb3c`, 0.19.9 — re-fetched 2026-12-21): the function plus guards at `own()`, `similar_seeds` and `from_discographies` — **three** sites, because `played_seeds` is our own feature and does not exist upstream (`from_discographies` asks by `a.mbid` unguarded at `discover.rs:940,944`; `DISCOGRAPHIES_PER_LOOK` is still **25** there, not our hundred). One test ports (`a_discography_is_asked_by_a_musicbrainz_id_alone`); `an_id_that_is_no_musicbrainz_id_is_no_seed` cannot, it tests `played_seeds`. The justification must cite his budget of 25, not 0116's hundred. Then `scripts/gate.sh full` on the two-commit shape. |
 | Then | The owner's yes, per item. |
 
 ### 2. Lidarr says it is looking for something that is not monitored
@@ -34,7 +34,7 @@ Why keep this: a new session should not re-investigate what is already settled, 
 | A seed is an artist the account plays (#8) | A feature |
 | The account's own taste seeds the look (#6) | A feature |
 | Play count as the seed weight (`fix/discover-seed-weight`) | A scoring decision, not a defect; his call, and he has not asked |
-| The mini player's skip, the sidebar that stays open | UI is his. The sidebar is with him already (PR #13, taken 2026-12-19, "with you as the author") |
+| The mini player's skip, the sidebar that stays open | UI is his. The sidebar is with him already (PR #13, taken 2026-12-19, "with you as the author") — and shipped in 0.19.9 on 2026-12-20: "A sidebar section can stay open" in `docs/whats-new-0.19.md` |
 | Issue concepts for the label source and for Deezer | Dropped on 2026-12-20: both are features, one is already planned, one only compensates for our blocked cloud IPs |
 
 ## Adding an entry
