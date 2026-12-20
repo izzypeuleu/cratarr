@@ -140,3 +140,19 @@ downloaden?"). Measured live, only 11 of 500 Discover albums carried a Bandcamp 
   other audio source in both directions (Bandcamp ↔ Deezer) and stops the page's `<audio>` element on unmount.
 - Left open deliberately: `no-unplayable` still filters on `card.bandcamp.is_some()` because resolving Deezer previews for all
   500 cards at look time would violate LK.0.
+
+## Amendment (2026-12-20, PR #10 / `199212a2`)
+
+Discover now asks MusicBrainz (and seeds ListenBrainz) by a strict MusicBrainz UUID alone: an artist row's `mbid` column can hold a
+Discogs artist id (`370175`), a Discogs number (`4065073`), a Bandcamp page, or an empty string, which previously spent the look's
+MusicBrainz budget on 400/404 answers and logged a line per artist every look (measured live before the change: 4 of 6 ids in a
+single look were not MusicBrainz ids).
+
+- `a_musicbrainz_id` in `server/crates/records/src/app/discover.rs` enforces 36 bytes, hyphens at indices 8, 13, 18, and 23, and
+  ASCII hex digits elsewhere (either case).
+- It guards the four places where an artist id is spent on MusicBrainz: `own()` (non-UUID values become `None`),
+  `discographies_due`, `played_seeds`, and `similar_seeds`' `theirs` top-up.
+- No migration and no rewrite of existing rows; `cratarr_store::userdata::is_mbid` is deliberately left untouched to keep the
+  change scoped to Discover.
+- Follow-ups noted in review: `related_discography` / `mb_discography` do not yet validate `r.mbid` directly, `played_seeds` has a
+  redundant second `a_musicbrainz_id` filter, and `discover.rs` lacks a trailing newline at EOF.
