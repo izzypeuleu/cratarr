@@ -37,6 +37,7 @@ import { settingsRead, settingsSaved } from '../settingsSections.svelte';
 import { toast } from '../toast.svelte';
 import { encodingOf, textOf } from './tagRules';
 import { libraryOf, openedWith } from './libraryIds';
+import { errorWords } from '../said';
 
 /** A server (a source, in the code) as the page edits it. Secrets typed here are kept apart: the server never sends saved ones. */
 export type Draft = SourceConfig & { secrets: Record<string, string>; view: SourceView | null; busy: boolean };
@@ -175,7 +176,7 @@ class SettingsEditor {
         settingsRead.s = v;
         if (!this.s || !this.dirty) this.fill(v);
       })
-      .catch((e) => (this.loadError = e instanceof ApiError ? e.message : 'Unexpected error'));
+      .catch((e) => (this.loadError = errorWords(e, "The settings couldn't be read.")));
     getSubsonicAccounts()
       .then((a) => (this.sub.accounts = a.accounts))
       .catch(() => (this.sub.accounts = null))
@@ -241,7 +242,7 @@ class SettingsEditor {
       } catch (e) {
         if (typed !== this.naming) return;
         this.namingCheck = null;
-        this.namingError = e instanceof ApiError ? e.message : 'Unexpected error';
+        this.namingError = errorWords(e, "The naming couldn't be checked.");
       }
     }, 300);
   };

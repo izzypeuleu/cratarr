@@ -535,6 +535,12 @@ fn finish(name: &str, ext: &str) -> String {
     if ext.is_empty() { stem } else { format!("{stem}.{ext}") }
 }
 
+/// One folder's name from one value, by the rules above: its characters, then a whole name's edges and length. For a
+/// folder named outside a template: Soulseek's Artist/Record (Year) (decision 0099).
+pub fn folder_name(value: &str) -> String {
+    finish(&clean(value), "")
+}
+
 /// Windows reserves these names, with any extension.
 fn is_device(base: &str) -> bool {
     let b = base.trim_end().to_ascii_uppercase();

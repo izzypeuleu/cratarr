@@ -40,6 +40,7 @@
   import { prefs } from './prefs.svelte';
   import { refresh } from './live.svelte';
   import { toast } from './toast.svelte';
+  import { Said } from './said';
 
   type Item = { id: string; name: string; count: number; dead: number; links?: Link[]; spoken?: string[]; owner?: string; shared?: boolean; mine?: boolean };
   let {
@@ -309,7 +310,7 @@
         followDelete(id);
         ondeleted?.(id);
       }
-      if (r.failed.length) throw new Error(r.failed[0].error);
+      if (r.failed.length) throw new Said(r.failed[0].error);
       onclose();
     } catch (e) {
       fail(e, 'Something went wrong');

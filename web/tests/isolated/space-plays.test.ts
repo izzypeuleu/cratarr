@@ -33,6 +33,17 @@ test("Space is the player's but where the focus keeps it", () => {
   assert.equal(keepsSpace(null), false);
 });
 
+// A field written in as text (a playlist's or crate's name, `contenteditable="plaintext-only"`) types Space as an input does (the
+// owner, 2026-12-20, the desktop app: "when focus is on any input field, this should not operate"). Red first: only "" and "true"
+// were fields, so Space there paused the music and typed nothing. The sheet's drag reads the same list (one rule).
+test('Space types in every kind of field, a name written in as text too', () => {
+  assert.equal(keepsSpace(new Element(['[contenteditable="plaintext-only"]'])), true, 'a name written in as text');
+  assert.equal(keepsSpace(new Element(['[contenteditable="true"]'])), true);
+  assert.equal(keepsSpace(new Element(['textarea'])), true);
+  const drag = readFileSync(new URL('../../src/lib/sheetDrag.ts', import.meta.url), 'utf8');
+  assert.match(drag, /FIELDS/, "the sheet's drag reads the one list of fields");
+});
+
 test('Space plays and pauses, once per press, the page not scrolled, nor with a modifier or a sheet open', () => {
   const src = readFileSync(new URL('../../src/lib/keyWind.ts', import.meta.url), 'utf8');
   const space = src.slice(src.indexOf('const space = '), src.indexOf('const lift = '));

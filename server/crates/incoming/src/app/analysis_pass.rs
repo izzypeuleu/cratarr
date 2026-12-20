@@ -439,7 +439,7 @@ async fn band_wave_item(
     job: Option<&cratarr_runner::Handle>,
     far: Option<(u64, u64)>,
 ) -> Banded {
-    use cratarr_domain::pace::{Room, Why};
+    use cratarr_domain::pace::Why;
     let tell = move |h: Option<cratarr_core::run::pace::Held>| held(job, h);
     // Its work's room is asked below, once it is known not to be a copy: a copy needs none.
     let Ok(mut item) = gate.turn(None, &tell).await else { return Banded::Missed };
@@ -452,17 +452,19 @@ async fn band_wave_item(
         Err(e) => tracing::warn!("band waveform: {rel}: the one kept not copied: {e}"),
     }
     let need = need(Decoding::BandWave, length_of(cat, FolderKey::of_row(folder), &rel).await);
+    // By the one rule for every waiting job (issue #12); its place held until its wave is kept.
+    let mut waiting = cratarr_core::memwatch::Waiting::begun(need);
     let mut waited = false;
-    loop {
-        match cratarr_core::memwatch::room_of(need) {
-            Room::Fits => break,
-            Room::Never => {
+    let _place = loop {
+        match waiting.look() {
+            Ok(Some(place)) => break place,
+            Err(cratarr_core::memwatch::NeverFits) => {
                 tracing::info!("band waveform: {rel}: never fits in this container's memory: passed over");
                 let (c, r) = (cat.clone(), rel.clone());
                 let _ = cratarr_core::run::spawn_blocking(move || c.store_band_wave_failed(FolderKey::of_row(folder), &r, size, mtime)).await;
                 return Banded::Missed;
             }
-            Room::Wait => {
+            Ok(None) => {
                 if !waited {
                     held(job, Some(cratarr_core::run::pace::Held { why: Why::Memory, until: None }));
                     waited = true;
@@ -470,7 +472,7 @@ async fn band_wave_item(
                 tokio::time::sleep(Duration::from_millis(gate.pace().look_ms)).await;
             }
         }
-    }
+    };
     if waited {
         working(job, "Band waves", &rel, true, far);
     }

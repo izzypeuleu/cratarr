@@ -140,13 +140,37 @@ pub fn room(memory: &Memory, need_mb: u64, reserve_mb: u64, fill_pct: u64) -> Ro
     if counted.saturating_add(need_mb).saturating_add(reserve_mb) <= fill { Room::Fits } else { Room::Wait }
 }
 
-/// How long a whole-library build (the crate facts) waits for room with the reserve counted (0.18.4, the owner 2026-12-02: "just a
-/// limit"; 0.18.0 waited 12 h 42 min once): past it, it goes once it fits without the reserve (`room_waited`).
+/// How long a job waits for room with the reserve counted (issue #12: every waiting job; 0.18.0's crate facts waited 12 h 42 min
+/// once): past it, it goes once it fits without the reserve, one job at a time (`let_in`).
 pub const RESERVE_WAIT_MOST_MS: u64 = 15 * 60 * 1_000;
 
-/// `room` for a work that has waited `waited_ms` (0.18.4): until `most_ms` with the reserve, from then on without it, never past the fill.
-pub fn room_waited(memory: &Memory, need_mb: u64, reserve_mb: u64, fill_pct: u64, waited_ms: u64, most_ms: u64) -> Room {
-    room(memory, need_mb, if waited_ms >= most_ms { 0 } else { reserve_mb }, fill_pct)
+/// Whether a job waiting for memory goes now (issue #12, the owner: one rule for every waiting job, no case per kind).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Let {
+    /// It fits with the reserve counted: it goes.
+    Fits,
+    /// It has waited its most and fits without the reserve, and no other job is past it: it goes, holding the one place past the
+    /// reserve until its work ends.
+    PastReserve,
+    /// Not now: it looks again.
+    Wait,
+    /// Never here: its need alone is above the fill.
+    Never,
+}
+
+/// One rule for every job waiting for memory (issue #12, the owner: no case per kind): with the reserve counted it goes when it fits
+/// (`room`); once it has waited `most_ms` it goes when it fits without the reserve, if the one place past it is free (`past_free`);
+/// never past the fill. `Never` only for a need alone above the fill: a need only the reserve keeps out goes past its most. With
+/// no limit known it fits.
+pub fn let_in(memory: &Memory, need_mb: u64, reserve_mb: u64, fill_pct: u64, waited_ms: u64, most_ms: u64, past_free: bool) -> Let {
+    let Some(limit) = memory.limit_mb else { return Let::Fits };
+    if need_mb > limit.saturating_mul(fill_pct) / 100 {
+        return Let::Never;
+    }
+    if room(memory, need_mb, reserve_mb, fill_pct) == Room::Fits {
+        return Let::Fits;
+    }
+    if waited_ms >= most_ms && past_free && room(memory, need_mb, 0, fill_pct) == Room::Fits { Let::PastReserve } else { Let::Wait }
 }
 
 /// A decoding work, by its own peak (AN1.2): one work is never checked against another's figure.

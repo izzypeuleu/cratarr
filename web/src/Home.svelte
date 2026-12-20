@@ -41,7 +41,7 @@
   import { device, DEVICE, localMode } from './lib/deviceMusic.svelte';
   import { serverList, serverMode, serverSource } from './lib/serverMode.svelte';
   import { HOME_LIST_NAMES, HOME_LISTS, type HomeList } from './lib/servers/server';
-  import { startRadio } from './lib/localPlayer.svelte';
+  import { playRadio } from './lib/player/port.svelte';
   import Icon, { type IconName } from './lib/Icon.svelte';
   import { hiddenLibraries } from './lib/listFilter.svelte';
   import { homeKept, momentFresh, partOfDay, type CrateShelf } from './lib/homeKept.svelte';
@@ -63,6 +63,7 @@
   import { momentNow } from './lib/momentHere.svelte';
   import { whenReadsMove } from './lib/deviceIndex.svelte';
   import { askDevicePlays, backHere, devicePlays, LOCAL_PARTS, newestHere, playHereAlbums } from './lib/localHome.svelte';
+  import { errorWords } from './lib/said';
 
   const WEEK = `${LIKE}week`;
   const NEWEST_HERE = 'Newest on this device';
@@ -77,7 +78,7 @@
   const readServerRow = (which: HomeList) =>
     serverList(serverSrc, which).then(
       (albums) => ((serverRows[which] = albums), delete serverFailed[which]),
-      (e) => (serverFailed[which] = e instanceof Error ? e.message : "Can't reach the server"),
+      (e) => (serverFailed[which] = errorWords(e, "Can't reach the server")),
     );
   onMount(() => {
     if (server) for (const [which] of SERVER_ROWS) readServerRow(which);
@@ -99,7 +100,7 @@
    *  and Grave digging, `crate:<id>` for a crate): said in its place with Try again, never left out as if empty (the
    *  owner, 2026-11-02: errors are never shown as nothing). What was kept stays shown instead (Home as last seen). */
   let failed = $state<Record<string, string>>({});
-  const fail = (key: string, e: unknown) => (failed[key] = e instanceof Error ? e.message : 'Unexpected error');
+  const fail = (key: string, e: unknown) => (failed[key] = errorWords(e, "It couldn't be read."));
 
   // New for you (the owner, 2026-10-23 and 2026-10-30): the server's (one rule with its crate): Cratarr's own library's
   // newest albums, those heard 5% or more of and those without a cover left out, at most 3 of an album artist's.
@@ -210,7 +211,7 @@
     navigator.vibrate?.(8);
     starting = true;
     try {
-      await startRadio([], moment.name, { kind: 'crate', id: `${LIKE}now`, without: withoutFor(`${LIKE}now`) });
+      await playRadio([], moment.name, { kind: 'crate', id: `${LIKE}now`, without: withoutFor(`${LIKE}now`) });
     } catch (e) {
       toast.fail(e, "The radio didn't start");
     } finally {

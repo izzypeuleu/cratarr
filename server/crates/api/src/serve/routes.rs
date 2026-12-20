@@ -602,17 +602,7 @@ pub async fn handle(serve: &Arc<Serve>, user: &User, method: &str, p: &Params, h
             let size = p.number("size").filter(|n| *n > 0).map(|n| n as u32);
             Ok(Answer::Raw(serve.cover(&id, size, headers).await?))
         }
-        "getPlaylists" => {
-            let service = playlist_service(serve)?;
-            let all = service.snapshot(acting).await.map_err(toggle_failed)?;
-            let mut out = Vec::with_capacity(all.len());
-            for (name, lines, _) in all {
-                let lines = serve.held.shown(&held_key(&service, &name, acting)?, lines);
-                let songs = shown_songs(serve, &lines).await?;
-                out.push(playlist_json(&service, &name, &songs, acting)?);
-            }
-            Ok(Answer::Json(json!({ "playlists": { "playlist": out } })))
-        }
+        "getPlaylists" => playlists_listed(serve, acting).await,
         "getPlaylist" => {
             let service = playlist_service(serve)?;
             let (name, lines) = playlist_named(&service, p.get("id"), acting).await?;
@@ -634,11 +624,12 @@ pub async fn handle(serve: &Arc<Serve>, user: &User, method: &str, p: &Params, h
                     let (name, lines) = playlist_named(&service, Some(id), acting).await?;
                     // Its songs replaced: an emptying held for it comes to the same.
                     serve.held.take(&held_key(&service, &name, acting)?);
-                    let shown = shown_flags(serve, &lines).await?;
+                    // Shown as they play now, edited as kept: line for line, so a position names the same song.
+                    let shown = shown_flags(serve, &lines.now).await?;
                     let all: Vec<usize> = (0..shown.iter().filter(|s| **s).count()).collect();
-                    let new = cratarr_served::serve::playlists::edited(&lines, &shown, &all, &add);
-                    if new != lines {
-                        service.set_entries(&name, &lines, &new, acting).await.map_err(toggle_failed)?;
+                    let new = cratarr_served::serve::playlists::edited(&lines.kept, &shown, &all, &add);
+                    if new != lines.kept {
+                        service.set_entries(&name, &lines.kept, &new, acting).await.map_err(toggle_failed)?;
                     }
                     name
                 }
@@ -650,8 +641,8 @@ pub async fn handle(serve: &Arc<Serve>, user: &User, method: &str, p: &Params, h
                     service.id_of_name(&name, acting).map_err(toggle_failed)?
                 }
             };
-            let lines = service.entries(&name, acting).await.map_err(toggle_failed)?;
-            let mut songs = shown_songs(serve, &lines).await?;
+            let lines = service.lines(&name, acting).await.map_err(toggle_failed)?;
+            let mut songs = shown_songs(serve, &lines.now).await?;
             annotate_songs(serve, &me, &mut songs)?;
             let mut body = playlist_json(&service, &name, &songs, acting)?;
             body["entry"] = serde_json::to_value(&songs)?;
@@ -666,9 +657,11 @@ pub async fn handle(serve: &Arc<Serve>, user: &User, method: &str, p: &Params, h
             let current = service.reach(&name, acting).map_err(toggle_failed)?.name;
             let renamed = p.get("name").filter(|n| !n.trim().is_empty() && *n != current);
             if !remove.is_empty() || !add.is_empty() {
-                let lines = service.entries(&name, acting).await.map_err(toggle_failed)?;
+                // Shown as they play now, edited as kept (as createPlaylist's).
+                let lines = service.lines(&name, acting).await.map_err(toggle_failed)?;
+                let shown = shown_flags(serve, &lines.now).await?;
+                let lines = lines.kept;
                 let emptied = serve.held.take(&key).filter(|e| e.before == lines).map(|e| e.after);
-                let shown = shown_flags(serve, &lines).await?;
                 match cratarr_served::serve::playlists::update_step(&lines, &shown, emptied, &remove, &add) {
                     cratarr_served::serve::playlists::Step::Hold(new) if renamed.is_none() => hold_emptying(serve, &service, &name, lines, new, acting),
                     cratarr_served::serve::playlists::Step::Hold(new) | cratarr_served::serve::playlists::Step::Write(new) => {
@@ -742,18 +735,38 @@ async fn write_held(service: &cratarr_playlists::app::playlists::PlaylistService
     }
 }
 
-/// The playlist a client means by an id, with its lines: by its id; one kept from before 0.16 by the name it had then,
-/// else (renamed since: clients keep a playlist's id across a rename) by where that name leads.
-async fn playlist_named(service: &cratarr_playlists::app::playlists::PlaylistService, id: Option<&str>, acting: &cratarr_core::serve::who::Acting) -> Result<(String, Vec<String>), Failed> {
+/// The playlist a client means by an id, with its lines (as kept and as they play now, `PlaylistService::lines`): by its id; one
+/// kept from before 0.16 by the name it had then, else (renamed since: clients keep a playlist's id across a rename) by where that
+/// name leads.
+async fn playlist_named(service: &cratarr_playlists::app::playlists::PlaylistService, id: Option<&str>, acting: &cratarr_core::serve::who::Acting) -> Result<(String, cratarr_store::playlists::Lines), Failed> {
     let name = playlist_name(id)?;
-    match service.entries(&name, acting).await {
+    match service.lines(&name, acting).await {
         Err(cratarr_store::app::error::ToggleError::UnknownPlaylist) => {
             let now = service.moved(&name).ok_or_else(|| not_found("Playlist"))?;
-            let lines = service.entries(&now, acting).await.map_err(toggle_failed)?;
+            let lines = service.lines(&now, acting).await.map_err(toggle_failed)?;
             Ok((now, lines))
         }
         found => Ok((name, found.map_err(toggle_failed)?)),
     }
+}
+
+/// `getPlaylists`: the asking account's playlists and the shared ones, each with its songs as they play now (`PlaylistService::lines`,
+/// as the page shows them); one gone since the listing is not listed. Its own function so `handle` keeps to its complexity line
+/// (decision 0114).
+async fn playlists_listed(serve: &Arc<Serve>, acting: &cratarr_core::serve::who::Acting) -> Result<Answer, Failed> {
+    let service = playlist_service(serve)?;
+    let all = service.snapshot(acting).await.map_err(toggle_failed)?;
+    let mut out = Vec::with_capacity(all.len());
+    for (name, _, _) in all {
+        let lines = match service.lines(&name, acting).await {
+            Err(cratarr_store::app::error::ToggleError::UnknownPlaylist) => continue,
+            read => read.map_err(toggle_failed)?,
+        };
+        let lines = serve.held.shown(&held_key(&service, &name, acting)?, lines);
+        let songs = shown_songs(serve, &lines).await?;
+        out.push(playlist_json(&service, &name, &songs, acting)?);
+    }
+    Ok(Answer::Json(json!({ "playlists": { "playlist": out } })))
 }
 
 fn playlist_name(id: Option<&str>) -> Result<String, Failed> {

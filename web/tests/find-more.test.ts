@@ -10,7 +10,7 @@ const results = read('lib/GlobalResults.svelte');
 const search = read('lib/globalSearch.svelte.ts');
 
 test('SB29: a failed next page of Beyond says so with Try again, and never ends the list as if it were all', () => {
-  assert.ok(search.includes("globalSearch.beyondFailed = e instanceof Error ? e.message : 'The search could not be asked';"));
+  assert.ok(search.includes("globalSearch.beyondFailed = errorWords(e, 'The search could not be asked');"));
   assert.ok(!/catch[^}]*done: true/.test(search.slice(search.indexOf('export async function moreBeyond'))), 'a failure is no end');
   assert.ok(results.includes('<Notice text={globalSearch.beyondFailed} onretry={beyondAgain} away="Search needs Cratarr." />'));
   // While it is said, nothing asks again by itself; Try again asks once.

@@ -77,6 +77,10 @@ bandcamp_credit?: BandcampCredit,
  */
 record?: string, release_group?: string, 
 /**
+ * A record not had (C54): said with its rows, so its page never takes them for files gone before its head comes (0.19.9).
+ */
+not_had?: boolean, 
+/**
  * Its list is being read (C54): none kept yet, so its rows come when the page asks again.
  */
 looking?: boolean, 

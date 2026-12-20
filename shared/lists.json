@@ -539,7 +539,12 @@
   "places": [
     {
       "place": "library",
-      "kind": "record"
+      "kind": "record",
+      "searched": {
+        "key": "bestMatch",
+        "word": "Best match",
+        "down": false
+      }
     },
     {
       "place": "artist_records",

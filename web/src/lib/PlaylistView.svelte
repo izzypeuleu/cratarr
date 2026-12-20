@@ -24,6 +24,7 @@
   // tracks in play order, with all four actions: an album, like a crate, is a list of tracks but no playlist file.
   import {
     albumResume,
+    ApiError,
     wantAlbum,
     albumView,
     type AlbumView,
@@ -96,6 +97,8 @@
     keptDraft,
     loadCrates,
     resumable,
+    afterRefused,
+    staleKept,
     deleteOwnCrate,
     saveOwnCrate,
     setCrateArt,
@@ -106,10 +109,11 @@
   import { DEVICE, deviceAlbumView, deviceArtistView } from './deviceMusic.svelte';
   import { deleteServerPlaylist, isServerSource, saveServerPlaylist, serverAlbumView, serverArtistView, serverPlaylistView, serverStar } from './serverMode.svelte';
   import { BANDCAMP, previewPage, samePage } from './bandcampPreview';
+  import { rowTracks } from './rowTracks';
   import { givenOf, handedOn } from './handedOn';
   import { panelFilterList } from './panelFilterList';
   import { bandcampWant } from './bandcampWant.svelte';
-  import { albumRowSub, emptyPlace, keptRows, listCount, lookAgainAfter, opensOnView } from './recordPage';
+  import { albumRowSub, emptyPlace, isNotHad, keptRows, listCount, lookAgainAfter, opensOnView } from './recordPage';
   import { getAlbumDiscogs, openAlbumView, openRecordById, pickCredit } from './api';
   import type { BandcampCandidate } from './generated/BandcampCandidate';
   import { recordOf } from './cache.svelte';
@@ -164,7 +168,7 @@
   import { away, rowsAway } from './away.svelte';
   import { pictureOf } from './artistPicture';
   import { openDue } from './entityOpen';
-  import { addedOn, artistPictureId, goToArtist, openArtistHere, openArtistPage, library, libraryDots, listedAlbum, mainArtist, playListedAlbum, quality, readLibrary, sayWantFailed } from './albums.svelte';
+  import { addedOn, artistPictureId, goToArtist, openArtistHere, openArtistPage, library, libraryDots, listedAlbum, mainArtist, playListedAlbum, quality, readLibrary, sayNotFetching, sayWantFailed } from './albums.svelte';
   import { librariesOf } from './copiesRule';
   import { shownIn } from './sources.svelte';
   import AlbumAbout from './AlbumAbout.svelte';
@@ -251,6 +255,8 @@
   import { readAtFoot } from './loader';
   import type { PlayMode } from './api';
   import { flowOpened } from './backdrop.svelte';
+  import { errorWords } from './said';
+  import { shownLine } from './pageLog';
 
   const id = $derived(panel.viewed ?? '');
   /** New playlist: edit mode with no playlist yet (no tracks, no file); Save makes it. */
@@ -354,7 +360,7 @@
   /** What the album's tracks say of it: its name, artist and year; its files' format and weakest bitrate. */
   // The record's libraries, as dots before its details (0.9.3): where it lies, beside its year.
   const albumDots = $derived(album ? libraryDots(album.source, { id: album.id }) : []);
-  let albumHead = $state<Pick<AlbumView, 'title' | 'artist' | 'year' | 'format' | 'added' | 'played' | 'plays' | 'released' | 'label' | 'about' | 'credits' | 'tags' | 'links' | 'listeners' | 'bandcamp_credit' | 'words' | 'labels' | 'artists' | 'bandcamp' | 'looking' | 'no_list' | 'reading'> & { kbps: number | null } | null>(null);
+  let albumHead = $state<Pick<AlbumView, 'title' | 'artist' | 'year' | 'format' | 'added' | 'played' | 'plays' | 'released' | 'label' | 'about' | 'credits' | 'tags' | 'links' | 'listeners' | 'bandcamp_credit' | 'words' | 'labels' | 'artists' | 'bandcamp' | 'looking' | 'no_list' | 'reading' | 'not_had'> & { kbps: number | null } | null>(null);
   /** The record's one entity (RV9): the page's head and its sheet read one cache entry, from the place the page was opened from
    *  (its sheet's own place: `from: 'page'`, its opener, the libraries switched off). None for another server's album or the
    *  device's. */
@@ -363,8 +369,9 @@
     album && opensRecord(album.source) ? { id: album.id, place: { from: 'page', without: hiddenLibraries() ?? [], ...(pageOpener ? { opener: pageOpener } : {}) } } : null,
   );
   const headEntity = $derived(head.shown?.entity ?? null);
-  /** A record not had (C54): its page from the catalogue, of an album the library has no copy of; the entity's state says so. */
-  const notHad = $derived(!!album && headEntity?.state.is === 'not_had');
+  /** A record not had (C54): its page from the catalogue, of an album the library has no copy of; its view says so with its rows
+   *  (0.19.9), its entity's state with its head, whichever comes first. */
+  const notHad = $derived(!!album && isNotHad(albumHead, headEntity));
   /** About's Sources row as the entity sends it (F7, F19; DL2 (a)): a link per source. */
   const headSources = $derived(headEntity?.links.filter((l) => l.section === 'sources') ?? []);
   /** Its state line under its title, the sheet's (RS2): its holding in the server's words, none where it is simply had. */
@@ -509,7 +516,7 @@
     getRecordHealth(a.source, a.id).then(
       (h) => !gone && (recordHealth = { for: key, findings: h.findings, lines: h.findings.map(recordProblem), failed: null }),
       // Read before: kept, its sheet saying why (F28.5 (c)); never read: no lines.
-      (e) => !gone && (recordHealth = untrack(() => recordHealth?.for === key ? { ...recordHealth!, failed: e instanceof Error ? e.message : 'Unexpected error' } : { for: key, findings: [], lines: [], failed: null })),
+      (e) => !gone && (recordHealth = untrack(() => recordHealth?.for === key ? { ...recordHealth!, failed: errorWords(e, "Its health couldn't be read.") } : { for: key, findings: [], lines: [], failed: null })),
     );
     return () => (gone = true);
   });
@@ -693,7 +700,7 @@
             if (want === id && r.id !== a.id) albumMoved(a.source, a.id, r.id);
             if (want === id) filesState = r.files_state ?? null;
             if (want === id)
-              albumHead = { title: r.title, artist: r.artist, year: r.year, format: r.format ?? null, kbps: r.bitrate_kbps ?? null, added: r.added, played: r.played, plays: r.plays, released: r.released, label: r.label, about: r.about, credits: r.credits, tags: r.tags, links: r.links, listeners: r.listeners, bandcamp_credit: r.bandcamp_credit, words: r.words, labels: r.labels, artists: r.artists, bandcamp: r.bandcamp, looking: r.looking, no_list: r.no_list, reading: r.reading };
+              albumHead = { title: r.title, artist: r.artist, year: r.year, format: r.format ?? null, kbps: r.bitrate_kbps ?? null, added: r.added, played: r.played, plays: r.plays, released: r.released, label: r.label, about: r.about, credits: r.credits, tags: r.tags, links: r.links, listeners: r.listeners, bandcamp_credit: r.bandcamp_credit, words: r.words, labels: r.labels, artists: r.artists, bandcamp: r.bandcamp, looking: r.looking, no_list: r.no_list, reading: r.reading, not_had: r.not_had };
             // A record not had whose list is being read (C54, F1): asked again a little later, until the server has read it (only a
             // record not had's list is read so).
             if (want === id) lookAgain(want, !!r.looking);
@@ -705,7 +712,7 @@
           ? // A label's page (W11): its records are its own lists (lib/LabelBody, the one cache's entity), no tracks.
             labelTracks()
         : ar
-          ? (ar.source === DEVICE ? Promise.resolve(deviceArtistView(ar.name)) : isServerSource(ar.source) ? serverArtistView(ar.source, ar.name) : artistView(ar.source, ar.name, hiddenLibraries())).then((r) => {
+          ? (ar.source === DEVICE ? Promise.resolve(deviceArtistView(ar.name)) : isServerSource(ar.source) ? serverArtistView(ar.source, ar.name) : artistView(ar.source, ar.name)).then((r) => {
               if (want === id) {
                 artistHead = { albums: r.albums, appears_on: r.appears_on, favorite: r.favorite, mbid: r.mbid, id: r.id, name: r.name, namesakes: r.namesakes };
                 // Their heart as read, for every heart of them (LVA.2).
@@ -762,7 +769,7 @@
         // Aborted by a newer ask: it shows nothing, and is no error.
         if (wasAborted(e) || want !== id) return;
         if (waitingFor === key) waitingFor = null;
-        error = e instanceof Error ? e.message : 'Unexpected error';
+        error = errorWords(e, "It couldn't be read.");
         rowsFor = want;
       },
     );
@@ -1371,19 +1378,8 @@ ${r.album_artist ?? r.artist ?? ''}`;
     });
   }
   // An album's tracks carry its id: its cover, and the Incoming page's mark on what plays.
-  const tracksOf = (list: PlaylistRow[], src = source): LocalTrack[] =>
-    list.map((x) => ({
-      source: src,
-      id: x.id!,
-      name: x.name ?? x.file,
-      artist: x.artist,
-      album: x.album,
-      album_id: album?.id ?? x.album_id ?? null,
-      album_type: x.album_type ?? null,
-      album_secondary: x.album_secondary ?? [],
-      duration_secs: x.duration_secs,
-      ...(src === BANDCAMP ? { addable: false } : {}),
-    }));
+  // A row of a source of its own (a record not had's its Bandcamp page has, 0.19.9) plays through it (lib/rowTracks).
+  const tracksOf = (list: PlaylistRow[], src = source): LocalTrack[] => rowTracks(list, src, album?.id ?? null);
 
   // Several playlists: each section's rows, asked for when it comes into view; a section folds.
   let sections = $state<Record<string, { rows: PlaylistRow[]; source: string; without: string[] } | { error: string }>>({});
@@ -1527,7 +1523,7 @@ ${r.album_artist ?? r.artist ?? ''}`;
         sections[sid] = { rows: r.rows, source: r.source, without: r.without ?? [] };
         loadFavorites(r.source, r.rows.flatMap((x) => (x.id ? [x.id] : [])));
       },
-      (e) => (sections[sid] = { error: e instanceof Error ? e.message : 'Unexpected error' }),
+      (e) => (sections[sid] = { error: errorWords(e, "Its tracks couldn't be read.") }),
     );
   }
   /** Asks for a section's rows once it is near the screen. */
@@ -1672,7 +1668,7 @@ ${r.album_artist ?? r.artist ?? ''}`;
     wanting = true;
     try {
       const { request } = await wantAlbum(wantOf({ record: a.id, artist: albumHead.artist ?? '', album: albumHead.title }));
-      if (request.fetched?.startsWith('Not handed over')) toast.show({ text: request.fetched, tone: 'error' });
+      sayNotFetching(request);
       saved++;
     } catch (e) {
       sayWantFailed(e);
@@ -1787,8 +1783,9 @@ ${r.album_artist ?? r.artist ?? ''}`;
   const gained = () => (!rowAway || editing || crateEditing ? [] : barActions.filter((a) => a.key in GAINED));
   // How it is left (ui-conventions, Panels; the owner, 2026-10-24): full screen (a phone; a window without room beside
   // the page), Back always, closing it where there is no view before this one, and Home beside it, as the navigation
-  // under it is out of reach; beside the page, ✕, and Back where there is a view before this one. Every mode and view
-  // of the panel the same, in the same place.
+  // under it is out of reach, then ✕ (the owner, 2026-12-14, #8: every level of it closed, the page under it as it was);
+  // beside the page, ✕, and Back where there is a view before this one. Every mode and view of the panel the same, in
+  // the same place.
   let { full = false }: { full?: boolean } = $props();
   /** The page under the panel (its address), whose search the panel carries while it covers it (a phone). */
   const pageUnder = pageHere();
@@ -1911,7 +1908,7 @@ ${r.album_artist ?? r.artist ?? ''}`;
     openRadio({
       name: title,
       kind: 'artist',
-      within: a ? { kind: 'artist', source: a.source, name: artistName, ...byId(), ...(hiddenLibraries() ? { without: hiddenLibraries() } : {}) } : null,
+      within: a ? { kind: 'artist', source: a.source, name: artistName, ...byId() } : null,
       // The seed: 300 of all their tracks, the server's fair draw (decision 0059), not the rows shown.
       seed: async () => (a ? (await pickOf({ kind: 'artist', source: a.source, name: artistName, ...byId() }, 'shuffle', 'cratarr')).tracks.slice(0, 300).map((t) => t.id) : shown),
     });
@@ -2037,7 +2034,7 @@ ${r.album_artist ?? r.artist ?? ''}`;
     if (!port().holdsQueue) return choosePlayer();
     const t = tracksOf([r], src)[0];
     try {
-      await port().playTracks([t], 'now', name, src);
+      await port().playTracks([t], 'now', name, t.source);
     } catch (e) {
       toast.fail(e, 'Could not start playing');
     }
@@ -2051,7 +2048,8 @@ ${r.album_artist ?? r.artist ?? ''}`;
       // Play from here (the track's menu, SCENARIOS-HP HP12). The device's own music: its rules here (decision 0059). The
       // server's library: the server's choice from this track on (500 at most): the crate, album, artist or playlist in
       // its order; a sorted view or several lists, what shows, in the order it shows (a queue's order is what is seen).
-      if (offServer) return await playPlaylistFrom(name, src, tracksOf(ok, src), ok.indexOf(r));
+      // A record not had: the rows it shows (its Bandcamp page's among them, 0.19.9), not the server's album, which has none.
+      if (offServer || notHad) return await playPlaylistFrom(name, src, tracksOf(ok, src), ok.indexOf(r));
       const c = crate;
       if (c && !crateEditing) return await playCollection({ kind: 'crate', id: c }, 'play', name, r.id, crateLook);
       if (album && !reshaped) return await playCollection({ kind: 'album', source: album.source, id: album.id }, 'play', name, r.id);
@@ -2351,7 +2349,21 @@ ${r.album_artist ?? r.artist ?? ''}`;
       // Untracked: read here, the count made this effect run again with each count, a thousand times, the builder
       // made anew each (its tracks never asked; the owner, 2026-10-31: a grabbed crate showed no tracks).
       untrack(() => crateRead++);
-      return void (crateDraft = draft);
+      crateDraft = draft;
+      // Its crate read again (0.19.9 fix 13): a draft kept at a rev the crate has gone past (saved meanwhile, here or elsewhere)
+      // is never resumed, as its save would be refused at every try; the crate as it now is instead.
+      const which = b.id;
+      if (which)
+        getCrate(which).then(
+          (c) => {
+            if (builder?.id !== which || c.rev === undefined || !staleKept(kept, c.rev)) return;
+            forgetDraft(which);
+            crateDraft = draftOf(c);
+            toast.show({ text: "The crate changed meanwhile: it shows as it is now; your changes weren't saved.", tone: 'warn' });
+          },
+          () => {},
+        );
+      return;
     }
     crateStart = {};
     // A new crate draws from everything (2026-11-07): none of its rows off.
@@ -2360,7 +2372,7 @@ ${r.album_artist ?? r.artist ?? ''}`;
     getCrate(which).then(
       // The rev it was read at goes with the draft, so its save says it (SCENARIOS-CS CS1).
       (c) => builder?.id === which && (crateDraft = draftOf(c)),
-      (e) => (error = e instanceof Error ? e.message : 'Unexpected error'),
+      (e) => (error = errorWords(e, "The crate couldn't be read.")),
     );
   });
   $effect(() => {
@@ -2390,10 +2402,25 @@ ${r.album_artist ?? r.artist ?? ''}`;
       forgetDraft(b.id);
       viewPlaylist(CRATE + saved.id);
     } catch (e) {
-      toast.fail(e, "The crate wasn't saved");
+      if (!(await crateRefused(b, d, name, e))) toast.fail(e, "The crate wasn't saved");
     } finally {
       crateSaving = false;
     }
+  }
+  /** A save refused as changed meanwhile (0.19.9 fix 13): the crate read again, never this draft kept at a rev it has gone
+   *  past. Already what the draft says, under the name it was sent with (saved twice at once, the other passed): saved. Else
+   *  the crate as it now is, this draft's changes unsaved. False where the failure was another, or the editor moved on. */
+  async function crateRefused(b: NonNullable<typeof builder>, d: CrateDraft, name: string, e: unknown): Promise<boolean> {
+    if (!b.id || !(e instanceof ApiError) || e.status !== 409) return false;
+    const again = await afterRefused(b.id, { ...d, name }).catch(() => null);
+    if (!again || builder !== b) return false;
+    forgetDraft(b.id);
+    if (again.saved) viewPlaylist(CRATE + b.id);
+    else {
+      crateDraft = again.fresh;
+      toast.show({ text: "The crate changed meanwhile: it shows as it is now; your changes weren't saved.", tone: 'warn' });
+    }
+    return true;
   }
   function cancelCrate() {
     const b = builder;
@@ -2691,6 +2718,7 @@ ${r.album_artist ?? r.artist ?? ''}`;
   {#if full}
     <button aria-label="Back" title="Back" onclick={() => (canGoBack ? backOne() : closePlaylist())}><Icon name="back" size={22} /></button>
     <button aria-label="Home" title="Home" onclick={() => (homeLeavesSearch(), goHome())}><Icon name="home" size={22} /></button>
+    <button aria-label={closeLabel} title="Close" onclick={() => closePlaylist()}><Icon name="close" size={22} /></button>
   {:else}
     {#if canGoBack}<button aria-label="Back" title="Back" onclick={() => backOne()}><Icon name="back" size={22} /></button>{/if}
     <button aria-label={closeLabel} title="Close" onclick={() => closePlaylist()}><Icon name="close" size={22} /></button>
@@ -2713,7 +2741,8 @@ ${r.album_artist ?? r.artist ?? ''}`;
     <div class="bar sub">
       <span class="navpill"
         ><button aria-label="Back to the tracks" title="Back" onclick={backToTracks}><Icon name="back" size={22} /></button
-        >{#if full}<button aria-label="Home" title="Home" onclick={() => (homeLeavesSearch(), goHome())}><Icon name="home" size={22} /></button>{/if}</span
+        >{#if full}<button aria-label="Home" title="Home" onclick={() => (homeLeavesSearch(), goHome())}><Icon name="home" size={22} /></button
+          ><button aria-label={closeLabel} title="Close" onclick={() => closePlaylist()}><Icon name="close" size={22} /></button>{/if}</span
       >
       <div class="subtitle">
         <h2>{TABS.find((t) => t.tab === tab)?.label}</h2>
@@ -2822,6 +2851,15 @@ ${r.album_artist ?? r.artist ?? ''}`;
       {/if}
       {#if editWaits}<p class="note">Editing this playlist needs Cratarr.</p>{/if}
       <header class="meta">
+        <!-- Its profile first: on a wide panel what it says flows around it (the owner: "Flow around"); last on a narrow one. -->
+        {#if (shownProfile || (like && curve?.alike.length)) && !multi}
+          <div class="head-spread" class:artist-head={!!artist && !artist.tracks}>
+            {#if like && curve?.alike.length}<LikeCurve curve={curve.alike} count={like.count} onpreview={(n) => (preview = n)} onchange={(n) => viewLike(like.item, n)} />{/if}
+            {#if shownProfile}<ListProfile data={shownProfile} windows={profileWindows} styles={!headRows.some((r) => r.kind === 'style')} />{/if}
+          </div>
+        {:else if (prefs.profile && profileComing) || curveComing}
+          <div class="head-spread waiting" class:artist-head={!!artist && !artist.tracks} aria-hidden="true"></div>
+        {/if}
         <!-- What it is, and beside it on a wide panel its tempo spread (decision 0041). -->
         <div class="meta-main">
           {#if editing}
@@ -2969,14 +3007,6 @@ ${r.album_artist ?? r.artist ?? ''}`;
         {#if crate && !crateEditing && !multi && !isPermanentCrate}<CrateHead {crate} name={title} />{/if}
         <!-- A ranked crate's fit (the owner, 2026-10-23): what it learned not to suggest; a tap corrects it. -->
         {#if crate && like && !multi}<AvoidLine {crate} name={suggestsFor?.name ?? title} round={saved} seed={like.item} onchange={() => saved++} />{/if}
-        {#if (shownProfile || (like && curve?.alike.length)) && !multi}
-          <div class="head-spread" class:artist-head={!!artist && !artist.tracks}>
-            {#if like && curve?.alike.length}<LikeCurve curve={curve.alike} count={like.count} onpreview={(n) => (preview = n)} onchange={(n) => viewLike(like.item, n)} />{/if}
-            {#if shownProfile}<ListProfile data={shownProfile} windows={profileWindows} styles={!headRows.some((r) => r.kind === 'style')} />{/if}
-          </div>
-        {:else if (prefs.profile && profileComing) || curveComing}
-          <div class="head-spread waiting" class:artist-head={!!artist && !artist.tracks} aria-hidden="true"></div>
-        {/if}
       </header>
     {/if}
 
@@ -3000,7 +3030,7 @@ ${r.album_artist ?? r.artist ?? ''}`;
           dot={layerColor(k, ids.length)}
           count={all && left && left.length < all.length ? `${left.length.toLocaleString()} of ${plural(all.length, 'track')}` : playlistsKnown() ? plural(count, 'track') : ''} bind:open={() => !folded[sid], (v) => (folded[sid] = !v)} attach={fromAction(seen, () => sid)}>
           {#if s && 'error' in s}
-            <p class="error" role="alert">{s.error}</p>
+            <p class="error" role="alert" {@attach shownLine(s.error, 'PlaylistView')}>{s.error}</p>
           {:else if !s}
             <PageLoading />
           {:else if !s.rows.length}
@@ -3018,7 +3048,7 @@ ${r.album_artist ?? r.artist ?? ''}`;
           <CrateEditor bind:conditions={crateDraft.conditions} bind:off={crateDraft.off} bind:total={crateTotal} names={crateDraft.names ?? {}} crate={builder?.id ?? null} name={crateDraft.name} sentence={crateStart.sentence ?? null} words={crateStart.words ?? ''} bind:named={crateNamed} />
         {/key}
       {:else if error}
-        <p class="error" role="alert">{error}</p>
+        <p class="error" role="alert" {@attach shownLine(error, 'PlaylistView')}>{error}</p>
       {:else}
         <PageLoading />
       {/if}
@@ -3075,12 +3105,12 @@ ${r.album_artist ?? r.artist ?? ''}`;
       <Notice text={labelShown.shown.gone} />
       <!-- A label forgotten, or never given, where its page is open: the server's words (LBL.9). -->
     {:else if label && !labelEntity && labelShown.shown?.error && !labelShown.shown.fetching}
-      <Notice text={labelShown.shown.error instanceof Error ? labelShown.shown.error.message : String(labelShown.shown.error)} onretry={() => labels.refused(label)} away="This label needs Cratarr." />
+      <Notice text={errorWords(labelShown.shown.error, "The label couldn't be read.")} onretry={() => labels.refused(label)} away="This label needs Cratarr." />
     {:else if error && (album || label)}
       <!-- Out of reach, a record this device holds nothing of (a record not had among them, PR01), or a label: it needs Cratarr. -->
       <Notice text={error} onretry={() => saved++} away={label ? 'This label needs Cratarr.' : 'This record needs Cratarr.'} />
     {:else if error}
-      <p class="error" role="alert">{error}</p>
+      <p class="error" role="alert" {@attach shownLine(error, 'PlaylistView')}>{error}</p>
     {:else if label && labelEntity}
       <!-- A label's page (W11): its records by year, each opening its record. -->
       <LabelBody entity={labelEntity} searching={own} />
@@ -3344,7 +3374,7 @@ ${r.album_artist ?? r.artist ?? ''}`;
       size="large"
       title={movement ?? r.name ?? r.file}
       active={ok && !selecting && isMarked(r)}
-      sub={albumRowSub(r, notHad, albumHead?.artist)}
+      sub={albumRowSub(r, notHad, albumHead)}
       count={r.duration_secs ? clockText(r.duration_secs) : undefined}
       off={!ok}
       disabled={!ok}
@@ -3876,7 +3906,8 @@ ${r.album_artist ?? r.artist ?? ''}`;
   }
 
   .genres button {
-    flex: none;
+    display: inline-block;
+    margin: 2px 4px 2px 0;
     padding: 1px 8px;
     border: 0;
     border-radius: 999px;
@@ -3958,8 +3989,10 @@ ${r.album_artist ?? r.artist ?? ''}`;
     width: 40px;
   }
 
-  /* The tempo spread in the header, under the genres (decision 0041); what is missing stays under it. */
+  /* The tempo spread in the header, under the genres (decision 0041), first in it for the wide panel's flow: last here by
+     its order; what is missing stays under it. */
   .head-spread {
+    order: 1;
     align-self: stretch;
     width: 100%;
     margin: 6px 0 2px;
@@ -3981,10 +4014,36 @@ ${r.album_artist ?? r.artist ?? ''}`;
       display: none;
     }
 
+    /* With its profile, what it says flows around it (the owner: "Flow around"): the profile at the right, as wide as its
+       column was, the lines beside it short and below it the whole width, again as it folds or the panel narrows. */
     .meta:has(.head-spread:not(.artist-head)) {
-      grid-template-columns: clamp(220px, 28cqi, 400px) minmax(280px, 1fr);
-      align-items: start;
-      column-gap: 32px;
+      display: flow-root;
+    }
+
+    /* Its rows the header's whole width, as a block's: the grids' start (justify-items, which a browser now applies to a block's
+       children too) sized them to the widest row, so a row below a short profile ran no wider than one beside it. */
+    .meta:has(.head-spread:not(.artist-head)),
+    .meta:has(.head-spread:not(.artist-head)) .meta-main {
+      justify-items: normal;
+    }
+
+    .meta:has(.head-spread:not(.artist-head)) .meta-main {
+      display: block;
+    }
+
+    .meta:has(.head-spread:not(.artist-head)) .meta-main:not(:last-child) {
+      margin-bottom: 8px;
+    }
+
+    .meta:has(.head-spread:not(.artist-head)) .meta-main > :not(:first-child) {
+      margin-top: 8px;
+    }
+
+    /* What stood alone on its line still does, no wider than itself. */
+    .meta:has(.head-spread:not(.artist-head)) .meta-main > :is(button, span) {
+      display: flex;
+      width: fit-content;
+      max-width: 100%;
     }
 
     .meta-main {
@@ -3994,7 +4053,9 @@ ${r.album_artist ?? r.artist ?? ''}`;
     }
 
     .head-spread {
-      margin: 4px 0 0;
+      float: right;
+      width: max(280px, calc(100% - clamp(220px, 28cqi, 400px) - 32px));
+      margin: 4px 0 8px 32px;
     }
 
     /* Beside the name nothing is above the profile: no line over it (the owner, 2026-10-24). */
@@ -4335,11 +4396,8 @@ ${r.album_artist ?? r.artist ?? ''}`;
     fill: currentColor;
   }
 
+  /* Inline in a plain block, as lib/WordRows' rows, so they flow around the header's profile. */
   p.genres {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px;
     margin: 0;
   }
 

@@ -10,6 +10,7 @@
   import Group from './Group.svelte';
   import Item from './Item.svelte';
   import ValueSheet from './ValueSheet.svelte';
+  import { errorWords } from '../said';
 
   let { thing = null }: { thing?: string | null } = $props();
   const NAMES = { listenbrainz: 'ListenBrainz', lastfm: 'Last.fm' } as const;
@@ -39,7 +40,7 @@
     try {
       await keepListenBrainz(v.trim());
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorWords(e, "The token wasn't kept.");
     }
   }
 </script>

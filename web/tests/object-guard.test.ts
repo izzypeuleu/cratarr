@@ -74,7 +74,7 @@ const OBJECTS: Record<string, Obj> = {
       { part: 'name', re: /\{(\w+)\.artist\}\{\1\.year \? ` · \$\{\1\.year\}` : ''\}/, why: '"artist · year" written out as a second line' },
       { part: 'name', re: /(?<!const head = )\[(?:\w+\.)+artist(?: \?\? '[^']*')?, (?:\.\.\.\()?(?:\w+\.)+year\b/, why: "a record's artist and year as a list of lines or chips" },
       { part: 'name', re: /\w+\.artist\b[^\n]{0,100}?holdsLine\(/, why: "a crate record's line: its artist and how much of it the crate holds" },
-      { part: 'name', re: /\(\w+: ListedAlbum\) => \(\w+\.performers\?\.length/, why: "AlbumShelf's byline (performers, else the artist)" },
+      { part: 'name', re: /export function recordByline\(/, why: "a record card's byline: its artist, then performers (lib/recordByline, AlbumShelf's)" },
       { part: 'name', re: /\['Album', \w+\.by\]/, why: 'Home\'s "Album · <by>" whatever the type' },
       { part: 'name', re: /export (?:const|function) (?:mainArtist|creditsOf)\b/, why: "credit splitters of their own (mainArtist, creditsOf; also the Artist's)" },
       { part: 'picture', re: /coverUrl\(\{[^}]*\bid: first\.id\b/, why: "a record's picture as its first track's cover (RecordSheet, CrateResults)" },

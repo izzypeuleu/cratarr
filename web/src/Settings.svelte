@@ -84,6 +84,9 @@
 
   /** A preference part's line: what differs from its default, or "Default" (the owner, 2026-10-25). */
   const changed = (what: (string | false | null | undefined)[]) => what.filter(Boolean).join(' · ') || 'Default';
+  /** Layout's line for the mini player's Previous and Next, where switched on. */
+  const miniButtons = () =>
+    (prefs.miniPrevious || prefs.miniNext) && `${[prefs.miniPrevious && 'Previous', prefs.miniNext && 'Next'].filter(Boolean).join(' and ')} on the mini player`;
   /** What a part is set to now, in a line. */
   function line(id: SettingsSection): string {
     switch (id) {
@@ -150,6 +153,7 @@
           prefs.navAt === 'top' && prefs.navHides && 'Bar hides when scrolling',
           prefs.navAt === 'top' && !prefs.navHidesOnItem && 'Bar stays over library items',
           prefs.miniAt === 'top' && 'Mini player at the top',
+          miniButtons(),
           prefs.navControlsAt === 'bottom' && 'Navigation controls at the bottom',
           prefs.contentControlsAt === 'bottom' && 'Content controls at the bottom',
         ]);

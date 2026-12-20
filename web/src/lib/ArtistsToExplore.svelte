@@ -14,6 +14,7 @@
   import { prefs } from './prefs.svelte';
   import Notice from './Notice.svelte';
   import SectionHead from './SectionHead.svelte';
+  import { errorWords } from './said';
 
   /** `onsettled`: once its artists are in (or refused), so Home can show it in its turn. */
   let { onsettled, failed = $bindable(false) }: { onsettled?: () => void; failed?: boolean } = $props();
@@ -29,7 +30,7 @@
   const read = () =>
     getHomeArtists(prefs.source || undefined, hiddenLibraries()).then(
       (d) => ((artists = d.artists), (error = null), onsettled?.()),
-      (e) => ((artists = []), (error = e instanceof Error ? e.message : 'Unexpected error'), onsettled?.()),
+      (e) => ((artists = []), (error = errorWords(e, "They couldn't be read.")), onsettled?.()),
     );
   onMount(() => void read());
   const a = $derived(artists[open]);

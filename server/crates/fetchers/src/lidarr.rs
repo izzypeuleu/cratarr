@@ -114,6 +114,47 @@ pub enum Progress {
     Stuck { said: Option<String> },
 }
 
+/// Lidarr's words when it takes a record (DW20): the closed set `fetch` answers with, which the requests' one reader of a request's
+/// line knows (cratarr_requests::app::handover).
+pub const HAS_IT: &str = "Lidarr has it already";
+pub const WHEN_OUT: &str = "Lidarr will fetch it when it comes out";
+pub const LOOKING: &str = "Lidarr is looking for it";
+pub const ADDED: &str = "Lidarr added it and is looking for it";
+pub const TOOK: [&str; 4] = [HAS_IT, WHEN_OUT, LOOKING, ADDED];
+/// Lidarr's answer where it doesn't know a record by its names, the record and artist after it.
+pub const DOES_NOT_KNOW: &str = "Lidarr does not know ";
+
+/// Lidarr doesn't know the record by its names (SCENARIOS K14): an answer, not a failure, told apart by its type, never its words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotKnown {
+    pub album: String,
+    pub artist: String,
+}
+
+impl std::fmt::Display for NotKnown {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{DOES_NOT_KNOW}{} by {}", self.album, self.artist)
+    }
+}
+
+impl std::error::Error for NotKnown {}
+
+/// How Lidarr's failure status is said, the status after it.
+pub const ANSWERED: &str = "Lidarr answered ";
+
+/// Lidarr answered with a failure status: told apart by its type (DW6: a server error is Lidarr's own trouble, away; any other is
+/// about the record, refused).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Answered(pub reqwest::StatusCode);
+
+impl std::fmt::Display for Answered {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{ANSWERED}{}", self.0)
+    }
+}
+
+impl std::error::Error for Answered {}
+
 /// One album Lidarr is looking for or fetching (the Requests page's "Lidarr is looking for these", decision 0070).
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[cfg_attr(any(test, feature = "test-utils"), derive(ts_rs::TS))]
@@ -298,7 +339,7 @@ impl Lidarr {
         match resp.status() {
             s if s.is_success() => Ok(resp.json::<SystemStatus>().await.context("Lidarr's answer was not understood")?.version),
             reqwest::StatusCode::UNAUTHORIZED => bail!("Lidarr refused the API key"),
-            s => bail!("Lidarr answered {s}"),
+            s => return Err(Answered(s).into()),
         }
     }
 
@@ -307,7 +348,7 @@ impl Lidarr {
         let url = format!("{}/api/v1/album", self.base);
         let resp = self.http.get(&url).query(&[("foreignAlbumId", release_group)]).send().await.context("asking Lidarr")?;
         if !resp.status().is_success() {
-            bail!("Lidarr answered {}", resp.status());
+            return Err(Answered(resp.status()).into());
         }
         Ok(resp.json().await?)
     }
@@ -325,7 +366,7 @@ impl Lidarr {
         let url = format!("{}/api/v1/album/monitor", self.base);
         let status = self.http.put(&url).json(&json!({ "albumIds": ids, "monitored": monitored })).send().await.context("telling Lidarr")?.status();
         if !status.is_success() {
-            bail!("Lidarr answered {status}");
+            return Err(Answered(status).into());
         }
         Ok(())
     }
@@ -393,7 +434,7 @@ impl Lidarr {
         }
         match failed {
             Some(e) => Err(e),
-            None => bail!("Lidarr does not know {album} by {artist}"),
+            None => return Err(NotKnown { album: album.into(), artist: artist.into() }.into()),
         }
     }
 
@@ -405,24 +446,24 @@ impl Lidarr {
         let known = self.albums(release_group).await?;
         if !known.is_empty() {
             if known.iter().any(AlbumRow::has_files) {
-                return Ok("Lidarr has it already".into());
+                return Ok(HAS_IT.into());
             }
             let off: Vec<i64> = known.iter().filter(|a| !a.monitored).map(|a| a.id).collect();
             self.set_monitored(&off, true).await?;
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
             let out: Vec<i64> = known.iter().filter(|a| a.out(now)).map(|a| a.id).collect();
             if out.is_empty() {
-                return Ok("Lidarr will fetch it when it comes out".into());
+                return Ok(WHEN_OUT.into());
             }
             self.search(&out).await?;
-            return Ok("Lidarr is looking for it".into());
+            return Ok(LOOKING.into());
         }
         let mut found = match named {
             Some(found) => found,
             None => {
                 let term = format!("lidarr:{release_group}");
                 let found: Vec<serde_json::Value> = self.get("/api/v1/album/lookup", &[("term", term.as_str())]).await?;
-                found.into_iter().next().with_context(|| format!("Lidarr does not know {album} by {artist}"))?
+                found.into_iter().next().ok_or_else(|| NotKnown { album: album.into(), artist: artist.into() })?
             }
         };
         // As chosen on its page in Connections; what is not chosen as the artists it has are kept (the first one's
@@ -459,7 +500,7 @@ impl Lidarr {
             let why = resp.text().await.unwrap_or_default();
             bail!("Lidarr did not add it: {}", why.chars().take(200).collect::<String>());
         }
-        Ok("Lidarr added it and is looking for it".into())
+        Ok(ADDED.into())
     }
 
     /// How far Lidarr is with each of these release groups' albums (decision 0070): its queue read once for them all,
@@ -546,7 +587,7 @@ impl Lidarr {
     async fn get<T: serde::de::DeserializeOwned>(&self, path: &str, query: &[(&str, &str)]) -> Result<T> {
         let resp = self.http.get(format!("{}{path}", self.base)).query(query).send().await.context("asking Lidarr")?;
         if !resp.status().is_success() {
-            bail!("Lidarr answered {}", resp.status());
+            return Err(Answered(resp.status()).into());
         }
         Ok(resp.json().await.context("Lidarr's answer was not understood")?)
     }
@@ -602,7 +643,7 @@ impl Lidarr {
         let url = format!("{}/api/v1/history/failed/{grab}", self.base);
         let status = self.http.post(&url).send().await.context("telling Lidarr")?.status();
         if !status.is_success() {
-            bail!("Lidarr answered {status}");
+            return Err(Answered(status).into());
         }
         Ok(Imported::Failed)
     }
@@ -612,7 +653,7 @@ impl Lidarr {
         let url = format!("{}/api/v1/command", self.base);
         let status = self.http.post(&url).json(&json!({ "name": "AlbumSearch", "albumIds": ids })).send().await.context("telling Lidarr")?.status();
         if !status.is_success() {
-            bail!("Lidarr answered {status}");
+            return Err(Answered(status).into());
         }
         Ok(())
     }

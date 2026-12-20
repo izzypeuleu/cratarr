@@ -22,9 +22,11 @@ package app.cratarr
 
 import android.content.Context
 import android.net.Uri
+import android.os.Handler
 import android.util.Log
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.offline.Download
+import androidx.media3.exoplayer.offline.DownloadManager
 import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.DownloadService
 import androidx.media3.exoplayer.scheduler.Requirements
@@ -274,8 +276,9 @@ object Kept {
 
     /** The holds [gone] says on [keys] let go, the downloads nothing holds any more removed, and the holders kept. */
     private fun release(app: Context, holders: MutableMap<String, MutableSet<String>>, keys: Collection<String>, gone: (String) -> Boolean) {
-        for (k in KeptHolds.letGo(holders, keys, gone)) DownloadService.sendRemoveDownload(app, CratarrDownloadService::class.java, k, false)
+        for (k in KeptHolds.letGo(holders, keys, gone)) change(app) { it.removeDownload(k) }
         saveHolders(app, holders)
+        wakeIfChanged(app)
     }
 
     /**
@@ -388,7 +391,7 @@ object Kept {
 
             // Holders as they are now: every account's own Downloads stay, the items' are what the budget gave.
             for (k in KeptHolds.afterPass(holders, wanted)) {
-                if (k in downloads) DownloadService.sendRemoveDownload(app, CratarrDownloadService::class.java, k, false)
+                if (k in downloads) change(app) { it.removeDownload(k) }
             }
             // New ones (and failed ones, when asked), as the owner's Download would add them.
             val missing = wanted.keys.filter { k ->
@@ -402,11 +405,43 @@ object Kept {
             saveHolders(app, holders)
             saveItems(app, items)
         } catch (e: Exception) {
+            // Where the page and Cratarr read it (decision 0104): the pass ended here, and the next one starts it again.
             Log.w(TAG, "sync: ${e.message}")
+            LinkLog.add(app, "warn", "downloads", "kept items not synced", "why" to e.toString())
         } finally {
             passes.decrementAndGet()
         }
+        wakeIfChanged(app)
         onChange?.invoke()
+    }
+
+    /** Whether a change was made since the download service was last woken (on the worker thread only). */
+    private var changed = false
+
+    /**
+     * A change to the downloads, made by the app's own download manager on its thread, as the download service makes them
+     * (the 12-10 audit's Android 6). Asked of that service, each was a plain startService, which Android refuses from the
+     * background (KeptWorker's pass): the first ended the pass, its lists unsaved.
+     */
+    private fun change(app: Context, what: (DownloadManager) -> Unit) {
+        val manager = Downloads.manager(app)
+        Handler(manager.applicationLooper).post { what(manager) }
+        changed = true
+    }
+
+    /**
+     * The download service woken after a change, as a change asked of it did: it shows what downloads, and its scheduler
+     * takes them up when Wi-Fi comes back. Android refuses it from the background: the manager goes on while the app is up,
+     * and the app's next start syncs and wakes it.
+     */
+    private fun wakeIfChanged(app: Context) {
+        if (!changed) return
+        changed = false
+        try {
+            DownloadService.start(app, CratarrDownloadService::class.java)
+        } catch (e: IllegalStateException) {
+            Log.i(TAG, "download service not woken: ${e.message}")
+        }
     }
 
     /** What is still coming goes on only for one who holds it ([KeptHolds.goesOn]), and takes up again at their return.
@@ -417,7 +452,8 @@ object Kept {
             while (c.moveToNext()) {
                 val d = c.download
                 val reason = if (KeptHolds.goesOn(holders[d.request.id], who)) Download.STOP_REASON_NONE else HOLDER_AWAY
-                if (reason != d.stopReason) DownloadService.sendSetStopReason(app, CratarrDownloadService::class.java, d.request.id, reason, false)
+                val id = d.request.id
+                if (reason != d.stopReason) change(app) { it.setStopReason(id, reason) }
             }
         }
     }
@@ -468,7 +504,10 @@ object Kept {
                 item.error = null
                 a.optJSONArray("tracks")?.let { item.tracks = it }
             } else {
-                item.error = a.optString("error").ifEmpty { "Cratarr could not read it." }
+                val error = a.optString("error").ifEmpty { "Cratarr could not read it." }
+                // Shown with the item (decision 0104: in the log too), written as it comes.
+                if (error != item.error) LinkLog.add(app, "warn", "downloads", "kept item not read", "kind" to item.kind, "id" to item.id, "why" to error)
+                item.error = error
             }
         }
     }
@@ -481,7 +520,7 @@ object Kept {
         for (f in listOf("source", "id", "name", "artist", "album", "album_id")) if (t.has(f) && !t.isNull(f)) data.put(f, t.get(f))
         data.put("added", added)
         val r = DownloadRequest.Builder(key, uri).setCustomCacheKey(stored).setData(data.toString().toByteArray()).build()
-        DownloadService.sendAddDownload(app, CratarrDownloadService::class.java, r, false)
+        change(app) { it.addDownload(r) }
     }
 
     /**

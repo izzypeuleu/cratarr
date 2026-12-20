@@ -1,0 +1,67 @@
+[
+  {
+    "current": 0,
+    "expected": 3,
+    "lanes": [
+      "own",
+      "next",
+      "next",
+      "own",
+      "own",
+      "last",
+      "autoplay"
+    ],
+    "name": "PB.8: Play next's and Add to queue's still to come"
+  },
+  {
+    "current": 1,
+    "expected": 1,
+    "lanes": [
+      "next",
+      "own",
+      "last"
+    ],
+    "name": "PB.8: a played one is not waiting"
+  },
+  {
+    "current": 0,
+    "expected": 0,
+    "lanes": [
+      "own",
+      "own",
+      "own",
+      "autoplay",
+      "autoplay"
+    ],
+    "name": "none added: no sheet"
+  },
+  {
+    "current": 0,
+    "expected": 0,
+    "lanes": [
+      "own",
+      "radio",
+      "radio",
+      "autoplay"
+    ],
+    "name": "Radio's inserts and Autoplay's tail are not added by hand"
+  },
+  {
+    "current": null,
+    "expected": 0,
+    "lanes": [
+      "own",
+      "last"
+    ],
+    "name": "nothing plays: nothing waits"
+  },
+  {
+    "current": 2,
+    "expected": 0,
+    "lanes": [
+      "own",
+      "next"
+    ],
+    "name": "the queue ended: nothing waits"
+  }
+]

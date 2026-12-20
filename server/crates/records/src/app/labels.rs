@@ -777,13 +777,23 @@ pub struct ListRead {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(any(test, feature = "test-utils"), ts(optional))]
     pub at: Option<i64>,
-    /// Why it is not had now (`off`, `unanswered`), where it is not being read.
+    /// Why it is not had now (`off`, `unanswered`; `none`: read, and nothing in it), where it is not being read.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(any(test, feature = "test-utils"), ts(optional, type = "\"off\" | \"unanswered\""))]
+    #[cfg_attr(any(test, feature = "test-utils"), ts(optional, type = "\"off\" | \"unanswered\" | \"none\""))]
     pub said: Option<&'static str>,
     pub reading: bool,
     /// Whether it reads on ("More").
     pub more: bool,
+}
+
+/// Why a source's list of a label is not had, as its read says it (F1's words): nothing while it is read; else why it was not read
+/// (`unread`: `off`, `unanswered`); else, read (`read`) with no rows, `none` (0.19.9: only a source that gave rows quiets one
+/// that failed, F10). Pure.
+fn read_said(reading: bool, unread: impl FnOnce() -> Option<&'static str>, read: bool, rows: usize) -> Option<&'static str> {
+    if reading {
+        return None;
+    }
+    unread().or((read && rows == 0).then_some("none"))
 }
 
 /// Where each source's list of a label stands now, from what is kept and the reads running: asks nothing.
@@ -794,7 +804,8 @@ pub fn reads_of(cat: &Arc<Catalogue>, kept: &LabelKept, sources: &[Arc<dyn Label
             let source = s.source();
             let fresh = kept.reads.get(source).filter(|r| now - r.at <= ROWS_KEPT);
             let reading = s.on() && being_read(cat, kept.label.id, source);
-            let said = if reading { None } else { unread(cat, kept.label.id, source, fresh.is_some(), s.on(), now).map(|u| u.said) };
+            let rows = kept.rows.iter().filter(|(l, _)| l.reference.source == source).count();
+            let said = read_said(reading, || unread(cat, kept.label.id, source, fresh.is_some(), s.on(), now).map(|u| u.said), fresh.is_some(), rows);
             ListRead { source, at: fresh.map(|r| r.at), said, reading, more: s.on() && fresh.is_some_and(|r| r.next.is_some()) }
         })
         .collect()
@@ -1281,6 +1292,20 @@ pub mod tests {
         assert_eq!(listed.len(), 3, "one row: {listed:?}");
         assert_eq!(listed[0], ("Night Walks", Some(ids::record(night)), false, Some("LTR-040")), "the row is its record");
         assert_eq!(*musicbrainz.asked.lock().unwrap(), [None], "read once in thirty days");
+    }
+
+    /// F10 (0.19.9, the owner: "if there is a source for a label, then another source not answering is no reason to be suspicious"):
+    /// a source read with no rows says "none", so only a source that gave rows quiets one that failed; why it was not read comes
+    /// first; nothing while it is read.
+    #[test]
+    fn a_source_read_with_no_rows_says_none() {
+        let not = || None;
+        assert_eq!(read_said(false, not, true, 0), Some("none"), "read, nothing in it");
+        assert_eq!(read_said(false, not, true, 1), None, "read, rows: it answered");
+        assert_eq!(read_said(false, not, false, 0), None, "not read yet: no word");
+        assert_eq!(read_said(false, || Some("unanswered"), true, 0), Some("unanswered"), "failed since: that first");
+        assert_eq!(read_said(false, || Some("off"), false, 0), Some("off"));
+        assert_eq!(read_said(true, || Some("unanswered"), true, 0), None, "being read: nothing said");
     }
 
     /// SRC-5 with BC-7's Given: Discover's card of the 2012 edition (its release group, its page when-can) opened: its record holds

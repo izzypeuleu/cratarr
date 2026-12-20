@@ -53,7 +53,7 @@ impl Lib {
         std::fs::create_dir_all(&dir).unwrap();
         let tracks = [cratarr_catalogue::tags::fixtures::flac(&dir, "01 N1"), cratarr_catalogue::tags::fixtures::flac(&dir, "02 N2")];
         if let Some(p) = inside {
-            assert!(cratarr_gate::covers_inside::replace(&tracks, Some((p, "image/png"))).is_empty());
+            assert!(cratarr_gate::covers_inside::replace(&cratarr_gate::turn::Turn::for_tests(), &tracks, Some((p, "image/png"))).is_empty());
         }
         if let Some(b) = beside {
             std::fs::write(dir.join("cover.png"), b).unwrap();
@@ -309,7 +309,7 @@ async fn a_placed_file_is_no_source_of_its_records_picture() {
     let dir = lib.roots[MUSIC].join("Glass Harbour/Two Piers (2018)");
     std::fs::create_dir_all(&dir).unwrap();
     let (pier, landing) = (cratarr_catalogue::tags::fixtures::flac(&dir, "01 Pier"), cratarr_catalogue::tags::fixtures::flac(&dir, "02 Landing"));
-    assert!(cratarr_gate::covers_inside::replace(std::slice::from_ref(&landing), Some((&picture, "image/png"))).is_empty());
+    assert!(cratarr_gate::covers_inside::replace(&cratarr_gate::turn::Turn::for_tests(), std::slice::from_ref(&landing), Some((&picture, "image/png"))).is_empty());
     let record = lib.cat.record_for_tests("Two Piers", 0);
     lib.cat.place_file(cratarr_domain::ids::FolderKey::of_row(0), "Glass Harbour/Two Piers (2018)/01 Pier.flac", record, None, (1, 1)).unwrap();
     lib.cat.walk_all();
@@ -525,4 +525,31 @@ async fn a_private_or_numeric_address_is_never_fetched() {
     assert!(!asked.iter().any(|a| ["nas.", "loop.", "ll.", "ula."].iter().any(|home| a.starts_with(home))), "no name at home connected to: {asked:?}");
     let loops = asked.iter().filter(|a| *a == "images.example.org/loop.jpg").count();
     assert_eq!(loops, 4, "the address and three hops, no more");
+}
+
+/// A cover run's Undo takes its own cover file into its library's trash (decision 0092: deletes into the trash), never for good;
+/// its tracks given their old picture back.
+#[test]
+fn a_cover_runs_undo_takes_its_cover_file_into_the_trash() {
+    let lib = Lib::new("undo-trash");
+    let (old, new) = (png(10), png(200));
+    let dir = lib.night_ferry(MUSIC, Some(&old), None);
+    let keep = std::env::temp_dir().join(format!("cratarr-covers-undo-trash-keep-{}", std::process::id()));
+    std::fs::remove_dir_all(&keep).ok();
+    std::fs::create_dir_all(&keep).unwrap();
+    std::fs::write(keep.join("new"), &new).unwrap();
+    let tracks = cratarr_gate::covers_inside::tracks_of(&dir);
+    let kept = super::Kept { dir: dir.clone(), tracks: tracks.clone(), old_file: None, old_inside: None, new_file: "cover.png".into(), new_mime: Some("image/png".into()) };
+    std::fs::write(keep.join("kept.json"), serde_json::to_vec(&kept).unwrap()).unwrap();
+    let turn = cratarr_gate::turn::Turn::for_tests();
+    super::write_kept(&turn, Some(&*lib.serve), &keep, || ()).unwrap();
+    assert_eq!(std::fs::read(dir.join("cover.png")).unwrap(), new);
+
+    super::undo_kept(&turn, Some(&*lib.serve), &keep, &dir).unwrap();
+    assert!(!dir.join("cover.png").exists(), "out of its folder");
+    let trash = lib.roots[MUSIC].join(cratarr_store::catalogue::TRASH_DIR);
+    let trashed: Vec<Vec<u8>> = std::fs::read_dir(&trash).unwrap().filter_map(|e| std::fs::read(e.unwrap().path().join("Glass Harbour/Night Ferry/cover.png")).ok()).collect();
+    assert_eq!(trashed, [new], "into the trash, as the run wrote it");
+    assert!(tracks.iter().all(|t| cratarr_media::serve::art::embedded(t).map(|(_, b)| b) == Some(old.clone())), "its tracks' old picture back");
+    std::fs::remove_dir_all(&keep).ok();
 }

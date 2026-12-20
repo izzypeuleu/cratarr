@@ -4,13 +4,14 @@
 import { approveSoulseek, dropSoulseekItem, getSoulseek, soulseekNow, soulseekTrack } from './api';
 import type { SoulseekView } from './soulseekRules';
 import { toast } from './toast.svelte';
+import { errorWords } from './said';
 
 export const soulseek = $state({ view: null as SoulseekView | null, error: null as string | null });
 
 const took = (v: SoulseekView) => ((soulseek.view = v), (soulseek.error = null));
 
 export function loadSoulseek() {
-  return getSoulseek().then(took, (e) => (soulseek.error = e instanceof Error ? e.message : 'Unexpected error'));
+  return getSoulseek().then(took, (e) => (soulseek.error = errorWords(e, "Soulseek's state couldn't be read.")));
 }
 /** The ticked found records fetched, each from its picked folder (else the best). */
 export const fetchFound = (items: { id: string; folder?: number }[]) => approveSoulseek(items).then(took, (e) => toast.fail(e, "They weren't fetched"));

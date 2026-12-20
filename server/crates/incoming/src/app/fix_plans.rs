@@ -6,7 +6,8 @@
 //!
 //! Each field says how sure it is (certain ones come ticked, likely ones not: the owner's choice 2, 2026-11-01); a genre
 //! offers what was found to choose from. A file's length is written whole, its original kept beside the journal; a
-//! cover is fetched once ticked, and written as a chosen one is.
+//! cover is fetched once ticked and kept in Cratarr's store as the record's chosen cover, an entry of the run whose Undo
+//! puts back the cover shown before: no file changes (the owner, 2026-12-16: "Keep it in the store", "One run, one Undo").
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -93,25 +94,25 @@ pub fn proposal(served: &cratarr_served::serve::Serve, kind: &str, fixes: &[Fix]
     let mut notes = Notes::default();
     let mut by_album: Vec<(String, Vec<&Fix>)> = Vec::new();
     for f in fixes {
-        // A cover's: each copy's folder's picture and its tracks', fetched once ticked (`apply`).
+        // A cover's: one entry of the record, at the copy it is about (else the one that plays first), its picture fetched once
+        // ticked (`apply`) and kept in Cratarr's store by the run (`covers::keep_picked`), no file written.
         if f.field == "cover" {
             let Some((_, artist, title)) = served.library.album_names(&f.album)? else { continue };
+            let Some(copy) = super::covers::copies(served, &f.album, at)?.into_iter().next() else { continue };
             if !p.records.iter().any(|r| r.album == f.album) {
                 p.records.push(RunRecord { album: f.album.clone(), title, artist });
             }
             notes.certainty.insert((f.album.clone(), "cover".into()), f.certainty);
-            for copy in super::covers::copies(served, &f.album, at)? {
-                p.files.push(FileWrite {
-                    album: f.album.clone(),
-                    path: copy.dir,
-                    track: None,
-                    before: vec![("cover".into(), f.from.clone().into_iter().collect())],
-                    after: vec![("cover".into(), vec![f.to.clone()])],
-                    from: vec![("cover".into(), f.source.clone())],
-                    undone: false,
-                    whole: Some(cratarr_store::journal::Whole { op: "cover".into(), ms: None, kept: None, planned: String::new(), wrote: None }),
-                });
-            }
+            p.files.push(FileWrite {
+                album: f.album.clone(),
+                path: copy.dir,
+                track: None,
+                before: vec![("cover".into(), f.from.clone().into_iter().collect())],
+                after: vec![("cover".into(), vec![f.to.clone()])],
+                from: vec![("cover".into(), f.source.clone())],
+                undone: false,
+                whole: Some(cratarr_store::journal::Whole { op: super::covers::PICK.into(), ms: None, kept: None, planned: String::new(), wrote: None }),
+            });
             continue;
         }
         // A length's: its file written whole.
@@ -230,6 +231,37 @@ async fn apply_on(app: Arc<dyn IncomingHost>, kind: &str, from: Option<&str>, al
     anyhow::ensure!(!file_runs::busy(app.journal(), kind), "Already writing");
     let at = copy_of(&*app, kind, from).await?;
     let (fixes, _) = fixes_of(&*app, kind, at.clone(), acting, by.clone()).await?;
+    found_on(app, kind, at, fixes, albums, stamps, chosen, acting, by).await
+}
+
+/// `apply` once its lookups are done: the plan's fixes as found (`at`: for this copy alone), the ticked records written as `apply`
+/// writes them.
+pub async fn apply_found<H: IncomingHost>(
+    app: &Arc<H>,
+    kind: &str,
+    at: Option<(i64, String)>,
+    fixes: Vec<Fix>,
+    albums: Vec<String>,
+    stamps: Option<HashMap<String, String>>,
+    chosen: Chosen,
+    acting: &cratarr_core::serve::who::Acting,
+    by: cratarr_outside::app::outside::By,
+) -> Result<cratarr_base::app::file_runs_base::Status> {
+    found_on(app.clone(), kind, at, fixes, albums, stamps, chosen, acting, by).await
+}
+
+/// `apply_found`, on its host.
+async fn found_on(
+    app: Arc<dyn IncomingHost>,
+    kind: &str,
+    at: Option<(i64, String)>,
+    fixes: Vec<Fix>,
+    albums: Vec<String>,
+    stamps: Option<HashMap<String, String>>,
+    chosen: Chosen,
+    acting: &cratarr_core::serve::who::Acting,
+    by: cratarr_outside::app::outside::By,
+) -> Result<cratarr_base::app::file_runs_base::Status> {
     // A genre's words, each among those its fix offered.
     for (album, words) in &chosen.genres {
         let offered: Vec<&str> =
@@ -238,7 +270,7 @@ async fn apply_on(app: Arc<dyn IncomingHost>, kind: &str, from: Option<&str>, al
             anyhow::bail!("{w} was not found for it");
         }
     }
-    let (k, served, copy) = (kind.to_string(), app.served().clone().context("Cratarr's own library is not open")?, at.clone());
+    let (k, served, copy) = (kind.to_string(), app.served().clone().context("Cratarr's own library is not open")?, at);
     let s = served.clone();
     let p = cratarr_core::run::spawn_blocking(move || -> Result<Proposal> {
         let (p, _) = proposal(&s, &k, &fixes, copy.as_ref())?;
@@ -248,32 +280,23 @@ async fn apply_on(app: Arc<dyn IncomingHost>, kind: &str, from: Option<&str>, al
     })
     .await??;
     let mut p = p;
-    // A cover ticked: its picture fetched once and kept now for each copy, for the run to write (a record's that cannot be is
-    // set aside).
-    let is_cover = |f: &FileWrite| f.whole.as_ref().is_some_and(|w| w.op == "cover");
-    let mut wanted: Vec<(String, String)> = Vec::new();
-    for f in p.files.iter().filter(|f| is_cover(f)) {
-        let asked = (f.album.clone(), f.after.first().and_then(|(_, v)| v.first()).cloned().unwrap_or_default());
-        if !wanted.contains(&asked) {
-            wanted.push(asked);
-        }
-    }
+    // A cover ticked: its picture fetched once and kept beside the journal, for the run to keep in Cratarr's store (a record's
+    // that cannot be is set aside).
+    let is_pick = |f: &FileWrite| f.whole.as_ref().is_some_and(|w| w.op == super::covers::PICK);
     let mut set_aside = Vec::new();
-    for (album, url) in wanted {
-        match super::covers::prepared(&served, &album, &url, at.as_ref(), by.clone()).await {
+    for f in p.files.iter_mut().filter(|f| is_pick(f)) {
+        let url = f.after.first().and_then(|(_, v)| v.first()).cloned().unwrap_or_default();
+        match super::covers::fetched(&served, &f.album, &url, by.clone()).await {
             Ok((kept, said)) => {
-                for f in p.files.iter_mut().filter(|f| f.album == album && is_cover(f)) {
-                    f.after = vec![("cover".into(), vec![said.clone()])];
-                    let keep = kept.iter().find(|(dir, _)| *dir == f.path).map(|(_, keep)| keep.clone());
-                    if let Some(w) = f.whole.as_mut() {
-                        w.kept = keep;
-                    }
+                f.after = vec![("cover".into(), vec![said])];
+                if let Some(w) = f.whole.as_mut() {
+                    w.kept = Some(kept);
                 }
             }
-            Err(e) => set_aside.push(cratarr_store::journal::RunFailed { album, title: None, artist: None, file: None, why: cratarr_store::app::error::plain(format!("{e:#}")) }),
+            Err(e) => set_aside.push(cratarr_store::journal::RunFailed { album: f.album.clone(), title: None, artist: None, file: None, why: cratarr_store::app::error::plain(format!("{e:#}")) }),
         }
     }
-    p.files.retain(|f| !set_aside.iter().any(|x| x.album == f.album && f.whole.as_ref().is_some_and(|w| w.op == "cover")));
+    p.files.retain(|f| !(is_pick(f) && set_aside.iter().any(|x| x.album == f.album)));
     p.failed.extend(set_aside);
     anyhow::ensure!(!p.files.is_empty() || !p.failed.is_empty(), "Nothing to fix: look again");
     Ok(file_runs::start_on(app, p, acting))

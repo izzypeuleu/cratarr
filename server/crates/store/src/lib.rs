@@ -6,6 +6,7 @@ pub mod app;
 pub mod bandcamp_ids;
 pub mod catalogue;
 pub mod crates;
+pub mod data_file;
 pub mod entries;
 pub mod incoming;
 pub mod insights;

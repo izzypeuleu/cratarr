@@ -1,11 +1,11 @@
 // The person's preferences on their account (decision 0101 point 14): the pinned playlists, the libraries switched
-// off, the lists' filters, crate drafts, Home's picture and Radio's last choice follow the account from device to
-// device, through the server's /api/me/preferences; offline they are this device's copy (the prefs) as last known. The rule is
-// lib/accountPrefsRule's: the latest change wins, the whole value. Each account has its own copy here, its values
-// (lib/prefs' PERSONAL, Home's picture) and when each changed, so another one signing in is no change of anyone's: what
-// shows is the one come's, nothing is sent for it, and what the one who left could not send yet waits for its return. A
-// change on another of the account's devices comes on the live channel (`changed`: preferences), and the copy is
-// compared again whenever the channel is back.
+// off, the lists' filters, crate drafts, Home's picture, Radio's last choice and what a Play does with tracks added by
+// hand follow the account from device to device, through the server's /api/me/preferences; offline they are this
+// device's copy (the prefs) as last known. The rule is lib/accountPrefsRule's: the latest change wins, the whole
+// value. Each account has its own copy here, its values (lib/prefs' PERSONAL, Home's picture) and when each changed, so
+// another one signing in is no change of anyone's: what shows is the one come's, nothing is sent for it, and what the
+// one who left could not send yet waits for its return. A change on another of the account's devices comes on the live
+// channel (`changed`: preferences), and the copy is compared again whenever the channel is back.
 import { untrack } from 'svelte';
 import { accountKey, perAccount, whenAccount, whenLearnt, whoOf } from './account';
 import { afterAnswer, afterSend, canon, meet, type Copy } from './accountPrefsRule';
@@ -21,6 +21,7 @@ const HELD = {
   filters: 'filters',
   crate_drafts: 'crateDrafts',
   radio_last: 'radioLast',
+  added_on_play: 'addedOnPlay',
 } as const satisfies Record<string, keyof Prefs>;
 /** Home's picture: on the account like the others, but no field of the prefs (lib/localCovers keeps it). */
 const PICTURE = 'home_picture';

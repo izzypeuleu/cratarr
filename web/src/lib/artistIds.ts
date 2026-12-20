@@ -49,7 +49,9 @@ export function artistOpen(a: { id?: string | null; mbid?: string | null; name: 
 export type ArtistOf = { name: string; id?: string | null };
 /** An album's artist chip: whom it asks for and opens (an id, else a name; none where nobody can be), and its words. */
 export type AlbumChip = { ask: string | null; label: string };
-/** An album's artist chips (F38, F39): one per credited artist, in the credit's order; one alone shows the credit's whole `line`.
+/** An album's artist chips (F38, F39): one per credited artist, in the credit's order, each by their name; one alone the same,
+ *  never the credit's `line` (a sort form or a "feat." is no artist's name; the owner, 2026-12-20: "Always the artist's name").
+ *  The `line` only where the chip opens no one.
  *  The record's own credit first, with ids (the review of 1.2: M8, a record not had has no row in the library list, and a record
  *  opened before the list has loaded showed one chip, then two; M9, a chip asked by a name showed the first of two of one name).
  *  Without it, the library list's artists (`listed`, with their ids since 3a-3), else the main artist of the line (`main`), by name.
@@ -64,8 +66,9 @@ export function albumChips(
   const askOf = (a: ArtistOf) => (a.id && isArtistId(a.id) ? a.id : byIdOnly ? null : a.name);
   const each = (credited?.length ? credited : (listed ?? [])).map((a) => ({ ask: askOf(a), name: a.name }));
   if (each.length > 1) return each.map(({ ask, name }) => ({ ask, label: name }));
-  const label = line || each[0]?.name;
-  return label ? [{ ask: each.length ? each[0].ask : byIdOnly ? null : main, label }] : [];
+  const ask = each.length ? each[0].ask : byIdOnly ? null : main;
+  const label = ask ? (each[0]?.name ?? ask) : line || each[0]?.name;
+  return label ? [{ ask, label }] : [];
 }
 
 /** A Discover card's credited artist as the server sends it (CI.1): their MusicBrainz id, and the artist here holding it. */

@@ -6,7 +6,8 @@
   // (lib/LibrarySheet) moves it into another library, replaces the album in Music it upgrades, or deletes it. Its
   // records only (the owner, 2026-10-29: Artists and Tracks went, crates being the way to tracks); which kind beside
   // back (lib/RecordsPicker).
-  import { ApiError, type AlbumsSource, type ListedAlbum, type ShelfSource } from './lib/api';
+  import { lacksLine } from './lib/lacksLine';
+  import type { AlbumsSource, ListedAlbum, ShelfSource } from './lib/api';
   import AlbumShelf from './lib/AlbumShelf.svelte';
   import Meter from './lib/Meter.svelte';
   import AlbumMenu from './lib/AlbumMenu.svelte';
@@ -32,6 +33,7 @@
   import { CLASSICAL } from './lib/recordTypeRules';
   import { classicalListed, typeNow } from './lib/recordTypes.svelte';
   import { LOADER_AFTER_MS } from './lib/loader';
+  import { errorWords } from './lib/said';
 
   let error = $state<string | null>(null);
   const sources = $derived<AlbumsSource[] | null>(library.view?.sources ?? null);
@@ -58,7 +60,7 @@
       await readLibrary(fresh);
       error = null;
     } catch (e) {
-      if (library.view === null) error = e instanceof ApiError ? e.message : 'Unexpected error';
+      if (library.view === null) error = errorWords(e, "The library couldn't be read.");
     }
     tellReadError();
   }
@@ -213,6 +215,7 @@
       onmenu={openMenu}
       bind:order={prefs.libraryOrder}
       bind:down={prefs.libraryDown}
+      place="library"
     >
       {#snippet extra(s: ShelfSource, a: ListedAlbum)}
         {#if jobs.of(s.id, a.id)}
@@ -228,7 +231,7 @@
             {v.why}
           </span>
         {/if}
-        {#if me.admin && lacksOf(a).length}<span class="lacks">Missing {lacksOf(a).join(', ')}</span>{/if}
+        {#if me.admin && lacksOf(a).length}<span class="lacks">{lacksLine(lacksOf(a))}</span>{/if}
       {/snippet}
     </AlbumShelf>
   {/if}

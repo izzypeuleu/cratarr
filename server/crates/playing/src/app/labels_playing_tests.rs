@@ -39,6 +39,10 @@ fn about_shows_a_label_once_with_its_catalogue_numbers() {
 /// both releases' master.
 #[tokio::test]
 async fn two_releases_of_one_master_become_one_record_once_the_master_is_known() {
+    // Under the one test lock, as every page read's test (Y12): the read keys its job by the record (`al-<n>`, which every
+    // test's catalogue numbers from 1, on the process's one runner) and asks the process-wide switches, so a peer's read of its
+    // own record 2 found this one "running already" and the second's read never ran (the whole run's load).
+    let _state = cratarr_records::app::references::TestState::set().await;
     let cat = Arc::new(Catalogue::open(None, Vec::new()).unwrap());
     let label = cat.label_for("Low Tide Records").unwrap();
     let rows = [discogs_row("3600001", "Two Rooms", "Glass Harbour", "LTR-21"), discogs_row("3600002", "Two Rooms", "Glass Harbour", "LTR-22")];

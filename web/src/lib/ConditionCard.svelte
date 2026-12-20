@@ -28,7 +28,8 @@
   import TempoRange from './TempoRange.svelte';
   import { WORD_AXES, wordShown } from './facts';
   import { changed } from './filterRow';
-  import { countCut, cutAt, minAt, SEEDS_LISTED, type Named } from './quickCrate';
+  import { countCut, cutAt, minAt, SEEDS_LISTED, titleSaid, type Named } from './quickCrate';
+  import type { CrateTextHow } from './generated/CrateTextHow';
   import Seg from './Seg.svelte';
   import { search } from './api';
   import { layerIn, typesSaid } from './recordTypeRules';
@@ -114,6 +115,14 @@
   /** A value as shown: AudioMuse's words capitalised. */
   const shown = (v: string) => (axis && WORD_AXES.includes(axis.key) ? wordShown(v) : v);
 
+  /** A range in a few words ("80–105", "2015 on", "up to 3", "any"), `u` its unit. */
+  const rangeSaid = (v: { min: number | null; max: number | null }, u: string) => {
+    const n = (x: number) => String(Math.round(x));
+    if (v.min !== null && v.max !== null) return `${n(v.min)}–${n(v.max)}${u}`;
+    if (v.min !== null) return `${n(v.min)}${u} on`;
+    return v.max !== null ? `up to ${n(v.max)}${u}` : 'any';
+  };
+
   /** What it is set to, in a few words ("Downtempo, Trip Hop", "80–105", "2015 on", "yes"). */
   const summary = $derived.by(() => {
     const v = condition.value;
@@ -124,6 +133,8 @@
     else if (v.kind === 'like') s = `the closest ${dragged ?? v.count}`;
     // Home's moment (made when asked for): the tracks nearest it, as a like's closest.
     else if (v.kind === 'moment') s = `the closest ${v.count}`;
+    // A title (0.19.8): "starts with Music For"; any while its text is empty.
+    else if (v.kind === 'text') s = titleSaid(v);
     // The Library's types (0.13): or within the release types, and across (lib/recordTypeRules).
     else if (v.kind === 'any_of' && axis?.key === 'type' && v.values.length) s = typesSaid(v.values, layerIn(axis), shown);
     else if (v.kind === 'any_of' || v.kind === 'all_of') {
@@ -131,11 +142,7 @@
       const sep = v.kind === 'all_of' ? ' and ' : ', ';
       s = v.values.length === 0 ? (axis?.kind === 'membership' ? 'any playlist' : 'none chosen') : v.values.length <= 2 ? v.values.map(shown).join(sep) : `${v.values.slice(0, 2).map(shown).join(sep)} +${v.values.length - 2}`;
     }
-    else {
-      const n = (x: number) => String(Math.round(x));
-      const u = unit(axis?.key);
-      s = v.min !== null && v.max !== null ? `${n(v.min)}–${n(v.max)}${u}` : v.min !== null ? `${n(v.min)}${u} on` : v.max !== null ? `up to ${n(v.max)}${u}` : 'any';
-    }
+    else s = rangeSaid(v, unit(axis?.key));
     s = condition.not ? `not ${s}` : s;
     // All is not the default: said folded too.
     return tested && quantifier === 'all' ? `${s}, all tracks` : s;
@@ -166,6 +173,13 @@
   const JOINS = [
     { value: 'and', label: 'and' },
     { value: 'or', label: 'or' },
+  ];
+  // A title's ways (0.19.8, the owner): one choice and one text, no chips.
+  const HOWS: { value: CrateTextHow; label: string }[] = [
+    { value: 'starts', label: 'Starts with' },
+    { value: 'contains', label: 'Contains' },
+    { value: 'ends', label: 'Ends with' },
+    { value: 'is', label: 'Is exactly' },
   ];
   const MULTI_AXES = ['genre', 'style', 'mood', 'tag'];
   const joins = $derived(MULTI_AXES.includes(condition.axis));
@@ -291,6 +305,13 @@
             />
           </div>
         {/if}
+      {:else if condition.value.kind === 'text'}
+        <!-- A title (0.19.8): how, and its text; case and accents aside, the server's to match. -->
+        {@const t = condition.value}
+        <div class="join">
+          <Seg label="How the title reads" options={HOWS} bind:value={() => t.how, (how) => change({ value: { ...t, how } })} />
+        </div>
+        <input class="find" type="search" placeholder="Text" aria-label={label} value={t.text} oninput={(e) => change({ value: { ...t, text: e.currentTarget.value } })} />
       {:else if axis && condition.value.kind === 'range'}
         {@const r = condition.value}
         {#if axis.bins?.length && axis.min !== null && axis.max !== null && axis.max > axis.min}

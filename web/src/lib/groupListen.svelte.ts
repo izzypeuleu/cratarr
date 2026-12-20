@@ -7,6 +7,7 @@
 // each other within 5 ms are laid end to end; further apart, the page takes the stamp's moment (a resync). What it
 // heard unevenly goes to its log (lib/playOnTarget): pieces come too late to play, gaps, resyncs, a lost stream.
 import { pageVolume } from './localPlayer.svelte';
+import { errorDetail } from './said';
 
 type Log = (level: 'info' | 'warn', what: string, fields?: Record<string, unknown>) => void;
 
@@ -200,7 +201,7 @@ function open() {
   reading = ctl;
   read(ctl.signal).catch((e) => {
     if (ctl.signal.aborted) return;
-    log('warn', 'group sound lost', { error: e instanceof Error ? e.message : String(e) });
+    log('warn', 'group sound lost', { error: errorDetail(e) });
     for (const l of laid) l.src.stop();
     laid = [];
     next = 0;

@@ -329,7 +329,8 @@ fn covers(target: &[crate::facts::RefTrack], files: &[crate::facts::Present], ti
 /// saying "not the same" outweighing every weaker:
 /// - **its placement** names this record: its copy where every one of its files pairs with a list the record keeps, or a copy's
 ///   tracks, and no copy of the record is already whole by a list that differs from that one (WM.10, WM.11, OQ-WM-2 (a)); else an
-///   edition of it (WM.12). Nothing to pair against: its copy all the same (a record not had, fetched by its names). A placement
+///   edition of it (WM.12). A record with no copy yet, or nothing to pair against: its copy all the same, its lists judging the
+///   files (P1: a record not had, fetched by its names or its list). A placement
 ///   naming another record says this one is not it, whatever its ids or tracks (WM.8 (f));
 /// - **its files' release** is one the record holds: its copy where its files pair; else an edition (FA19);
 /// - **its titles and lengths with its artist**: every file and every track of a kept list or a copy one for one, by titles (T-WM-4,
@@ -341,7 +342,9 @@ pub fn judge(a: &Arrival, r: &Candidate) -> Verdict {
         if placed != r.id {
             return Verdict::Apart(vec![Reason::Provenance(placed)]);
         }
-        if lists.iter().all(Vec::is_empty) {
+        // A record with no copy takes it whatever its tracks (P1, the owner's ruling by question): its lists judge the files, and
+        // what is missing or more is an issue of that copy, never another record.
+        if r.copies.is_empty() || lists.iter().all(Vec::is_empty) {
             return Verdict::Same(vec![Reason::Provenance(placed)]);
         }
         // The lists the arrival is whole by, or a part of: every one of its files pairs with one.
@@ -370,9 +373,31 @@ pub fn judge(a: &Arrival, r: &Candidate) -> Verdict {
     Verdict::Apart(vec![Reason::Folder])
 }
 
+/// Whether an edition a download's placement made joins the record it was placed for (P23, K8): only one linked by its placement
+/// (`edition_links.how` "placement"), to a live record holding no file of its own (a parked library's counts, P3), as a download
+/// placed for such a record is its copy now (P1). Every other edition stays (N14).
+pub fn split_joins(how: &str, into_holds_files: bool, into_live: bool) -> bool {
+    how == "placement" && !into_holds_files && into_live
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// P23, N14: an edition a placement made joins a live record holding no file (a parked library's counts, P3); any other link,
+    /// a record with files, or one retired or merged, never. Red first: none joins.
+    #[test]
+    fn a_placed_split_joins_only_a_live_record_with_no_files() {
+        for (how, holds, live, joins) in [
+            ("placement", false, true, true),
+            ("placement", true, true, false),
+            ("placement", false, false, false),
+            ("hand", false, true, false),
+            ("group", false, true, false),
+        ] {
+            assert_eq!(split_joins(how, holds, live), joins, "{how}, holds files {holds}, live {live}");
+        }
+    }
 
     /// WM.8: the evidence, strongest first, each verdict with its reasons in that order. Red first: no `judge`.
     #[test]
@@ -435,6 +460,26 @@ mod tests {
         let al152 = Candidate { id: 152, artist: "kitetheory", lists: &p_lists, copies: &p_copy, ..Candidate::default() };
         let p_files = files(&refs(&pier));
         assert_eq!(judge(&Arrival { placed_for: Some(152), files: &p_files, ..Arrival::default() }, &al152), Verdict::Edition(vec![Reason::Provenance(152)]));
+    }
+
+    /// A download placed for a record with no files is its copy whatever its tracks (P1, P6-P10, the owner's ruling by
+    /// question): twelve files against a kept list of ten, and files that pair with nothing, are al-160's copy, its list
+    /// judging them; a record holding a copy already keeps WM.12's edition. Red first: an edition of a record with no files.
+    #[test]
+    fn a_download_placed_for_a_record_with_no_files_is_its_copy() {
+        use crate::facts::{Present, RefTrack};
+        let track = |n: i64| RefTrack { side: None, disc: 1, position: u32::try_from(n).unwrap(), title: format!("P{n}"), length_ms: Some(150_000 + n * 9_000), recording: None };
+        let file = |n: i64, title: &str| Present { key: format!("{n:02}.flac"), title: title.to_string(), ms: Some(150_300 + n * 9_000), ..Present::default() };
+        let ten = vec![(1..=10).map(track).collect::<Vec<_>>()];
+        let al160 = Candidate { id: 160, artist: "kitetheory", lists: &ten, ..Candidate::default() };
+        let twelve: Vec<Present> = (1..=12).map(|n| file(n, &format!("P{n}"))).collect();
+        let placed = |files: &[Present]| judge(&Arrival { placed_for: Some(160), files, ..Arrival::default() }, &al160);
+        assert_eq!(placed(&twelve), Verdict::Same(vec![Reason::Provenance(160)]), "more tracks than its list");
+        let messy: Vec<Present> = (1..=16).map(|n| file(n, &format!("{n} Eretz Aheret MASTER"))).collect();
+        assert_eq!(placed(&messy), Verdict::Same(vec![Reason::Provenance(160)]), "files that pair with nothing");
+        let held = vec![(1..=10).map(|n| file(n, &format!("P{n}"))).collect::<Vec<_>>()];
+        let had = Candidate { copies: &held, ..al160.clone() };
+        assert_eq!(judge(&Arrival { placed_for: Some(160), files: &twelve, ..Arrival::default() }, &had), Verdict::Edition(vec![Reason::Provenance(160)]), "a copy held already: WM.12");
     }
 
     /// X3 and OQ-PAIR01-1/-2 (a), the owner 2026-11-20: the rule Soulseek's `titled_as` applied before it moved here, its

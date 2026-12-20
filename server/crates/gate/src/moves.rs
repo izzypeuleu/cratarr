@@ -8,6 +8,8 @@ use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
+use crate::turn::Turn;
+
 /// One file to move: (root folder, path relative to it) → (root folder, path relative to it).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Step {
@@ -44,7 +46,7 @@ fn full((root, rel): &(PathBuf, String)) -> Result<PathBuf> {
 /// returned. Safe to repeat: a step already done (its file at the target, and gone from the source or put there by a
 /// later step) is skipped, and the one step a stop left whole at both ends has only its original taken away, so a plan
 /// interrupted by a crash can be finished.
-pub fn apply(plan: &[Step]) -> Result<()> {
+pub fn apply(_: &Turn, plan: &[Step]) -> Result<()> {
     let all: Vec<(PathBuf, PathBuf)> = plan.iter().map(|s| Ok((full(&s.from)?, full(&s.to)?))).collect::<Result<_>>()?;
     let done = |i: usize| {
         let (from, to) = &all[i];
@@ -107,7 +109,7 @@ pub fn apply(plan: &[Step]) -> Result<()> {
 
 /// What a plan stopped before any file reached its target left there: a hidden part, the folders made for it. A plan
 /// given up, so a Keep tried again finds the way free. Blocking.
-pub fn clear_parts(plan: &[Step]) {
+pub fn clear_parts(_: &Turn, plan: &[Step]) {
     for s in plan {
         if let Ok(to) = full(&s.to) {
             std::fs::remove_file(part_of(&to)).ok();
@@ -137,9 +139,9 @@ fn same_bytes(a: &Path, b: &Path) -> Result<bool> {
 }
 
 /// Undo `apply`: every file back where it came from.
-pub fn revert(plan: &[Step]) -> Result<()> {
+pub fn revert(turn: &Turn, plan: &[Step]) -> Result<()> {
     let back: Vec<Step> = plan.iter().rev().map(|s| Step { from: s.to.clone(), to: s.from.clone() }).collect();
-    apply(&back)
+    apply(turn, &back)
 }
 
 /// Make `dir` and any missing folders above it, each with the permission bits of the folder it is made in, so new
@@ -177,7 +179,7 @@ pub fn part_of(path: &Path) -> PathBuf {
 /// A file's new content, made by `fill` in `part_of(path)`, put in its place: a rename, so whatever stops this the file
 /// is whole, the old one or the new. Its owner and rights stay: where this account may not give a file away, its group
 /// and rights. What `fill` left goes on an error.
-pub fn replace_through_part(path: &Path, fill: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+pub fn replace_through_part(_: &Turn, path: &Path, fill: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
     let part = part_of(path);
     let done = (|| -> Result<()> {
         fill(&part)?;
@@ -206,7 +208,7 @@ thread_local! {
 /// A rename that never replaces what is at `to` (T11): where a file came there since it was looked for, it fails
 /// (`AlreadyExists`) and both stay. Linux's `renameat2(RENAME_NOREPLACE)`; where the file system does not know that flag,
 /// `link_into`. Across file systems it fails as a rename does (`CrossesDevices`). Blocking.
-pub fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::ffi::OsStrExt;
@@ -285,13 +287,13 @@ fn copy_across(from: &Path, to: &Path, remove: impl FnOnce(&Path) -> std::io::Re
 /// holding the original's bytes is a step done (a plan cut short, tried again), any other refuses the plan before a file is
 /// copied. A copy that fails takes away what this made, folders too. Which copies share the original's blocks (`shared`), in the
 /// plan's order. Blocking.
-pub fn copy(plan: &[Step]) -> Result<Vec<bool>> {
-    copy_told(plan, &|_| {})
+pub fn copy(turn: &Turn, plan: &[Step]) -> Result<Vec<bool>> {
+    copy_told(turn, plan, &|_| {})
 }
 
 /// `copy`, `told` how many of the plan's files are there after each one lands (RA8, RN's TU2: "1 of 24" … "24 of 24", the last
 /// before it returns).
-pub fn copy_told(plan: &[Step], told: &dyn Fn(usize)) -> Result<Vec<bool>> {
+pub fn copy_told(turn: &Turn, plan: &[Step], told: &dyn Fn(usize)) -> Result<Vec<bool>> {
     let all: Vec<(PathBuf, PathBuf)> = plan.iter().map(|s| Ok((full(&s.from)?, full(&s.to)?))).collect::<Result<_>>()?;
     let mut todo = Vec::new();
     for (from, to) in &all {
@@ -309,7 +311,7 @@ pub fn copy_told(plan: &[Step], told: &dyn Fn(usize)) -> Result<Vec<bool>> {
     let there = all.len() - todo.len();
     let mut made: Vec<&PathBuf> = Vec::new();
     for (from, to) in todo {
-        if let Err(e) = clone_file(from, to) {
+        if let Err(e) = clone_file(turn, from, to) {
             for to in made {
                 std::fs::remove_file(to).ok();
             }
@@ -331,8 +333,14 @@ pub fn copy_told(plan: &[Step], told: &dyn Fn(usize)) -> Result<Vec<bool>> {
 /// blocks), else byte by byte, into a hidden name beside its target, made sure of on disk, its modification time the original's,
 /// then renamed into place, its folder made sure of too. A read-only source copies (T13.1): the part, which takes the source's
 /// mode, is never opened to write. Its folders made like their neighbours. On any error what this made goes. Whether it shares
-/// the original's blocks, as the file system says (`shared`). Blocking.
-pub fn clone_file(from: &Path, to: &Path) -> Result<bool> {
+/// the original's blocks, as the file system says (`shared`). Blocking. In the one turn over the libraries' files: `clone_bytes`.
+pub fn clone_file(_: &Turn, from: &Path, to: &Path) -> Result<bool> {
+    clone_bytes(from, to)
+}
+
+/// `clone_file`'s copy itself. The share probe (`shares`) copies its own file by it alone, outside the turn: it writes only its
+/// own hidden folder, never a library's file, under its own lock.
+fn clone_bytes(from: &Path, to: &Path) -> Result<bool> {
     create_dirs_like_parent(to.parent().context("target has no folder")?)?;
     let part = part_of(to);
     let placed = (|| -> Result<()> {
@@ -443,7 +451,7 @@ thread_local! {
 }
 
 /// Whether a copy from folder `from` into folder `to` shares its blocks (C38), tried once with a small file of its own each way
-/// and kept for the server's life, as `mounts::writable` tries a write: a copy made between two libraries on one btrfs shares, and
+/// and kept for the server's life, as the one owner's probe tries a write: a copy made between two libraries on one btrfs shares, and
 /// costs no room (CP5). It works in a hidden folder of its own in each (`PROBE_DIR`) and leaves nothing behind. A folder not there
 /// is never made for it (T13.2): false, tried again once it is there. False where it cannot be tried. Blocking.
 pub fn shares(from: &Path, to: &Path) -> bool {
@@ -473,7 +481,7 @@ pub fn shares(from: &Path, to: &Path) -> bool {
     let tried = std::fs::create_dir(&source).is_ok()
         && std::fs::create_dir(&copy).is_ok()
         && std::fs::write(source.join(&name), vec![7u8; 64 << 10]).is_ok()
-        && clone_file(&source.join(&name), &copy.join(&name)).unwrap_or(false);
+        && clone_bytes(&source.join(&name), &copy.join(&name)).unwrap_or(false);
     #[cfg(any(test, feature = "test-utils"))]
     MID_PROBE.with(|h| {
         if let Some(f) = h.take() {
@@ -538,16 +546,16 @@ mod tests {
         let at = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
         std::fs::OpenOptions::new().write(true).open(music.join("A/Album/1.flac")).unwrap().set_modified(at).unwrap();
         let plan = [step(&music, "A/Album/1.flac", &own, "A/Album/1.flac"), step(&music, "A/Album/2.flac", &own, "A/Album/2.flac")];
-        assert_eq!(copy(&plan).unwrap().len(), 2);
+        assert_eq!(copy(&crate::turn::Turn::for_tests(), &plan).unwrap().len(), 2);
         assert_eq!(std::fs::read(own.join("A/Album/1.flac")).unwrap(), b"one");
         assert_eq!(std::fs::read(own.join("A/Album/2.flac")).unwrap(), b"two");
         assert_eq!(std::fs::metadata(own.join("A/Album/1.flac")).unwrap().modified().unwrap(), at, "the original's time");
         assert!(music.join("A/Album/1.flac").is_file(), "the original stays");
         assert_eq!(names_in(&own.join("A/Album")), ["1.flac", "2.flac"], "no hidden part left");
-        assert!(copy(&plan).is_ok(), "tried again: done already");
+        assert!(copy(&crate::turn::Turn::for_tests(), &plan).is_ok(), "tried again: done already");
         std::fs::write(own.join("A/Album/2.flac"), b"other").unwrap();
         std::fs::remove_file(own.join("A/Album/1.flac")).unwrap();
-        assert!(copy(&plan).is_err(), "another file there: refused");
+        assert!(copy(&crate::turn::Turn::for_tests(), &plan).is_err(), "another file there: refused");
         assert!(!own.join("A/Album/1.flac").exists(), "refused before a file was copied");
     }
 
@@ -567,7 +575,7 @@ mod tests {
         std::fs::create_dir_all(own.join("A")).unwrap();
         std::fs::write(music.join("A/1.flac"), b"copied").unwrap();
         std::fs::write(own.join("A/1.flac"), b"came meanwhile").unwrap();
-        let e = clone_file(&music.join("A/1.flac"), &own.join("A/1.flac")).unwrap_err();
+        let e = clone_file(&crate::turn::Turn::for_tests(), &music.join("A/1.flac"), &own.join("A/1.flac")).unwrap_err();
         assert!(format!("{e:#}").contains("exists"), "{e:#}");
         assert_eq!(std::fs::read(own.join("A/1.flac")).unwrap(), b"came meanwhile");
         assert_eq!(all_in(&own.join("A")), ["1.flac"], "no part left");
@@ -605,7 +613,7 @@ mod tests {
                 std::fs::write(&came, b"came meanwhile").unwrap();
             })))
         });
-        assert!(apply(&plan).is_err(), "refused");
+        assert!(apply(&crate::turn::Turn::for_tests(), &plan).is_err(), "refused");
         assert_eq!(std::fs::read(inc.join("X/1.flac")).unwrap(), b"one", "the first file back");
         assert_eq!(std::fs::read(inc.join("X/2.flac")).unwrap(), b"two");
         assert_eq!(std::fs::read(music.join("A/C/2.flac")).unwrap(), b"came meanwhile", "the file that came untouched");
@@ -649,7 +657,7 @@ mod tests {
                 let done = unsafe { libc::syscall(libc::SYS_setresuid, nobody, nobody, nobody) };
                 assert_eq!(done, 0, "another account: {}", std::io::Error::last_os_error());
             }
-            clone_file(&f, &t).map_err(|e| format!("{e:#}"))
+            clone_file(&crate::turn::Turn::for_tests(), &f, &t).map_err(|e| format!("{e:#}"))
         })
         .join()
         .unwrap();
@@ -694,7 +702,7 @@ mod tests {
     fn a_copy_that_cannot_share_says_so() {
         let (a, b) = (tmp(), tmp());
         std::fs::write(a.join("1.flac"), vec![1u8; 256 << 10]).unwrap();
-        assert!(!clone_file(&a.join("1.flac"), &b.join("1.flac")).unwrap(), "not shared");
+        assert!(!clone_file(&crate::turn::Turn::for_tests(), &a.join("1.flac"), &b.join("1.flac")).unwrap(), "not shared");
         assert!(!shared(&a.join("1.flac")), "nor the original");
         assert!(!shares(&a, &b), "the probe neither");
         assert!(names_in(&a) == ["1.flac"] && names_in(&b) == ["1.flac"], "the probe leaves nothing");
@@ -710,11 +718,11 @@ mod tests {
             step(&inc, "Air/Moon Safari (1998)/01 - Sexy Boy.flac", &music, "Air - Moon Safari (1998)/01 Air - Sexy Boy.flac"),
             step(&inc, "Air/Moon Safari (1998)/cover.jpg", &music, "Air - Moon Safari (1998)/cover.jpg"),
         ];
-        apply(&plan).unwrap();
+        apply(&crate::turn::Turn::for_tests(), &plan).unwrap();
         assert_eq!(std::fs::read(music.join("Air - Moon Safari (1998)/01 Air - Sexy Boy.flac")).unwrap(), b"a");
         assert!(!inc.join("Air").exists(), "album and artist folders left empty are removed");
         assert!(inc.exists(), "never the root");
-        revert(&plan).unwrap();
+        revert(&crate::turn::Turn::for_tests(), &plan).unwrap();
         assert_eq!(std::fs::read(inc.join("Air/Moon Safari (1998)/cover.jpg")).unwrap(), b"c");
         assert!(!music.join("Air - Moon Safari (1998)").exists());
         for d in [inc, music] {
@@ -731,7 +739,7 @@ mod tests {
         std::fs::create_dir_all(music.join("A")).unwrap();
         std::fs::write(music.join("A/2.flac"), b"mine").unwrap();
         let plan = vec![step(&inc, "A/1.flac", &music, "A/1.flac"), step(&inc, "A/2.flac", &music, "A/2.flac")];
-        assert!(apply(&plan).is_err());
+        assert!(apply(&crate::turn::Turn::for_tests(), &plan).is_err());
         assert!(inc.join("A/1.flac").exists() && !music.join("A/1.flac").exists(), "all or nothing");
         assert_eq!(std::fs::read(music.join("A/2.flac")).unwrap(), b"mine");
         for d in [inc, music] {
@@ -775,10 +783,10 @@ mod tests {
         std::fs::write(inc.join("A/1.flac"), b"1").unwrap();
         std::fs::write(inc.join("A/2.flac"), b"2").unwrap();
         let plan = vec![step(&inc, "A/1.flac", &music, "B/1.flac"), step(&inc, "A/2.flac", &music, "B/2.flac")];
-        apply(&plan).unwrap();
+        apply(&crate::turn::Turn::for_tests(), &plan).unwrap();
         assert_eq!(names_in(&music.join("B")), ["1.flac", "2.flac"]);
         assert!(!inc.join("A").exists());
-        revert(&plan).unwrap();
+        revert(&crate::turn::Turn::for_tests(), &plan).unwrap();
         assert_eq!(names_in(&inc.join("A")), ["1.flac", "2.flac"]);
         assert!(!music.join("B").exists());
         for d in [inc, music] {
@@ -834,7 +842,7 @@ mod tests {
         std::fs::create_dir_all(music.join("B")).unwrap();
         std::fs::write(music.join("B/1.flac"), b"1").unwrap();
         let plan = vec![step(&inc, "A/1.flac", &music, "B/1.flac"), step(&inc, "A/2.flac", &music, "B/2.flac")];
-        apply(&plan).unwrap();
+        apply(&crate::turn::Turn::for_tests(), &plan).unwrap();
         assert!(!inc.join("A").exists(), "the album left whole");
         assert_eq!(names_in(&music.join("B")), ["1.flac", "2.flac"]);
         for d in [inc, music] {
@@ -853,7 +861,7 @@ mod tests {
         std::fs::write(music.join("B/1.flac"), b"1").unwrap();
         std::fs::write(music.join("B/2.flac"), b"another file").unwrap();
         let plan = vec![step(&inc, "A/1.flac", &music, "B/1.flac"), step(&inc, "A/2.flac", &music, "B/2.flac")];
-        assert!(format!("{:#}", apply(&plan).unwrap_err()).contains("exists already"));
+        assert!(format!("{:#}", apply(&crate::turn::Turn::for_tests(), &plan).unwrap_err()).contains("exists already"));
         assert_eq!(names_in(&inc.join("A")), ["1.flac", "2.flac"], "all or nothing");
         assert_eq!(std::fs::read(music.join("B/2.flac")).unwrap(), b"another file");
         for d in [inc, music] {
@@ -871,7 +879,7 @@ mod tests {
         std::fs::create_dir_all(music.join("B")).unwrap();
         std::fs::write(music.join("B/2.flac"), b"2").unwrap();
         let plan = vec![step(&inc, "A/1.flac", &music, "B/1.flac"), step(&inc, "A/2.flac", &music, "B/2.flac")];
-        assert!(format!("{:#}", apply(&plan).unwrap_err()).contains("exists already"));
+        assert!(format!("{:#}", apply(&crate::turn::Turn::for_tests(), &plan).unwrap_err()).contains("exists already"));
         assert_eq!(names_in(&inc.join("A")), ["1.flac", "2.flac"], "nothing moved");
         assert_eq!(names_in(&music.join("B")), ["2.flac"]);
         for d in [inc, music] {
@@ -890,7 +898,7 @@ mod tests {
         // A file where the second one's folder should be: the look before moving does not see it, the move fails.
         std::fs::write(music.join("C"), b"a file").unwrap();
         let plan = vec![step(&inc, "A/1.flac", &music, "B/1.flac"), step(&inc, "A/2.flac", &music, "C/2.flac")];
-        apply(&plan).unwrap_err();
+        apply(&crate::turn::Turn::for_tests(), &plan).unwrap_err();
         assert_eq!(names_in(&inc.join("A")), ["1.flac", "2.flac"], "no part left beside it");
         assert_eq!(std::fs::read(inc.join("A/1.flac")).unwrap(), b"1", "the original stands");
         assert_eq!(std::fs::read(music.join("B/1.flac")).unwrap(), b"1", "and so does what stood at its target");
@@ -911,10 +919,10 @@ mod tests {
         std::fs::write(music.join("B/1.flac"), b"1").unwrap();
         let plan: Vec<Step> = ["1", "2", "3"].map(|n| step(&inc, &format!("A/{n}.flac"), &music, &format!("B/{n}.flac"))).to_vec();
         // The repeat's first step finished and a stop in its second: as `apply` leaves it, the first original already gone.
-        apply(&plan[..1]).unwrap();
+        apply(&crate::turn::Turn::for_tests(), &plan[..1]).unwrap();
         std::fs::write(music.join("B/2.flac"), b"2").unwrap();
         assert_eq!(names_in(&inc.join("A")), ["2.flac", "3.flac"]);
-        apply(&plan).unwrap();
+        apply(&crate::turn::Turn::for_tests(), &plan).unwrap();
         assert!(!inc.join("A").exists());
         assert_eq!(names_in(&music.join("B")), ["1.flac", "2.flac", "3.flac"]);
         for d in [inc, music] {
@@ -932,8 +940,8 @@ mod tests {
         std::fs::write(music.join("X/01.flac"), b"same").unwrap();
         let plan = vec![step(&music, "X/01.flac", &inc, ".cratarr-trash/100/X/01.flac"), step(&inc, "A/1.flac", &music, "X/01.flac")];
         // Twice: the repeat finds the file at both ends of the first step, and the second step's target is its source.
-        apply(&plan).unwrap();
-        apply(&plan).unwrap();
+        apply(&crate::turn::Turn::for_tests(), &plan).unwrap();
+        apply(&crate::turn::Turn::for_tests(), &plan).unwrap();
         assert_eq!(std::fs::read(inc.join(".cratarr-trash/100/X/01.flac")).unwrap(), b"same");
         assert_eq!(std::fs::read(music.join("X/01.flac")).unwrap(), b"same");
         assert!(!inc.join("A").exists());
@@ -951,7 +959,7 @@ mod tests {
         // A file where the second one's folder should be: the look before moving does not see it, the move fails.
         std::fs::write(music.join("C"), b"a file").unwrap();
         let plan = vec![step(&inc, "A/1.flac", &music, "New/Album/1.flac"), step(&inc, "A/2.flac", &music, "C/2.flac")];
-        apply(&plan).unwrap_err();
+        apply(&crate::turn::Turn::for_tests(), &plan).unwrap_err();
         assert!(!music.join("New").exists(), "a folder left would refuse every retry");
         assert_eq!(std::fs::read(inc.join("A/1.flac")).unwrap(), b"1", "the first went back");
         assert_eq!(std::fs::read(inc.join("A/2.flac")).unwrap(), b"2");
@@ -967,7 +975,7 @@ mod tests {
         std::fs::write(part_of(&music.join("New/Album/1.flac")), b"so").unwrap();
         std::fs::create_dir_all(music.join("Kept")).unwrap();
         std::fs::write(music.join("Kept/other.flac"), b"not this plan's").unwrap();
-        clear_parts(&[step(&inc, "A/1.flac", &music, "New/Album/1.flac"), step(&inc, "A/2.flac", &music, "Kept/2.flac")]);
+        clear_parts(&crate::turn::Turn::for_tests(), &[step(&inc, "A/1.flac", &music, "New/Album/1.flac"), step(&inc, "A/2.flac", &music, "Kept/2.flac")]);
         assert!(!music.join("New").exists());
         assert_eq!(names_in(&music.join("Kept")), ["other.flac"]);
         for d in [inc, music] {
@@ -985,11 +993,11 @@ mod tests {
         // A crash after the first file: finishing it moves only the rest.
         std::fs::create_dir_all(music.join("B")).unwrap();
         std::fs::rename(inc.join("A/1.flac"), music.join("B/1.flac")).unwrap();
-        apply(&plan).unwrap();
-        apply(&plan).unwrap();
+        apply(&crate::turn::Turn::for_tests(), &plan).unwrap();
+        apply(&crate::turn::Turn::for_tests(), &plan).unwrap();
         assert!(music.join("B/2.flac").exists() && !inc.join("A").exists());
-        revert(&plan).unwrap();
-        revert(&plan).unwrap();
+        revert(&crate::turn::Turn::for_tests(), &plan).unwrap();
+        revert(&crate::turn::Turn::for_tests(), &plan).unwrap();
         assert_eq!(std::fs::read(inc.join("A/2.flac")).unwrap(), b"2");
         for d in [inc, music] {
             std::fs::remove_dir_all(d).ok();
@@ -1000,8 +1008,8 @@ mod tests {
     fn paths_must_stay_inside_and_out_of_hidden_folders() {
         let r = tmp();
         for bad in ["../x", "/etc/passwd", ".cratarr-trash/x/A", ".cratarr-trash/1", ".cratarr-trash/1/.h/A", ".cratarr-convert/x", ".backups/A", "A/../../x", ""] {
-            assert!(apply(&[step(&r, bad, &r, "ok")]).is_err(), "{bad}");
-            assert!(apply(&[step(&r, "ok", &r, bad)]).is_err(), "{bad}");
+            assert!(apply(&crate::turn::Turn::for_tests(), &[step(&r, bad, &r, "ok")]).is_err(), "{bad}");
+            assert!(apply(&crate::turn::Turn::for_tests(), &[step(&r, "ok", &r, bad)]).is_err(), "{bad}");
         }
         std::fs::remove_dir_all(r).ok();
     }
@@ -1014,16 +1022,16 @@ mod tests {
         std::fs::write(inc.join("A/1.flac"), b"new").unwrap();
         std::fs::write(music.join("X/01.flac"), b"old").unwrap();
         let plan = vec![step(&music, "X/01.flac", &inc, ".cratarr-trash/100/X/01.flac"), step(&inc, "A/1.flac", &music, "X/01.flac")];
-        apply(&plan).unwrap();
-        apply(&plan).unwrap();
+        apply(&crate::turn::Turn::for_tests(), &plan).unwrap();
+        apply(&crate::turn::Turn::for_tests(), &plan).unwrap();
         assert_eq!(std::fs::read(music.join("X/01.flac")).unwrap(), b"new");
         assert_eq!(std::fs::read(inc.join(".cratarr-trash/100/X/01.flac")).unwrap(), b"old");
-        revert(&plan).unwrap();
-        revert(&plan).unwrap();
+        revert(&crate::turn::Turn::for_tests(), &plan).unwrap();
+        revert(&crate::turn::Turn::for_tests(), &plan).unwrap();
         assert_eq!(std::fs::read(music.join("X/01.flac")).unwrap(), b"old");
         assert_eq!(std::fs::read(inc.join("A/1.flac")).unwrap(), b"new");
         // Without the earlier step the same target is refused.
-        assert!(apply(&plan[1..]).is_err());
+        assert!(apply(&crate::turn::Turn::for_tests(), &plan[1..]).is_err());
         for d in [inc, music] {
             std::fs::remove_dir_all(d).ok();
         }

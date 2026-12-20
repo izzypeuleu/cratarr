@@ -23,8 +23,11 @@
   import ExcludedSheet from './ExcludedSheet.svelte';
   import { askIfMany, fewAtATime } from './many.svelte';
   import { plural } from './insights.svelte';
+  import { recordByline } from './recordByline';
   import { recordsWord } from './recordTypeRules';
-  import { listShows, matchLine, shelfWords, type Matched } from './search';
+  import { listShows, matchLine, nameRank, shelfWords, words, type Matched } from './search';
+  import { bestFirst } from './bestMatch';
+  import { placeSearchedOrder } from './lists';
   import { keepWhile } from './keepWhile.svelte';
   import Asking from './Asking.svelte';
   import Notice from './Notice.svelte';
@@ -53,7 +56,7 @@
   import { prefs, type AlbumLayout } from './prefs.svelte';
   import type { RecordOrderKey } from './generated/RecordOrderKey';
   import CardChip from './CardChip.svelte';
-  import { cardOf, type CardLayout } from './cardLayout';
+  import { cardOf, drawn, type CardLayout, type CoverZones, type Spot } from './cardLayout';
   import { clockText } from './remote.svelte';
   import { playing as nowPlaying } from './remote.svelte';
   import Row from './Row.svelte';
@@ -65,6 +68,8 @@
   import type { Cell } from './Row.svelte';
   import { headCells as headCellsOf, headSort, type Order } from './columnHead';
   import { columnOrder, fit } from './columns.svelte';
+  import { errorWords } from './said';
+  import { shownLine } from './pageLog';
 
   let {
     sources,
@@ -79,6 +84,7 @@
     unfiltered = null,
     explain = null,
     kind = 'library',
+    place,
   }: {
     sources: ShelfSource[];
     /** Said for a server without albums. */
@@ -103,6 +109,8 @@
     explain?: (() => Promise<ListBlocked | null>) | null;
     /** Its kind of list (the filter's), for the causes' chips. */
     kind?: string;
+    /** Its place in the lists (lists.json): the Library's offers Best match while words are typed (0.19.8). */
+    place?: string;
   } = $props();
   const playOf = (s: ShelfSource, a: ListedAlbum) => (onplay ? onplay(s, a) : playListedAlbum(s.id, a));
 
@@ -200,7 +208,7 @@
           deepFor = q;
           deepFailed = null;
         },
-        (e) => !gone && (deepFailed = { q, text: e instanceof Error ? e.message : 'Unexpected error' }),
+        (e) => !gone && (deepFailed = { q, text: errorWords(e, 'The search through tracks could not be asked') }),
       );
     }, 250);
     return () => {
@@ -212,8 +220,8 @@
   const deepOf = (s: ShelfSource, a: ListedAlbum) => (pageView.query.trim() ? deep.get(albumSubject(s.id, a.id)) : undefined);
   // Whatever its line shows, the words find (`shelfWords`, SCENARIOS-PF PF.5), and the server's hits by a track.
   const matches = (s: ShelfSource, a: ListedAlbum) => matchesSearch(...shelfWords(a)) || !!deepOf(s, a);
-  /** Its second line: a classical record's performers (0.10: conductor, orchestra, soloists), else its artist. */
-  const byline = (a: ListedAlbum) => (a.performers?.length ? a.performers.join(' · ') : (a.artist ?? 'Unknown artist'));
+  /** Its second line: its artist, then a classical record's performers (lib/recordByline). */
+  const byline = (a: ListedAlbum) => recordByline(a);
   // The libraries switched off in the filter leave their albums out; the pill's funnel says so while one is.
   $effect(() => {
     pageView.narrowed = sources.some((s) => (s.libraries ?? []).some((l) => !libraryShown(s.id, l)));
@@ -247,15 +255,36 @@
       tracks: (x, y) => x.tracks - y.tracks || byArtist(x, y) || byTitle(x, y),
       // Not known (null) below every known one, whichever way round.
       length: (x, y) => (x.duration_secs ?? -1) - (y.duration_secs ?? -1) || byArtist(x, y) || byTitle(x, y),
+      // Best match is the words' (`ranked`, below), never a saved one; were it kept, by artist.
+      bestMatch: (x, y) => byArtist(x, y) || byTitle(x, y),
     };
   };
+  // Best match (0.19.8; the owner: the Library's records only): while words are typed, the records found in how well their
+  // name matches them (lib/bestMatch), the order chosen between equals; another order picked meanwhile holds until the
+  // words are cleared, and then the order chosen is back.
+  const searched = $derived(place ? placeSearchedOrder<RecordOrderKey>(place) : null);
+  let pickedOver = $state(false);
+  $effect(() => {
+    if (!pageView.query.trim()) pickedOver = false;
+  });
+  const typed = $derived(searched && !pickedOver ? words(pageView.query) : []);
+  const ranked = $derived(typed.length > 0);
   const found = $derived(
     sources.map((s) => {
       const on = shownIn(s.id);
-      const albums = s.albums.filter((a) => recordOn(a, on) && matches(s, a)).map((a) => heardAs(a, s.library_info, on)).sort(compareIn(s.id)[order]);
+      const cmp = compareIn(s.id)[order];
+      const albums = s.albums.filter((a) => recordOn(a, on) && matches(s, a)).map((a) => heardAs(a, s.library_info, on));
+      if (ranked) return { s, albums: bestFirst(albums, typed, (a) => nameRank(a.title, typed), down ? (x, y) => cmp(y, x) : cmp) };
+      albums.sort(cmp);
       return { s, albums: down ? albums.reverse() : albums };
     }),
   );
+  /** The list header's orders and choice: Best match first while it ranks. */
+  const headFields = $derived(searched && pageView.query.trim() ? [searched, ...ALBUM_ORDERS] : ALBUM_ORDERS);
+  const pickOrder = (key: RecordOrderKey) => {
+    pickedOver = !!pageView.query.trim() && key !== 'bestMatch';
+    if (key !== 'bestMatch') order = key;
+  };
   // Searching, the server's finds not in yet and the browser's own none: the last list stays (the owner, 2026-10-25: the
   // list and its header went and came back with the albums found by a track), then the loader (lib/loader, the one rule).
   const pending = $derived(!!pageView.query.trim() && deepFor !== pageView.query.trim() && deepFailed?.q !== pageView.query.trim());
@@ -562,7 +591,7 @@
     {#if !s.supported}
       <p class="empty">{s.label} can't list records.</p>
     {:else if s.error && s.albums.length === 0}
-      <p class="error" role="alert">{s.error}</p>
+      <p class="error" role="alert" {@attach shownLine(s.error, 'AlbumShelf')}>{s.error}</p>
     {:else if listShows(albums.length, pageView.query, deepFor, deepFailed?.q) === 'asking'}
       <!-- Searching: the server's finds not in yet, so nothing said before the answer (lib/search listShows). -->
       <Asking now={kept.loader} room="page" />
@@ -578,9 +607,9 @@
       {:else if !pageView.none}<p class="empty">{pageView.query.trim() ? 'No records match.' : 'None in the libraries switched on match.'}</p>{/if}
     {:else}
       <ListHead
-        fields={ALBUM_ORDERS}
-        bind:value={order}
-        bind:down
+        fields={headFields}
+        bind:value={() => (ranked ? 'bestMatch' : order), pickOrder}
+        bind:down={() => (ranked ? false : down), (d) => ranked || (down = d)}
         count={`${howMany(albums.length, recordsWord(albums.map((a) => a.type)))}${countMore ? ` · ${countMore}` : ''}`}
         selecting={!!selecting}
         onselect={() => (selecting ? (selecting = null) : startSelect())}
@@ -742,9 +771,9 @@
   <span class="art"><Cover src={albumCoverUrl(s.id, a.id)} /></span>
 {/snippet}
 
-<!-- A row's cover (the owner, 2026-10-27): a tap on it opens the album, as on the rest of the row; Play in its upper
-     right corner alone plays (lib/CoverPlay), and it dims with the ring while it opens, when that takes long. -->
-{#snippet playCover(s: ShelfSource, a: ListedAlbum, chips: readonly string[] = ['play'])}
+<!-- A row's cover (the owner, 2026-10-27): a tap on it opens the album, as on the rest of the row; Play alone plays (lib/CoverPlay),
+     in its upper right corner where the card puts it nowhere else, and it dims with the ring while it opens, when that takes long. -->
+{#snippet playCover(s: ShelfSource, a: ListedAlbum, chips: CoverZones = { upperRight: 'play' })}
   {#if selecting}
     <button class="cover plays" aria-label="Select {a.title}" title="Select" onclick={() => tick(s, a)}>{@render cover(s, a)}</button>
   {:else}
@@ -769,16 +798,20 @@
   {/each}
 {/snippet}
 
-<!-- What a card puts on the cover: its play button, its heart. -->
-{#snippet coverChips(s: ShelfSource, a: ListedAlbum, chips: readonly string[] = card.cover, small = false)}
-  {#if chips.includes('play')}{@render play(s, a, small)}{/if}
-  {#if chips.includes('heart') && isFavorite(s.id, a.id)}<span class="cover-heart" role="img" aria-label="Favourite">♥</span>{/if}
+<!-- What a card puts on the cover, each in its zone (lib/cardLayout's drawn: the middle alone while it holds one, #9): its play
+     button, its heart (drawn as Play is, a mark: the owner, 2026-12-14). -->
+{#snippet coverChips(s: ShelfSource, a: ListedAlbum, chips: CoverZones = card.cover, small = false)}
+  {#each drawn(chips) as [at, id] (at)}
+    {#if id === 'play'}{@render play(s, a, small, at)}{/if}
+    {#if id === 'heart' && isFavorite(s.id, a.id)}<span class="cover-heart" class:small data-at={at} role="img" aria-label="Favourite"><Icon name="heart" size={small ? 13 : 17} /></span>{/if}
+  {/each}
 {/snippet}
 
-<!-- Play, in the cover's upper right corner (lib/CoverPlay): the only thing on a cover that plays. Gone where nothing of it can. -->
-{#snippet play(s: ShelfSource, a: ListedAlbum, small = false)}
+<!-- Play, in its zone of the cover (lib/CoverPlay; the upper right unless the card puts it elsewhere): the only thing on a cover that
+     plays. Gone where nothing of it can. -->
+{#snippet play(s: ShelfSource, a: ListedAlbum, small = false, at: Spot = 'upperRight')}
   {#if !albumAway(s.id, a.id)}
-    <CoverPlay label={a.title} album={a.id} {small} busy={albumPlay.starting === a.id} disabled={albumPlay.starting !== null} onplay={() => playOf(s, a)} />
+    <CoverPlay label={a.title} album={a.id} {small} {at} busy={albumPlay.starting === a.id} disabled={albumPlay.starting !== null} onplay={() => playOf(s, a)} />
   {/if}
 {/snippet}
 
@@ -1001,15 +1034,89 @@
   }
 
 
-  /* A card's heart on its cover (APP-2): its lower left corner, as the play button has the upper right. */
+  /* A card's heart on its cover (APP-2): its lower left corner, as the play button has the upper right; drawn as Play is
+     (lib/CoverPlay), the accent's circle with a dark heart, a mark that a tap goes through (the owner, 2026-12-14). */
   .cover-heart {
     position: absolute;
-    left: 4px;
-    bottom: 2px;
-    color: var(--accent-ink);
-    font-size: 14px;
-    text-shadow: 0 0 3px rgba(0, 0, 0, 0.6);
+    left: 6px;
+    bottom: 6px;
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    background: var(--accent);
+    color: var(--accent-text);
+    box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
     pointer-events: none;
+  }
+
+  .cover-heart.small {
+    left: 3px;
+    bottom: 3px;
+    width: 22px;
+    height: 22px;
+  }
+
+  .cover-heart :global(svg) {
+    fill: currentColor;
+  }
+
+  /* Its zone on the card (lib/cardLayout, #9), where Play would be in it (lib/CoverPlay): the lower left unless the card puts it
+     elsewhere; the middle larger. */
+  .cover-heart[data-at='upperLeft'] {
+    top: 6px;
+    bottom: auto;
+  }
+
+  .cover-heart[data-at='upperRight'] {
+    top: 6px;
+    right: 6px;
+    bottom: auto;
+    left: auto;
+  }
+
+  .cover-heart[data-at='lowerRight'] {
+    right: 6px;
+    left: auto;
+  }
+
+  .cover-heart.small[data-at='upperLeft'] {
+    top: 3px;
+  }
+
+  .cover-heart.small[data-at='upperRight'] {
+    top: 3px;
+    right: 3px;
+  }
+
+  .cover-heart.small[data-at='lowerRight'] {
+    right: 3px;
+  }
+
+  .cover-heart[data-at='middle'] {
+    top: 50%;
+    bottom: auto;
+    left: 50%;
+    width: 48px;
+    height: 48px;
+    transform: translate(-50%, -50%);
+  }
+
+  .cover-heart.small[data-at='middle'] {
+    width: 32px;
+    height: 32px;
+  }
+
+  .cover-heart[data-at='middle'] :global(svg) {
+    width: 26px;
+    height: 26px;
+  }
+
+  .cover-heart.small[data-at='middle'] :global(svg) {
+    width: 18px;
+    height: 18px;
   }
 
   ul.rows li.playing,

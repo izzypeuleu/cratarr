@@ -3,4 +3,4 @@
 /**
  * How an axis is chosen from in the builder.
  */
-export type AxisKind = "yes_no" | "values" | "membership" | "range" | "like";
+export type AxisKind = "yes_no" | "values" | "membership" | "range" | "like" | "text";

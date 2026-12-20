@@ -12,6 +12,7 @@
   import { me } from './me.svelte';
   import Notice from './Notice.svelte';
   import SectionHead from './SectionHead.svelte';
+  import { errorWords } from './said';
 
   /** At most this many rows. */
   const MOST = 4;
@@ -44,7 +45,7 @@
       },
       (e) => {
         if (gone) return;
-        error = e instanceof Error ? e.message : 'Unexpected error';
+        error = errorWords(e, "The status couldn't be read.");
         onsettled?.();
       },
     );

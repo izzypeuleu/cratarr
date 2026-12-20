@@ -121,6 +121,56 @@ fn present_in(db: &Connection, holder: i64) -> Result<BTreeMap<i64, Vec<Present>
     Ok(folders)
 }
 
+/// The records `Catalogue::confirm_paired` judges (AC1-AC11): these; those holding these tracks (a build's copies); every record
+/// holding a search hit (0.19.9's first start).
+#[derive(Debug, Clone, Copy)]
+pub enum ConfirmOver<'a> {
+    Records(&'a [i64]),
+    Tracks(&'a [i64]),
+    Every,
+}
+
+/// `Catalogue::confirm_paired` for one record on the caller's connection (AC1-AC11): of each source it holds search hits of and no
+/// sure reference (AC7), the hits whose lists it keeps are judged together against its sure copies (`search_hits_confirmed`, AC6),
+/// and every search hit of that source takes the answer, a master or a group with its release (AC1, AC2); one with no list judges
+/// nothing (AC5). No sure copy in reach is no evidence: nothing changes (AC9). A hand's reference is never read nor touched (AC10).
+/// How many references changed.
+fn confirm_paired_in(tx: &Connection, record: i64, sure: &dyn Fn(FolderKey) -> bool) -> Result<usize> {
+    let subject = cratarr_library::ids::record(record);
+    let refs: Vec<(String, String, String, String)> = tx
+        .prepare_cached("SELECT source, kind, value, how FROM \"references\" WHERE subject = ?1")?
+        .query_map([&subject], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let searched: BTreeSet<&str> = refs.iter().filter(|r| r.3 == "search").map(|r| r.0.as_str()).collect();
+    if searched.is_empty() {
+        return Ok(0);
+    }
+    let copies: Vec<Vec<cratarr_domain::facts::Present>> =
+        present_in(tx, record)?.into_iter().filter(|(folder, _)| sure(FolderKey::of_row(*folder))).map(|(_, files)| sides(&files)).collect();
+    if copies.is_empty() {
+        return Ok(0);
+    }
+    let copies: Vec<&[cratarr_domain::facts::Present]> = copies.iter().map(Vec::as_slice).collect();
+    let lists = super::lists::lists_in(tx, record)?;
+    let mut changed = 0;
+    for source in searched {
+        if refs.iter().any(|r| r.0 == source && r.3 != "search") {
+            continue;
+        }
+        let hit = |l: &List| refs.iter().any(|r| r.0 == source && r.3 == "search" && r.1 == l.reference.kind && r.2 == l.reference.value);
+        let hits: Vec<&[cratarr_domain::facts::RefTrack]> =
+            lists.iter().filter(|l| l.reference.source == source && !l.tracks.is_empty() && hit(l)).map(|l| l.tracks.as_slice()).collect();
+        if hits.is_empty() {
+            continue;
+        }
+        let confirmed = cratarr_domain::facts::search_hits_confirmed(&hits, &copies);
+        changed += tx
+            .prepare_cached("UPDATE \"references\" SET confirmed = ?3 WHERE subject = ?1 AND source = ?2 AND how = 'search' AND confirmed IS NOT ?3")?
+            .execute(params![subject, source, confirmed])?;
+    }
+    Ok(changed)
+}
+
 /// `Catalogue::copy_files` on the caller's connection.
 pub fn copy_files_in(db: &Connection, record: i64) -> Result<BTreeMap<i64, Vec<cratarr_domain::facts::Present>>> {
     Ok(present_in(db, record)?.into_iter().map(|(folder, files)| (folder, sides(&files))).collect())
@@ -146,7 +196,8 @@ pub fn held_in(db: &Connection, asked: &[(i64, i64)], library: &dyn Fn(i64) -> L
         }
         let folders = present_in(db, holder)?;
         // A guess today's pairing confirms is none (RV-22): a copy in a main library or own music, never an Incoming arrival not
-        // yet added (C15), whose files and the list pair one for one, both ways. Worked out at each read, never stored.
+        // yet added (C15), whose files and the list pair one for one, both ways. The rule stores it (`confirm_paired`, AC1-AC11);
+        // read here too, so a read between a list's keeping and the rule's pass agrees with it.
         let sure = |folder: FolderKey| matches!(library(folder.number()), Library::Main | Library::Own(_));
         let mut confirmed = Vec::new();
         for list in lists.iter_mut().filter(|l| l.guessed) {
@@ -229,6 +280,36 @@ impl Catalogue {
             Ok((read, copies))
         };
         read(&mut *self.reader()?)
+    }
+
+    /// The search hits the rule confirms, and those it lets go of (SCENARIOS-RV AC1-AC11), for the records `over` names, each folder's
+    /// library by `kinds`. How many references changed. Blocking.
+    pub fn confirm_paired(&self, over: ConfirmOver<'_>, kinds: &[(i64, crate::settings::LibraryKind)]) -> Result<usize> {
+        // SE2: the records' tables written here, made as the records.
+        let _discography = cratarr_core::db::owned::acting::<cratarr_discography::Mark>();
+        // A sure copy is a main library's or own music's, never an Incoming arrival's nor a parked library's (AC3, C15).
+        let sure = |folder: FolderKey| crate::serve::library::kind_in(kinds, folder).0 != crate::settings::LibraryKind::Incoming;
+        self.store.write_blocking(|tx| {
+            let records: BTreeSet<i64> = match over {
+                ConfirmOver::Records(records) => records.iter().copied().collect(),
+                ConfirmOver::Tracks(tracks) => {
+                    let mut st = tx.prepare_cached("SELECT record FROM tracks WHERE id = ?1 AND record IS NOT NULL")?;
+                    let mut out = BTreeSet::new();
+                    for track in tracks {
+                        out.extend(st.query_row([track], |r| r.get::<_, i64>(0)).optional()?);
+                    }
+                    out
+                }
+                ConfirmOver::Every => tx
+                    .prepare_cached("SELECT DISTINCT subject FROM \"references\" WHERE how = 'search'")?
+                    .query_map([], |r| r.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?
+                    .iter()
+                    .filter_map(|subject| cratarr_library::ids::record_number(subject))
+                    .collect(),
+            };
+            records.into_iter().map(|record| confirm_paired_in(tx, record, &sure)).sum::<Result<usize>>()
+        })
     }
 
     /// As `copies_of`, for records asked as (the record, its holder): the holder's copies (the record whose files they are, R13),
@@ -513,6 +594,97 @@ mod tests {
             let t = track(cat, record, n);
             file(cat, folder, &format!("r{record}/{folder}/{n:02}.flac"), t, n, title, ms.unwrap());
         }
+    }
+
+    /// A record's references as (source, kind, value, how, confirmed), in that order.
+    fn refs(cat: &Catalogue, record: i64) -> Vec<(String, String, String, String, bool)> {
+        let db = cat.db();
+        let mut st = db.prepare("SELECT source, kind, value, how, confirmed FROM \"references\" WHERE subject = ?1 ORDER BY source, kind, value").unwrap();
+        st.query_map([cratarr_library::ids::record(record)], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).unwrap().map(Result::unwrap).collect()
+    }
+
+    fn hit(cat: &Catalogue, record: i64, source: &str, kind: &str, value: &str, how: &str, confirmed: bool) {
+        cat.db()
+            .execute(
+                "INSERT INTO \"references\" (subject, source, kind, value, at, how, confirmed) VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6)",
+                params![cratarr_library::ids::record(record), source, kind, value, how, confirmed],
+            )
+            .unwrap();
+    }
+
+    fn listed(cat: &Catalogue, record: i64, source: &str, kind: &str, value: &str, tracks: &[(u32, u32, String, Option<i64>)]) {
+        let tracks: Vec<cratarr_domain::facts::RefTrack> = tracks
+            .iter()
+            .map(|(disc, position, title, ms)| cratarr_domain::facts::RefTrack { side: None, disc: *disc, position: *position, title: title.clone(), length_ms: *ms, recording: None })
+            .collect();
+        cat.keep_list(record, &cratarr_domain::facts::Reference::new(source, kind, value), &tracks, 1).unwrap();
+    }
+
+    fn flags(cat: &Catalogue, record: i64) -> Vec<(String, bool)> {
+        refs(cat, record).into_iter().map(|(_, kind, value, how, confirmed)| (format!("{kind}:{value}:{how}"), confirmed)).collect()
+    }
+
+    /// SCENARIOS-RV AC1-AC11 (the owner: confirm where all concurs, drop back when the files stop matching, a human's word never
+    /// undone): the rule stores a search hit's confirmation where one source's hits all pair with one sure copy, lets go of it
+    /// where a sure copy is there and they no longer do, and leaves it where no sure copy is in reach. It never reads or touches a
+    /// hand's reference, and That's it writes one. Red first: the skeleton changes nothing.
+    #[test]
+    fn search_hits_are_confirmed_and_let_go_by_the_rule() {
+        use crate::settings::LibraryKind::{Incoming, Main, Own};
+        let kinds = [(MUSIC, Main), (IN, Incoming), (OWN_A, Own), (MORE, Main)];
+        let cat = catalogue();
+        let ten = night_ferry();
+        let longer: Vec<(u32, u32, String, Option<i64>)> = ten.iter().map(|(d, p, t, ms)| (*d, *p, t.clone(), ms.map(|ms| ms + 60_000))).collect();
+        // AC1: a Discogs release found by name, its list pairing with Music's copy, and its master: both confirmed.
+        let found = record(&cat, "Night Ferry");
+        copy_of(&cat, found, MUSIC, &ten, 1..=10);
+        hit(&cat, found, "discogs", "master", "M1", "search", false);
+        hit(&cat, found, "discogs", "release", "D1", "search", false);
+        listed(&cat, found, "discogs", "release", "D1", &ten);
+        // AC3: one pairing with an Incoming arrival alone.
+        let arrived = record(&cat, "Night Ferry (Incoming)");
+        copy_of(&cat, arrived, IN, &ten, 1..=10);
+        hit(&cat, arrived, "musicbrainz", "release", "R3", "search", false);
+        listed(&cat, arrived, "musicbrainz", "release", "R3", &ten);
+        // AC6: two MusicBrainz hits, each pairing with another sure copy: they don't concur.
+        let two = record(&cat, "Night Ferry (two)");
+        copy_of(&cat, two, MUSIC, &ten, 1..=10);
+        copy_of(&cat, two, MORE, &longer, 1..=10);
+        hit(&cat, two, "musicbrainz", "release", "R6a", "search", false);
+        hit(&cat, two, "musicbrainz", "release", "R6b", "search", false);
+        listed(&cat, two, "musicbrainz", "release", "R6a", &ten);
+        listed(&cat, two, "musicbrainz", "release", "R6b", &longer);
+        // AC7: a source the files name already: its search hit left alone.
+        let named = record(&cat, "Night Ferry (named)");
+        copy_of(&cat, named, OWN_A, &ten, 1..=10);
+        hit(&cat, named, "musicbrainz", "release", "R7", "search", false);
+        hit(&cat, named, "musicbrainz", "release-group", "G7", "files", false);
+        listed(&cat, named, "musicbrainz", "release", "R7", &ten);
+        // AC9's no evidence: a confirmation whose only copy lies in a parked library stays.
+        let parked = record(&cat, "Night Ferry (parked)");
+        copy_of(&cat, parked, PARKED, &longer, 1..=10);
+        hit(&cat, parked, "musicbrainz", "release", "R9", "search", true);
+        listed(&cat, parked, "musicbrainz", "release", "R9", &ten);
+
+        assert_eq!(cat.confirm_paired(ConfirmOver::Every, &kinds).unwrap(), 2, "AC1's two");
+        assert_eq!(flags(&cat, found), [("master:M1:search".to_string(), true), ("release:D1:search".to_string(), true)], "AC1: the master follows its release");
+        assert_eq!(flags(&cat, arrived), [("release:R3:search".to_string(), false)], "AC3");
+        assert_eq!(flags(&cat, two), [("release:R6a:search".to_string(), false), ("release:R6b:search".to_string(), false)], "AC6");
+        assert_eq!(flags(&cat, named), [("release:R7:search".to_string(), false), ("release-group:G7:files".to_string(), false)], "AC7");
+        assert_eq!(flags(&cat, parked), [("release:R9:search".to_string(), true)], "AC9: no sure copy in reach, no evidence");
+        assert_eq!(cat.confirm_paired(ConfirmOver::Every, &kinds).unwrap(), 0, "AC8: again, nothing changes");
+
+        // AC9: Music's copy retagged to another pressing's lengths: the rule's confirmation drops back.
+        cat.db().execute("UPDATE files SET duration_ms = duration_ms + 60000 WHERE track IN (SELECT id FROM tracks WHERE record = ?1)", [found]).unwrap();
+        let tracks: Vec<i64> = cat.db().prepare("SELECT id FROM tracks WHERE record = ?1").unwrap().query_map([found], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        assert_eq!(cat.confirm_paired(ConfirmOver::Tracks(&tracks), &kinds).unwrap(), 2, "a build's copies name the record by its tracks");
+        assert!(flags(&cat, found).iter().all(|(_, confirmed)| !confirmed), "AC9: dropped back: {:?}", flags(&cat, found));
+
+        // AC10: That's it is a hand's reference, which the rule never undoes.
+        assert_eq!(cat.confirm_reference(&cratarr_library::ids::record(found), "discogs").unwrap(), 2);
+        assert_eq!(refs(&cat, found).iter().map(|r| r.3.as_str()).collect::<Vec<_>>(), ["hand", "hand"], "That's it: how 'hand'");
+        cat.confirm_paired(ConfirmOver::Records(&[found]), &kinds).unwrap();
+        assert_eq!(refs(&cat, found).iter().map(|r| r.3.as_str()).collect::<Vec<_>>(), ["hand", "hand"], "never undone by the rule");
     }
 
     fn of(cat: &Catalogue, record: i64) -> Copies {

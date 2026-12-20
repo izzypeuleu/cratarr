@@ -526,7 +526,7 @@ async fn an_undo_after_a_change_folder_writes_the_moved_file() {
     for f in [&m, &a, &v] {
         let p = proposal(vec![tag_write("a", f, &["ep"])]);
         let id = RunEntry::begin(app.journal.clone(), &p, then, None, 30 * 86_400).id.unwrap();
-        apply_one(&p.files[0].path, &p.files[0].before, &p.files[0].after, "moved").unwrap();
+        apply_one(&cratarr_gate::turn::Turn::for_tests(), &p.files[0].path, &p.files[0].before, &p.files[0].after, "moved").unwrap();
         app.journal.run_ended(id);
         ids.push(id);
     }

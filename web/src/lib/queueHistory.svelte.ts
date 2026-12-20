@@ -10,6 +10,7 @@ import { deleteLocal, keptHere, localQueues, local, renameLocal, switchLocal } f
 import { drivenName, playOn } from './playOn.svelte';
 import { deviceName, target } from './playOnTarget.svelte';
 import { reach } from './reach.svelte';
+import { errorWords } from './said';
 
 /** The list as last read; `error`: why it could not be read or changed, in plain words; `known`: read once (until then
  *  no "No queues yet"). */
@@ -53,7 +54,7 @@ export async function loadQueues() {
     queues.list = (await getPlayer(name)).queues ?? [];
     queues.error = null;
   } catch (e) {
-    queues.error = e instanceof Error ? e.message : String(e);
+    queues.error = errorWords(e, "The queues couldn't be read.");
   }
   queues.known = true;
 }
@@ -65,7 +66,7 @@ async function command(c: PlayerCommand, here: () => void) {
     else await playerCommand(name, c);
     queues.error = null;
   } catch (e) {
-    queues.error = e instanceof Error ? e.message : String(e);
+    queues.error = errorWords(e, "The queue wasn't changed.");
   }
   await loadQueues();
 }

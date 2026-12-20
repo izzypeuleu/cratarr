@@ -79,6 +79,9 @@ pub struct Serve {
     rules: RwLock<FolderRules>,
     /// When the library was last built, epoch seconds (`getIndexes`' `lastModified`).
     built_at: RwLock<i64>,
+    /// When a build last built something (a folder, or the whole library): what the crate facts and the words read, as a build of
+    /// no folder changes nothing of them (issue #12).
+    changed_at: RwLock<i64>,
     /// Told each time the library is built (its time): views kept from the built-in source can read it again.
     built: tokio::sync::watch::Sender<i64>,
     /// What the last check was made from: (how many changes the catalogue had told, `Catalogue::told`; the rules and added
@@ -213,6 +216,7 @@ impl Serve {
             import: import_job::Importer::default(),
             rules: RwLock::new(FolderRules::from(rules)),
             built_at: RwLock::new(now()),
+            changed_at: RwLock::new(now()),
             built: tokio::sync::watch::channel(0).0,
             checked: Default::default(),
             art_cache: art::Cache::new(data_dir.map(|d| d.join("cover-cache")), art::CACHE_BYTES),
@@ -603,6 +607,7 @@ impl Serve {
     #[cfg(any(test, feature = "test-utils"))]
     pub fn build_passed_for_tests(&self) {
         *self.built_at.write().unwrap() += 1;
+        *self.changed_at.write().unwrap() = self.built_at();
     }
 
     /// Who asked for what, as last read (`app::requests::requesters`).
@@ -623,6 +628,19 @@ impl Serve {
 
     pub fn built_at(&self) -> i64 {
         *self.built_at.read().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// When a build last built something (`changed_at`): a build of no folder leaves it.
+    pub fn changed_at(&self) -> i64 {
+        *self.changed_at.read().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// A build at `at` moves `changed_at` only where it built something, the whole library or a folder (issue #12: empty passes
+    /// rebuilt the crate facts back to back).
+    fn changed_by(&self, at: i64, whole: bool, folders: usize) {
+        if whole || folders > 0 {
+            *self.changed_at.write().unwrap_or_else(|p| p.into_inner()) = at;
+        }
     }
 
     /// What a crate above keeps of this server, by its type, made at its first use: a server's own state (the files' count, F27),
@@ -881,6 +899,15 @@ impl Serve {
         self.labels.subscribe()
     }
 
+    /// `check`'s note put back after its build failed (S4.14), unless a later check noted its own. Its own function so `check`
+    /// keeps to its complexity line (decision 0114).
+    fn restore_checked(&self, inputs: &(u64, String), was: Option<(u64, String)>) {
+        let mut checked = self.checked.lock().unwrap_or_else(|p| p.into_inner());
+        if checked.as_ref() == Some(inputs) {
+            *checked = was;
+        }
+    }
+
     /// `refresh`'s check and build. Blocking.
     fn check(&self, by: cratarr_core::run::job::Builder) -> Result<bool> {
         // The libraries as they are now, with each folder's tag rules (OQ-GEN-22): `main` set them before the first build, a
@@ -961,7 +988,9 @@ impl Serve {
         if change == library::Change::Analyses && now() - self.built_at() < ANALYSES_EVERY {
             return Ok(false);
         }
-        *self.checked.lock().unwrap_or_else(|p| p.into_inner()) = Some(inputs);
+        // Noted as checked before the build, so a check meanwhile builds nothing again; put back if the build fails, so the next
+        // check builds again (as new analyses waiting their gap are looked at again), a failed build never taken as done (S4.14).
+        let was = self.checked.lock().unwrap_or_else(|p| p.into_inner()).replace(inputs.clone());
         if change == library::Change::None {
             return Ok(false);
         }
@@ -975,7 +1004,8 @@ impl Serve {
         // What moved, read before the build notes the new print: a build of no folder says it (0.19: Songs judged after an empty folder
         // pass, its cause unseen).
         let moved = self.library.print_differs(&print);
-        let (whole, folders) = self.library.build_from(by, self.catalogue(), &rules, &print)?;
+        let built = self.library.build_from(by, self.catalogue(), &rules, &print);
+        let (whole, folders) = built.inspect_err(|_| self.restore_checked(&inputs, was))?;
         if folders == 0 {
             tracing::info!(target: "library", whole, change = ?change, moved = %moved.join(", "), "a build of no folder: what moved since the last");
         }
@@ -1022,6 +1052,7 @@ impl Serve {
     /// stamps are told; and those who wait on a build. Blocking.
     fn built_now(&self, why: &str, whole: bool, folders: usize, songs_changed: bool) -> Result<()> {
         let at = self.build_stamped();
+        self.changed_by(at, whole, folders);
         // Before the persistent ids: they would move what the merge means to add up. Failing, the next check goes over it.
         if let Err(e) = self.follow_taken() {
             tracing::warn!(target: "library", reason = %format!("{e:#}"), "what names taken tracks has not followed them yet");
@@ -1458,11 +1489,21 @@ impl Serve {
         }
     }
 
+    /// Every album's lacks (`Library::lacking`), a source's by the catalogue's references (issue #3). Blocking.
+    pub fn lacking(&self) -> Result<Vec<library::Lacks>> {
+        self.library.lacking(&self.catalogue().sourced_records(None)?)
+    }
+
+    /// One album's lacks (`Library::lacks_of`), a source's by its record's references (issue #3). Blocking.
+    pub fn lacks_of(&self, album: &str) -> Result<Option<library::Lacks>> {
+        self.library.lacks_of(album, &self.catalogue().sourced_records(Some(album))?)
+    }
+
     /// What a record's copy at (`folder`, `dir`) lacks: the row copy's are the library's, and another's only its own files can
     /// say, as `albums` holds the row copy's facts. None where it lacks nothing, or is not there. Blocking.
     pub fn lacks_at(&self, album: &str, folder: FolderKey, dir: &str) -> Result<Option<library::Lacks>> {
         if self.library.row_copy(album)?.is_some_and(|c| c.folder == folder && c.dir == dir) {
-            return self.library.lacks_of(album);
+            return self.lacks_of(album);
         }
         let Some((_, artist, name)) = self.library.album_names(album)? else { return Ok(None) };
         let tags: Vec<cratarr_core::naming::Tags> = self.catalogue().album_tags(folder, dir)?.into_iter().map(|(_, t)| cratarr_core::naming::Tags(t)).collect();
@@ -1481,6 +1522,8 @@ impl Serve {
             album_artist: !on_all("albumartist"),
             track_no: !on_all("tracknumber"),
             musicbrainz: !on_any("musicbrainz_albumid"),
+            // The record's, whichever copy (issue #3).
+            source: self.catalogue().sourced_records(Some(album))?.is_empty(),
         };
         Ok(lacks.any().then_some(lacks))
     }
@@ -1584,6 +1627,9 @@ impl view::ServeView for Serve {
     }
     fn built_at(&self) -> i64 {
         Serve::built_at(self)
+    }
+    fn changed_at(&self) -> i64 {
+        Serve::changed_at(self)
     }
     fn has_catalogue(&self) -> bool {
         Serve::has_catalogue(self)
@@ -1783,6 +1829,43 @@ mod tests {
         assert_eq!(cat.pokes_for_tests(), before + 1, "a folder built: the pass links its ids");
         serve.built_now("files, tags or rules changed", true, 0, true).unwrap();
         assert_eq!(cat.pokes_for_tests(), before + 2, "built whole: the pass links its ids");
+        roots.iter().for_each(|r| drop(std::fs::remove_dir_all(r)));
+    }
+
+    /// Issue #12: a build of no folder (36 of 79 passes one night, back to back) moves the library's built stamp and leaves what
+    /// the crate facts are read from as it was, so they are not due (at once or spaced) and the checks behind their rebuilds get
+    /// their turn. A folder built still moves them. Red first.
+    #[test]
+    fn a_build_of_no_folder_leaves_what_the_crate_facts_are_read_from() {
+        let (roots, cat, serve) = on_two_folders("no-folder-facts");
+        add(&cat, &roots[0], 0, &[("A/01 One.flac", "One")]);
+        serve.refresh(cratarr_core::run::job::Builder::Job(cratarr_core::run::job::Job::for_tests())).unwrap();
+        let (before, built) = (cat.facts_stamps().unwrap(), serve.built_at());
+        serve.built_now("files, tags or rules changed", false, 0, true).unwrap();
+        assert!(serve.built_at() > built, "the library's built stamp moves");
+        assert_eq!(cat.facts_stamps().unwrap(), before, "a build of no folder: nothing the facts are read from changed");
+        serve.built_now("files, tags or rules changed", false, 1, true).unwrap();
+        assert_ne!(cat.facts_stamps().unwrap().built, before.built, "a folder built: due at once");
+        roots.iter().for_each(|r| drop(std::fs::remove_dir_all(r)));
+    }
+
+    /// S4.14's fallback (0.19.3's list, red first): a build that failed is not taken as checked. The next check builds again though
+    /// the catalogue told of nothing since, so the library catches up once what refused it is gone.
+    #[test]
+    fn a_build_that_failed_is_built_again_at_the_next_check() {
+        let (roots, cat, serve) = on_two_folders("failed-build");
+        let job = || cratarr_core::run::job::Builder::Job(cratarr_core::run::job::Job::for_tests());
+        // Checked once, empty: what only a first check writes (the types kept on their records) is behind it.
+        serve.refresh(job()).unwrap();
+        add(&cat, &roots[0], 0, &[("A/01 One.flac", "One")]);
+        cat.changed_outside_pass();
+        // The build's first write refused, as a full disk refuses it (SE1's fault hook).
+        cat.fail_write_at_for_tests(Some(1));
+        let failed = serve.refresh(job());
+        cat.fail_write_at_for_tests(None);
+        assert!(failed.is_err(), "the build refused: {failed:?}");
+        let again = serve.refresh(job());
+        assert!(matches!(again, Ok(true)), "the next check builds again: {again:?}");
         roots.iter().for_each(|r| drop(std::fs::remove_dir_all(r)));
     }
 

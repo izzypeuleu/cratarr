@@ -7,6 +7,7 @@ import { favouriteOf } from './changeLog';
 import { on } from './events.svelte';
 import { prefs } from './prefs.svelte';
 import { toast } from './toast.svelte';
+import { Said } from './said';
 
 /** `source/id` → favourite. */
 const favs = $state<Record<string, boolean>>({});
@@ -148,7 +149,7 @@ export async function setPlaylistFavorites(names: string[], on: boolean) {
     // One call where the server has it (0.9.4); else one by one.
     try {
       const r = await batchFavorite(changing.map(([n]) => n), on, prefs.source || undefined);
-      if (r.failed.length) throw new Error(r.failed[0].error);
+      if (r.failed.length) throw new Said(r.failed[0].error);
       return;
     } catch (e) {
       if (!missingCall(e)) throw e;

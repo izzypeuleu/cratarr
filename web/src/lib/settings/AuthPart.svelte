@@ -16,6 +16,7 @@
   import MenuSheet from '../MenuSheet.svelte';
   import { me } from '../me.svelte';
   import { playOn } from '../playOn.svelte';
+  import { errorWords } from '../said';
 
   const REQUIRED_MORE =
     'On, every page and API request needs a sign-in, an API key or a signed link, on the home network too. Off, Cratarr asks none itself: a proxy in front of it may. Subsonic apps always sign in with their name and password.\n\nSwitching it asks for the password again.';
@@ -28,7 +29,6 @@
     () => (required = null),
   );
 
-  const failed = (e: unknown) => (error = e instanceof Error ? e.message : String(e));
 
   // The proxies whose forwarded address is believed (lib/serverRuntime).
   loadRuntime();
@@ -73,7 +73,7 @@
       required = (await setSignInRequired(switching, switchPassword)).required;
       switching = null;
     } catch (e) {
-      failed(e);
+      error = errorWords(e, "The sign-in setting wasn't changed.");
     } finally {
       switchPassword = '';
       busy = false;

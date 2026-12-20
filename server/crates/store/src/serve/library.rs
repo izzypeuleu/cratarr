@@ -549,6 +549,13 @@ fn print_parts_differ(was: Option<&str>, now: &str) -> Vec<&'static str> {
     PRINT_PARTS.iter().map(|p| p.1).filter(|name| part(&was, name) != part(&now, name)).collect()
 }
 
+/// A build from the marks that failed (S4.14), logged: why its marks were not trusted, every row compared instead. Its own
+/// function so the builds that call it keep to their complexity lines (decision 0114).
+fn marks_failed(e: &anyhow::Error) -> &'static str {
+    tracing::warn!(target: "library", reason = %format!("{e:#}"), "the build from the marks failed: every row compared");
+    "the build from the marks failed"
+}
+
 /// The print a build notes: the one it was asked with (`asked`, `Library::change`'s), each part its own writes moved (`own`, each read
 /// in its write's transaction) taken as that write left it, where the asked print held that part as the write found it. A part another
 /// write moved meanwhile stays as asked, so the next check still owes a build for it (never hidden); a write of the build's own on a
@@ -649,6 +656,8 @@ pub struct Library {
     credits: Mutex<crate::catalogue::Credits>,
     /// What each catalogue folder's library is, in the libraries' order (`set_kinds`).
     kinds: Mutex<Vec<(i64, Kind)>>,
+    /// Whether a build since it opened judged every search hit (SCENARIOS-RV AC1-AC11: 0.19.9's first start among them).
+    hits_judged: std::sync::atomic::AtomicBool,
     /// The tracks a work names, song → title (decision 0110; user data `work_titles`, the work-titles job's).
     work_titles: Mutex<HashMap<String, String>>,
     /// Discogs' genres and styles for albums whose files carry none (0.9.5), by album id.
@@ -759,6 +768,9 @@ struct Song<'a> {
     album_named: bool,
     /// Its ALBUM was a site's stamp alone (WM.16): no vote in its folder's album.
     stamped: bool,
+    /// It names no album or no artist, and no MusicBrainz album id (MTC-8): gathered by its folder, and no vote in its folder's
+    /// album where other files name one.
+    silent: bool,
     /// Whether it speaks for its record (T-COU-1, T-COU-17): a file Cratarr placed, while as placed, has no vote in its folder's
     /// album and is no source of its record's facts or picture (COU.1, COU.3, T-COU-15).
     speaks: bool,
@@ -794,6 +806,15 @@ pub(crate) fn fact(row: &ServedRow, name: &str) -> Option<String> {
     row.all(name).find_map(|v| cratarr_rules::hygiene::value(field, v).map(|v| v.trim().to_string()).filter(|v| !v.is_empty()))
 }
 
+/// An artist field's shown value: its values through the one tag rule (`fact`'s), then the spelling it shows of them (issue #4,
+/// SF4, `names::shown_spelling`). What gathers and ids read stays the raw first value (T-WM-2).
+fn shown_fact(row: &ServedRow, name: &str) -> Option<String> {
+    let field = cratarr_rules::hygiene::Field::of(name)?;
+    let values: Vec<String> =
+        row.all(name).filter_map(|v| cratarr_rules::hygiene::value(field, v).map(|v| v.trim().to_string()).filter(|v| !v.is_empty())).collect();
+    cratarr_rules::names::shown_spelling(&values.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
 fn song<'a>(row: &'a ServedRow, folder: FolderKey, rules: &FolderRules) -> Song<'a> {
     use cratarr_rules::hygiene::{Field, value};
     // OBJ5: a track's title by the one rule (its name, else its file's), as every surface names it; a stamp is no name (WM.2).
@@ -825,7 +846,8 @@ fn song<'a>(row: &'a ServedRow, folder: FolderKey, rules: &FolderRules) -> Song<
     let keep = rules.encoding(folder).artist_keep.clone();
     let artist_credit = cratarr_domain::credits::credit_line(&line, &artists, Some(title.as_str()), &keep);
     // The album artist as the file credits it, else the song's artist.
-    let album_artist = fact(row, "albumartist").or_else(|| artist_credit.clone()).unwrap_or_else(|| UNKNOWN_ARTIST.into());
+    // Issue #4 (SF4): its plain spelling where the field gives one name two ways, a lone sort form turned round.
+    let album_artist = shown_fact(row, "albumartist").or_else(|| artist_credit.clone()).unwrap_or_else(|| UNKNOWN_ARTIST.into());
     // CRED.24 (p21): the album artists joined by a bare "/", apart where their ids or their line say a list.
     let album_ids: Vec<String> =
         row.all("musicbrainz_albumartistid").flat_map(|v| v.split([';', '/', ','])).map(|v| v.trim().to_lowercase()).filter(|v| !v.is_empty()).collect();
@@ -857,9 +879,15 @@ fn song<'a>(row: &'a ServedRow, folder: FolderKey, rules: &FolderRules) -> Song<
     // A copy Cratarr placed is gathered by its placing folder, never by its tags (COU.17, T-COU-16); a file it placed into a copy, as
     // placed, by its folder, never by its tags: its folder's album takes it (`one_album_per_folder`), and alone it is its own (COU.1,
     // COU.2).
+    // MTC-8: a file naming no album or no artist, and no MusicBrainz album id, says nothing that could gather it with another
+    // folder's: its folder gathers it (a disc folder's parent), never what its tags leave out.
+    let names_release = row.first("musicbrainz_albumid").is_some_and(|v| !v.trim().is_empty());
+    let names_artist = !artists.is_empty() || fact(row, "albumartist").is_some() || !artist_ids.is_empty() || !album_artist_ids(row).is_empty();
+    let silent = !names_release && (!album_named || !names_artist);
     let group = match (&row.placed, row.told) {
         (Some(dir), _) => AlbumGroup::from_raw(format!("placed:{}:{dir}", folder.number())),
         (None, Some(_)) => AlbumGroup::from_raw(format!("placed:{}:{}", folder.number(), cratarr_catalogue::dir_of(&row.rel))),
+        (None, None) if silent => AlbumGroup::from_raw(format!("folder:{}:{}", folder.number(), cratarr_domain::track_place::record_folder(&row.rel))),
         (None, None) => ids::album(|t| row.first(t), &raw_album_artist, folder),
     };
     let album_base = ids::album(|t| row.first(t), &raw_album_artist, cratarr_domain::ids::FolderKey::of_row(0));
@@ -872,6 +900,7 @@ fn song<'a>(row: &'a ServedRow, folder: FolderKey, rules: &FolderRules) -> Song<
         album,
         album_named,
         stamped,
+        silent,
         speaks: row.told.is_none(),
         album_artist,
         album_artists,
@@ -948,6 +977,7 @@ impl Library {
             artists: Mutex::default(),
             credits: Mutex::default(),
             kinds: Mutex::default(),
+            hits_judged: std::sync::atomic::AtomicBool::new(false),
             building: Mutex::new(()),
             marked: Default::default(),
             declined: Mutex::default(),
@@ -1260,15 +1290,18 @@ impl Library {
         let context_now = context(&cat.generation(), &roots_now, &self.kinds(), rules)?;
         // The build's own writes to the catalogue, each as it moved the print: noted with the print asked, never another's.
         let mut own: Vec<crate::catalogue::OwnWrite> = Vec::new();
-        let declined = match self.build_marked(cat, rules, &marks, &context_now, &roots_now, &mut own)? {
-            Ok(dirs) => {
+        // S4.14: a build from the marks that fails is marks not trusted, every row compared below as `update_rows` failing builds
+        // whole: a failure that would come again at every build (albums reaching further than it follows) never stops the library.
+        let declined = match self.build_marked(cat, rules, &marks, &context_now, &roots_now, &mut own) {
+            Ok(Ok(dirs)) => {
                 *self.declined.lock().unwrap_or_else(|p| p.into_inner()) = None;
                 self.set_built_from(&with_own_writes(print, &own))?;
                 self.marks_built(cat, marks.upto)?;
                 self.marked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 return Ok((false, dirs));
             }
-            Err(why) => why,
+            Ok(Err(why)) => why,
+            Err(e) => marks_failed(&e),
         };
         *self.declined.lock().unwrap_or_else(|p| p.into_inner()) = Some(declined);
         tracing::info!(target: "library", marked = marks.files.len(), why = declined, "built by comparing every row, not from the marks");
@@ -1308,9 +1341,11 @@ impl Library {
             // Every record settled: what the files name and credit is still kept, so a retag shows (R4).
             own.push(cat.keep_files_names_own(&copies).context("keeping what the albums' files name")?);
         }
+        let tracks: Vec<i64> = copies.iter().flat_map(|a| a.tracks.iter().map(|t| t.0)).collect();
         drop(copies);
         // As for records: a new name has its id before anything written names it.
         self.credit(cat, folders.iter().flat_map(|f| f.rows.iter().map(move |r| (f.folder, r))), rules)?;
+        self.confirm_hits(cat, &tracks);
         let covers = crate::catalogue::cover_prints(&*cat.reader()?)?;
         let roots: Vec<(FolderKey, String)> = folders.iter().map(|f| (f.folder, f.root.clone())).collect();
         let context = context(&cat.generation(), &roots, &self.kinds(), rules)?;
@@ -1335,6 +1370,21 @@ impl Library {
         self.owe_moved(cat, &served_before)?;
         self.marks_built(cat, upto)?;
         Ok((whole, dirs))
+    }
+
+    /// The search hits the rule confirms or lets go of (SCENARIOS-RV AC1-AC11): every one at the first build since it opened (0.19.9's
+    /// first start judges what was kept before), then the records of this build's copies (AC3's Keep, AC9's retag). A failure is
+    /// logged and tried again at the next build; the build goes on.
+    fn confirm_hits(&self, cat: &crate::catalogue::Catalogue, tracks: &[i64]) {
+        use std::sync::atomic::Ordering;
+        let every = !self.hits_judged.swap(true, Ordering::SeqCst);
+        let over = if every { crate::catalogue::holding::ConfirmOver::Every } else { crate::catalogue::holding::ConfirmOver::Tracks(tracks) };
+        if let Err(e) = cat.confirm_paired(over, &self.kinds()) {
+            if every {
+                self.hits_judged.store(false, Ordering::SeqCst);
+            }
+            tracing::warn!(target: "library", reason = %format!("{e:#}"), "the search hits could not be judged");
+        }
     }
 
     /// NAMES.25: the records now served under other artist ids than `before`'s, owed to the change log.
@@ -1425,8 +1475,10 @@ impl Library {
         let kinds = self.kinds();
         copies.iter_mut().for_each(|a| a.rank = keeping(kind_in(&kinds, a.folder).0));
         own.push(cat.keep_files_names_own(&copies).context("keeping what the albums' files name")?);
+        let tracks: Vec<i64> = copies.iter().flat_map(|a| a.tracks.iter().map(|t| t.0)).collect();
         drop(copies);
         self.credit(cat, folders.iter().flat_map(|f| f.rows.iter().map(move |r| (f.folder, r))), rules)?;
+        self.confirm_hits(cat, &tracks);
         drop(folders);
         let covers = crate::catalogue::cover_prints(&*cat.reader()?)?;
         let served_before = self.served_artists_by_record()?;
@@ -2125,18 +2177,19 @@ impl Library {
     }
 
     /// Every album lacking something the library requires (the owner, 2026-10-24): its cover, year, genre, album
-    /// artist, a track number, its MusicBrainz id.
-    pub fn lacking(&self) -> Result<Vec<Lacks>> {
-        self.lacks_where("", None)
+    /// artist, a track number, a source (`sourced`: the albums whose record holds a reference, `Catalogue::sourced_records`;
+    /// issue #3), or its files' MusicBrainz release (its match offered, no word).
+    pub fn lacking(&self, sourced: &std::collections::HashSet<String>) -> Result<Vec<Lacks>> {
+        self.lacks_where("", None, sourced)
     }
 
     /// One album's lacks (0.9.8: a fix applied looks at its own album, not the whole library); none where it lacks
     /// nothing, or is not there.
-    pub fn lacks_of(&self, album: &str) -> Result<Option<Lacks>> {
-        Ok(self.lacks_where(" WHERE al.id = ?1", Some(album))?.pop())
+    pub fn lacks_of(&self, album: &str, sourced: &std::collections::HashSet<String>) -> Result<Option<Lacks>> {
+        Ok(self.lacks_where(" WHERE al.id = ?1", Some(album), sourced)?.pop())
     }
 
-    fn lacks_where(&self, filter: &str, album: Option<&str>) -> Result<Vec<Lacks>> {
+    fn lacks_where(&self, filter: &str, album: Option<&str>, sourced: &std::collections::HashSet<String>) -> Result<Vec<Lacks>> {
         let db = self.reader()?;
         let mut st = db.prepare(&format!(
             "SELECT al.id, al.name, al.artist,
@@ -2151,8 +2204,10 @@ impl Library {
         let params: Vec<&str> = album.into_iter().collect();
         let rows = st
             .query_map(rusqlite::params_from_iter(params), |r| {
+                let id: String = r.get(0)?;
                 Ok(Lacks {
-                    id: r.get(0)?,
+                    source: !sourced.contains(&id),
+                    id,
                     name: r.get(1)?,
                     artist: r.get(2)?,
                     cover: r.get(3)?,
@@ -3164,8 +3219,9 @@ fn one_album_per_folder(songs: &mut [Song]) {
     for &i in &order {
         let s = &songs[i];
         let list = votes.entry(dir(s)).or_default();
-        // A stamp has no vote (WM.16), nor a file Cratarr placed, as placed (COU.1, T-COU-1).
-        let silent = s.stamped || !s.speaks;
+        // A stamp has no vote (WM.16), nor a file naming no album or no artist (MTC-8), nor a file Cratarr placed, as placed
+        // (COU.1, T-COU-1).
+        let silent = s.stamped || s.silent || !s.speaks;
         let real = usize::from(!silent);
         match list.iter_mut().find(|(_, _, id, _)| **id == s.group) {
             Some(v) => {
@@ -3789,6 +3845,48 @@ mod tests {
         assert_eq!(lib.declined_marks(), Some("a stray to split"), "Z, another release, holds G's record: assign_records' to settle");
         std::fs::remove_dir_all(&root).ok();
         std::fs::remove_dir_all(&other).ok();
+    }
+
+    /// S4.14's fallback (0.19.3's list, red first): albums joined by copies of one another's tracks, a chain longer than a build
+    /// from the marks follows (compilations, a deluxe edition beside its standard). One changed at the chain's end is built by
+    /// comparing every row instead, as an album that cannot be built alone is built whole; never a failed build that keeps its
+    /// marks and fails the same way at every build after.
+    #[test]
+    fn a_build_from_the_marks_past_their_reach_compares_every_row() {
+        let (root, cat) = catalogue_in("s414-chain");
+        let albums: Vec<String> = (1..=20).map(|n| format!("X{n:02}")).collect();
+        let files: Vec<(String, String, String)> = albums
+            .iter()
+            .flat_map(|a| ["One", "Two", "Three", "Four"].into_iter().zip(1..).map(move |(t, n)| (format!("{a}/0{n} {t}.flac"), a.clone(), t.to_string())))
+            .collect();
+        let refs: Vec<(&str, &str, &str)> = files.iter().map(|(r, a, t)| (r.as_str(), a.as_str(), t.as_str())).collect();
+        add_files(&cat, &root, &refs);
+        let lib = Library::open(None).unwrap();
+        build_now(&lib, &cat);
+        // Each album's third or fourth file, by turns, a copy of the album before's at the same place: a chain of shared tracks,
+        // each album its own record by its other three files. At one place in both, so no build moves the track (`record_places`).
+        let track_of = |rel: &str| -> i64 { cat.db_for_tests().query_row("SELECT track FROM files WHERE folder = 0 AND rel = ?1", [rel], |r| r.get(0)).unwrap() };
+        for (i, pair) in albums.windows(2).enumerate() {
+            let file = ["03 Three.flac", "04 Four.flac"][i % 2];
+            let copied = track_of(&format!("{}/{file}", pair[0]));
+            cat.give_track_for_tests(FolderKey::of_row(0), &format!("{}/{file}", pair[1]), copied);
+        }
+        build_now(&lib, &cat);
+        assert_eq!(cat.changed_files().unwrap().files, Vec::<(i64, String)>::new(), "the chain built, nothing of it left marked");
+        cat.tag_for_tests(FolderKey::of_row(0), "X01/02 Two.flac", &[("album", "X01"), ("albumartist", "Artist"), ("title", "Dos")]);
+        let (_, print) = lib.change(&cat, &FolderRules::default()).unwrap();
+        let built = lib.build_from(cratarr_core::run::job::Builder::Job(cratarr_core::run::job::Job::for_tests()), &cat, &FolderRules::default(), &print);
+        assert!(built.is_ok(), "built by comparing every row: {built:?}");
+        assert_eq!(lib.declined_marks(), Some("the build from the marks failed"));
+        assert_eq!(cat.changed_files().unwrap().files, Vec::<(i64, String)>::new(), "its marks cleared, so the next build does not fail the same way");
+        let whole = Library::open(None).unwrap();
+        build_now(&whole, &cat);
+        let (a, b) = (dump(&lib), dump(&whole));
+        assert_eq!(a.len(), b.len());
+        for (x, y) in a.iter().zip(&b) {
+            assert_eq!(x, y, "built by comparing every row, against built whole");
+        }
+        std::fs::remove_dir_all(&root).ok();
     }
 
     /// Every album's folders as the catalogue reads them now: what a build gives `assign_records`.
@@ -5810,8 +5908,28 @@ mod tests {
 mod wm_tests;
 
 #[cfg(test)]
+#[path = "library_mtc_tests.rs"]
+mod mtc_tests;
+
+#[cfg(test)]
 #[path = "library_ja_tests.rs"]
 mod ja_tests;
+
+#[cfg(test)]
+mod lacks_words_tests {
+    use super::Lacks;
+
+    /// Issue #3 (the owner): an album shows "No source" where its record has no reference at any source, and nothing for a
+    /// MusicBrainz id alone: a record Discogs or Bandcamp knows lacks nothing there. Red first: the word was "MusicBrainz id".
+    #[test]
+    fn an_album_lacks_a_source_not_a_musicbrainz_id() {
+        let only_musicbrainz = Lacks { musicbrainz: true, ..Lacks::default() };
+        assert!(only_musicbrainz.words().is_empty(), "no word for a MusicBrainz id alone");
+        assert!(only_musicbrainz.any(), "its MusicBrainz match is still offered");
+        let no_source = Lacks { musicbrainz: true, source: true, year: true, ..Lacks::default() };
+        assert_eq!(no_source.words(), ["year", "source"]);
+    }
+}
 
 /// What an album lacks of what the library requires (`Library::lacking`).
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -5824,12 +5942,16 @@ pub struct Lacks {
     pub genre: bool,
     pub album_artist: bool,
     pub track_no: bool,
+    /// Its files name no MusicBrainz release: what the MusicBrainz match is offered for, no word of its own (issue #3).
     pub musicbrainz: bool,
+    /// Its record holds no reference of its own at any source, a search's included (issue #3: the word is "source", the card's
+    /// "No source", lib/lacksLine).
+    pub source: bool,
 }
 
 impl Lacks {
     pub fn any(&self) -> bool {
-        self.cover || self.year || self.genre || self.album_artist || self.track_no || self.musicbrainz
+        self.cover || self.year || self.genre || self.album_artist || self.track_no || self.musicbrainz || self.source
     }
 
     /// What it lacks, in words (Incoming's marks).
@@ -5840,7 +5962,7 @@ impl Lacks {
             (self.genre, "genre"),
             (self.album_artist, "album artist"),
             (self.track_no, "track numbers"),
-            (self.musicbrainz, "MusicBrainz id"),
+            (self.source, "source"),
         ]
         .into_iter()
         .filter_map(|(lacks, word)| lacks.then_some(word))

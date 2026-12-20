@@ -24,9 +24,9 @@ fun mediaItems(tracks: JSONArray?): List<MediaItem> {
     if (tracks == null) return emptyList()
     return (0 until tracks.length()).mapNotNull { i ->
         val t = tracks.optJSONObject(i) ?: return@mapNotNull null
+        if (!named(t)) return@mapNotNull null
         val source = t.optString("source")
         val id = t.optString("id")
-        if (source.isEmpty() || id.isEmpty()) return@mapNotNull null
         val track = if (t.optString("entry").isEmpty()) JSONObject(t.toString()).put("entry", UUID.randomUUID().toString()) else t
         fun text(key: String) = t.optString(key).takeIf { it.isNotEmpty() && it != "null" }
         MediaItem.Builder()
@@ -42,6 +42,9 @@ fun mediaItems(tracks: JSONArray?): List<MediaItem> {
             .build()
     }
 }
+
+/** Whether a track names what it is, its source and its id: one that does not has no media item ([mediaItems]). */
+fun named(t: JSONObject): Boolean = t.optString("source").isNotEmpty() && t.optString("id").isNotEmpty()
 
 /** An item's track, as the page described it. */
 fun trackOf(item: MediaItem): JSONObject? = item.mediaMetadata.extras?.getString(TRACK)?.let {
@@ -71,6 +74,22 @@ fun entryOf(item: MediaItem): String? =
 /** The place of an entry in the player's queue; -1 when it is not there. */
 fun placeOf(player: Player, entry: String): Int = (0 until player.mediaItemCount).firstOrNull { entryOf(player.getMediaItemAt(it)) == entry } ?: -1
 
+/**
+ * The most played tracks the queue keeps behind the playing one (the 12-10 audit's Android 12; the owner, 2026-12-17, by
+ * question: "500"): the rules crate's QUEUE_MOST, the most one play holds, so repeat all's next round, made from the
+ * queue's last one, always finds it whole.
+ */
+const val PLAYED_MOST = 500
+
+/** How many of the queue's first tracks go so that at most [most] played ones stay behind the one at [current]. */
+fun playedOver(current: Int, most: Int = PLAYED_MOST): Int = (current - most).coerceAtLeast(0)
+
+/** The played tracks past [PLAYED_MOST] behind the playing one taken away, the oldest first; the one playing plays on. */
+fun dropPlayed(player: Player) {
+    val over = playedOver(player.currentMediaItemIndex)
+    if (over > 0) player.removeMediaItems(0, over)
+}
+
 /** The player's queue, as the page and Cratarr describe tracks; [thin]: the tracks Cratarr describes as their identity
  *  only (0.9.6, decision 0033 amended). */
 fun queueOf(player: Player, thin: Boolean = false): JSONArray {
@@ -88,3 +107,17 @@ private val IDENTITY = listOf("entry", "lane", "n", "source", "id", "asked_by", 
 
 /** A track's identity: what the queue is told when Cratarr describes it. */
 fun identityOf(t: JSONObject): JSONObject = JSONObject().apply { for (k in IDENTITY) if (t.has(k)) put(k, t.get(k)) }
+
+/**
+ * The same track again as a new entry in the queue (SCENARIOS-PB PB.11c, PB.14: a played track tapped plays again; the queue's
+ * past only grows): an entry of its own, in the queue's own lane, not added by hand (PB.8), asked by no one.
+ */
+fun againAsNew(item: MediaItem): MediaItem {
+    val track = trackOf(item)?.apply {
+        remove("lane")
+        remove("asked_by")
+        put("entry", UUID.randomUUID().toString())
+    } ?: return item
+    val extras = Bundle(item.mediaMetadata.extras ?: Bundle()).apply { putString(TRACK, track.toString()) }
+    return item.buildUpon().setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(extras).build()).build()
+}

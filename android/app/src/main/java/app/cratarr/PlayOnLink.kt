@@ -618,6 +618,7 @@ class PlayOnLink(
                 Player.EVENT_MEDIA_ITEM_TRANSITION,
                 Player.EVENT_PLAY_WHEN_READY_CHANGED,
                 Player.EVENT_PLAYBACK_STATE_CHANGED,
+                Player.EVENT_PLAYBACK_SUPPRESSION_REASON_CHANGED,
                 Player.EVENT_POSITION_DISCONTINUITY,
                 Player.EVENT_TIMELINE_CHANGED,
                 Player.EVENT_VOLUME_CHANGED,
@@ -666,7 +667,7 @@ class PlayOnLink(
             .put("speed_x", deck.speed)
             .put("accel_x", deck.accel)
             // A ramp under way says where it is going (0.9.6, StartStop): a pause is paused at once.
-            .put("playing", service.startStop.committed ?: (p.playWhenReady && p.playbackState != Player.STATE_ENDED && p.playbackState != Player.STATE_IDLE))
+            .put("playing", service.startStop.committed ?: Suppressed.playing(p))
             // Tape rewind (0.9.10): the position goes back to the start as the clip sounds; Cratarr does not count it on.
             .put("rewinding", service.startStop.rewinding)
             // A play from rest not sounding yet (0.9.14): the page's waveform grey until it does.
@@ -714,7 +715,7 @@ class PlayOnLink(
             .put("position_ms", (service.startStop.heldPosition ?: p.currentPosition).coerceAtLeast(0))
             .put("duration_ms", if (p.duration == C.TIME_UNSET) JSONObject.NULL else p.duration)
             // A ramp under way says where it is going (0.9.6, StartStop): a pause is paused at once.
-            .put("playing", service.startStop.committed ?: (p.playWhenReady && p.playbackState != Player.STATE_ENDED && p.playbackState != Player.STATE_IDLE))
+            .put("playing", service.startStop.committed ?: Suppressed.playing(p))
             .put("volume", volume())
             .put("ducked", ducked)
             .put("announce", announcing?.json() ?: JSONObject.NULL)

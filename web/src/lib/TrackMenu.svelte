@@ -81,7 +81,7 @@
   import PlaylistToggles from './PlaylistToggles.svelte';
   import MenuSheet from './MenuSheet.svelte';
   import { shownCover, favorite, pending, playing, toggleFavorite } from './remote.svelte';
-  import { enqueue, jump as localJump, moveUpcoming, removeUpcoming } from './localPlayer.svelte';
+  import { enqueue, moveUpcoming, removeUpcoming, tapQueue } from './localPlayer.svelte';
   import { playUpcoming } from './remote.svelte';
   import { setPlayingMember, shownPlaylists } from './output.svelte';
   import { setFavorite } from './favourites.svelte';
@@ -103,6 +103,7 @@
   import { mine, setAutoAccept } from './mySettings.svelte';
   import { creditsOf } from './artistCredits';
   import { excludedArtists, excludedEverywhere, loadCrateArtists, loadExcludedArtists, notInThisCrate, setExcludedEverywhere, setNotInCrate } from './excludedArtists.svelte';
+  import { errorWords } from './said';
 
   let {
     onclose,
@@ -311,7 +312,7 @@
         if (v?.versions?.length) versions = v;
         versionsAnswered = true;
       },
-      (e) => !gone && ((versionsError = e instanceof Error ? e.message : "Other versions couldn't be read."), (versionsAnswered = true)),
+      (e) => !gone && ((versionsError = errorWords(e, "Other versions couldn't be read.")), (versionsAnswered = true)),
     );
     return () => (gone = true);
   });
@@ -364,23 +365,26 @@
 
   // The file as it is, read as the menu opens: its genres for Go to genre, and Details.
   let details = $state<TrackFile | null>(null);
-  let detailsFailed = $state(false);
+  // Failed: why, in its words (the server's, or what failed), in a Notice that says it to the log; Try again asks again.
+  let detailsFailed = $state<string | null>(null);
+  let detailsAgain = $state(0);
   // Read again only for another track: the playing track's view is made anew at every report of the player (its
   // position), and reading on each made the genres' entries come and go (and asked the server again and again).
   // Of the copy that streams, the playing track's Play from (the owner, testing 0.16.0: the main copy's were shown).
   const fileOf = $derived(t && !line ? `${t.source}\n${t.id}\n${(forPlaying && np?.from) || ''}` : null);
   $effect(() => {
     const key = fileOf;
+    void detailsAgain;
     details = null;
-    detailsFailed = false;
+    detailsFailed = null;
     if (!key) return;
     const [source, id, from] = key.split('\n');
     trackFile(source, id, from || undefined).then(
       (d) => {
         if (fileOf === key) details = d;
       },
-      () => {
-        if (fileOf === key) detailsFailed = true;
+      (e) => {
+        if (fileOf === key) detailsFailed = errorWords(e, "The file's details couldn't be read.");
       },
     );
   });
@@ -484,7 +488,7 @@
     if (!at) return;
     onclose();
     try {
-      if (at.list === 'previous') localJump(at.at);
+      if (at.list === 'previous') tapQueue(at.at);
       else await playUpcoming(at.at);
     } catch (e) {
       toast.fail(e, "The player didn't go to that track");
@@ -831,7 +835,7 @@
           {/each}
         </dl>
       {:else if detailsFailed}
-        <p class="failed">The file can't be read.</p>
+        <Notice text={detailsFailed} onretry={() => detailsAgain++} />
       {:else}
         <Asking />
       {/if}

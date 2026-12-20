@@ -20,11 +20,9 @@
 {#each rows as row (row.kind)}<p class="words"><span class="row-head">{row.label}</span>{#each row.words as w (w)}<button onclick={() => openWord(row, w)} use:longpress={() => onhold?.(wordSubject(row, w), row)}>{w}</button>{/each}</p>{/each}
 
 <style>
+  /* Its words inline in a plain block (margins their gaps), so a row flows around what stands beside it, a header's profile
+     (the owner: "Flow around"). */
   p.words {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px;
     margin: 0;
   }
 
@@ -35,7 +33,8 @@
   }
 
   button {
-    flex: none;
+    display: inline-block;
+    margin: 2px 4px 2px 0;
     padding: 1px 8px;
     border: 0;
     border-radius: 999px;

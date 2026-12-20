@@ -3,6 +3,7 @@ import { whenChanged } from './dataChanged';
 import { whenReadsMove } from './deviceIndex.svelte';
 import { trackSteps } from './progress.svelte';
 import { favouriteOf } from './changeLog';
+import { notFetching, type Asked } from './requestState';
 import { on } from './events.svelte';
 import { leavePlayer } from './navStep.svelte';
 import {
@@ -40,6 +41,7 @@ import { shownIn } from './sources.svelte';
 import { notStarted, startingPlay } from './didNotStart';
 import { toast } from './toast.svelte';
 import { can } from './capabilities.svelte';
+import { Said } from './said';
 
 /** The Library's list (GET /api/albums) as last read: the page shows it, and the album panel's menu finds the album's
  *  library there (what it may do with it). */
@@ -212,7 +214,7 @@ export async function tracksOfAlbums(list: { source: string; a: ListedAlbum }[])
  *  0022), else on the server's player (as the panel's ticked tracks). */
 export async function playAlbums(list: { source: string; a: ListedAlbum }[], mode: 'play' | 'next' | 'last') {
   const tracks = await tracksOfAlbums(list);
-  if (!tracks.length) throw new Error('Those albums have no tracks.');
+  if (!tracks.length) throw new Said('Those albums have no tracks.');
   const source = tracks[0].source;
   if (mode === 'play') await playPlaylistFrom(list.length === 1 ? list[0].a.title : `${list.length} albums`, source, tracks, 0);
   else await port().enqueue(tracks, mode, source);
@@ -232,6 +234,11 @@ export function goToArtist(source: string, nameOrId: string) {
 
 /** A Want that failed, said (lib/wantPath): out of reach it needs Cratarr, as a record not had does; else the server's words. */
 export const sayWantFailed = (e: unknown) => toast.show({ text: wantFailed(e instanceof ApiError && !e.generic ? e.message : null, notAnswered(e)), tone: 'error' });
+/** A Want made that nothing fetches (0.19.9 fix 15: the server's flag, its line the words), said; one Soulseek searches for, nothing. */
+export function sayNotFetching(request: Asked) {
+  const words = notFetching(request);
+  if (words) toast.show({ text: words, tone: 'error' });
+}
 
 /** A related or Beyond artist opened (W10): their page by id; one Cratarr has no artist for yet opened by their MusicBrainz id
  *  first (`POST /api/artists/open`); refused that (Z8, 403: not one Beyond listed, for one who is no administrator), by name. */

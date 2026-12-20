@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { ApiError, getAlbumDuplicates, type Album, type AlbumGroup } from './lib/api';
+  import { getAlbumDuplicates, type Album, type AlbumGroup } from './lib/api';
+  import { errorWords } from './lib/said';
+  import { shownLine } from './lib/pageLog';
 
   let groups = $state<AlbumGroup[] | null>(null);
   let error = $state<string | null>(null);
@@ -7,7 +9,7 @@
   $effect(() => {
     getAlbumDuplicates()
       .then((r) => (groups = r.groups))
-      .catch((e) => (error = e instanceof ApiError ? e.message : 'Unexpected error'));
+      .catch((e) => (error = errorWords(e, "The duplicate albums couldn't be read.")));
   });
 
   const mb = (b: number) => `${(b / 1048576).toFixed(0)} MB`;
@@ -22,7 +24,7 @@
   <p class="lede">Folders that differ only by accents or punctuation, side by side. Nothing here changes your library.</p>
 
   {#if error}
-    <p class="error" role="alert">{error}</p>
+    <p class="error" role="alert" {@attach shownLine(error, 'Albums')}>{error}</p>
   {:else if groups === null}
     <p class="empty">Looking…</p>
   {:else if groups.length === 0}

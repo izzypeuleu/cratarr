@@ -60,7 +60,8 @@ import type { PlaylistOp } from './playlistOps';
 import type { Changes } from './changeLog';
 import type { Floor } from './room';
 import { artistAsk } from './artistIds';
-import { serverSaid } from './pageLog';
+import { serverSaid, shown } from './pageLog';
+import { Said } from './said';
 
 /** What a page says while Cratarr is out of reach (lib/reach.svelte.ts). */
 export const UNREACHED = 'Cannot reach the Cratarr server';
@@ -90,17 +91,17 @@ export type Upcoming = UpcomingView & { lane?: QueueLane };
 export type NowPlaying = Omit<NowPlayingView, 'upcoming'> & { from?: string; upcoming: Upcoming[] };
 export type State = Omit<PlayingState, 'now_playing' | 'playlists'> & { now_playing: NowPlaying | null; playlists: Playlist[] };
 
-/** `generic`: no words from the server, only its status; callers say what failed instead (see toast.fail). `status`:
- *  the server's answer, where it gave one (a caller that tells a 404 from a 409 reads it). `superseded`: a newer ask from the same
- *  place took its place (FB4: the server's `superseded`). */
-export class ApiError extends Error {
+/** The server's answer refused, in its words (lib/said). `generic`: no words from the server, only its status; callers say
+ *  what failed instead (lib/said's errorWords). `status`: the server's answer, where it gave one (a caller that tells a 404
+ *  from a 409 reads it). `superseded`: a newer ask from the same place took its place (FB4: the server's `superseded`). */
+export class ApiError extends Said {
   constructor(
     message: string,
-    readonly generic = false,
+    generic = false,
     readonly status?: number,
     readonly superseded = false,
   ) {
-    super(message);
+    super(message, generic);
   }
 }
 /** It failed for no other reason than that Cratarr did not answer. */
@@ -248,6 +249,14 @@ async function fetchJson<T>(path: string, init?: RequestInit, background = false
   }
 }
 
+/** A background request let go at its hard limit, told to the server's log as the page's other shown errors are (#6, SCENARIOS-LOG
+ *  LOG.2): the words shown, the method and the address it waited for (its query left out: what was asked for is no part of a
+ *  line), and how long it waited. */
+function gaveUp(path: string, init?: RequestInit) {
+  const address = path.split(/[?#]/)[0];
+  shown(`${TOO_LONG} (${init?.method ?? 'GET'} ${address}, ${watch.mostMs / 1000} s)`, 'Background request');
+}
+
 async function fetchOnce<T>(path: string, init?: RequestInit, background = false): Promise<T> {
   if (loopHeld(path, init)) throw new ApiError('Asked too often', true);
   // A sign-out owed (lib/account): nothing is asked under a session that is over, what one taps either.
@@ -261,8 +270,12 @@ async function fetchOnce<T>(path: string, init?: RequestInit, background = false
   } catch (e) {
     // Aborted by whoever asked (a view's newer ask, SCENARIOS-0181.10): no failure, and no sign Cratarr is out of reach.
     if (init?.signal?.aborted) throw init.signal.reason instanceof DOMException ? init.signal.reason : new DOMException('Aborted', 'AbortError');
-    // Let go at its hard limit with Cratarr there: busy, not away (RC01); its caller says what failed.
-    if (e instanceof TooLong) throw new ApiError(TOO_LONG, true);
+    // Let go at its hard limit with Cratarr there: busy, not away (RC01); its caller says what failed. No answer of the server's
+    // says it: told to its log here (#6).
+    if (e instanceof TooLong) {
+      gaveUp(path, init);
+      throw new ApiError(TOO_LONG, true);
+    }
     unreached();
     throw new ApiError(UNREACHED);
   }
@@ -748,12 +761,13 @@ export const resetRecordArtists = (record: string) =>
   request<Answer<HandCredited>>(`/api/records/${encodeURIComponent(record)}/artists`, { method: 'DELETE' });
 /** Every change answers with its undo token (`undo`, decision 0026), for `withUndo`. */
 type Undo = { undo: string | null };
+import type { CrateSaved } from './generated/CrateSaved';
 /** A crate saved with its rows (`off`, SCENARIOS-DC1b CU20.1). */
 export const createCrate = (name: string, conditions: Condition[], off: readonly string[]) => post<{ id: string } & Undo>('/api/crates', { name, conditions, off });
 /** One's own crate edited, with the rev its editor read (`rev`, the crate's answer's; SCENARIOS-CS CS1): one changed since is refused
  *  (409, in a crate's words; CS2). None (an editor opened on this device's copy): the server refuses it, as it says. */
 export const updateCrate = (id: string, name: string, conditions: Condition[], off: readonly string[], rev: number | undefined) =>
-  request<{ id: string } & Undo>(`/api/crates/${encodeURIComponent(id)}`, {
+  request<CrateSaved>(`/api/crates/${encodeURIComponent(id)}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name, conditions, off, rev }),
@@ -1881,6 +1895,7 @@ export const wantDiscover = (key: string) => post<WantAlbumAnswer>('/api/discove
 /** An album asked for (decision 0070) as every view shows it: who asked, its status and who answered, where it stands (W5,
  *  lib/requestState) and its album's state: the server's (requests_base `View`). */
 import type { AlbumRequest } from './generated/AlbumRequest';
+import type { AcceptAnswer } from './generated/AcceptAnswer';
 import type { RequestedAlbum } from './generated/RequestedAlbum';
 export type { AlbumRequest, RequestedAlbum };
 /** The Requests page: the account's own, everyone's waiting ones for those who answer them (else null). */
@@ -1894,9 +1909,17 @@ export type { WatchedAlbum };
 import type { Watching } from './generated/Watching';
 export type { Watching };
 export const getRequests = () => request<RequestsView>('/api/requests');
+/** A list's requests older than one shown (0.19.8): the next page under it, newest first; none at its end. */
+export const olderRequests = (list: 'mine' | 'waiting', before: number) => request<AlbumRequest[]>(`/api/requests/more?list=${list}&before=${before}`);
 /** What Lidarr is looking for and fetching now; null without Lidarr. */
 export const getWatching = () => quietly<Watching | null>('/api/requests/watching');
 export const cancelRequest = (id: number) => post<void>(`/api/requests/${id}/cancel`, {});
+/** Lidarr asked again to take a Want it didn't (0.19.9 fix 15; offered where the request says `ask_lidarr_again`): the request as it
+ *  now is. */
+export const askLidarrAgain = (id: number) => post<AlbumRequest>(`/api/requests/${id}/ask-lidarr`, {});
+/** A request that arrived short accepted as delivered (K7; offered where the request says `accept`): its undo, for the
+ *  toast. */
+export const acceptShort = (id: number) => post<AcceptAnswer>(`/api/requests/${id}/accept`, {});
 /** Lidarr's part of a request's story (RQ01): where it is with it (`done`, 0 to 1, while grabbed), and its own words
  *  (`said`: the queue's message, the hand-over's), administrators' only (W6). Not handed to it yet, what it waits for: its
  *  asker's room, space, or its release (`day`, as its release date reads); told to stop: its album arrived (PB4). */

@@ -1439,6 +1439,14 @@ impl Library {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Each song's own title and its record's, as served (issue #5: the crates' title axes).
+    pub fn song_titles(&self) -> Result<HashMap<String, (String, String)>> {
+        let db = self.reader()?;
+        let mut st = db.prepare("SELECT s.id, s.title, a.name FROM songs s JOIN albums a ON a.id = s.album_id")?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, (r.get::<_, String>(1)?, r.get::<_, String>(2)?))))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn song_years(&self) -> Result<HashMap<String, u32>> {
         let db = self.reader()?;
         let mut st = db.prepare("SELECT s.id, a.year FROM songs s JOIN albums a ON a.id = s.album_id WHERE a.year IS NOT NULL")?;

@@ -27,6 +27,8 @@ DELETE /api/playlists/{id} | /api/playlists/x | 404 | - | writes only what is ke
 DELETE /api/playlists/{id}/link | /api/playlists/x/link | 400 | - | writes only what is kept | {}
 DELETE /api/playlists/{id}/repeats | /api/playlists/x/repeats | 404 | - | writes only what is kept | {}
 DELETE /api/records/{id}/artists | /api/records/{had}/artists | 200 | - | MATCH.11, MATCH.12: a record's hand credit let go (Reset), in the catalogue (DC3a 3a-3); here none held | {}
+DELETE /api/scrobble/lastfm | /api/scrobble/lastfm | 204 | - | writes only what is kept | {}
+DELETE /api/scrobble/listenbrainz | /api/scrobble/listenbrainz | 204 | - | writes only what is kept | {}
 DELETE /api/scrobble/{target} | /api/scrobble/x | 204 | - | writes only what is kept | {}
 DELETE /api/soulseek | /api/soulseek | 200 | - | writes only what is kept | {}
 DELETE /api/soulseek/{id} | /api/soulseek/x | 200 | - | writes only what is kept | {}
@@ -151,6 +153,8 @@ POST /api/records/several | /api/records/several | 200 | - | RS15: several recor
 POST /api/repairs/apply | /api/repairs/apply | 422 | - | writes only what is kept | {}
 POST /api/repairs/relink | /api/repairs/relink | 422 | - | writes only what is kept | {}
 POST /api/requests/want | /api/requests/want | 200 | - | P4 (DC2 run 6, LK.P3) | {"page":"{page}","artist":"Glass Harbour","album":"Tide Tables"}
+POST /api/requests/{id}/accept | /api/requests/x/accept | 400 | - | writes only what is kept | {}
+POST /api/requests/{id}/ask-lidarr | /api/requests/x/ask-lidarr | 400 | - | writes only what is kept | {}
 POST /api/requests/{id}/cancel | /api/requests/x/cancel | 400 | - | writes only what is kept | {}
 POST /api/scrobble/lastfm | /api/scrobble/lastfm | 422 | - | writes only what is kept | {}
 POST /api/scrobble/listenbrainz | /api/scrobble/listenbrainz | 422 | - | writes only what is kept | {}
@@ -218,6 +222,8 @@ PUT /api/playlists/{id}/entries | /api/playlists/x/entries | 422 | - | writes on
 PUT /api/playlists/{id}/link | /api/playlists/x/link | 400 | - | writes only what is kept | {}
 PUT /api/playlists/{id}/shared | /api/playlists/x/shared | 422 | - | writes only what is kept | {}
 PUT /api/playlists/{id}/spoken | /api/playlists/x/spoken | 422 | - | writes only what is kept | {}
+PUT /api/scrobble/lastfm | /api/scrobble/lastfm | 422 | - | writes only what is kept | {}
+PUT /api/scrobble/listenbrainz | /api/scrobble/listenbrainz | 422 | - | writes only what is kept | {}
 PUT /api/scrobble/{target} | /api/scrobble/x | 422 | - | writes only what is kept | {}
 PUT /api/settings | /api/settings | 422 | - | writes only what is kept | {}
 PUT /api/settings/acoustid | /api/settings/acoustid | 422 | - | writes only what is kept | {}

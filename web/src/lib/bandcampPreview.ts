@@ -30,3 +30,10 @@ export function samePage(a: string, b: string): boolean {
   const bare = (u: string) => u.toLowerCase().replace(/^https?:\/\//, '').replace(/[?#].*$/, '').replace(/\/+$/, '');
   return bare(a) === bare(b);
 }
+
+/** A Bandcamp album's page from a link as pasted (the whole text one link, its scheme optional), else null: its host
+ *  in lower case, its query, fragment and last slash aside, as the view opens it ([`albumIdOf`]). */
+export function bandcampAlbumOf(text: string): string | null {
+  const m = /^(?:https?:\/\/)?([a-z0-9-]+\.bandcamp\.com)\/album\/([^/?#\s]+)\/?(?:[?#]\S*)?$/i.exec(text.trim());
+  return m ? `https://${m[1].toLowerCase()}/album/${m[2]}` : null;
+}

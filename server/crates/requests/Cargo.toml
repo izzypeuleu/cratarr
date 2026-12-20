@@ -46,6 +46,8 @@ cratarr-catalogue.workspace = true
 cratarr-library.workspace = true
 
 [dev-dependencies]
+# A turn of the tests' own over the files they change (`Turn::for_tests`).
+cratarr-gate = { workspace = true, features = ["test-utils"] }
 # A Soulseek copy is among the page's types a track search answers.
 cratarr-outside = { workspace = true, features = ["test-utils"] }
 cratarr-fetchers = { workspace = true, features = ["test-utils"] }

@@ -33,8 +33,10 @@ export function labelAddress(subject: string): string {
 import type { LabelRef } from './generated/LabelRef';
 import type { LabelOf as LabelChip } from './generated/LabelOf';
 export type { LabelRef, LabelChip };
+/** A catalogue number as shown: none where there is none, Discogs' "none" too (any case). */
+const catnoShown = (c: string | null | undefined): string | null => (c && c.toLowerCase() !== 'none' ? c : null);
 /** Its chip: the name, and the catalogue number where there is one ("Warp · WARP123"). */
-export const labelChip = (l: LabelChip) => (l.catno && l.catno.toLowerCase() !== 'none' ? `${l.name} · ${l.catno}` : l.name);
+export const labelChip = (l: LabelChip) => [l.name, catnoShown(l.catno)].filter(Boolean).join(' · ');
 
 /** The labels a record's About shows (F9): its own (`labels`, the server's entries), else the album's label as its files or
  *  page name it, else Discogs'. */
@@ -68,15 +70,16 @@ export function labelRows(e: Pick<LabelEntity, 'lists'>): LabelRow[] {
   return [...l.had, ...l.not_had];
 }
 
-/** Where its sources' lists stand (RLB.4, F1), as a section's read says it (lib/recordPage `sectionPlace`): read now (the first
- *  source being read named), else why a source's list is not had. */
-export function labelRead(e: Pick<LabelEntity, 'reads'>): ListRead {
-  const ordered = [...e.reads].sort((a, b) => SOURCES.indexOf(a.source) - SOURCES.indexOf(b.source));
-  const now = ordered.find((r) => r.reading);
+/** Where its sources' lists stand (RLB.4, F1), as a section's read says it (lib/recordPage `sectionPlace`), in the order they
+ *  are read: read now (the first source being read named), else whether one answered (read, and nothing said), else why a
+ *  source's list is not had. */
+export function labelRead(e: Pick<LabelEntity, 'reads'>): ListRead & { answered: boolean } {
+  const now = e.reads.find((r) => r.reading);
   return {
     looking: !!now,
     ...(now ? { reading: now.source } : {}),
-    no_list: ordered.flatMap((r) => (!r.reading && r.said ? [{ source: r.source, said: r.said }] : [])),
+    answered: e.reads.some((r) => !r.reading && !r.said && r.at != null),
+    no_list: e.reads.flatMap((r) => (!r.reading && r.said ? [{ source: r.source, said: r.said }] : [])),
   };
 }
 
@@ -98,7 +101,7 @@ export function labelOpenLink(l: { href: string; title: string }): LabelOpenBody
 
 /** A row's line: its credit, year, catalogue number, its type where it is not an album, and its editions where several (F12). */
 export const rowLine = (r: LabelRow) =>
-  [r.credit, r.year ? String(r.year) : null, r.catno || null, r.type && r.type !== 'Album' ? r.type : null, editionsMark(r.editions)].filter(Boolean).join(' · ');
+  [r.credit, r.year ? String(r.year) : null, catnoShown(r.catno), r.type && r.type !== 'Album' ? r.type : null, editionsMark(r.editions)].filter(Boolean).join(' · ');
 
 /** The sources whose lists read on and aren't read now: what "More" asks, one after another, MusicBrainz first. */
 export const moreToRead = (e: Pick<LabelEntity, 'reads'>): LabelSource[] => SOURCES.filter((s) => e.reads.some((r) => r.source === s && r.more && !r.reading));

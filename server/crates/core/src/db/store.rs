@@ -86,6 +86,20 @@ std::thread_local! {
     static FAILING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+// Tests: whether this thread's readers are refused, as one that cannot open, or waits out its busy time, is. Per thread, as the
+// fault hook is.
+#[cfg(any(test, feature = "test-utils"))]
+std::thread_local! {
+    static READS_REFUSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Tests: every reader this thread asks of any store refused from now (`true`), as one that cannot open or waits out its busy
+/// time is; `false` lifts it. Of any store, for what a store's own opening reads before a test holds it (the catalogue's notes).
+#[cfg(any(test, feature = "test-utils"))]
+pub fn refuse_reads_for_tests(on: bool) {
+    READS_REFUSED.with(|r| r.set(on));
+}
+
 /// Every connection's trace (tests): a statement beginning counts as a run of its store's fence (K3), and, for the fault hook, one
 /// that writes counts, the one asked for marked to be interrupted at its first step. A trigger's statements come as
 /// "-- TRIGGER …" and count for neither.
@@ -301,6 +315,12 @@ impl Store {
 
     #[track_caller]
     fn reader_turn(&self, what: &'static str) -> Result<Reading<'_>> {
+        #[cfg(any(test, feature = "test-utils"))]
+        {
+            if READS_REFUSED.with(std::cell::Cell::get) {
+                anyhow::bail!("{what}'s reader refused (a test's)");
+            }
+        }
         let at = std::panic::Location::caller();
         let asked = Instant::now();
         let mut said = false;

@@ -8,14 +8,15 @@ import type { GuestNow } from '../lib/generated/GuestNow';
 import type { GuestAsked } from '../lib/generated/GuestAsked';
 import type { GuestFound } from '../lib/generated/GuestFound';
 import type { QueueRequestAnswer } from '../lib/generated/QueueRequestAnswer';
+import { Said } from '../lib/said';
 export type { GuestTrack, GuestNow, GuestAsked };
 
-export class GuestError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-  ) {
+/** The server's refusal, or the page's words for it (lib/said); `status`, the server's answer. */
+export class GuestError extends Said {
+  readonly status: number;
+  constructor(message: string, status: number) {
     super(message);
+    this.status = status;
   }
 }
 

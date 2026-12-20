@@ -39,7 +39,7 @@
   const readServer = () =>
     serverPlaylists(serverSrc).then(
       (list) => (fromServer = { list, error: null }),
-      (e) => (fromServer = { list: [], error: e instanceof Error ? e.message : "Can't reach the server" }),
+      (e) => (fromServer = { list: [], error: errorWords(e, "Can't reach the server") }),
     );
   if (server) readServer();
   /** New playlist on that server: its name, then it is made there (empty) and viewed. */
@@ -60,6 +60,7 @@
   import { addedOn } from './lib/albums.svelte';
   import { reach } from './lib/reach.svelte';
   import { clockText } from './lib/remote.svelte';
+  import { errorWords } from './lib/said';
 
   // What is playing and the playlists come from the shell's poll (live.svelte.ts).
   const view = $derived(live.view);

@@ -6,6 +6,10 @@ complexity:
   CognitiveComplexMethod:
     active: true
     threshold: 15
+    # The rules bridge's Kotlin is UniFFI's, written anew from server/rules-ffi (scripts/rules-android.sh) and never by
+    # hand: not the app's to score, as the server's vendored code is not (scripts/gate/complexity.mjs). Scored, each new
+    # rules function grew its checksum check past its line (the owner, 2026-12-16, by question: "Leave generated out").
+    excludes: ['**/app/cratarr/rules/cratarr_rules_ffi.kt']
 comments:
   active: false
 coroutines:

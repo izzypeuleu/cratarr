@@ -319,6 +319,38 @@ pub struct SetAside {
     pub why: BTreeMap<String, String>,
 }
 
+/// A folder set aside put on its item's list (X4): one entry a folder, as it is one folder on disk (`set_aside` keeps one
+/// record's folders from one uploader in one), so the page's list of them names each once. A folder listed already takes the
+/// new reasons beside its own, the newer's for a file in both. Pure.
+fn aside_once(list: &mut Vec<SetAside>, entry: SetAside) {
+    match list.iter_mut().find(|a| a.path == entry.path) {
+        Some(a) => a.why.extend(entry.why),
+        None => list.push(entry),
+    }
+}
+
+/// `one_per_folder` on a list as it is read, what it took away said in the log.
+fn folders_named_once(items: &mut [Item]) {
+    let n = one_per_folder(items);
+    if n > 0 {
+        tracing::info!(target: "soulseek", count = n, "folders listed twice as set aside, each named once now");
+    }
+}
+
+/// A list kept by 0.19.6 can name one folder set aside twice, before `aside_once`: each folder named once, with all its
+/// entries' reasons. How many entries went. Pure.
+fn one_per_folder(items: &mut [Item]) -> usize {
+    let mut n = 0;
+    for i in items.iter_mut() {
+        let before = i.set_aside.len();
+        for a in std::mem::take(&mut i.set_aside) {
+            aside_once(&mut i.set_aside, a);
+        }
+        n += before - i.set_aside.len();
+    }
+    n
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Kept {
     /// Its last write (a hash of its bytes, and their length): a write the same as the last is not made again (0.18.1). None until
@@ -555,6 +587,7 @@ fn load(p: &Path) -> Kept {
             if n > 0 {
                 tracing::info!(target: "soulseek", count = n, "records 0.16.3 held for slskd's 429 go ahead");
             }
+            folders_named_once(&mut k.items);
             k
         }
         Err(e) => set_aside_unreadable(p, &format!("{e}")),
@@ -606,25 +639,11 @@ fn notes_pass(k: &mut Kept) -> bool {
     true
 }
 
-/// What an unreadable queue is set aside as, before its time (`set_aside_unreadable`).
-const UNREADABLE: &str = "soulseek.json.unreadable-";
-
 /// The queues set aside in the data folder `dir` (`set_aside_unreadable`), as the folder holds them now, at this start or an
 /// earlier one: each file's name and when it was set aside (the time in its name; None where that was changed), the latest first.
 /// Health's "Soulseek's queue was set aside" while any is there (P7, W7). Blocking.
 pub fn queues_set_aside(dir: &Path) -> Vec<(String, Option<i64>)> {
-    let mut out: Vec<(String, Option<i64>)> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| {
-            let name = e.file_name().to_str()?.to_string();
-            let at = name.strip_prefix(UNREADABLE)?.parse().ok();
-            Some((name, at))
-        })
-        .collect();
-    out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    out
+    cratarr_store::data_file::set_aside_in(dir, "soulseek.json")
 }
 
 /// Whether the queue could be neither read nor set aside at this start (`load`), so nothing is written to it: Health's "Soulseek's
@@ -642,9 +661,8 @@ pub fn load_for_tests(p: &Path) -> (usize, bool) {
 
 /// An unreadable queue set aside under its time (`load`), a new one begun in its place.
 fn set_aside_unreadable(p: &Path, why: &str) -> Kept {
-    let aside = p.with_file_name(format!("{UNREADABLE}{}", now()));
-    match std::fs::rename(p, &aside) {
-        Ok(()) => {
+    match cratarr_store::data_file::set_aside(p, now()) {
+        Ok(aside) => {
             tracing::error!(target: "soulseek", file = %p.display(), aside = %aside.display(), reason = why, "the Soulseek queue could not be read: set aside, a new one begun");
             Kept { notes_passed: true, ..Kept::default() }
         }
@@ -1029,6 +1047,8 @@ pub fn switched_on(sk: &Soulseek) {
 #[derive(Debug, Clone, Serialize)]
 pub struct View {
     pub items: Vec<Item>,
+    /// How many records are still wanted: every item not yet placed (issue #2: the row's count).
+    pub wanted: usize,
     /// The library records go into (its folder), where one is set.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub library: Option<String>,
@@ -1042,7 +1062,13 @@ pub fn view<H: RequestsHost>(app: &Arc<H>) -> View {
 
 /// [`view`], with no host: what is kept, and nothing begun.
 pub fn kept_view(sk: &Soulseek) -> View {
-    View { items: looked(sk, |k| k.items.clone()), library: library(sk).ok().map(|p| p.display().to_string()) }
+    let items = looked(sk, |k| k.items.clone());
+    View { wanted: wanted(&items), items, library: library(sk).ok().map(|p| p.display().to_string()) }
+}
+
+/// How many of `items` are still wanted: those not placed (issue #2).
+pub fn wanted(items: &[Item]) -> usize {
+    items.iter().filter(|i| i.state != State::Placed).count()
 }
 
 /// A tick (RQ01.8 (b)): an item and its folder chosen by its place (none: the best), and, from a request's story, the source it names
@@ -1847,7 +1873,7 @@ const LIDARR_FIRST: i64 = 5 * 60;
 /// the album); never before its release (`released`, its day) where it is not out yet. Pure.
 pub fn first_search(r: &cratarr_store::userdata::Request, released: Option<i64>, lidarr: bool) -> i64 {
     let handed = r.decided_at.unwrap_or(r.at);
-    let refused = r.fetched.as_deref().is_some_and(|f| f.contains("Not handed over to Lidarr"));
+    let refused = super::handover::lidarr_missed(r.fetched.as_deref());
     let after = if lidarr && !refused { handed + LIDARR_FIRST } else { handed };
     after.max(released.unwrap_or(0))
 }
@@ -3039,7 +3065,7 @@ where
             std::fs::remove_dir_all(&dir).ok();
             with_item(sk, id, |i| {
                 if let Some(path) = aside {
-                    i.set_aside.push(SetAside { user: f.user.clone(), path, why: why.clone() });
+                    aside_once(&mut i.set_aside, SetAside { user: f.user.clone(), path, why: why.clone() });
                 }
                 let n = why.len();
                 on_failed(i, &f.user, format!("{n} of its files failed the check; set aside"));
@@ -3105,7 +3131,7 @@ async fn hold_checked(sk: &Soulseek, id: &str, f: &Folder, dir: &Path, release: 
         }
         i.notes.extend(notes);
         if let Some(path) = aside {
-            i.set_aside.push(SetAside { user: f.user.clone(), path, why: checked.why() });
+            aside_once(&mut i.set_aside, SetAside { user: f.user.clone(), path, why: checked.why() });
         }
         // The copies kept before for these tracks are gone (a better one kept, or the track held).
         for x in i.refused.iter_mut().filter(|x| let_go.contains(&(x.disc, x.position))) {
@@ -3595,6 +3621,36 @@ where
 /// A check's job kind on the runner (AC3).
 pub const CHECK: &str = "soulseek:check";
 
+/// One file of a check heard (`check_while_as`) at the one pace of background reads, inside a decode's turn.
+async fn heard_at_pace<G, Fut>(gate: &G, path: &Path, track: &ReleaseTrack, job: Option<(&cratarr_runner::Handle, &str)>) -> Result<f32>
+where
+    G: Fn(PathBuf, ReleaseTrack) -> Fut,
+    Fut: std::future::Future<Output = Result<f32>>,
+{
+    // The one pace of background reads of the music volume (SCENARIOS-AN1, Q-AN1-7): each file an item at it, its bytes counted
+    // where it is heard; held while a request waits, and said on its job.
+    let need = cratarr_domain::pace::need_mb(cratarr_domain::pace::Work::Check, 3_600, 44_100);
+    let tell = |h: Option<cratarr_core::run::pace::Held>| {
+        if let Some((j, _)) = job {
+            cratarr_runner::held_at_pace(j, h);
+        }
+    };
+    let item = cratarr_core::run::pace::BACKGROUND.turn(need, &tell).await.ok();
+    let turn = cratarr_runner::resource::DECODE.take_for(cratarr_runner::Priority::Background, job.map(|j| j.0), None).await;
+    // The file read inside the turn, which holds its room (`gate_track_noted` waits for none again); a check that never fits
+    // here reads nothing, the file refused with what the log says.
+    let heard = match item {
+        Some(mut item) => item.counting(gate(path.to_path_buf(), track.clone())).await,
+        None => {
+            let why = "Its check never fits in this container's memory";
+            tracing::warn!(target: "library", file = %path.display(), "{why}");
+            Err(anyhow::anyhow!(why))
+        }
+    };
+    drop(turn);
+    heard
+}
+
 /// `check_while`, its job told each file heard (its step: what it does, and how many files of how many) and waiting on the one decode.
 async fn check_while_as<G, Fut>(dir: &Path, f: &Folder, release: &[ReleaseTrack], gate: &G, still: &(dyn Fn() -> bool + Sync), job: Option<(&cratarr_runner::Handle, &str)>) -> Result<Option<Verdict>>
 where
@@ -3620,21 +3676,7 @@ where
             why.push((n, name, "It is not in Soulseek's folder".into(), None));
             continue;
         };
-        // The one pace of background reads of the music volume (SCENARIOS-AN1, Q-AN1-7): each file an item at it, its bytes counted
-        // where it is heard; held while a request waits, and said on its job.
-        let need = cratarr_domain::pace::need_mb(cratarr_domain::pace::Work::Check, 3_600, 44_100);
-        let tell = |h: Option<cratarr_core::run::pace::Held>| {
-            if let Some((j, _)) = job {
-                cratarr_runner::held_at_pace(j, h);
-            }
-        };
-        let item = cratarr_core::run::pace::BACKGROUND.turn(need, &tell).await.ok();
-        let turn = cratarr_runner::resource::DECODE.take_for(cratarr_runner::Priority::Background, job.map(|j| j.0), None).await;
-        let heard = match item {
-            Some(mut item) => item.counting(gate(path.clone(), track.clone())).await,
-            None => gate(path.clone(), track.clone()).await,
-        };
-        drop(turn);
+        let heard = heard_at_pace(gate, &path, track, job).await;
         if let Some((j, doing)) = job {
             j.step(doing, (out.len() + why.len() + 1) as u64, Some(f.files.len() as u64));
         }
@@ -3676,19 +3718,14 @@ pub fn files_under(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// A name as one part of a path: what a folder name cannot hold made `_`.
-fn safe(s: &str) -> String {
-    let t: String = s.chars().map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() { '_' } else { c }).collect();
-    t.trim().trim_matches('.').to_string()
-}
-
 /// Where a record may go in its library, in turn, none that is there already: Artist/Record (Year), then with a number added.
+/// Each name is made by the library's naming rules (0013's `naming`), so none comes out empty or hidden: a title of dots.
 fn folders_for(lib: &Path, r: &Record) -> impl Iterator<Item = PathBuf> {
-    let name = match r.year {
-        Some(y) => format!("{} ({y})", safe(&r.album)),
-        None => safe(&r.album),
-    };
-    let base = lib.join(safe(&r.artist)).join(&name);
+    let name = cratarr_core::naming::folder_name(&match r.year {
+        Some(y) => format!("{} ({y})", r.album),
+        None => r.album.clone(),
+    });
+    let base = lib.join(cratarr_core::naming::folder_name(&r.artist)).join(&name);
     (1..).map(move |n| if n == 1 { base.clone() } else { base.with_file_name(format!("{name} {n}")) }).filter(|to| !to.exists())
 }
 
@@ -3900,17 +3937,21 @@ fn copy_aside(dir: &Path, to: &Path) {
 }
 
 /// A fetched folder set aside, with why each file failed beside it (`why.json`), in the data folder's
-/// `soulseek-set-aside`, for 14 days (X4); where it went.
+/// `soulseek-set-aside`, for 14 days (X4); where it went. One record's folders from one uploader go in one: a second fetch's
+/// files join the first's, and its why.json keeps both fetches' reasons.
 fn set_aside(dir: &Path, id: &str, user: &str, why: &BTreeMap<String, String>, data: Option<&Path>) -> Option<String> {
     let data = data?.to_path_buf();
-    let to = data.join(SET_ASIDE).join(format!("{id} {}", safe(user)));
+    let to = data.join(SET_ASIDE).join(cratarr_core::naming::folder_name(&format!("{id} {user}")));
     std::fs::create_dir_all(to.parent()?).ok()?;
     if std::fs::rename(dir, &to).is_err() {
         std::fs::create_dir_all(&to).ok()?;
         copy_aside(dir, &to);
         std::fs::remove_dir_all(dir).ok();
     }
-    std::fs::write(to.join("why.json"), serde_json::to_vec_pretty(why).ok()?).ok()?;
+    let mut all: BTreeMap<String, String> =
+        std::fs::read(to.join("why.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    all.extend(why.clone());
+    std::fs::write(to.join("why.json"), serde_json::to_vec_pretty(&all).ok()?).ok()?;
     Some(to.display().to_string())
 }
 
@@ -4464,6 +4505,19 @@ pub mod tests {
     }
 
     #[test]
+    fn a_record_or_artist_named_only_dots_gets_a_folder_of_its_own() {
+        let d = std::env::temp_dir().join(format!("cratarr-soulseek-dots-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("Artist")).unwrap();
+        for (artist, album, year) in [("Artist", "...", None), ("Artist", "...", Some(1999)), ("...", "Record", None)] {
+            let to = folders_for(&d, &record(artist, album, year)).next().unwrap();
+            let parts: Vec<String> = to.strip_prefix(&d).unwrap().iter().map(|p| p.to_string_lossy().into_owned()).collect();
+            let own = parts.len() == 2 && parts.iter().all(|p| !p.is_empty() && !p.starts_with(['.', ' ']));
+            assert!(own, "{artist} / {album}: {parts:?} is not a record's own folder inside its artist's");
+        }
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
     fn the_library_is_the_incoming_one_whose_fetcher_is_soulseek() {
         let _one = cratarr_store::app::switches::TEST_STATE.blocking_read(); // reads now(), the turns' clock (`moment::PINNED`), which TN's tests move
         use cratarr_store::{
@@ -4824,6 +4878,49 @@ pub mod tests {
         forget_set_asides(sk, &sweep_set_asides(&d, now()));
         assert!(!old.exists() && new.exists(), "only the one past its 14 days");
         assert_eq!(item(sk, "ss-aside").unwrap().set_aside.iter().map(|s| s.path.clone()).collect::<Vec<_>>(), [new.display().to_string()]);
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// A folder set aside twice for one record from one uploader (a second fetch of its tracks failing the check again) is one
+    /// folder on disk, under the record's id and the uploader's name: its why.json keeps both fetches' reasons, not the last alone.
+    #[test]
+    fn a_folder_set_aside_twice_keeps_both_fetches_reasons() {
+        let d = data_folder("aside-twice");
+        let fetched = |n: &str, file: &str| {
+            let dir = d.join(format!("fetched-{n}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(file), b"x").unwrap();
+            (dir, BTreeMap::from([(file.to_string(), format!("{file} would not decode"))]))
+        };
+        let (first, why_first) = fetched("1", "01 One.flac");
+        let (second, why_second) = fetched("2", "02 Two.flac");
+        let a = set_aside(&first, "ss-twice", "peer-a", &why_first, Some(&d)).unwrap();
+        let b = set_aside(&second, "ss-twice", "peer-a", &why_second, Some(&d)).unwrap();
+        assert_eq!(a, b, "one folder for the record and the uploader");
+        let why: BTreeMap<String, String> = serde_json::from_slice(&std::fs::read(Path::new(&b).join("why.json")).unwrap()).unwrap();
+        assert_eq!(why.keys().collect::<Vec<_>>(), ["01 One.flac", "02 Two.flac"], "both fetches' reasons kept");
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// A list kept by 0.19.6 can name one folder set aside twice (one entry a fetch); the page lists them by uploader and path,
+    /// and two alike failed its whole view. Read again, the list names it once, with both entries' reasons.
+    #[test]
+    fn a_folder_listed_twice_as_set_aside_is_read_once() {
+        let sk = &Arc::new(Soulseek::without_server());
+        listed(sk, "ss-listed-twice", State::Waiting, None);
+        let mut it = item(sk, "ss-listed-twice").unwrap();
+        let aside = |file: &str| SetAside {
+            user: "peer-a".into(),
+            path: "soulseek-set-aside/ss-listed-twice peer-a".into(),
+            why: BTreeMap::from([(file.to_string(), "would not decode".to_string())]),
+        };
+        it.set_aside = vec![aside("01 One.flac"), aside("02 Two.flac")];
+        let d = data_folder("listed-twice");
+        let p = d.join("soulseek.json");
+        std::fs::write(&p, serde_json::to_vec(&Kept { next: 1, items: vec![it], ..Kept::default() }).unwrap()).unwrap();
+        let read = load(&p).items.remove(0).set_aside;
+        assert_eq!(read.len(), 1, "one entry for the one folder: {read:?}");
+        assert_eq!(read[0].why.keys().collect::<Vec<_>>(), ["01 One.flac", "02 Two.flac"], "both entries' reasons kept");
         std::fs::remove_dir_all(&d).ok();
     }
 
@@ -6955,6 +7052,15 @@ pub mod tests {
     }
 
     /// An item of record 9700 found with peer-a's and peer-b's folders, waiting for a tick (RQ01.8).
+    /// Issue #2: the row's count of wanted records is every item not yet placed, a stuck one too. Red first.
+    #[test]
+    fn wanted_counts_every_item_not_placed() {
+        let of = |id: &str, state: State| Item { state, ..found_twice(id) };
+        let items = [of("a", State::Waiting), of("b", State::Found), of("c", State::Fetching), of("d", State::Placed), of("e", State::Stuck), of("f", State::Placed)];
+        assert_eq!(wanted(&items), 4);
+        assert_eq!(wanted(&[]), 0);
+    }
+
     fn found_twice(id: &str) -> Item {
         let folder = |user: &str| Folder {
             user: user.into(),

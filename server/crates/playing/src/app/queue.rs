@@ -115,7 +115,8 @@ fn with_entries(tracks: Vec<QueueTrack>) -> Vec<QueueTrack> {
         .collect()
 }
 
-/// The lane of tracks added by hand (`QueueTrack::lane`).
+/// The lane of tracks added by Play next (`QueueTrack::lane`), for the tests.
+#[cfg(test)]
 const LANE_NEXT: cratarr_rules::QueueLane = cratarr_rules::QueueLane::Next;
 
 /// Each track's lane, as the rules take them (cratarr-rules).
@@ -138,11 +139,18 @@ impl Queue {
     }
 
     /// A jump as it is made (SCENARIOS-HP HP2): past the next track, first a Move of it to right after the playing one,
-    /// where the rules play it (`jump_place`), so the tracks it passes stay to come; then the Jump, by its entry.
+    /// where the rules play it (`jump_place`), so the tracks it passes stay to come; then the Jump, by its entry. A played
+    /// one, or any in a queue that ended, plays again as a new entry right after the playing one (or the last), added and
+    /// played now: the past only grows (SCENARIOS-PB PB.14, the owner, 2026-12-18).
     pub fn jump_to(&self, entry: Option<&str>, index: Option<usize>, current: Option<usize>) -> Result<(Option<Command>, Command), ToggleError> {
         let i = self.place(entry, index)?;
+        let len = self.tracks.len();
+        let Some(to) = cratarr_rules::jump_place(current, i, len) else {
+            let again = QueueTrack { entry: String::new(), lane: None, ..self.tracks[i].clone() };
+            let after = self.anchor(current.map_or(0, |c| (c + 1).min(len)));
+            return Ok((None, Command::Add { from: Default::default(), tracks: vec![again], at: None, after: Some(after), how: None, now: true }));
+        };
         let entry = self.tracks[i].entry.clone();
-        let to = cratarr_rules::jump_place(current, i, self.tracks.len());
         let moved = (to != i).then(|| Command::Move { from: None, to: None, entry: Some(entry.clone()), after: Some(self.anchor(to)) });
         Ok((moved, Command::Jump { index: None, entry: Some(entry) }))
     }
@@ -243,30 +251,16 @@ impl Queue {
         let told = match command {
             Command::Play { from, tracks: Some(tracks), mut index, position_ms, shuffle, paused, queue_id, queue_name } => {
                 let mut tracks = with_entries(tracks);
-                let into = from.into && current.is_some_and(|c| c < self.tracks.len());
-                if into {
-                    // Play is play now (decision 0033, amended): in right after the playing track and started, the same
-                    // queue going on, as the rules arrange it (play_now); the queue's own tracks to come turn added by hand.
-                    let made = cratarr_rules::play_now(&lanes(&self.tracks), current, tracks.len(), index, QUEUE_MOST);
+                let replaces = from.replaces && current.is_some_and(|c| c < self.tracks.len());
+                if replaces {
+                    // A Play replaces the queue (decision 0033, amended 2026-12-14; SCENARIOS-PB): its tracks from `index` are
+                    // the queue, the first starting; the tracks added by hand still to come are kept, each in its place,
+                    // unless cleared (the sheet's Clear), as the rules arrange it (play_replace).
+                    let made = cratarr_rules::play_replace(&lanes(&self.tracks), current, tracks.len(), index, !from.clear, QUEUE_MOST);
                     let all: Vec<QueueTrack> = self.tracks.drain(..).chain(tracks).collect();
-                    self.tracks = made
-                        .order
-                        .iter()
-                        .map(|p| {
-                            let mut t = all[p.from].clone();
-                            if p.lane == Lane::Next && t.lane.is_none() {
-                                t.lane = Some(LANE_NEXT);
-                            }
-                            t
-                        })
-                        .collect();
+                    self.tracks = made.order.iter().map(|p| all[p.from].clone()).collect();
                     index = made.at;
-                    // Named after what plays from now, unless renamed.
-                    if !self.renamed
-                        && let Some(n) = &queue_name
-                    {
-                        self.name = n.clone();
-                    }
+                    self.started = now_secs();
                 } else {
                     // A queue of its own (one moved or taken up again, or played with nothing queued): what was added by
                     // hand comes right after its first track, unless it is taken up whole (one switched back to), which
@@ -281,9 +275,7 @@ impl Queue {
                     self.started = now_secs();
                 }
                 // Another queue (decision 0033, amended): its own id and name, not renamed until it is, heard nowhere yet.
-                if let Some(id) = &queue_id
-                    && !into
-                {
+                if let Some(id) = &queue_id {
                     self.id = id.clone();
                     self.name = queue_name.clone().unwrap_or_default();
                     self.renamed = false;
@@ -302,7 +294,6 @@ impl Queue {
                     a.seed.clear();
                     a.within = None;
                 }
-                let queue_name = if into { Some(self.name.clone()) } else { queue_name };
                 Command::Play { from, tracks: Some(self.tracks.clone()), index, position_ms, shuffle, paused, queue_id, queue_name }
             }
             Command::Add { tracks, at, after, how, now, .. } => {
@@ -311,13 +302,15 @@ impl Queue {
                 // Added by hand, where the rules put it (add_place): right after the playing track (`next`, the newest
                 // first), or after everything to come but Autoplay's tail (`last`).
                 let by_hand = match how.as_deref() {
-                    Some("next") => Some(cratarr_rules::add_place(&lanes(&self.tracks), current, ByHand::Next)),
-                    Some("last") => Some(cratarr_rules::add_place(&lanes(&self.tracks), current, ByHand::Last)),
+                    Some("next") => Some(ByHand::Next),
+                    Some("last") => Some(ByHand::Last),
                     _ => None,
                 };
-                if by_hand.is_some() {
-                    tracks.iter_mut().for_each(|t| t.lane = Some(LANE_NEXT));
+                // Each in its own lane (SCENARIOS-PB): a Play that keeps them puts each back where it would go.
+                if let Some(by) = by_hand {
+                    tracks.iter_mut().for_each(|t| t.lane = Some(by.lane()));
                 }
+                let by_hand = by_hand.map(|by| cratarr_rules::add_place(&lanes(&self.tracks), current, by));
                 let p = match (by_hand, after.as_deref()) {
                     (Some(p), _) => p.min(end),
                     (None, Some("")) => 0,
@@ -614,21 +607,24 @@ mod tests {
         assert_eq!(ids(&q), "a b c x y");
         let Command::Add { at, .. } = add(&mut q, &["n1", "n2"], "next") else { panic!() };
         assert_eq!((ids(&q).as_str(), at), ("a n1 n2 b c x y", Some(1)), "the newest batch first, kept together");
-        let hand = |q: &Queue, i: usize| q.tracks[i].lane == Some(LANE_NEXT);
-        assert!(hand(&q, 1) && hand(&q, 2) && !hand(&q, 3) && !hand(&q, 4) && hand(&q, 5) && hand(&q, 6));
-        // Something new played while a plays (Play is play now, decision 0033 amended): in right after a and started; what
-        // was to come stays after it, the album's rest added by hand now.
+        // Each in its own lane (SCENARIOS-PB): Play next's and Add to queue's.
+        let lane = |q: &Queue, i: usize| q.tracks[i].lane.and_then(|l| cratarr_rules::Lane::from(l).name());
+        let lanes = |q: &Queue| (0..q.tracks.len()).map(|i| lane(q, i)).collect::<Vec<_>>();
+        assert_eq!(lanes(&q), [None, Some("next"), Some("next"), None, None, Some("last"), Some("last")]);
+        // Something new played while a plays (decision 0033, amended 2026-12-14; SCENARIOS-PB PB.1, PB.8): it replaces the
+        // queue, p starting; what was added by hand and is still to come is kept, Play next's right after p, Add to
+        // queue's after the new tracks. a, b and c go.
         let mut new = Command::play(vec![track("p"), track("q")], 0, 0);
         if let Command::Play { from, .. } = &mut new {
-            from.into = true;
+            from.replaces = true;
         }
         let Command::Play { index, .. } = q.edit_at(new, Some(0)).unwrap() else { panic!() };
-        assert_eq!((ids(&q).as_str(), index), ("a p q n1 n2 b c x y", 1));
-        assert!(hand(&q, 5) && hand(&q, 6), "b and c added by hand now");
+        assert_eq!((ids(&q).as_str(), index), ("p n1 n2 q x y", 0));
+        assert_eq!(lanes(&q), [None, Some("next"), Some("next"), None, Some("last"), Some("last")]);
         // A queue moved here whole, holding them already: not twice.
         let whole = q.tracks.clone();
         q.edit_at(Command::play(whole, 0, 0), Some(0)).unwrap();
-        assert_eq!(ids(&q), "a p q n1 n2 b c x y");
+        assert_eq!(ids(&q), "p n1 n2 q x y");
         // Nothing playing: added at the end.
         let mut empty = Queue::default();
         empty.edit_at(Command::Add { from: Default::default(), tracks: vec![track("z")], at: None, after: None, how: Some("last".into()), now: false }, None).unwrap();

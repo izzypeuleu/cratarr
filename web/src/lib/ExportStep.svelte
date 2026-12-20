@@ -19,6 +19,8 @@
   import Seg from './Seg.svelte';
   import SettingRow from './SettingRow.svelte';
   import Switch from './Switch.svelte';
+  import { errorWords } from './said';
+  import { shownLine } from './pageLog';
 
   let { what, onclose }: { what: ExportWhat; onclose: () => void } = $props();
 
@@ -58,7 +60,7 @@
         (e) => {
           if (gone) return;
           preview = null;
-          failed = e instanceof Error ? e.message : 'Unexpected error';
+          failed = errorWords(e, "The export couldn't be previewed.");
         },
       );
     }, 300);
@@ -88,7 +90,7 @@
       a.remove();
       onclose();
     } catch (e) {
-      failed = e instanceof Error ? e.message : 'Unexpected error';
+      failed = errorWords(e, "It wasn't exported.");
     } finally {
       starting = false;
     }
@@ -137,7 +139,7 @@
     <!-- The layout as a switch (the owner): on, Artist and album folders; off, one folder. -->
     <Switch card label="Preserve directory layout" checked={exporting.layout === 'folders'} onchange={(on) => (exporting.layout = on ? 'folders' : 'flat')} />
   {/if}
-  {#if failed}<p class="error" role="alert">{failed}</p>{/if}
+  {#if failed}<p class="error" role="alert" {@attach shownLine(failed, 'ExportStep')}>{failed}</p>{/if}
 </div>
 <MenuCards>
   <MenuGroup>

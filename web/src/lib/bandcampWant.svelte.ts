@@ -6,7 +6,7 @@
 // page, with the album's own names (W12, lib/wantPath; a track is wanted as its album, by the album's artist). Requested comes
 // from the server: the account's requests of that record, else that group, never names.
 import { albumView, getDiscover, getRequests, notDiscover, wantAlbum, wantDiscover, type DiscoverAlbum } from './api';
-import { sayWantFailed } from './albums.svelte';
+import { sayNotFetching, sayWantFailed } from './albums.svelte';
 import { albumIdOf, BANDCAMP, samePage } from './bandcampPreview';
 import { on } from './events.svelte';
 import { requestOpen } from './requestState';
@@ -115,7 +115,7 @@ export function bandcampWant(about: () => WantAbout | null) {
     if (!w) return;
     try {
       const { request } = await wantAlbum(wantOf(w));
-      if (request.fetched?.startsWith('Not handed over')) toast.show({ text: request.fetched, tone: 'error' });
+      sayNotFetching(request);
       again();
     } catch (e) {
       sayWantFailed(e);
@@ -126,7 +126,7 @@ export function bandcampWant(about: () => WantAbout | null) {
     if (!a) return;
     try {
       const { request } = await wantDiscover(a.key);
-      if (request.fetched?.startsWith('Not handed over')) toast.show({ text: request.fetched, tone: 'error' });
+      sayNotFetching(request);
       again();
     } catch (e) {
       sayWantFailed(e);

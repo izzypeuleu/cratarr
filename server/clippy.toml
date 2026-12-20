@@ -12,6 +12,9 @@ await-holding-invalid-types = [
     "tokio::sync::OwnedRwLockReadGuard",
     "tokio::sync::OwnedRwLockWriteGuard",
     "tokio::sync::RwLockMappedWriteGuard",
+    # 0092's one turn over the libraries' files (`cratarr_gate::turn`): held across an action's awaits by design, so each
+    # hold says why, as a guard's does.
+    "cratarr_gate::turn::Turn",
 ]
 
 # Cognitive complexity per function (0.19, decision 0114: Sonar's definition and its default limit), scored by

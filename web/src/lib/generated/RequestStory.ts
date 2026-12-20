@@ -36,7 +36,27 @@ lidarr?: StoryLidarr,
 /**
  * Soulseek's item of its record, whole (RQ01.4): none where the record has none, or the request is closed.
  */
-soulseek?: StorySoulseek, state: RequestState, album_state: RequestedAlbum, hand_over_again: boolean, id: number, user: string, 
+soulseek?: StorySoulseek, state: RequestState, album_state: RequestedAlbum, hand_over_again: boolean, 
+/**
+ * Whether something fetches its record now (0.19.9, SCENARIOS DW2): Lidarr took it, or Soulseek searches for it, each while on.
+ * Where nothing does, the page shows what went wrong (the red mark, Retry); never while something fetches (N28).
+ */
+fetches: boolean, 
+/**
+ * The line a user sees of its hand-over (DW3): what fetches, or why nothing does; the page shows it as given, never reads it.
+ */
+line: string, 
+/**
+ * Whether "Ask Lidarr again" is open for it (DW13'' (b)): wanted, Lidarr on, and Lidarr didn't take it (didn't know it, was
+ * away, refused it); quiet, Soulseek searching on.
+ */
+ask_lidarr_again: boolean, 
+/**
+ * Whether Accept is open for it (0.19.9, K7, the owner 12-20: in its asker's Requests view too): it arrived short (its copies
+ * all placed for it, some of its tracks there, not all: its state's `has` of `of`). Its asker or an administrator reads it;
+ * the POST decides again (`may_accept`).
+ */
+accept: boolean, id: number, user: string, 
 /**
  * The suggestion's key and its artist's (app::discover), so it leaves that account's Discover.
  */

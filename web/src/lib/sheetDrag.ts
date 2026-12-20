@@ -5,6 +5,7 @@
 // sliders keep their own gestures, as does anything marked `data-sheet-drag="off"` (a reorder grip); a list not at its
 // top scrolls; a sideways move (a row's swipe) is left alone. A drag cancels the click it began on. (Not "whatever
 // captured the pointer": on a touch screen every press is captured by the element it began on.)
+import { FIELDS } from './fields';
 
 export type SheetDragOptions = {
   onclose: () => void;
@@ -44,7 +45,7 @@ export function sheetDrag(node: HTMLElement, options: SheetDragOptions) {
   function down(e: PointerEvent) {
     if (opts.enabled === false || !e.isPrimary || e.button !== 0) return;
     const target = e.target as Element;
-    if (target.closest('input, select, textarea, [contenteditable="true"], [data-sheet-drag="off"]')) return;
+    if (target.closest(`${FIELDS}, [data-sheet-drag="off"]`)) return;
     // Whether its list is at its top as the press begins (the owner, 71.1): a scroll that reaches the top on the way
     // stays a scroll; closing takes a new pull from the top.
     const scroller = scrollerOf(target);

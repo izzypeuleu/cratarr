@@ -11,6 +11,7 @@
   import Group from './Group.svelte';
   import Item from './Item.svelte';
   import { when } from './when';
+  import { errorWords } from '../said';
 
   let {
     keys,
@@ -35,7 +36,6 @@
   const MORE = 'A key shows once, when it is made; revoking one ends it at once.';
 
   let error = $state<string | null>(null);
-  const failed = (e: unknown) => (error = e instanceof Error ? e.message : String(e));
 
   // A new key: whom it acts for (oneself unless chosen), what it may do, and the password; shown here once.
   let making = $state(false);
@@ -53,7 +53,7 @@
       making = false;
       onchange();
     } catch (e) {
-      failed(e);
+      error = errorWords(e, "The key wasn't made.");
     } finally {
       keyPassword = '';
       busy = false;
@@ -67,7 +67,7 @@
       if (made?.id === k.id) made = null;
       onchange();
     } catch (e) {
-      failed(e);
+      error = errorWords(e, "The key wasn't revoked.");
     }
   }
 

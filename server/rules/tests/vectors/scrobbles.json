@@ -1,0 +1,74 @@
+[
+  {
+    "name": "a client's own scrobble: heard not given",
+    "heard_ms": -1,
+    "length_ms": -1,
+    "expected": true
+  },
+  {
+    "name": "heard not given, length known",
+    "heard_ms": -1,
+    "length_ms": 209000,
+    "expected": true
+  },
+  {
+    "name": "a tap's cut after a second",
+    "heard_ms": 1000,
+    "length_ms": 209000,
+    "expected": false
+  },
+  {
+    "name": "just under half",
+    "heard_ms": 104000,
+    "length_ms": 209000,
+    "expected": false
+  },
+  {
+    "name": "half the track",
+    "heard_ms": 104500,
+    "length_ms": 209000,
+    "expected": true
+  },
+  {
+    "name": "heard whole",
+    "heard_ms": 209000,
+    "length_ms": 209000,
+    "expected": true
+  },
+  {
+    "name": "a long track, under 4 minutes heard",
+    "heard_ms": 239000,
+    "length_ms": 900000,
+    "expected": false
+  },
+  {
+    "name": "a long track, 4 minutes heard",
+    "heard_ms": 240000,
+    "length_ms": 900000,
+    "expected": true
+  },
+  {
+    "name": "a track of 30 s or less never",
+    "heard_ms": 25000,
+    "length_ms": 25000,
+    "expected": false
+  },
+  {
+    "name": "exactly 30 s: not over",
+    "heard_ms": 30000,
+    "length_ms": 30000,
+    "expected": false
+  },
+  {
+    "name": "length not given, under 30 s heard",
+    "heard_ms": 29000,
+    "length_ms": -1,
+    "expected": false
+  },
+  {
+    "name": "length not given, 30 s heard",
+    "heard_ms": 30000,
+    "length_ms": -1,
+    "expected": true
+  }
+]

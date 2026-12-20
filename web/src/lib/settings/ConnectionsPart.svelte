@@ -53,6 +53,7 @@
   import Item from './Item.svelte';
   import McpPart from './McpPart.svelte';
   import ValueSheet from './ValueSheet.svelte';
+  import { errorWords } from '../said';
 
   let { thing = null }: { thing?: string | null } = $props();
 
@@ -229,7 +230,7 @@
       discogs = await setDiscogs(f.key.trim(), f.secret.trim());
       discogsForm = null;
     } catch (e) {
-      f.error = e instanceof Error ? e.message : String(e);
+      f.error = errorWords(e, "Discogs wasn't saved.");
     } finally {
       f.busy = false;
     }
@@ -245,7 +246,7 @@
       if (slskd.error) f.error = slskd.error;
       else slskdForm = null;
     } catch (e) {
-      f.error = e instanceof Error ? e.message : String(e);
+      f.error = errorWords(e, "Soulseek wasn't saved.");
     } finally {
       f.busy = false;
     }
@@ -257,7 +258,7 @@
       acoustid = await setAcoustid(f.key.trim());
       acoustidForm = null;
     } catch (e) {
-      f.error = e instanceof Error ? e.message : String(e);
+      f.error = errorWords(e, "AcoustID wasn't saved.");
     } finally {
       f.busy = false;
     }

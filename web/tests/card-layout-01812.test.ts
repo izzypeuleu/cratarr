@@ -9,8 +9,8 @@ const c = (await import('../src/lib/cardLayout.ts')) as typeof import('../src/li
 const source = (file: string) => readFileSync(new URL(`../src/lib/${file}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
 test("the defaults are today's row and tile; the rest is in the tray", () => {
-  assert.deepEqual(c.DEFAULTS.rows, { title: ['dots', 'year'], artist: ['playing'], lines: [['tracks', 'quality', 'added', 'genres']], cover: ['play'] });
-  assert.deepEqual(c.DEFAULTS.grid, { title: ['dots'], artist: [], lines: [], cover: ['play'] });
+  assert.deepEqual(c.DEFAULTS.rows, { title: ['dots', 'year'], artist: ['playing'], lines: [['tracks', 'quality', 'added', 'genres']], cover: { upperRight: 'play' } });
+  assert.deepEqual(c.DEFAULTS.grid, { title: ['dots'], artist: [], lines: [], cover: { upperRight: 'play' } });
   assert.deepEqual(c.tray(c.DEFAULTS.rows), ['heart', 'length', 'type', 'plays', 'lastPlayed', 'rating']);
   assert.deepEqual(c.tray(c.DEFAULTS.grid), ['year', 'playing', 'heart', 'tracks', 'quality', 'added', 'genres', 'length', 'type', 'plays', 'lastPlayed', 'rating']);
 });
@@ -35,12 +35,12 @@ test('a chip in the tray is hidden; one that may not go somewhere stays where it
   const hidden = c.withZone(c.DEFAULTS.rows, 'rows', 'tray', ['year']);
   assert.deepEqual(hidden.title, ['dots']);
   assert.ok(c.tray(hidden).includes('year'));
-  assert.equal(c.fits('rows', 'cover', 'play'), true);
-  assert.equal(c.fits('rows', 'cover', 'heart'), true);
-  assert.equal(c.fits('rows', 'cover', 'year'), false, 'the cover holds what acts on it');
+  assert.equal(c.fits('rows', { cover: 'upperRight' }, 'play'), true);
+  assert.equal(c.fits('rows', { cover: 'lowerLeft' }, 'heart'), true);
+  assert.equal(c.fits('rows', { cover: 'middle' }, 'year'), false, 'the cover holds what acts on it');
   assert.equal(c.fits('rows', { line: 0 }, 'play'), false, "the play button is the cover's");
   assert.equal(c.fits('grid', 'title', 'year'), false, "a tile's title holds its dots only");
-  assert.deepEqual(c.withZone(c.DEFAULTS.rows, 'rows', 'cover', ['play', 'year']), c.DEFAULTS.rows, 'year stays beside the title');
+  assert.deepEqual(c.withZone(c.DEFAULTS.rows, 'rows', { cover: 'upperRight' }, ['play', 'year']), c.DEFAULTS.rows, 'year stays beside the title');
 });
 
 test('a card as kept is made sound', () => {
@@ -48,7 +48,7 @@ test('a card as kept is made sound', () => {
   assert.deepEqual(c.cardOf('x', 'grid'), c.DEFAULTS.grid);
   assert.deepEqual(
     c.cardOf({ title: ['dots', 'nope', 'dots'], artist: ['play'], lines: [[], ['year', 'tracks'], ['year']], cover: ['play', 'genres'] }, 'rows'),
-    { title: ['dots'], artist: [], lines: [['year', 'tracks']], cover: ['play'] },
+    { title: ['dots'], artist: [], lines: [['year', 'tracks']], cover: { upperRight: 'play' } },
   );
 });
 

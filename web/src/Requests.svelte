@@ -9,6 +9,7 @@
   import PageLoading from './lib/PageLoading.svelte';
   import { panel, REQUESTS, requestsOf, viewPlaylist } from './lib/panel.svelte';
   import { listsShown, loadRequests, lookAtLidarr, requests, type RequestsList } from './lib/requests.svelte';
+  import { mineLine, soulseekLine } from './lib/requestLists';
   import { me } from './lib/me.svelte';
   import { loadSoulseek, soulseek } from './lib/soulseek.svelte';
 
@@ -29,18 +30,8 @@
   function line(id: RequestsList): string | null {
     const v = requests.view;
     if (!v) return null;
-    if (id === 'soulseek') {
-      const items = soulseek.view?.items;
-      if (!items) return null;
-      const found = items.filter((i) => i.state === 'found').length;
-      const going = items.filter((i) => i.state === 'approved' || i.state === 'fetching' || i.state === 'checking').length;
-      return [found ? `${found} found` : null, going ? `${going} fetching` : null, `${items.length.toLocaleString()} wanted`].filter(Boolean).join(' · ');
-    }
-    if (id === 'mine') {
-      if (!v.mine.length) return 'None yet';
-      const pending = v.mine.filter((r) => r.status === 'pending').length;
-      return [count(v.mine.length, 'request', 'requests'), pending ? `${pending} waiting` : null].filter(Boolean).join(' · ');
-    }
+    if (id === 'soulseek') return soulseek.view ? soulseekLine(soulseek.view) : null;
+    if (id === 'mine') return mineLine(v.totals);
     const w = requests.watching;
     if (!v.fetchers.includes('lidarr')) return 'Not connected';
     if (!w) return null;

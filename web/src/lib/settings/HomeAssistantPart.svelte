@@ -9,6 +9,7 @@
   import Item from './Item.svelte';
   import KeyGroup from './KeyGroup.svelte';
   import { when } from './when';
+  import { errorWords } from '../said';
 
   let { page = false }: { page?: boolean } = $props();
 
@@ -73,7 +74,6 @@
       .filter(Boolean)
       .join(' · ');
 
-  const failed = (e: unknown) => (error = e instanceof Error ? e.message : String(e));
 
   async function switchOn(to: boolean) {
     error = null;
@@ -82,7 +82,7 @@
       await setHomeAssistantOn(to);
     } catch (e) {
       on = !to;
-      failed(e);
+      error = errorWords(e, "The switch couldn't be changed.");
     }
   }
 </script>

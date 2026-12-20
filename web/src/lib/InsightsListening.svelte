@@ -13,6 +13,8 @@
   import PageLoading from './PageLoading.svelte';
   import { hiddenLibraries } from './listFilter.svelte';
   import { prefs } from './prefs.svelte';
+  import { errorWords } from './said';
+  import { shownLine } from './pageLog';
 
   let data = $state<Listening | null>(null);
   let error = $state<string | null>(null);
@@ -25,7 +27,7 @@
     error = null;
     getListening(p, source, without).then(
       (d) => !gone && (data = d),
-      (e) => !gone && (error = e instanceof Error ? e.message : 'Unexpected error'),
+      (e) => !gone && (error = errorWords(e, "Listening couldn't be read.")),
     );
     return () => (gone = true);
   });
@@ -121,7 +123,7 @@
 
 <div class="listening">
   {#if error}
-    <p class="error" role="alert">{error}</p>
+    <p class="error" role="alert" {@attach shownLine(error, 'InsightsListening')}>{error}</p>
   {:else if !data}
     <PageLoading />
   {:else if !heard}

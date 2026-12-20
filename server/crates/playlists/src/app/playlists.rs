@@ -220,7 +220,7 @@ pub mod testing {
         let journal = Arc::new(Journal::open(None).unwrap());
         let state = cratarr_store::sync_state::SyncState::open(None).unwrap();
         let sync = Arc::new(cratarr_base::app::sync::SyncService::new(lib.clone(), state, journal.clone()));
-        (d.join(cratarr_store::playlists::PLAYLIST_DIR), PlaylistService::new(lib, sync, journal, served))
+        (d.join(cratarr_store::playlists::PLAYLIST_DIR), PlaylistService::for_tests(lib, sync, journal, served))
     }
 
     pub fn refused(r: Result<Option<String>, ToggleError>) -> String {
@@ -532,6 +532,20 @@ pub struct PlaylistService {
     /// Cratarr's own library (decision 0030): its plays, stars and shared playlists, and who asks. `main` hands it; a
     /// test may not.
     served: Option<Arc<cratarr_served::serve::Serve>>,
+    /// The one turn over the libraries' files (0092): a BPM is written into a file in it.
+    turns: cratarr_gate::turn::Turns,
+}
+
+/// Whose favourites the crates heard anew (an account's id; none where Cratarr's own library is not open): known after not being
+/// known, or changed. The live channel tells that account's pages the crates changed, so a list read while they were not known is
+/// read again (0.19.9's crate page that stayed without its covers).
+pub fn subscribe_favourites() -> tokio::sync::broadcast::Receiver<Option<String>> {
+    favourites_channel().subscribe()
+}
+
+fn favourites_channel() -> &'static tokio::sync::broadcast::Sender<Option<String>> {
+    static CHANNEL: std::sync::OnceLock<tokio::sync::broadcast::Sender<Option<String>>> = std::sync::OnceLock::new();
+    CHANNEL.get_or_init(|| tokio::sync::broadcast::channel(16).0)
 }
 
 /// The account the running request is for, whose favourites the crates show.
@@ -779,17 +793,29 @@ impl FavouritesKept {
         if let Some(l) = &lines {
             self.save(source, user.as_ref().map(ToString::to_string), l).await;
         }
+        self.heard(source, user.as_ref().map(ToString::to_string), upto, lines)
+    }
+
+    /// What an ask heard (`lines`: none where the server did not answer) kept as the answer for `user`, and that account told where
+    /// its favourites are known anew (`subscribe_favourites`).
+    fn heard(&self, source: &str, user: Option<String>, upto: u64, lines: Option<Arc<HashSet<String>>>) -> Kept {
         let now = std::time::Instant::now();
         let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
-        let kept = match (lines, last.clone().filter(|k| k.source == source && k.user.as_deref() /* I2: playlists next */ == user.as_ref().map(AccountId::as_str) && k.lines.is_some())) {
+        let before = last.clone().filter(|k| k.source == source && k.user.as_deref() /* I2: playlists next */ == user.as_deref() && k.lines.is_some());
+        let anew = lines.as_ref().is_some_and(|l| before.as_ref().and_then(|k| k.lines.as_ref()) != Some(l));
+        let kept = match (lines, before) {
             (Some(lines), _) => {
                 crates::favourite_changes_held(source, upto);
-                Kept { at: now, source: source.to_string(), user: user.as_ref().map(ToString::to_string), upto, lines: Some(lines) }
+                Kept { at: now, source: source.to_string(), user: user.clone(), upto, lines: Some(lines) }
             }
             (None, Some(before)) => Kept { at: now, ..before },
-            (None, None) => Kept { at: now, source: source.to_string(), user: user.as_ref().map(ToString::to_string), upto, lines: None },
+            (None, None) => Kept { at: now, source: source.to_string(), user: user.clone(), upto, lines: None },
         };
         *last = Some(kept.clone());
+        if anew {
+            // None listening is no failure: no page is open.
+            favourites_channel().send(user).ok();
+        }
         kept
     }
 
@@ -818,10 +844,17 @@ impl FavouritesKept {
 }
 
 impl PlaylistService {
-    pub fn new(lib: Arc<Library>, sync: Arc<cratarr_base::app::sync::SyncService>, journal: Arc<Journal>, served: Option<Arc<cratarr_served::serve::Serve>>) -> Self {
+    /// A service for tests, this crate's and those of the crates above: a turn over the files of its own, nothing settled
+    /// before it.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn for_tests(lib: Arc<Library>, sync: Arc<cratarr_base::app::sync::SyncService>, journal: Arc<Journal>, served: Option<Arc<cratarr_served::serve::Serve>>) -> Self {
+        Self::new(lib, sync, journal, served, cratarr_gate::turn::Turns::new(|| ()))
+    }
+
+    pub fn new(lib: Arc<Library>, sync: Arc<cratarr_base::app::sync::SyncService>, journal: Arc<Journal>, served: Option<Arc<cratarr_served::serve::Serve>>, turns: cratarr_gate::turn::Turns) -> Self {
         let crate_stores = CrateStores::new(lib.data_dir(), served.clone());
         let favourites = Arc::new(FavouritesKept::load(lib.data_dir().map(|d| std::path::PathBuf::from(d).join("favourites.json")), served.clone()));
-        let s = Self { lib, sync, crate_stores, journal, favourites, stats: StatsKept::default(), served };
+        let s = Self { lib, sync, crate_stores, journal, favourites, stats: StatsKept::default(), served, turns };
         s.moved_to_ids();
         s
     }
@@ -1115,8 +1148,10 @@ impl PlaylistService {
                 if !cratarr_served::serve::access::administering(self.served.as_deref(), acting) {
                     return Err(ToggleError::Forbidden("Adjusting a track's BPM is for administrators.".into()));
                 }
-                let cat = self.lib.catalogue();
+                let (cat, turns) = (self.lib.catalogue(), self.turns.clone());
                 let back = cratarr_core::run::spawn_blocking(move || -> Result<Vec<cratarr_store::journal::TempoChange>, ToggleError> {
+                    // In the one turn over the libraries' files (0092), from the check to the last write: never beside a run.
+                    let turn = turns.take_blocking();
                     for t in &tracks {
                         let (_, _, path) = cratarr_base::app::tempo::place(&cat, &t.source, &t.id).ok_or_else(changed)?;
                         let now = cratarr_gate::retag::bpm(&path).and_then(|v| v.trim().parse::<f64>().ok()).map(|b| b.round() as u32);
@@ -1126,7 +1161,7 @@ impl PlaylistService {
                     }
                     let mut redo = Vec::new();
                     for t in tracks {
-                        cratarr_base::app::tempo::write(&cat, &t.source, &t.id, t.before)?;
+                        cratarr_base::app::tempo::write(&turn, &cat, &t.source, &t.id, t.before)?;
                         redo.push(cratarr_store::journal::TempoChange { before: t.after, after: t.before, ..t });
                     }
                     Ok(redo)
@@ -1733,6 +1768,7 @@ impl PlaylistService {
                     added: None,
                     has_versions: None,
                     work: None,
+                    source: None,
                 })
                 .collect())
         })
@@ -1919,8 +1955,10 @@ impl PlaylistService {
             return Err(ToggleError::Forbidden("Adjusting a track's BPM is for administrators.".into()));
         }
         debug_assert!(source != cratarr_base::source::cratarr::KIND.id, "Cratarr's own tracks' tempo is a run: tempo_run");
-        let (cat, src, list) = (self.lib.catalogue(), source.to_string(), ids.to_vec());
+        let (cat, src, list, turns) = (self.lib.catalogue(), source.to_string(), ids.to_vec(), self.turns.clone());
         let changes = cratarr_core::run::spawn_blocking(move || -> Result<Vec<cratarr_store::journal::TempoChange>, ToggleError> {
+            // In the one turn over the libraries' files (0092): never beside a run.
+            let turn = turns.take_blocking();
             let mut changes = Vec::new();
             for id in &list {
                 let Some(now) = cratarr_base::app::tempo::tempo_of(&cat, &src, id) else { continue };
@@ -1930,7 +1968,7 @@ impl PlaylistService {
                 if before == Some(to) {
                     continue;
                 }
-                cratarr_base::app::tempo::write(&cat, &src, id, Some(to)).map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
+                cratarr_base::app::tempo::write(&turn, &cat, &src, id, Some(to)).map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
                 changes.push(cratarr_store::journal::TempoChange { source: src.clone(), id: id.clone(), before, after: Some(to) });
             }
             Ok(changes)
@@ -2208,6 +2246,13 @@ impl PlaylistService {
         Ok(r.store.entries(&r.name).await?)
     }
 
+    /// One playlist's lines as kept and as they play now, in one reading (`Store::lines`): what a Subsonic app is shown, and
+    /// what its edit names.
+    pub async fn lines(&self, id: &str, acting: &cratarr_core::serve::who::Acting) -> Result<cratarr_store::playlists::Lines, ToggleError> {
+        let r = self.reach(id, acting)?;
+        Ok(r.store.lines(&r.name).await?)
+    }
+
     /// One playlist's lines as they play now (`Store::led_entries`).
     pub async fn led_entries(&self, id: &str, acting: &cratarr_core::serve::who::Acting) -> Result<Vec<String>, ToggleError> {
         let r = self.reach(id, acting)?;
@@ -2249,10 +2294,15 @@ impl PlaylistService {
         Ok(hearts.into_iter().map(|(name, on)| (own.key(&name).as_str().to_string(), on)).collect())
     }
 
-    /// Makes a playlist (by id) a favourite or not (every copy on the server).
+    /// Makes a playlist (by id) a favourite or not (every copy on the server): one the asking account reaches (`reach`) and that is
+    /// there, so an id no playlist has is refused, on Cratarr's own (which keeps it by the id) as on a media server (by its copies'
+    /// name).
     pub async fn set_favorite(&self, id: &str, want: Option<&str>, on: bool, acting: &cratarr_core::serve::who::Acting) -> Result<(), ToggleError> {
         let (s, by_id) = self.favourites_source(want)?;
-        let held = if by_id { id.to_string() } else { self.reach(id, acting)?.name };
+        let reached = self.reach(id, acting)?;
+        // A name is reached whether a playlist has it or not (an id is looked up): there must be one.
+        reached.store.entries(&reached.name).await?;
+        let held = if by_id { id.to_string() } else { reached.name };
         s.set_playlist_favorite(&held, on, acting).await.map_err(|e| ToggleError::CannotPlay(format!("{e:#}")))
     }
 
@@ -2369,6 +2419,29 @@ mod export_place_tests {
 #[cfg(test)]
 mod favourites_tests {
     use super::*;
+
+    /// 0.19.9 (10): a crate list read while the favourites were not known says so (no stats); the account is told once they are
+    /// known, and again when they change, never when an ask hears nothing or the same.
+    #[test]
+    fn an_account_is_told_when_its_favourites_are_known_anew() {
+        let mut told = subscribe_favourites();
+        let user = Some(format!("fav-told-{}", std::process::id()));
+        let mine = |told: &mut tokio::sync::broadcast::Receiver<Option<String>>| {
+            std::iter::from_fn(|| told.try_recv().ok()).filter(|u| *u == user).count()
+        };
+        let f = FavouritesKept::default();
+        let lines = |l: &[&str]| Some(Arc::new(l.iter().map(|s| s.to_string()).collect::<HashSet<String>>()));
+        f.heard("jellyfin", user.clone(), 0, None);
+        assert_eq!(mine(&mut told), 0, "the server did not answer: nothing new");
+        f.heard("jellyfin", user.clone(), 0, lines(&["A/1.flac"]));
+        assert_eq!(mine(&mut told), 1, "known now");
+        f.heard("jellyfin", user.clone(), 0, lines(&["A/1.flac"]));
+        assert_eq!(mine(&mut told), 0, "the same heard again");
+        f.heard("jellyfin", user.clone(), 0, None);
+        assert_eq!(mine(&mut told), 0, "no answer keeps what was heard");
+        f.heard("jellyfin", user.clone(), 0, lines(&["A/1.flac", "B/2.mp3"]));
+        assert_eq!(mine(&mut told), 1, "changed");
+    }
 
     #[tokio::test]
     async fn the_favourites_heard_are_kept_for_the_next_start_and_asked_again_at_once() {

@@ -39,7 +39,6 @@ pub const FLOOR_PART: &str = "space floor";
 /// 0.17's bulk queue, its name once moved, and what one that cannot be read is set aside as (before its time).
 pub const FILE: &str = "track-intake.json";
 pub const KEPT: &str = "track-intake.json.017";
-pub const UNREADABLE: &str = "track-intake.json.unreadable-";
 
 /// The step at a start, before the turns take up their holds (`Outside::keep`): its parts each done before, or now. `data`: the
 /// data folder (none: nothing kept in files); `upgrading`: an install coming from 0.17 (its settings file from before 0.18). A part
@@ -134,7 +133,7 @@ pub fn queues(journal: &Journal, data: &Path, ud: &UserData, now: i64, after: &d
     tracing::info!(target: "library", "0.18's step: the bulk queue onto the journal's rows");
     let queue: Queue017 = match serde_json::from_slice(&bytes) {
         Ok(q) => q,
-        Err(e) => return set_aside(&file, data, ud, journal, now, &format!("{e}")),
+        Err(e) => return set_aside(&file, ud, journal, now, &format!("{e}")),
     };
     let mut items = Vec::new();
     let mut counts: BTreeMap<String, u64> = BTreeMap::new();
@@ -189,9 +188,8 @@ fn finish(file: &Path, kept: &Path, ud: &UserData, report: &serde_json::Value) -
 /// A queue that cannot be read (DM4): set aside whole under its time, said in the log as an error and on Health while it lies there
 /// (`queues_set_aside`), its part of the report naming it; no rows, no mark: put back as `track-intake.json`, it is tried again at the
 /// next start; the start goes on.
-fn set_aside(file: &Path, data: &Path, ud: &UserData, journal: &Journal, now: i64, why: &str) -> Result<()> {
-    let aside = data.join(format!("{UNREADABLE}{now}"));
-    std::fs::rename(file, &aside).with_context(|| format!("setting {} aside", file.display()))?;
+fn set_aside(file: &Path, ud: &UserData, journal: &Journal, now: i64, why: &str) -> Result<()> {
+    let aside = cratarr_store::data_file::set_aside(file, now).with_context(|| format!("setting {} aside", file.display()))?;
     tracing::error!(target: "library", file = %file.display(), aside = %aside.display(), reason = why, "the bulk queue could not be read: set aside whole, nothing moved");
     let report = serde_json::json!({ "said": format!("Bulk queue: could not be read; set aside as {}", aside.file_name().unwrap_or_default().to_string_lossy()), "moved": 0, "set_aside": aside.file_name().map(|n| n.to_string_lossy().into_owned()), "why": why });
     let _ = journal;
@@ -201,18 +199,7 @@ fn set_aside(file: &Path, data: &Path, ud: &UserData, journal: &Journal, now: i6
 /// The bulk queues set aside in the data folder `dir` (DM4), as it holds them now: each file's name and when it was set aside, the
 /// latest first. Health's "The bulk queue was set aside" while any is there.
 pub fn queues_set_aside(dir: &Path) -> Vec<(String, Option<i64>)> {
-    let mut out: Vec<(String, Option<i64>)> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| {
-            let name = e.file_name().to_str()?.to_string();
-            let at = name.strip_prefix(UNREADABLE)?.parse().ok();
-            Some((name, at))
-        })
-        .collect();
-    out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    out
+    cratarr_store::data_file::set_aside_in(dir, FILE)
 }
 
 /// The part `pauses` (DM5): each source's hold 0.17 kept in the user data moved into `source_pauses`, cut to its cap from `now`, a
@@ -457,7 +444,7 @@ mod tests {
         let (j, ud) = (opened(&d), UserData::open(None).unwrap());
         queues(&j, &d, &ud, T0, &|| Ok(())).expect("the start goes on");
         let aside = queues_set_aside(&d);
-        assert_eq!(aside, [(format!("{UNREADABLE}{T0}"), Some(T0))], "set aside under its time");
+        assert_eq!(aside, [(format!("{}{T0}", cratarr_store::data_file::prefix(FILE)), Some(T0))], "set aside under its time");
         assert_eq!(std::fs::read(d.join(&aside[0].0)).unwrap(), cut, "whole");
         assert!(!d.join(FILE).exists() && !d.join(KEPT).exists(), "not replaced by an empty queue");
         assert!(items(&j).is_empty(), "no rows");

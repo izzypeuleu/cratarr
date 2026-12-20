@@ -41,6 +41,16 @@ impl Catalogue {
         known_in(&*self.reader()?, only, sure)
     }
 
+    /// The records (`al-<n>`; `only`: that one alone) that hold a reference of their own at any source, a search's too, confirmed
+    /// or not (issue #3; the owner, 0.19.8: "No source, only when none at all", and 2026-12-20: a search hit is a source the
+    /// record page shows): an album of any other shows "No source". Not RI.1's count, which still leaves a guess out. Blocking.
+    pub fn sourced_records(&self, only: Option<&str>) -> Result<HashSet<String>> {
+        let db = self.reader()?;
+        let mut st = db.prepare_cached("SELECT DISTINCT subject FROM \"references\" WHERE subject LIKE 'al-%' AND (?1 IS NULL OR subject = ?1)")?;
+        let rows = st.query_map([only], |r| r.get::<_, String>(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// The artists whose MusicBrainz id is only a list's (`artist_list_ids`: the id a list was fetched by, often a name search's),
     /// none of their references holding one: (artist, that id), by artist. What their files say is the library's to hand beside it
     /// (the owner, 2026-12-08: where the two disagree, a hand settles it; neither is chosen silently). Blocking.
@@ -112,7 +122,7 @@ fn known_in(db: &Connection, only: Option<i64>, sure: &dyn Fn(i64) -> bool) -> R
         if how == "files" && source == "musicbrainz" && kind == "release" {
             named.insert(record);
         }
-        if how == "search" && !confirmed {
+        if is_guess(&how, confirmed) {
             guesses.entry(record).or_default().push(Reference::new(&source, &kind, &value));
         } else {
             *counted.entry(record).or_default() += 1;
@@ -181,6 +191,48 @@ impl Catalogue {
             })
             .map(|k| k.record)
             .collect()
+    }
+}
+
+/// A reference that is a guess (RI.1): a search's, not confirmed. Every other counts, whichever source gave it.
+fn is_guess(how: &str, confirmed: bool) -> bool {
+    how == "search" && !confirmed
+}
+
+#[cfg(test)]
+mod sourced_tests {
+    use super::*;
+
+    /// Issue #3, as the owner ruled it (0.19.8: "No source, only when none at all"; 2026-12-20, by question: a search hit is a
+    /// source the record page shows): a record is sourced by any reference of its own at any source, its files', a link's, a
+    /// hand's, a search's confirmed or not; an artist's reference sources none. Red first: an unconfirmed search alone sourced
+    /// none, so Amnesiac's card said "Missing source" while its page listed Discogs.
+    #[test]
+    fn a_record_is_sourced_by_any_reference_of_its_own() {
+        let cat = Catalogue::open(None, Vec::new()).unwrap();
+        {
+            // The writer let go before the read asks for its reader.
+            let db = cat.db();
+            let put = |subject: String, source: &str, kind: &str, value: &str, how: &str, confirmed: bool| {
+                db.execute(
+                    "INSERT INTO \"references\" (subject, source, kind, value, at, how, confirmed) VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6)",
+                    params![subject, source, kind, value, how, confirmed],
+                )
+                .unwrap();
+            };
+            put(ids::record(1), "discogs", "release", "d1", "link", false);
+            put(ids::record(2), "bandcamp", "album", "https://a.bandcamp.com/album/b", "hand", false);
+            put(ids::record(3), "musicbrainz", "release", "m3", "search", false);
+            put(ids::record(4), "musicbrainz", "release", "m4", "search", true);
+            put(ids::record(5), "musicbrainz", "release", "m5", "files", false);
+            put(ids::artist(6), "musicbrainz", "artist", "a6", "files", false);
+        }
+        let all = cat.sourced_records(None).unwrap();
+        let want: HashSet<String> = [1, 2, 3, 4, 5].into_iter().map(ids::record).collect();
+        assert_eq!(all, want, "a search's reference sources its record, confirmed or not; an artist's reference is no record's");
+        assert_eq!(cat.sourced_records(Some(&ids::record(2))).unwrap(), HashSet::from([ids::record(2)]), "one alone");
+        assert_eq!(cat.sourced_records(Some(&ids::record(3))).unwrap(), HashSet::from([ids::record(3)]), "a search's alone");
+        assert!(cat.sourced_records(Some(&ids::record(7))).unwrap().is_empty(), "none at all");
     }
 }
 

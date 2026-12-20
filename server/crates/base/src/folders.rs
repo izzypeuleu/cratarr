@@ -118,7 +118,7 @@ fn entry(p: &Path) -> Entry {
         path: p.display().to_string(),
         audio,
         more,
-        writable: cratarr_core::mounts::writable(p),
+        writable: writable(p),
     }
 }
 
@@ -178,7 +178,16 @@ pub fn size(_dir: &Path) -> Option<u64> {
 /// A chosen folder's state. Blocking.
 pub fn status(dir: &Path) -> Status {
     let exists = dir.is_dir();
-    Status { exists, writable: exists && cratarr_core::mounts::writable(dir), free: if exists { free(dir) } else { None } }
+    Status { exists, writable: exists && writable(dir), free: if exists { free(dir) } else { None } }
+}
+
+/// Whether Cratarr may make and take files in `dir`, as the one owner keeps it (SCENARIOS-WR WR1): asked as an action, so a folder
+/// never tested is probed and a no tested again (WR8), a yes kept (WR7), where an offer would answer "not known" untested. Only for
+/// folders inside the configured browse roots (`inside`), which is how N27's "never outside our libraries" reads for the browser
+/// that chooses a library's folders. Blocking.
+fn writable(dir: &Path) -> bool {
+    let rights = cratarr_core::writability::owner().rights(dir, cratarr_domain::writability::Use::Act);
+    rights.create.is_yes() && rights.remove.is_yes()
 }
 
 #[cfg(test)]

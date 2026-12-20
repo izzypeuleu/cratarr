@@ -4,11 +4,13 @@
   // side (more of, netted; less of), numbers as where your taste sits on the library's range (a band from the middle's
   // spread, less of under it), moods by how much more of them than in the library (a bar each way from the library's
   // middle).
-  import { ApiError, getTasteProfile, type ProfileMood, type ProfileNumber, type ProfileWord, type TasteProfile } from './api';
+  import { getTasteProfile, type ProfileMood, type ProfileNumber, type ProfileWord, type TasteProfile } from './api';
   import { hiddenLibraries } from './listFilter.svelte';
   import PageLoading from './PageLoading.svelte';
   import { prefs } from './prefs.svelte';
   import { taste } from './mySettings.svelte';
+  import { errorWords } from './said';
+  import { shownLine } from './pageLog';
 
   let data = $state<TasteProfile | null>(null);
   let error = $state<string | null>(null);
@@ -19,7 +21,7 @@
     let gone = false;
     getTasteProfile(source, without, period).then(
       (d) => !gone && ((data = d), (error = null)),
-      (e) => !gone && (error = e instanceof ApiError ? e.message : 'Unexpected error'),
+      (e) => !gone && (error = errorWords(e, "The taste profile couldn't be read.")),
     );
     return () => (gone = true);
   });
@@ -48,7 +50,7 @@
 
 <div class="profile">
   {#if error}
-    <p class="error" role="alert">{error}</p>
+    <p class="error" role="alert" {@attach shownLine(error, 'InsightsProfile')}>{error}</p>
   {:else if !data}
     <PageLoading />
   {:else}

@@ -103,6 +103,31 @@ struct Stored {
 }
 
 impl Stored {
+    /// A crate's tracks and albums left out by hand (none until some are).
+    fn left_out_of(&self, id: &CrateId) -> LeftOut {
+        LeftOut { tracks: self.left_out.get(id.as_str()).cloned().unwrap_or_default(), albums: self.left_out_albums.get(id.as_str()).cloned().unwrap_or_default() }
+    }
+
+    /// A crate's tracks and albums left out, set: an empty list is none kept.
+    fn put_left_out(&mut self, id: &CrateId, left: LeftOut) {
+        for (kept, list) in [(&mut self.left_out, left.tracks), (&mut self.left_out_albums, left.albums)] {
+            if list.is_empty() {
+                kept.remove(id.as_str());
+            } else {
+                kept.insert(id.as_str().to_string(), list);
+            }
+        }
+    }
+
+    /// A fixed crate's added conditions, set by its `kept_id`: none is none kept.
+    fn put_added(&mut self, id: &CrateId, conditions: Vec<Condition>) {
+        if conditions.is_empty() {
+            self.added.remove(id.as_str());
+        } else {
+            self.added.insert(id.as_str().to_string(), conditions);
+        }
+    }
+
     /// What names these ids names what they became, everywhere `Moved::crates` looks. Whether anything did.
     fn follow(&mut self, moved: &Moved) -> Result<bool> {
         if moved.ids.is_empty() {
@@ -193,12 +218,9 @@ impl CrateStore {
     /// excluded moved: a device keeps its own copy of that list.
     #[allow(clippy::await_holding_invalid_type, reason = "a crate store's read-change-write: one hold, so no change lands between its read and its write")]
     pub async fn follow(&self, moved: &Moved) -> Result<bool> {
-        let mut memory = self.memory.lock().await;
+        let mut memory = self.hold().await?;
         self.followed.lock().unwrap_or_else(|p| p.into_inner()).ids.extend(moved.ids.clone());
-        let mut s = match memory.clone() {
-            Some(s) => s,
-            None => self.read().await?,
-        };
+        let mut s = memory.clone().unwrap_or_default();
         let excluded = s.excluded.clone();
         if !s.follow(moved)? {
             return Ok(false);
@@ -213,11 +235,8 @@ impl CrateStore {
     /// second run finds it there and keeps it). Without a data folder, in memory.
     #[allow(clippy::await_holding_invalid_type, reason = "a crate store's read-change-write: one hold, so no change lands between its read and its write")]
     pub async fn upgrade_018(&self, f: impl FnOnce(&mut serde_json::Value) -> Result<()>) -> Result<()> {
-        let mut memory = self.memory.lock().await;
-        let s = match memory.clone() {
-            Some(s) => s,
-            None => self.read().await?,
-        };
+        let mut memory = self.hold().await?;
+        let s = memory.clone().unwrap_or_default();
         let mut value = serde_json::to_value(&s)?;
         f(&mut value)?;
         let now: Stored = serde_json::from_value(value).context("the crates as 0.18's step left them")?;
@@ -230,13 +249,46 @@ impl CrateStore {
         self.written(&mut memory, now).await
     }
 
+    /// What the store holds, read from its file the first time, in a hold of its lock that lasts as long as the guard: a change is
+    /// read, made and written in one hold, so none lands between another's read and its write to be written over (the audit of
+    /// 2026-12-10, server data 1: each read in one hold and wrote in the next).
     #[allow(clippy::await_holding_invalid_type, reason = "a crate store's read-change-write: one hold, so no change lands between its read and its write")]
-    async fn stored(&self) -> Result<Stored> {
-        let mut slot = self.memory.lock().await;
-        if slot.is_none() {
-            *slot = Some(self.read().await?);
+    async fn hold(&self) -> Result<tokio::sync::MutexGuard<'_, Option<Stored>>> {
+        let mut memory = self.memory.lock().await;
+        if memory.is_none() {
+            *memory = Some(self.read().await?);
         }
-        Ok(slot.clone().unwrap_or_default())
+        Ok(memory)
+    }
+
+    /// One change, in one hold (`hold`): `change` makes it on what the store holds now, and what it leaves is written. Its answer is
+    /// returned; when it fails, nothing is written.
+    #[allow(clippy::await_holding_invalid_type, reason = "a crate store's read-change-write: one hold, so no change lands between its read and its write")]
+    async fn update<T>(&self, change: impl FnOnce(&mut Stored) -> Result<T>) -> Result<T> {
+        let mut memory = self.hold().await?;
+        let mut s = memory.clone().unwrap_or_default();
+        let answer = change(&mut s)?;
+        self.write_held(&mut memory, s).await?;
+        Ok(answer)
+    }
+
+    /// One change worked out from what the store holds now, in one hold (`hold`): `edit` gives a part's new value from what it is,
+    /// `part` reading it and `put` setting it. What it was and what it is after; nothing written when they are the same.
+    #[allow(clippy::await_holding_invalid_type, reason = "a crate store's read-change-write: one hold, so no change lands between its read and its write")]
+    async fn edited<P: Clone + PartialEq>(&self, part: impl FnOnce(&Stored) -> P, put: impl FnOnce(&mut Stored, P), edit: impl FnOnce(&P) -> P) -> Result<(P, P)> {
+        let mut memory = self.hold().await?;
+        let mut s = memory.clone().unwrap_or_default();
+        let before = part(&s);
+        let after = edit(&before);
+        if after != before {
+            put(&mut s, after.clone());
+            self.write_held(&mut memory, s).await?;
+        }
+        Ok((before, after))
+    }
+
+    async fn stored(&self) -> Result<Stored> {
+        Ok(self.hold().await?.clone().unwrap_or_default())
     }
 
     pub async fn list(&self) -> Result<Vec<CrateDef>> {
@@ -254,9 +306,11 @@ impl CrateStore {
     }
 
     pub async fn set_favourites(&self, id: &CrateId, favourites: Favourites) -> Result<()> {
-        let mut s = self.stored().await?;
-        s.favourites.insert(id.as_str().to_string(), favourites);
-        self.write_stored(s).await
+        self.update(|s| {
+            s.favourites.insert(id.as_str().to_string(), favourites);
+            Ok(())
+        })
+        .await
     }
 
     /// A crate's favourite albums setting (all until set).
@@ -270,15 +324,16 @@ impl CrateStore {
     }
 
     pub async fn set_favourite_albums(&self, id: &CrateId, albums: Favourites) -> Result<()> {
-        let mut s = self.stored().await?;
-        s.favourite_albums.insert(id.as_str().to_string(), albums);
-        self.write_stored(s).await
+        self.update(|s| {
+            s.favourite_albums.insert(id.as_str().to_string(), albums);
+            Ok(())
+        })
+        .await
     }
 
     /// A crate's tracks and albums left out by hand (none until some are).
     pub async fn left_out(&self, id: &CrateId) -> Result<LeftOut> {
-        let s = self.stored().await?;
-        Ok(LeftOut { tracks: s.left_out.get(id.as_str()).cloned().unwrap_or_default(), albums: s.left_out_albums.get(id.as_str()).cloned().unwrap_or_default() })
+        Ok(self.stored().await?.left_out_of(id))
     }
 
     /// Every crate's left-out list that holds any.
@@ -295,15 +350,11 @@ impl CrateStore {
     }
 
     pub async fn set_left_out(&self, id: &CrateId, left: LeftOut) -> Result<()> {
-        let mut s = self.stored().await?;
-        for (kept, list) in [(&mut s.left_out, left.tracks), (&mut s.left_out_albums, left.albums)] {
-            if list.is_empty() {
-                kept.remove(id.as_str());
-            } else {
-                kept.insert(id.as_str().to_string(), list);
-            }
-        }
-        self.write_stored(s).await
+        self.update(|s| {
+            s.put_left_out(id, left);
+            Ok(())
+        })
+        .await
     }
 
     /// A ranked crate's fit (none until set).
@@ -317,13 +368,15 @@ impl CrateStore {
     }
 
     pub async fn set_fit(&self, id: &CrateId, fit: Fit) -> Result<()> {
-        let mut s = self.stored().await?;
-        if fit.is_empty() {
-            s.fits.remove(id.as_str());
-        } else {
-            s.fits.insert(id.as_str().to_string(), fit);
-        }
-        self.write_stored(s).await
+        self.update(|s| {
+            if fit.is_empty() {
+                s.fits.remove(id.as_str());
+            } else {
+                s.fits.insert(id.as_str().to_string(), fit);
+            }
+            Ok(())
+        })
+        .await
     }
 
     /// Every fixed crate with conditions added to it, by `kept_id`.
@@ -337,13 +390,11 @@ impl CrateStore {
     }
 
     pub async fn set_added(&self, id: &CrateId, conditions: Vec<Condition>) -> Result<()> {
-        let mut s = self.stored().await?;
-        if conditions.is_empty() {
-            s.added.remove(id.as_str());
-        } else {
-            s.added.insert(id.as_str().to_string(), conditions);
-        }
-        self.write_stored(s).await
+        self.update(|s| {
+            s.put_added(id, conditions);
+            Ok(())
+        })
+        .await
     }
 
     /// The tracks excluded from every automatic pick (their song ids).
@@ -352,9 +403,29 @@ impl CrateStore {
     }
 
     pub async fn set_excluded(&self, tracks: Vec<String>) -> Result<()> {
-        let mut s = self.stored().await?;
-        s.excluded = tracks;
-        self.write_stored(s).await
+        self.update(|s| {
+            s.excluded = tracks;
+            Ok(())
+        })
+        .await
+    }
+
+    /// A crate's left-out list changed by `edit` from what it holds now, as one change: what it held and what it holds after,
+    /// nothing written when they are the same (`crate_leave_out`'s change, and its undo's `before`).
+    pub async fn edit_left_out(&self, id: &CrateId, edit: impl FnOnce(&LeftOut) -> LeftOut) -> Result<(LeftOut, LeftOut)> {
+        self.edited(|s| s.left_out_of(id), |s, left| s.put_left_out(id, left), edit).await
+    }
+
+    /// A fixed crate's added conditions changed by `edit` from what they are now, by its `kept_id`, as one change: before and
+    /// after, nothing written when they are the same (`crate_not_artist`'s change and its way back, and their undo's `before`).
+    pub async fn edit_added(&self, id: &CrateId, edit: impl FnOnce(&[Condition]) -> Vec<Condition>) -> Result<(Vec<Condition>, Vec<Condition>)> {
+        self.edited(|s| s.added.get(id.as_str()).cloned().unwrap_or_default(), |s, conditions| s.put_added(id, conditions), |before: &Vec<Condition>| edit(&before[..])).await
+    }
+
+    /// The account's excluded tracks changed by `edit` from what they are now, as one change: before and after, nothing written
+    /// when they are the same (`exclude`'s change, and its undo's `before`).
+    pub async fn edit_excluded(&self, edit: impl FnOnce(&[String]) -> Vec<String>) -> Result<(Vec<String>, Vec<String>)> {
+        self.edited(|s| s.excluded.clone(), |s, tracks| s.excluded = tracks, |before: &Vec<String>| edit(&before[..])).await
     }
 
     async fn read(&self) -> Result<Stored> {
@@ -366,18 +437,11 @@ impl CrateStore {
         }
     }
 
-    /// Replaces the crates as one write (the previous file kept as `.bak`); their favourites settings stay.
-    async fn write(&self, crates: Vec<CrateDef>) -> Result<()> {
-        let s = self.stored().await?;
-        self.write_stored(Stored { crates, ..s }).await
-    }
-
-    /// Held to the end of the write, or `follow` could land between this reading what followed and writing what it holds.
-    #[allow(clippy::await_holding_invalid_type, reason = "a crate store's read-change-write: one hold, so no change lands between its read and its write")]
-    async fn write_stored(&self, mut s: Stored) -> Result<()> {
-        let mut memory = self.memory.lock().await;
+    /// Writes `s` in the hold given (`hold`), the previous file kept as `.bak`, with what `follow` moved since the start followed in
+    /// it: a change worked out from ids read before a move (an undo's) never brings back what went.
+    async fn write_held(&self, memory: &mut Option<Stored>, mut s: Stored) -> Result<()> {
         s.follow(&self.followed.lock().unwrap_or_else(|p| p.into_inner()))?;
-        self.written(&mut memory, s).await
+        self.written(memory, s).await
     }
 
     async fn written(&self, memory: &mut Option<Stored>, mut s: Stored) -> Result<()> {
@@ -443,10 +507,7 @@ impl CrateStore {
         if let Some(c) = conditions.iter().find(|c| !is_axis(&c.axis)) {
             return Err(format!("Unknown axis: {}.", c.axis));
         }
-        let mut memory = self.memory.lock().await;
-        if memory.is_none() {
-            *memory = Some(self.read().await.map_err(|e| format!("{e:#}"))?);
-        }
+        let mut memory = self.hold().await.map_err(|e| format!("{e:#}"))?;
         check()?;
         let mut s = memory.clone().unwrap_or_default();
         let crates = &mut s.crates;
@@ -470,33 +531,37 @@ impl CrateStore {
                 id
             }
         };
-        s.follow(&self.followed.lock().unwrap_or_else(|p| p.into_inner())).map_err(|e| format!("{e:#}"))?;
-        self.written(&mut memory, s).await.map_err(|e| format!("{e:#}"))?;
+        self.write_held(&mut memory, s).await.map_err(|e| format!("{e:#}"))?;
         Ok(id)
     }
 
     /// Puts a crate back as it was (an undo, decision 0026): replaced by its id, or added again. Refused when another
     /// crate has its name now.
     pub async fn put(&self, def: CrateDef) -> Result<(), String> {
-        let mut crates = self.list().await.map_err(|e| format!("{e:#}"))?;
-        if crates.iter().any(|c| c.id != def.id && c.name.eq_ignore_ascii_case(&def.name)) {
-            return Err("Another crate has that name now; nothing was undone.".into());
-        }
-        match crates.iter_mut().find(|c| c.id == def.id) {
-            Some(c) => *c = def,
-            None => crates.push(def),
-        }
-        self.write(crates).await.map_err(|e| format!("{e:#}"))
+        self.update(|s| {
+            if s.crates.iter().any(|c| c.id != def.id && c.name.eq_ignore_ascii_case(&def.name)) {
+                anyhow::bail!("Another crate has that name now; nothing was undone.");
+            }
+            match s.crates.iter_mut().find(|c| c.id == def.id) {
+                Some(c) => *c = def,
+                None => s.crates.push(def),
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|e| format!("{e:#}"))
     }
 
+    #[allow(clippy::await_holding_invalid_type, reason = "a crate store's read-change-write: one hold, so no change lands between its read and its write")]
     pub async fn delete(&self, id: &CrateId) -> Result<bool> {
-        let mut crates = self.list().await?;
-        let before = crates.len();
-        crates.retain(|c| c.id != id.as_str());
-        if crates.len() == before {
+        let mut memory = self.hold().await?;
+        let mut s = memory.clone().unwrap_or_default();
+        let before = s.crates.len();
+        s.crates.retain(|c| c.id != id.as_str());
+        if s.crates.len() == before {
             return Ok(false);
         }
-        self.write(crates).await?;
+        self.write_held(&mut memory, s).await?;
         Ok(true)
     }
 }
@@ -621,6 +686,83 @@ mod tests {
         assert!(dir.join("crates.json.bak").exists(), "the version before kept");
         assert!(again.delete(&cratarr_domain::ids::CrateId::from_raw(id.as_str())).await.unwrap());
         assert!(again.list().await.unwrap().is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The audit of 2026-12-10 (server data 1): one account's crate changes made at once each stay. Each reads and writes in one
+    /// hold of the store, so none lands between another's read and its write to be written over. Seven at once: four crates'
+    /// settings, a crate deleted, one put back (an undo) and one saved.
+    #[tokio::test]
+    async fn changes_made_at_once_each_stay() {
+        let dir = std::env::temp_dir().join(format!("cratarr-crates-at-once-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        let store = CrateStore::new(dir.to_str());
+        let rock = vec![Condition::new("genre", false, Value::AnyOf { values: vec!["rock".into()] })];
+        let old = CrateId::from_raw(store.save(None, "Old", rock.clone()).await.unwrap());
+        let (ca, cb, cc) = (CrateId::from_raw("ca"), CrateId::from_raw("cb"), CrateId::from_raw("cc"));
+        let left = LeftOut { tracks: vec!["tr-1".into()], albums: Vec::new() };
+        let back = CrateDef { id: "cback".into(), name: "Back".into(), conditions: rock.clone(), off: Vec::new() };
+        let (a, b, c, d, gone, put, new) = tokio::join!(
+            store.set_favourites(&ca, Favourites::Only),
+            store.set_favourite_albums(&cb, Favourites::None),
+            store.set_left_out(&cc, left.clone()),
+            store.set_excluded(vec!["x.flac".into()]),
+            store.delete(&old),
+            store.put(back),
+            store.save(None, "New", rock.clone()),
+        );
+        for done in [a, b, c, d] {
+            done.unwrap();
+        }
+        assert!(gone.unwrap(), "Old was there to delete");
+        put.unwrap();
+        let mut want = vec!["cback".to_string(), new.unwrap()];
+        want.sort();
+        for kept in [&store, &CrateStore::new(dir.to_str())] {
+            assert_eq!(kept.favourites(&ca).await.unwrap(), Favourites::Only, "the favourites setting stays");
+            assert_eq!(kept.favourite_albums(&cb).await.unwrap(), Favourites::None, "the favourite albums setting");
+            assert_eq!(kept.left_out(&cc).await.unwrap(), left, "the tracks left out");
+            assert_eq!(kept.excluded().await.unwrap(), ["x.flac"], "the tracks excluded");
+            let mut ids: Vec<String> = kept.list().await.unwrap().into_iter().map(|c| c.id).collect();
+            ids.sort();
+            assert_eq!(ids, want, "Old deleted, Back put back, New saved");
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The same for a change worked out from what the store holds (`crate_leave_out`, `exclude`, `crate_not_artist`): two tracks
+    /// left out of one crate at once, two excluded at once and two artists left out of a fixed crate at once, each on a store just
+    /// opened, all stay; the second worked out from what the first left, so each undo's `before` is what was there just before it.
+    #[tokio::test]
+    async fn changes_worked_out_at_once_each_stay() {
+        let dir = std::env::temp_dir().join(format!("cratarr-crates-worked-out-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        let id = cratarr_domain::ids::CrateId::from_raw("c1");
+        let leave = |t: &'static str| move |l: &LeftOut| LeftOut { tracks: l.tracks.iter().cloned().chain([t.to_string()]).collect(), albums: l.albums.clone() };
+        let store = CrateStore::new(dir.to_str());
+        let (a, b) = tokio::join!(store.edit_left_out(&id, leave("tr-1")), store.edit_left_out(&id, leave("tr-2")));
+        let (a, b) = (a.unwrap(), b.unwrap());
+        let mut kept = CrateStore::new(dir.to_str()).left_out(&id).await.unwrap().tracks;
+        kept.sort();
+        assert_eq!(kept, ["tr-1", "tr-2"], "both left out");
+        let mut befores = [a.0.tracks.len(), b.0.tracks.len()];
+        befores.sort();
+        assert_eq!(befores, [0, 1], "the second from the first's list: {a:?} {b:?}");
+        let exclude = |t: &'static str| move |l: &[String]| l.iter().cloned().chain([t.to_string()]).collect::<Vec<String>>();
+        let store = CrateStore::new(dir.to_str());
+        let (x, y) = tokio::join!(store.edit_excluded(exclude("x.flac")), store.edit_excluded(exclude("y.flac")));
+        x.unwrap();
+        y.unwrap();
+        let mut out = CrateStore::new(dir.to_str()).excluded().await.unwrap();
+        out.sort();
+        assert_eq!(out, ["x.flac", "y.flac"], "both excluded");
+        let not = |artist: &'static str| move |c: &[Condition]| c.iter().cloned().chain([Condition::new("artist", true, Value::AnyOf { values: vec![artist.into()] })]).collect::<Vec<Condition>>();
+        let fixed = cratarr_domain::ids::CrateId::from_raw("unlisted");
+        let store = CrateStore::new(dir.to_str());
+        let (p, q) = tokio::join!(store.edit_added(&fixed, not("Kite Theory")), store.edit_added(&fixed, not("Glass Harbour")));
+        p.unwrap();
+        q.unwrap();
+        assert_eq!(CrateStore::new(dir.to_str()).added(&fixed).await.unwrap().len(), 2, "both artists left out");
         std::fs::remove_dir_all(&dir).ok();
     }
 

@@ -27,7 +27,8 @@
   import MenuSheet from './MenuSheet.svelte';
   import { canPlayHere } from './localPlayer.svelte';
   import { hasMusic, joinTo, moveTo } from './output.svelte';
-  import { choosable, drivenName, endGroup, groupOf, head, outputName, playOn, selfName, toggleGroup } from './playOn.svelte';
+  import { asked } from './playOnChoice';
+  import { choosable, decouple, drivenName, endGroup, groupOf, head, outputName, playOn, selfName, toggleGroup } from './playOn.svelte';
   import { prefs } from './prefs.svelte';
   import { shownCover } from './remote.svelte';
   import { toast } from './toast.svelte';
@@ -67,6 +68,8 @@
 
   // A player that plays already, while music plays here too: whether to take it over.
   let asking = $state<PlayOnPlayer | null>(null);
+  // Asked about the player this device drives, chosen away from (This device): move its music here, or decouple it.
+  let parting = $state(false);
 
   const me = $derived(selfName());
   const sounding = $derived(inApp && appInfo.outputs.length > 0 && (here || (me !== null && group.includes(me))));
@@ -120,8 +123,16 @@
     }
     const name = output.startsWith('player:') ? output.slice('player:'.length) : null;
     const there = name === null ? undefined : playOn.players.find((p) => p.name === name);
-    if (there?.online && there.playing && output !== prefs.output && hasMusic()) {
+    const driven = playOn.players.find((p) => p.name === drivenName());
+    const ask = asked(output, prefs.output, there, hasMusic(), driven);
+    if (ask === 'join' && there) {
       asking = there;
+      parting = false;
+      return;
+    }
+    if (ask === 'part' && driven) {
+      asking = driven;
+      parting = true;
       return;
     }
     choose(output, moveTo);
@@ -169,8 +180,13 @@
   <div role="menu">
     {#if asking}
       {@const name = asking.name}
-      <MenuEntry label="Take over" onclick={() => choose(`player:${name}`, moveTo)} />
-      <MenuEntry label="Don't take over" onclick={() => choose(`player:${name}`, joinTo)} />
+      {#if parting}
+        <MenuEntry label="Move music" onclick={() => choose('local', moveTo)} />
+        <MenuEntry label="Decouple music" onclick={() => choose('local', async () => decouple())} />
+      {:else}
+        <MenuEntry label="Take over" onclick={() => choose(`player:${name}`, moveTo)} />
+        <MenuEntry label="Don't take over" onclick={() => choose(`player:${name}`, joinTo)} />
+      {/if}
     {:else if choosingOutput}
       <!-- One of many: the round mark at each one's end, the chosen one's filled. -->
       <MenuEntry label="Automatic" checked={appInfo.output === null} plus={false} onclick={() => chooseOutput(null)} />

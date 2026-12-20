@@ -15,6 +15,8 @@
   import { toast } from './toast.svelte';
   import TrackCover from './TrackCover.svelte';
   import { withUndo } from './undo.svelte';
+  import { errorWords } from './said';
+  import { shownLine } from './pageLog';
 
   /** `crate`: whose exclusions; null: the global ones. `onchange`: something went back in (the panel reads again).
    *  `onempty`: all of it is back. */
@@ -32,7 +34,7 @@
       list = { source: l.source, rows: l.rows, albums: 'albums' in l ? (l.albums ?? []) : [] };
       error = null;
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorWords(e, "What is left out couldn't be read.");
     }
   }
   $effect(() => {
@@ -65,7 +67,7 @@
 </script>
 
 {#if error}
-  <p class="error" role="alert">{error}</p>
+  <p class="error" role="alert" {@attach shownLine(error, 'ExcludedList')}>{error}</p>
 {:else if !list}
   <PageLoading />
 {:else}

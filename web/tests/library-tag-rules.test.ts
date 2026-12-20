@@ -61,7 +61,7 @@ test('"&" is refused as a genre separator, with the reason, in both editors (OQ-
   // Refused: said under the field as it is typed and at Done, the sheet stays (its save throws), nothing taken.
   const sheet = page.slice(page.indexOf('{#if typing}'), page.indexOf('{/if}', page.indexOf('{/snippet}', page.indexOf('{#if typing}'))));
   assert.ok(sheet.includes('oninput={t.refuse ? (v) => (refused = t.refuse?.(v) ?? null) : null}'));
-  assert.match(sheet, /refused = t\.refuse\?\.\(v\) \?\? null;\n\s+if \(refused\) throw new Error\(refused\);\n\s+t\.save\(v\);/);
+  assert.match(sheet, /refused = t\.refuse\?\.\(v\) \?\? null;\n\s+if \(refused\) throw new Said\(refused\);\n\s+t\.save\(v\);/);
   assert.ok(sheet.includes('{#if refused}<p class="check bad">{refused}</p>{/if}'));
   // The server says it the same way when it refuses one.
   const server = readFileSync(new URL('../../server/crates/domain/src/list_values.rs', import.meta.url), 'utf8');

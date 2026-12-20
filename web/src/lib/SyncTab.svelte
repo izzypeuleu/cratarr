@@ -10,6 +10,7 @@
   import ChoiceMark from './ChoiceMark.svelte';
   import Row from './Row.svelte';
   import { toast } from './toast.svelte';
+  import { Said } from './said';
 
   let { ids }: { ids: string[] } = $props();
 
@@ -32,7 +33,7 @@
       try {
         for (const id of changing) ((changed[id] = on), touched.push(id));
         const r = await batchLink(changing, on, SHARED);
-        if (r.failed.length) throw new Error(r.failed[0].error);
+        if (r.failed.length) throw new Said(r.failed[0].error);
         return;
       } catch (e) {
         if (!missingCall(e)) throw e;

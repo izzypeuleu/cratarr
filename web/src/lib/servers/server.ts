@@ -3,6 +3,7 @@
 // every such server answers, whichever kind: its library, search, Home's lists, its playlists (edited there), its own
 // mix for Radio and Autoplay, its stars and its play reports, and the links its streams and covers are at. The page's
 // views are built from these as local mode's are from the device's tracks (lib/deviceMusic).
+import { Said } from '../said';
 
 /** The kinds of server a mode can be. */
 export type ServerKind = 'jellyfin' | 'subsonic';
@@ -113,8 +114,8 @@ export interface MusicServer {
   coverUrl(cover: string, size: number): Promise<string>;
 }
 
-/** A server's answer refused, as the page says it (its own message where it gives one). */
-export class ServerError extends Error {
+/** A server's answer refused, as the page says it (its own message where it gives one): words for the user (lib/said). */
+export class ServerError extends Said {
   /** The sign-in was refused: the mode asks to sign in again. */
   readonly signedOut: boolean;
   constructor(message: string, signedOut = false) {

@@ -163,7 +163,7 @@ class KeptHoldsTest {
         assertTrue(pass.indexOf("holdBack(app, who)") in 0 until pass.indexOf("ask(app, server, ours)"))
         val hold = kept.substringAfter("private fun holdBack(").substringBefore("\n    }\n")
         assertTrue("KeptHolds.goesOn(holders[d.request.id], who)" in hold)
-        assertTrue("taken up again at the holder's return", "Download.STATE_STOPPED" in hold && "sendSetStopReason" in hold)
+        assertTrue("taken up again at the holder's return", "Download.STATE_STOPPED" in hold && "it.setStopReason(id, reason)" in hold)
         val set = File("src/main/java/app/cratarr/Who.kt").readText().substringAfter("fun set(")
         assertTrue("Kept.sync(app)" in set)
         val activity = File("src/main/java/app/cratarr/MainActivity.kt").readText().substringAfter("private val whoChanged")

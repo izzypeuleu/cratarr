@@ -281,6 +281,11 @@ impl Catalogue {
         record_log::start(&conn).context("starting what the records owe the change log")?;
         // Last: its triggers are on the records' tables too.
         changed_files::start(&conn).context("starting the marks of what changed of the files (S4.14)")?;
+        // Track ids are this catalogue's own: one made afresh numbers them anew, and what holds ids from the old one (the sync's
+        // agreed lists) can tell by this. Given where none is, on the file's own connection before any reader: never where a read
+        // failed, as a new generation is every id it gave lost (0101).
+        let made = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES (?1, ?2)", params![GENERATION, made.to_string()])?;
         let facts_written = Arc::new(AtomicU64::new(0));
         let facts_writes = Arc::new(FactsWrites::default());
         count_facts_writes(&conn, facts_written.clone(), facts_writes.clone())?;
@@ -327,12 +332,6 @@ impl Catalogue {
             let was = cat.meta("reader").and_then(|v| v.parse::<u32>().ok());
             // SE1 by type: the files due again for the newer reader, and its version, in one transaction.
             cat.store.owned::<cratarr_catalogue::Mark>().write_blocking(|tx| cratarr_catalogue::files::read_again(tx, was))?;
-        }
-        // Track ids are this catalogue's own: one made afresh numbers them anew, and what holds ids from the old one
-        // (the sync's agreed lists) can tell by this.
-        if cat.meta(GENERATION).is_none() {
-            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-            cat.set_meta(GENERATION, &now.to_string());
         }
         Ok(cat)
     }

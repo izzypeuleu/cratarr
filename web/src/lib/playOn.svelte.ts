@@ -68,6 +68,16 @@ export function hereAgain() {
   emptyHere();
 }
 
+/** Decouple music (the owner, 2026-12-17): this device's controls come back here, and the player it drove plays on, no
+ *  longer driven from here; nothing moves or pauses. What the page held was that player's, so it is let go; in the app the
+ *  app's own player says what it holds now (`driveShown`), and the app points its controls here (decision 0062). */
+export function decouple() {
+  if (drivenName() === null) return;
+  pointAt('local');
+  driveShown();
+  emptyHere();
+}
+
 /** The page's output for an app's target (decision 0062), and back (lib/player/commands). */
 const outputOf = outputOfTarget;
 export const targetOf = targetOfOutput;

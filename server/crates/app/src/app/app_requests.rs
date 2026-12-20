@@ -38,9 +38,9 @@ impl RequestsHost for App {
         self
     }
 
-    fn made(self: Arc<Self>, work: Box<dyn FnOnce() -> Result<cratarr_base::app::file_runs_base::Proposal> + Send>, also: Option<cratarr_store::intake::Also>, acting: &cratarr_core::serve::who::Acting) -> Asked<'static, Result<cratarr_base::app::file_runs_base::Status>> {
+    fn made(self: Arc<Self>, kept: std::path::PathBuf, plan: Box<dyn FnOnce(&cratarr_gate::turn::Turn) -> Result<cratarr_base::app::file_runs_base::Planned> + Send>, also: Option<cratarr_store::intake::Also>, acting: &cratarr_core::serve::who::Acting) -> Asked<'static, Result<cratarr_base::app::file_runs_base::Status>> {
         let acting = acting.clone();
-        Box::pin(async move { cratarr_incoming::app::file_runs::made_with(&self, work, also, &acting).await })
+        Box::pin(async move { cratarr_incoming::app::file_runs::made_with(&self, kept, plan, also, &acting).await })
     }
 
     fn request_marks<'a>(&'a self, serve: &'a cratarr_served::serve::Serve) -> Asked<'a, Result<Arc<cratarr_base::app::requests_base::Marks>>> {

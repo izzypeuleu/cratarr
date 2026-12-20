@@ -13,7 +13,7 @@
   import { fade } from 'svelte/transition';
   import { reducedMotion } from './motion';
   import Icon from './Icon.svelte';
-  import { live, player, playerScreen, playerScreenLeft, refresh } from './live.svelte';
+  import { live, player, playerOverPage, playerScreen, playerScreenLeft, refresh } from './live.svelte';
   import TrackMenu from './TrackMenu.svelte';
   import QueueSheet from './QueueSheet.svelte';
   import OutputSheet from './OutputSheet.svelte';
@@ -198,12 +198,6 @@
       if (player.roomy) player.min = true;
     }
   }
-  // Full window: the player's own state, not the panel's place (the owner, 2026-12-04: the panel never inherits the player's). Out
-  // of the panel's area, so the panel put beside the page again shows itself, not the player.
-  function maximise() {
-    panel.playerTop = false;
-    player.full = true;
-  }
   // Full screen, where the browser can: over the page, then the whole screen; full screen, the same button leaves it
   // (64.2: it went away, and only the browser's Esc or back left).
   const canFullscreen = typeof document !== 'undefined' && !!document.fullscreenEnabled && typeof document.documentElement.requestFullscreen === 'function';
@@ -216,7 +210,7 @@
   // The full screen it took is given back when it leaves its full window (lib/live screenBack).
   function goFullscreen() {
     playerScreen();
-    if (place === 'side') maximise();
+    if (place === 'side') playerOverPage();
   }
   const leaveFullscreen = playerScreenLeft;
   // Beside the page again: the player moves into the panel, over what it shows there (a playlist, a crate, a part of
@@ -513,7 +507,7 @@
         <button class="corner" aria-label="Visuals" aria-haspopup="dialog" onclick={() => (visuals.open = true)} use:longpress={() => (visualsSheet = true)}><Icon name="visuals" size={22} /></button>
       {/if}
       {#if place === 'side'}
-        <button class="corner" aria-label="Over the page" onclick={maximise}><Icon name="expand" size={20} /></button>
+        <button class="corner" aria-label="Over the page" onclick={playerOverPage}><Icon name="expand" size={20} /></button>
       {:else if player.roomy}
         <button class="corner" aria-label="Beside the page" onclick={toSidebar}><Icon name="sidebar" size={22} /></button>
       {/if}

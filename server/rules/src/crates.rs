@@ -48,6 +48,8 @@ impl Condition {
             Value::AllOf { values } => !values.is_empty(),
             Value::Range { min, max } => min.is_some() || max.is_some(),
             Value::Like { of, .. } => !of.is_empty(),
+            // Empty text asks nothing (issue #5): the row filters nothing until text is typed.
+            Value::Text { text, .. } => !text.trim().is_empty(),
             _ => true,
         }
     }
@@ -151,6 +153,41 @@ pub enum Value {
     /// known. Never kept.
     #[serde(skip)]
     Within { lines: Arc<FxHashSet<String>>, ranked: Arc<Vec<String>>, alike: Arc<Vec<f32>> },
+    /// A title by text (issue #5: a record's title, `title`; a track's own, `track_title`): one of four ways, case and accents
+    /// ignored, no article skipped (`text_matches`). Empty text asks nothing.
+    Text {
+        how: TextHow,
+        #[serde(default)]
+        text: String,
+    },
+}
+
+/// How a title is matched by text (issue #5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "CrateTextHow"))]
+pub enum TextHow {
+    /// It starts with the text.
+    Starts,
+    /// It holds the text anywhere.
+    Contains,
+    /// It ends with the text.
+    Ends,
+    /// It is the text, whole.
+    Is,
+}
+
+/// Whether `value` matches `text` the way `how` says (issue #5): both folded (`matcher::fold`: case and accents), nothing else
+/// changed, no article skipped. One rule for both title axes.
+pub fn text_matches(how: TextHow, text: &str, value: &str) -> bool {
+    let (text, value) = (crate::matcher::fold(text), crate::matcher::fold(value));
+    match how {
+        TextHow::Starts => value.starts_with(&text),
+        TextHow::Contains => value.contains(&text),
+        TextHow::Ends => value.ends_with(&text),
+        TextHow::Is => value == text,
+    }
 }
 
 /// How a Sounds like reads several seeds (0.13, decision 0088): blended into one sound, what is like all of them
@@ -563,6 +600,8 @@ pub enum Kind {
     Range,
     /// Like its seeds, a track's or an album's, by how much (sounds like).
     Like,
+    /// A title by text, one of four ways (issue #5).
+    Text,
 }
 
 /// An axis as the builder sees it: its kind and its domain (the values there are, or the numbers' span).
@@ -979,6 +1018,10 @@ pub struct Facts {
     pub label_ids: Vec<Arc<str>>,
     /// What the words' store (decision 0097) weighs as read ([`ReadWords`]): none where there is nothing, and once read.
     pub read_words: Option<Box<ReadWords>>,
+    /// Its record's title and its own, as served (issue #5: the title axes); none where not known. The record's one copy is
+    /// shared by its tracks.
+    pub record_title: Option<Arc<str>>,
+    pub title: Option<Arc<str>>,
 }
 
 /// Words as [`Facts`] holds them (genres, styles, moods, artists, labels and the rest): each a copy of its own. A build shares
@@ -1176,7 +1219,7 @@ pub struct World<'a> {
 /// where Best match is an order).
 pub const FITS_SHARE: f64 = 0.25;
 
-const AXES: [(&str, &str, Kind); 27] = [
+const AXES: [(&str, &str, Kind); 29] = [
     ("favourite", "Favourite", Kind::YesNo),
     ("favourite_album", "Favourite album", Kind::YesNo),
     // The viewer's taste as a yes or no (the owner, 2026-11-02, Second chance): the best-fitting share of the library.
@@ -1195,6 +1238,9 @@ const AXES: [(&str, &str, Kind); 27] = [
     // By album (its id: names alike are not one album; no values listed, its chips come from search) and by label
     // (0.11, quick crates: "by this album" a chip as well as a seed; the label the tags name, else Discogs').
     ("album", "Record", Kind::Values),
+    // A record's title and a track's own, by text (issue #5, the owner: both, one rule).
+    ("title", "Record title", Kind::Text),
+    ("track_title", "Track title", Kind::Text),
     ("label", "Label", Kind::Values),
     // The album's release type (0.9.6, the owner: hide EPs and singles); an album of no known type has none.
     ("type", "Type", Kind::Values),
@@ -1581,6 +1627,10 @@ impl Value {
 /// Whether a condition holds for a file. A condition on an unknown axis, or with a value its axis does not take, never
 /// holds (negated: always), so a crate from a newer version is shown narrower rather than wider.
 fn holds(c: &Condition, f: &Facts, w: &World) -> bool {
+    // A title by text where there is none (issue #5: a track with no record, or no title) matches neither way, Not included.
+    if matches!(c.value, Value::Text { .. }) && !has_value(c, f, w) {
+        return false;
+    }
     matches(c, f, w) != c.not
 }
 
@@ -1608,6 +1658,9 @@ fn matches(c: &Condition, f: &Facts, w: &World) -> bool {
             values.iter().any(|v| crate::excluded_artists::credits_entry(&f.credits, &f.credit_names, f.album.as_deref(), song.as_deref(), v))
         }
         ("album", Value::AnyOf { values }) => f.album.as_deref().is_some_and(|a| values.iter().any(|v| v == a)),
+        // A record's title or a track's own by text, by the one rule (issue #5).
+        ("title", Value::Text { how, text }) => f.record_title.as_deref().is_some_and(|t| text_matches(*how, text, t)),
+        ("track_title", Value::Text { how, text }) => f.title.as_deref().is_some_and(|t| text_matches(*how, text, t)),
         // A label kept by id (`la-<n>`, UPG.10) matches the records tied to it, by any of their labels; a name no label here has is
         // matched by name, as before the step (T-NAMES-8's way).
         ("label", Value::AnyOf { values }) => values.iter().any(|v| crate::excluded_labels::label_is(&f.label_ids, &f.labels, v)),
@@ -1665,6 +1718,8 @@ fn has_value(c: &Condition, f: &Facts, w: &World) -> bool {
         "added" => f.born.is_some(),
         "artist" => !f.credits.is_empty(),
         "album" => f.album.is_some(),
+        "title" => f.record_title.is_some(),
+        "track_title" => f.title.is_some(),
         "label" => !f.labels.is_empty() || !f.label_ids.is_empty(),
         "length" => f.length.is_some(),
         "quality" => f.quality.is_some(),
@@ -3114,6 +3169,69 @@ pub fn bpm_of(raw: &str) -> Option<f64> {
 mod tests {
     use super::*;
 
+    /// Issue #5 (the owner): a title matched by text, one rule for both title axes: starts with, contains, ends with, is exactly;
+    /// case and accents ignored, nothing else (punctuation and spacing as written, no article skipped). Red first.
+    #[test]
+    fn a_title_matches_text_four_ways_case_and_accents_aside() {
+        use TextHow::{Contains, Ends, Is, Starts};
+        for (how, text, value, want) in [
+            (Starts, "Live", "Live at Leeds", true),
+            (Starts, "live", "LIVE in Tokyo", true),
+            (Starts, "Live", "Lively Up Yourself", true),
+            (Starts, "Live", "Alive", false),
+            (Starts, "Beatles", "The Beatles", false),
+            (Starts, "The", "The Beatles", true),
+            (Contains, "remix", "The Remixes", true),
+            (Contains, "electrique", "Musique Électrique", true),
+            (Contains, "Électrique", "musique electrique", true),
+            (Contains, "dub", "Burial", false),
+            (Ends, "Vol. 2", "Pop Ambient Vol. 2", true),
+            (Ends, "Vol. 2", "Pop Ambient Vol. 2 (Remastered)", false),
+            (Is, "Selected Ambient Works 85-92", "selected ambient works 85-92", true),
+            (Is, "Selected Ambient Works 85-92", "Selected Ambient Works Volume II", false),
+            (Is, "85-92", "85\u{2013}92", false),
+            (Is, "85-92", "85 92", false),
+        ] {
+            assert_eq!(text_matches(how, text, value), want, "{how:?} {text:?} / {value:?}");
+        }
+    }
+
+    /// Issue #5: "Record title" tests a track's record's title, "Track title" its own, by the one rule; the same text can match one
+    /// and not the other. A track with no title there matches neither way, Not included. Never an artist's name or a label. Empty
+    /// text asks nothing. Kept as `{"axis":"title"|"track_title", "value":{"kind":"text","how":…,"text":…}}`. Red first.
+    #[test]
+    fn the_title_axes_test_the_record_and_the_track() {
+        let membership = HashMap::new();
+        let w = World { membership: &membership, favourites: None, favourite_albums: None, uses: None, now: 0, fits: None };
+        let track = |record: Option<&str>, title: Option<&str>| Facts {
+            rel: "a".into(),
+            record_title: record.map(Arc::from),
+            title: title.map(Arc::from),
+            artists: word_list(["Live"]),
+            labels: word_list(["Live Records"]),
+            ..Facts::default()
+        };
+        let on = |axis: &str, not: bool, how: TextHow, text: &str| Condition::new(axis, not, Value::Text { how, text: text.into() });
+        let holds = |f: &Facts, c: Condition| passes(&[f], &[c], &w);
+        let leeds = track(Some("Live at Leeds"), Some("Summertime Blues"));
+        assert!(holds(&leeds, on("title", false, TextHow::Starts, "live")), "the record's title");
+        assert!(!holds(&leeds, on("track_title", false, TextHow::Starts, "live")), "not the track's");
+        assert!(holds(&leeds, on("track_title", false, TextHow::Contains, "summertime")), "the track's title");
+        assert!(!holds(&leeds, on("title", false, TextHow::Contains, "summertime")), "not the record's");
+        assert!(holds(&leeds, on("title", true, TextHow::Contains, "Tokyo")), "Not: a record not called so");
+        let no_record = track(None, Some("Live Wire"));
+        assert!(!holds(&no_record, on("title", false, TextHow::Starts, "Live")), "no record: no match");
+        assert!(!holds(&no_record, on("title", true, TextHow::Starts, "Live")), "no record: Not matches it neither");
+        let no_title = track(Some("Live at Leeds"), None);
+        assert!(!holds(&no_title, on("track_title", true, TextHow::Starts, "x")), "no title: Not matches it neither");
+        let bare = track(Some("Burial"), Some("Archangel"));
+        assert!(!holds(&bare, on("title", false, TextHow::Starts, "Live")), "never the artist's name or the label");
+        assert!(!on("title", false, TextHow::Is, "  ").complete(), "empty text asks nothing");
+        let kept: Condition = serde_json::from_str(r#"{"axis":"track_title","not":false,"value":{"kind":"text","how":"starts","text":"Live"}}"#).unwrap();
+        assert_eq!(kept, on("track_title", false, TextHow::Starts, "Live"));
+        assert!(serde_json::from_str::<Condition>(r#"{"axis":"title","not":false,"value":{"kind":"text","how":"regex","text":"L.*"}}"#).is_err(), "an unknown way is refused");
+    }
+
     /// Disjunctive facets (the owner, 2026-12-08): Hip Hop on, Style counts only hip-hop tracks, its values at 0 last and still
     /// there; Genre's own counts leave Genre's condition out but take Style's; a muted condition, a Not and a Sounds like each as
     /// they judge.
@@ -4382,6 +4500,8 @@ mod tests {
             labels: vec!["Warp".into()],
             four: Some(0.9),
             meter: Some("4/4".into()),
+            record_title: Some("Record".into()),
+            title: Some("Track".into()),
             ..Facts::default()
         };
         let uses: HashMap<String, Use> = [("a/1".to_string(), Use { plays: 2, last: Some(1), rating: Some(4), skips: 0 })].into();

@@ -315,8 +315,11 @@ impl SettingsService {
                     // By its folder's path, never its id (CU17): own music is the own-music folder's subfolders.
                     let folder = |l: &cratarr_store::placement::PlacedLibrary| l.paths.first().or(l.folders.first()).map(|p| std::path::PathBuf::from(p.trim_end_matches('/')));
                     libs.retain(|l| own.is_none() || folder(l).as_deref().and_then(std::path::Path::parent) != own.as_deref());
+                    // WR18: read-only by its folders' rights as the one owner keeps them for an offer (a fresh yes never probed again,
+                    // a no tested again past 30 s), never by a probe of Settings' own.
                     for l in &mut libs {
-                        l.read_only = !l.folders.is_empty() && !l.folders.iter().all(|f| files.can_write(std::path::Path::new(f)));
+                        let rights: Vec<_> = l.folders.iter().map(|f| files.rights(std::path::Path::new(f), cratarr_domain::writability::Use::Offer)).collect();
+                        l.read_only = cratarr_domain::writability::read_only(&rights);
                     }
                     libs
                 })

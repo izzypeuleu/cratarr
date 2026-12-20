@@ -19,6 +19,7 @@
   import SaveBar from './settings/SaveBar.svelte';
   import Icon from './Icon.svelte';
   import Notice from './Notice.svelte';
+  import { errorWords } from './said';
 
   let { thing }: { thing: string | null } = $props();
   const v = $derived(changesView(thing));
@@ -78,7 +79,7 @@
         fieldTicks = fields;
         if (p.making) again = setTimeout(() => readAgain++, 2000);
       },
-      (e) => !gone && (failed = e instanceof Error ? e.message : String(e)),
+      (e) => !gone && (failed = errorWords(e, "The changes couldn't be read.")),
     );
     return () => {
       gone = true;
@@ -147,7 +148,7 @@
     let gone = false;
     getFileRun(id).then(
       (r) => !gone && (run = r),
-      (e) => !gone && (failed = e instanceof Error ? e.message : String(e)),
+      (e) => !gone && (failed = errorWords(e, "The run couldn't be read.")),
     );
     return () => (gone = true);
   });

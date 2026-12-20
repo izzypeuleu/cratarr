@@ -18,6 +18,7 @@
   import Group from './Group.svelte';
   import Item from './Item.svelte';
   import { offerReset, pref } from './reset.svelte';
+  import { errorWords } from '../said';
 
   const AREA_NAMES: Record<string, string> = {
     playon: 'Play On',
@@ -76,7 +77,6 @@
   /** More detail lasts this long, then goes back by itself. */
   const HOURS = 24;
 
-  const failed = (e: unknown) => (error = e instanceof Error ? e.message : String(e));
 
   // Only the latest load's answer is shown (an older one may come after it).
   let asked = 0;
@@ -91,7 +91,7 @@
       rows = next ? [...rows, ...r.rows] : r.rows;
       more = r.rows.length === PAGE;
     } catch (e) {
-      if (mine === asked) logError = e instanceof Error ? e.message : String(e);
+      if (mine === asked) logError = errorWords(e, "The log couldn't be read.");
     } finally {
       if (mine === asked) busy = false;
     }
@@ -116,7 +116,7 @@
     try {
       levels = await setLogLevels(now, HOURS);
     } catch (e) {
-      failed(e);
+      error = errorWords(e, "The log levels weren't changed.");
     }
   }
 

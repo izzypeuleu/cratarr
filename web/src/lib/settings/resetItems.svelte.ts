@@ -21,10 +21,14 @@ export const contentItems = (): ResetItem[] => [
   pref('profileRows', "Music profiles' rows", undefined, PROFILES),
 ];
 
-/** Player: its extra details, its gestures, and each look of its bands (lib/bandTune: what the user changed kept apart
- *  from the look's own defaults, so a look as it came is no change at all). */
+/** Player: its extra details, what a Play does with tracks added by hand, its gestures, and each look of its bands
+ *  (lib/bandTune: what the user changed kept apart from the look's own defaults, so a look as it came is no change at
+ *  all). */
 export const DETAILS = 'Details';
 export const GESTURES = 'Gestures';
+export const QUEUE = 'Queue';
+/** What a Play does with tracks added by hand still to come (SCENARIOS-PB PB.9), as Settings and Reset name it. */
+export const ADDED_ON_PLAY = 'Tracks you added, at a Play';
 export const VISUALISATION = 'Visualisation';
 const LOOKS = BAND_LOOKS.filter((l): l is { value: BandLookName; label: string } => l.value !== 'off');
 export const lookName = (look: BandLookName) => LOOKS.find((l) => l.value === look)?.label ?? look;
@@ -42,6 +46,7 @@ export const bandItems = (): ResetItem[] =>
 export const playerItems = (): ResetItem[] => [
   pref('playerRow', "The player's details row", undefined, DETAILS),
   pref('playerFacts', 'Details shown', undefined, DETAILS),
+  pref('addedOnPlay', ADDED_ON_PLAY, undefined, QUEUE),
   pref('playerSwipes', 'Gestures', undefined, GESTURES),
   ...bandItems(),
 ];

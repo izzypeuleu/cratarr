@@ -61,4 +61,8 @@ asked?: Array<IssueAsked>,
  * The artists it is about, each (`ar-<n>`, name), the one kept by default first (`library:artists-alike`, class 1 of the
  * 0.19.1 artist audit: names that fold alike, perhaps one artist): Keep one joins the others into it.
  */
-artists?: Array<[string, string]>, };
+artists?: Array<[string, string]>, 
+/**
+ * A Want whose copy arrived short (K7, `requests:short`): its request's id, for Accept as delivered.
+ */
+accept?: string, };

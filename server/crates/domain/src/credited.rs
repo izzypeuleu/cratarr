@@ -144,6 +144,12 @@ fn key(name: &str) -> String {
     crate::credits::name_key(name)
 }
 
+/// A name as one credit folds it with another (`alike_key`: marks, case, punctuation, "The", "&"), its `key` where nothing is left.
+fn alike(name: &str) -> String {
+    let folded = cratarr_rules::names::alike_key(name);
+    if folded.is_empty() { key(name) } else { folded }
+}
+
 fn part_of(e: &Entry) -> Part {
     Part { name: e.name.clone(), id: e.person.as_ref().map(|p| p.id.clone()), phrase: e.phrase.clone() }
 }
@@ -198,6 +204,55 @@ fn various_credit(s: &SourceCredit) -> bool {
     mains.len() == 1 && (mains[0].person.as_ref().is_some_and(|p| p.id == VARIOUS_MBID) || cratarr_rules::crates::various(&mains[0].name))
 }
 
+/// Artist `e`, if every track credits them as a main artist: their folded name (ALIKE.1), and the first id a file pairs them with.
+fn main_on_every_track(e: &Entry, tracks: &[Vec<Entry>]) -> Option<(String, Option<Listed>)> {
+    let k = alike(&e.name);
+    let on_every = tracks.iter().all(|t| t.iter().any(|x| x.role == ListRole::Main && alike(&x.name) == k));
+    if !on_every {
+        return None;
+    }
+    let person = tracks.iter().flatten().find(|x| alike(&x.name) == k && x.person.is_some()).and_then(|x| x.person.clone());
+    Some((k, person))
+}
+
+/// The album's own main entry for folded name `k` given `person` where it has no id of its own.
+fn lend_person(entries: &mut [Entry], k: &str, person: Option<Listed>) {
+    if let Some(o) = entries.iter_mut().find(|o| o.role == ListRole::Main && alike(&o.name) == k)
+        && o.person.is_none()
+    {
+        o.person = person;
+    }
+}
+
+/// The artists every track credits as a main artist, beside the album's own entries (CRED.27 (q6)): in order of their first track,
+/// after the album's own, with the first id a file pairs them with; one the album credits already gives the album's spelling that
+/// id where it has none. Where any join, the files' line names fewer artists than the credit, so its phrases and text go.
+fn every_tracks_artists(entries: &mut Vec<Entry>, text: &mut Option<String>, tracks: &[Vec<Entry>]) {
+    let placeholder = cratarr_rules::crates::placeholder;
+    let Some(first) = tracks.first() else { return };
+    // ALIKE.1 (the owner, 2026-12-08): names that fold alike are one artist across the record's credit too, never only within
+    // one file's line: the tracks' "YĪN YĪN" is the album's "Yin Yin".
+    let own: Vec<String> = entries.iter().map(|e| alike(&e.name)).collect();
+    let mut everywhere: Vec<Entry> = Vec::new();
+    for e in first.iter().filter(|e| e.role == ListRole::Main && !placeholder(&e.name)) {
+        let Some((k, person)) = main_on_every_track(e, tracks) else { continue };
+        if own.contains(&k) {
+            lend_person(entries, &k, person);
+        } else if !everywhere.iter().any(|x| alike(&x.name) == k) {
+            everywhere.push(Entry { person, phrase: None, ..e.clone() });
+        }
+    }
+    if everywhere.is_empty() {
+        return;
+    }
+    for e in entries.iter_mut().filter(|e| e.role == ListRole::Main) {
+        e.phrase = None;
+    }
+    *text = None;
+    let at = entries.iter().rposition(|e| e.role == ListRole::Main).map_or(0, |i| i + 1);
+    entries.splice(at..at, everywhere);
+}
+
 /// NAMES.20's one rule for a record, in order (T-NAMES-11):
 /// 1. the files' album artist names someone: its artists (F54's rule over its line, the record's files or a source on the record
 ///    naming each part), then each artist every track credits as a main artist, in order of their first track; its own featuring (a
@@ -242,29 +297,7 @@ pub fn credited_artists(said: &RecordSaid) -> RecordCredit {
                     }
                 }
             }
-            let own: Vec<String> = entries.iter().map(|e| key(&e.name)).collect();
-            // Each artist every track credits as a main artist, in order of their first track, after the album's own, with the first
-            // id a file pairs it with.
-            let mut everywhere: Vec<Entry> = Vec::new();
-            if let Some(first) = credit.tracks.first() {
-                for e in first.iter().filter(|e| e.role == ListRole::Main && !placeholder(&e.name)) {
-                    let k = key(&e.name);
-                    let on_every = credit.tracks.iter().all(|t| t.iter().any(|x| x.role == ListRole::Main && key(&x.name) == k));
-                    if on_every && !own.contains(&k) && !everywhere.iter().any(|x| key(&x.name) == k) {
-                        let person = credit.tracks.iter().flatten().find(|x| key(&x.name) == k && x.person.is_some()).and_then(|x| x.person.clone());
-                        everywhere.push(Entry { person, phrase: None, ..e.clone() });
-                    }
-                }
-            }
-            if !everywhere.is_empty() {
-                // The files' line names fewer artists than the credit: its phrases aren't the credit's (CRED.27 (q6)).
-                for e in entries.iter_mut().filter(|e| e.role == ListRole::Main) {
-                    e.phrase = None;
-                }
-                text = None;
-                let at = entries.iter().rposition(|e| e.role == ListRole::Main).map_or(0, |i| i + 1);
-                entries.splice(at..at, everywhere);
-            }
+            every_tracks_artists(&mut entries, &mut text, &credit.tracks);
             credit.entries = entries;
             credit.text = text;
         }

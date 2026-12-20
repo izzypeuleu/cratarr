@@ -7,6 +7,7 @@ import tapeUrl from '../wasm/tape.wasm?url';
 import { Marks, WORKERS, madeIn, type Ended, type Mark, type Motion, type TapeWasm } from './head';
 import type { DeckWasm } from './deck';
 import workletUrl from './head.worklet.ts?worker&url';
+import { errorDetail } from '../said';
 
 export type { Motion };
 
@@ -121,7 +122,7 @@ export async function load(id: string, url: string): Promise<string | null> {
     return null;
   } catch (e) {
     if (tape.loading === id) tape.loading = null;
-    return e instanceof Error ? e.message : String(e);
+    return errorDetail(e);
   }
 }
 

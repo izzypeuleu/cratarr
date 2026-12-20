@@ -17,6 +17,7 @@
   import Item from './Item.svelte';
   import ValueSheet from './ValueSheet.svelte';
   import { when } from './when';
+  import { errorWords } from '../said';
 
   nameThing(() => 'Spotify');
 
@@ -32,7 +33,6 @@
   const secure = location.protocol === 'https:' || loopback;
 
   let error = $state<string | null>(wordHere('spotify_error'));
-  const said = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
   // Read again while it is being read (the first read on connecting, a Refresh).
   $effect(() => {
@@ -63,7 +63,7 @@
       await setSpotifyClient(id.trim());
       await loadSpotify(true);
     } catch (e) {
-      error = said(e);
+      error = errorWords(e, "The client ID wasn't saved.");
       throw e;
     }
   }
@@ -76,7 +76,7 @@
       const { url } = await connectSpotify(callback, navigator.userAgent.includes('CratarrApp/'));
       location.assign(url);
     } catch (e) {
-      error = said(e);
+      error = errorWords(e, "Spotify couldn't be connected.");
       connecting = false;
     }
   }
@@ -85,7 +85,7 @@
     try {
       spotify.state = await syncSpotify();
     } catch (e) {
-      error = said(e);
+      error = errorWords(e, "Spotify couldn't be synced.");
     }
   }
   async function copy() {
@@ -99,7 +99,7 @@
       await (what === 'live' ? disconnectSpotify() : forgetSpotifyImport());
       await loadSpotify(true);
     } catch (e) {
-      error = said(e);
+      error = errorWords(e, what === 'live' ? "Spotify wasn't disconnected." : "Its import wasn't forgotten.");
     }
   }
 </script>

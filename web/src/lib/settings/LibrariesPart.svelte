@@ -28,6 +28,7 @@
   import { artistSeparatorsRefused, encodingOf, genreSeparatorsRefused, splittingLine, textOf, type SplitText } from './tagRules';
   import WrittenSheet from './WrittenSheet.svelte';
   import { beatThisRow } from '../runtimeRows';
+  import { Said } from '../said';
 
   let { thing = null }: { thing?: string | null } = $props();
 
@@ -547,7 +548,7 @@
     onsave={(v) => {
       // Refused: nothing taken, the sheet stays, and why is said under the field.
       refused = t.refuse?.(v) ?? null;
-      if (refused) throw new Error(refused);
+      if (refused) throw new Said(refused);
       t.save(v);
     }}
     onclose={() => {

@@ -11,19 +11,19 @@ use cratarr_domain::facts::{RefTrack, Reference};
 use super::tests::{folder, lying, on_disk};
 use super::*;
 
-const LOW_TIDE: &str = "soulseek/Glass Harbour/Low Tide";
+pub(super) const LOW_TIDE: &str = "soulseek/Glass Harbour/Low Tide";
 const HIGH_TIDE: &str = "soulseek/Glass Harbour/High Tide";
 const MUMIA_DIR: &str = "soulseek/Polo & Pan/Mumia (2023) 2";
 const STAMP: &str = "www.electronicfresh.com";
 
 /// MUSIC's template in COU.15: `{albumartist}/{album} ({originalyear})/{track:00} {title}`, two digits.
-fn template() -> cratarr_core::naming::Template {
+pub(super) fn template() -> cratarr_core::naming::Template {
     "{albumartist}/{album} ({originalyear})/{track:02} {title}".parse().unwrap()
 }
 
 /// A record, made as a list keeps one not had: its title and artist, its list kept under `release` (MusicBrainz, asked), its year
 /// MusicBrainz's.
-fn record_of_list(cat: &cratarr_store::catalogue::Catalogue, title: &str, artist: &str, release: &str, tracks: &[(&str, i64)], year: &str) -> i64 {
+pub(super) fn record_of_list(cat: &cratarr_store::catalogue::Catalogue, title: &str, artist: &str, release: &str, tracks: &[(&str, i64)], year: &str) -> i64 {
     let r = {
         let db = cat.db_for_tests();
         db.execute("INSERT INTO records (born, title, artist) VALUES (1, ?1, ?2)", [title, artist]).unwrap();
@@ -57,7 +57,7 @@ fn files(cat: &cratarr_store::catalogue::Catalogue, root: &Path, folder: i64, fi
 }
 
 /// A record pass over every album, as a build gives it.
-fn pass(cat: &cratarr_store::catalogue::Catalogue) {
+pub(super) fn pass(cat: &cratarr_store::catalogue::Catalogue) {
     let folders: Vec<cratarr_store::serve::library::FolderRows> = cat
         .folders()
         .iter()
@@ -74,7 +74,7 @@ fn record_at(cat: &cratarr_store::catalogue::Catalogue, folder: i64, rel: &str) 
 /// An arrival in IN placed for `record` (a Soulseek placing): its files as Soulseek left them, every one ARTIST "Glass Harbour", no
 /// ALBUMARTIST, DATE or TRACKNUMBER, ALBUM `album` (none: no ALBUM at all), named in another order than the list's, each its track's
 /// title and length.
-fn placed_arrival(cat: &cratarr_store::catalogue::Catalogue, inc: &Path, record: i64, dir: &str, tracks: &[(&str, i64)], album: Option<&str>) {
+pub(super) fn placed_arrival(cat: &cratarr_store::catalogue::Catalogue, inc: &Path, record: i64, dir: &str, tracks: &[(&str, i64)], album: Option<&str>) {
     cat.place_copy(cratarr_domain::ids::FolderKey::of_row(1), dir, record).unwrap();
     let names = ["c", "a", "e", "b", "d", "f"];
     let made: Vec<(String, Vec<(&str, &str)>, i64)> = tracks
@@ -89,11 +89,11 @@ fn placed_arrival(cat: &cratarr_store::catalogue::Catalogue, inc: &Path, record:
     files(cat, inc, 1, &made);
 }
 
-const L: [(&str, i64); 5] = [("L1", 200_000), ("L2", 230_000), ("L3", 260_000), ("L4", 290_000), ("L5", 320_000)];
+pub(super) const L: [(&str, i64); 5] = [("L1", 200_000), ("L2", 230_000), ("L3", 260_000), ("L4", 290_000), ("L5", 320_000)];
 const H: [(&str, i64); 6] = [("H1", 150_000), ("H2", 175_000), ("H3", 200_000), ("H4", 225_000), ("H5", 250_000), ("H6", 275_000)];
 
 /// The arrival at `dir` in IN, listed as Cratarr's own source lists it.
-fn located(record: i64, title: &str, dir: &str, inc: &Path) -> Located {
+pub(super) fn located(record: i64, title: &str, dir: &str, inc: &Path) -> Located {
     let album = cratarr_store::source::Album { id: cratarr_library::ids::record(record), title: title.into(), path: Some(dir.into()), ..Default::default() };
     Located { source: "cratarr".into(), album, dir: IncomingDir { folder: FolderKey::of_row(1), dir: dir.into(), release_group: None }, root: inc.to_path_buf() }
 }
@@ -306,7 +306,7 @@ async fn a_keep_never_writes_beside_a_file_run() {
     let r = record_of_list(&cat, "Low Tide", "Glass Harbour", "R305", &L, "2016");
     placed_arrival(&cat, &inc, r, LOW_TIDE, &L, Some("www.flacsite.net"));
     pass(&cat);
-    let run = crate::app::file_runs::turn(&svc.journal).await;
+    let run = svc.turn().await;
     let (s, at) = (svc.clone(), located(r, "Low Tide", LOW_TIDE, &inc));
     let keep = tokio::spawn(async move { s.move_located("cratarr", at, 0, cratarr_store::settings::Quality::None, None, &cratarr_core::serve::who::Acting::Cratarr).await.map(|k| k.folder) });
     tokio::time::sleep(std::time::Duration::from_millis(400)).await;

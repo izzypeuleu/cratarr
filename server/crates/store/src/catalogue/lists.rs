@@ -7,8 +7,9 @@
 //!   leaves it be (VR23). 0.17's rows, one per source, come keyed by none (kind and value empty) until 0.18's step keys them
 //!   (VR42).
 //! - **A guess's list** is one whose reference was found by a name search alone and never confirmed (`how` "search",
-//!   `confirmed` 0: VR8, H1). Nothing stored says a guess is sure: today's one pairing confirms it at each read (the holding's,
-//!   RV-22).
+//!   `confirmed` 0: VR8, H1). Today's one pairing confirms it (RV-22), stored by the rule and dropped by it when the files
+//!   stop matching (`Catalogue::confirm_paired`, SCENARIOS-RV AC1-AC11); a hand's word (Confirm, That's it) is `how` "hand",
+//!   which the rule never touches (AC10).
 //! - **The pick** is the hand's alone (VR10): `records.counting` names its source and `counting_ref` its kind and value.
 //!   Nothing works a count out.
 

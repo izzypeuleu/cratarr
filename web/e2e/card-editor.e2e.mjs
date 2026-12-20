@@ -50,18 +50,23 @@ const openView = async (page) => {
 };
 const closeSheet = (page) => page.keyboard.press('Escape');
 const EDITOR = `[role="group"][aria-label="The row's card"]`;
-/** The editor's chips where they stand, by their names: beside the title, after the artist, its lines, its cover, the tray. */
+/** The editor's chips where they stand, by their names: beside the title, after the artist, its lines, the cover's zones (#9: each
+ * by its place, `data-at`), the tray. */
 const editor = async (page) => {
   const named = await page.evaluate((sel) => {
     const root = document.querySelector(sel);
     if (!root) return null;
     const chips = (label) => [...root.querySelectorAll(`.zone[aria-label="${label}"] .pill`)].map((e) => e.getAttribute('title'));
     const lines = [...root.querySelectorAll('.zone[aria-label^="Line "]')].map((z) => [...z.querySelectorAll('.pill')].map((e) => e.getAttribute('title')));
-    return { title: chips('Beside the title'), artist: chips('After the artist'), lines, cover: chips('On the cover'), tray: chips('Hidden') };
+    const cover = [...root.querySelectorAll('[aria-label="On the cover"] .zone[data-at]')].flatMap((z) => {
+      const pill = z.querySelector('.pill');
+      return pill ? [[z.getAttribute('data-at'), pill.getAttribute('title')]] : [];
+    });
+    return { title: chips('Beside the title'), artist: chips('After the artist'), lines, cover, tray: chips('Hidden') };
   }, EDITOR);
   if (!named) return null;
   const ids = (ns) => ns.map((n) => ID_OF[n] ?? n);
-  return { title: ids(named.title), artist: ids(named.artist), lines: named.lines.map(ids), cover: ids(named.cover), tray: ids(named.tray) };
+  return { title: ids(named.title), artist: ids(named.artist), lines: named.lines.map(ids), cover: Object.fromEntries(named.cover.map(([at, n]) => [at, ID_OF[n] ?? n])), tray: ids(named.tray) };
 };
 
 test("the View sheet: at the account's Basic, no editor; at Advanced, the card editor with the card and its tray", async () => {
@@ -76,7 +81,7 @@ test("the View sheet: at the account's Basic, no editor; at Advanced, the card e
     title: ['dots', 'year'],
     artist: ['playing'],
     lines: [['tracks', 'quality', 'added', 'genres']],
-    cover: ['play'],
+    cover: { upperRight: 'play' },
     tray: ['heart', 'length', 'type', 'plays', 'lastPlayed', 'rating'],
   });
   await closeSheet(page);

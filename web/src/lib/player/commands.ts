@@ -23,7 +23,15 @@ export const plainToggle = (m: Record<string, unknown>) => m.command === 'toggle
 export function commandOf(op: string, args: Args = {}): PlayerCommand | null {
   switch (op) {
     case 'queue':
-      return given({ command: 'play' as const, tracks: tracks(args.tracks), index: num(args.index) ?? 0, position_ms: num(args.positionMs) ?? 0, name: str(args.name) || undefined });
+      // `clear`: the tracks added by hand to the queue it replaces go too (the sheet's Clear, SCENARIOS-PB PB.8).
+      return given({
+        command: 'play' as const,
+        tracks: tracks(args.tracks),
+        index: num(args.index) ?? 0,
+        position_ms: num(args.positionMs) ?? 0,
+        name: str(args.name) || undefined,
+        clear: bool(args.clear) || undefined,
+      });
     case 'seek':
       return given({ command: 'seek' as const, position_ms: num(args.positionMs) ?? 0, wind: bool(args.wind) || undefined });
     case 'play':

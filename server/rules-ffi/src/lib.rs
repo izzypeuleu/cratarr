@@ -32,6 +32,13 @@ pub fn brake_accel(v0: f64, to: f64, length: f64, t: f64) -> f64 {
     cratarr_rules::brake::accel(v0, to, length, t)
 }
 
+/// Whether a play the device's player counted scrobbles (0.19.9 item 17, rules::scrobble): heard and length in seconds, None
+/// where not known.
+#[uniffi::export]
+pub fn scrobbles(heard_secs: Option<f64>, length_secs: Option<f64>) -> bool {
+    cratarr_rules::scrobble::scrobbles(heard_secs, length_secs)
+}
+
 /// A track's level (SCENARIOS-TP18, rules::level): the factor its sound plays at, the dB shown for it, and whether it is its own.
 #[derive(uniffi::Record)]
 pub struct Level {

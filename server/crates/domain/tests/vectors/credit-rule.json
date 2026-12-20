@@ -1,5 +1,5 @@
 {
-  "about": "The record's one credit rule (SCENARIOS-NAMES NAMES.20, written from the scenarios for DC3a 3a-1): NAMES.20's rows (h)-(l) and (ft1)-(ft3), NAMES.18's (a)-(g), SCENARIOS-DC3 F54.1's (m)-(z2), SCENARIOS-COUPLING COU.10 (a), (b), SCENARIOS-CRED CRED.25's record half and CRED.27 (q2), (q3), NAMES.22's and NAMES.24's source rows; and `parts`, CRED.19's role values through F54's `credit_parts`. A file's credit: its line as written, its names apart (its list tag, else the line as its library's separators split it: the caller's, here given), its MusicBrainz ids in order ('' none), its title. `artists`: the record's credit, in order, each with its role (main unless said) and the phrase printed after it; `text`: what the credit prints. Read by cratarr-domain's credited tests.",
+  "about": "The record's one credit rule (SCENARIOS-NAMES NAMES.20, written from the scenarios for DC3a 3a-1): NAMES.20's rows (h)-(l) and (ft1)-(ft3), NAMES.18's (a)-(g), SCENARIOS-DC3 F54.1's (m)-(z2), SCENARIOS-COUPLING COU.10 (a), (b), SCENARIOS-CRED CRED.25's record half and CRED.27 (q2), (q3), NAMES.22's and NAMES.24's source rows, ALIKE.1 (the owner's fold of 2026-12-08: one record's names that fold alike are one artist); and `parts`, CRED.19's role values through F54's `credit_parts`. A file's credit: its line as written, its names apart (its list tag, else the line as its library's separators split it: the caller's, here given), its MusicBrainz ids in order ('' none), its title. `artists`: the record's credit, in order, each with its role (main unless said) and the phrase printed after it; `text`: what the credit prints. Read by cratarr-domain's credited tests.",
   "records": [
     {
       "row": "h", "scenario": "NAMES.20", "says": "Deep Harbour: tracks [Commodo, Alfa Mist] x2, [Anz, Commodo, Alfa Mist] x2: Commodo, Alfa Mist; Anz a track credit on 3 and 4",
@@ -412,6 +412,18 @@
       "tracks": [{ "line": "Commodo / Alfa Mist", "names": ["Commodo", "Alfa Mist"] }, { "line": "Anz / Commodo / Alfa Mist", "names": ["Anz", "Commodo", "Alfa Mist"] }],
       "sources": [{ "source": "musicbrainz", "entries": [{ "name": "Commodo", "role": "main", "phrase": "x" }, { "name": "Alfa Mist", "role": "main" }] }],
       "artists": [{ "name": "Commodo", "phrase": "x" }, { "name": "Alfa Mist" }], "text": "Commodo x Alfa Mist", "rule": 1, "compilation": false, "by": ["files", "musicbrainz"]
+    },
+    {
+      "row": "a", "scenario": "ALIKE.1", "says": "The Age of Aquarius: album artist Yin Yin and YĪN YĪN, every track YĪN YĪN, one id: one artist, the album's first spelling, with the id",
+      "album": { "line": "Yin Yin", "names": ["Yin Yin", "YĪN YĪN"], "ids": ["00000000-0000-4000-8000-000000000221"] },
+      "tracks": [{ "line": "YĪN YĪN", "names": ["YĪN YĪN"], "ids": ["00000000-0000-4000-8000-000000000221"] }, { "line": "YĪN YĪN", "names": ["YĪN YĪN"], "ids": ["00000000-0000-4000-8000-000000000221"] }],
+      "artists": [{ "name": "Yin Yin", "id": "00000000-0000-4000-8000-000000000221" }], "text": "Yin Yin", "rule": 1, "compilation": false, "by": ["files"]
+    },
+    {
+      "row": "b", "scenario": "ALIKE.1", "says": "An album artist with no id, every track the same artist spelled otherwise with one: one artist, the album's spelling, the tracks' id",
+      "album": { "line": "Sigur Ros", "names": ["Sigur Ros"] },
+      "tracks": [{ "line": "Sigur Rós", "names": ["Sigur Rós"], "ids": ["00000000-0000-4000-8000-000000000221"] }, { "line": "Sigur Rós", "names": ["Sigur Rós"], "ids": ["00000000-0000-4000-8000-000000000221"] }],
+      "artists": [{ "name": "Sigur Ros", "id": "00000000-0000-4000-8000-000000000221" }], "text": "Sigur Ros", "rule": 1, "compilation": false, "by": ["files"]
     }
   ],
   "parts": [

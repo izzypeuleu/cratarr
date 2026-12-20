@@ -261,6 +261,36 @@ pub fn incoming(upgrades: u64, duplicates: u64, failed: u64) -> Vec<Finding> {
     out
 }
 
+/// The conversion queue as the start left it (the audit of 2026-12-10, server outside 7; as Soulseek's, P7): the queues set aside
+/// beside its file (`aside`, the latest first), said while any lies there: a warning, its detail how to put the latest back. And
+/// one that could be neither read nor set aside at this start (`frozen`), to which nothing is written: critical. Pure.
+pub fn conversion_queue(aside: &[(String, Option<i64>)], frozen: bool) -> Vec<Finding> {
+    let mut out = Vec::new();
+    if frozen {
+        // No count: it is kept or not ("Conversion queue · not kept").
+        let mut f = finding("incoming", "incoming:conversions-frozen", Level::Critical, 0, "The conversion queue can't be kept");
+        f.detail = Some(
+            "convert-queue.json in the data folder could not be read nor set aside, so Cratarr writes nothing to it, and the \
+             conversion queue is not kept over a restart. Make the data folder writable, or move the file out of it, and start \
+             Cratarr again."
+                .into(),
+        );
+        out.push(f);
+    }
+    if let Some((latest, _)) = aside.first() {
+        let count = aside.len() as u64;
+        let mut f = finding("incoming", "incoming:conversions-set-aside", Level::Warning, count, "The conversion queue was set aside");
+        f.detail = Some(format!(
+            "It could not be read at a start, so Cratarr set it aside as {latest} and began an empty queue. A record converted just \
+             before may need it to go back to its originals. To put it back: stop Cratarr, rename {latest} in the data folder to \
+             convert-queue.json, and start Cratarr. Or remove {latest}."
+        ));
+        f.items = aside.iter().map(|(name, at)| Item { title: name.clone(), line: Some("set aside".into()), since: *at, ..Item::default() }).collect();
+        out.push(f);
+    }
+    out
+}
+
 /// The gap items' rule is the domain's (RI.9): the pin's tests read it there.
 #[cfg(test)]
 use cratarr_domain::issues::gaps_in;
@@ -491,7 +521,7 @@ pub fn artist_ids_unsettled(rows: &[(String, String, String)]) -> Option<Finding
 /// Artists whose names fold alike (class 1 of the 0.19.1 artist audit, the owner 2026-12-08: "maybe one artist", by
 /// `identity::alike_key`: accents, case, punctuation, a leading "The" and "&"/"and" aside), no two of them holding different
 /// MusicBrainz ids (two ids are two artists): one note, an item per group, each artist offered to keep (the others joined into
-/// it), the one with an id first, else the one on most records. Never joined here: a hand decides (Siriusmo and Sirius Mo may be
+/// it), the one with an id first, then a plain spelling before one in sort form (issue #4, SF2), then the one on most records. Never joined here: a hand decides (Siriusmo and Sirius Mo may be
 /// one; RZA and The RZA are). A group whose every two are kept apart by hand (Keep apart) is left out; one more artist alike, it
 /// is listed again. `rows`: every served artist (`ar-<n>`, name, MusicBrainz id, records); `apart`: the pairs kept apart. Pure.
 pub fn artists_alike(rows: &[(String, String, Option<String>, u32)], apart: &[(String, String)]) -> Option<Finding> {
@@ -515,7 +545,8 @@ pub fn artists_alike(rows: &[(String, String, Option<String>, u32)], apart: &[(S
         if all_apart {
             continue;
         }
-        g.sort_by(|a, b| id(b).is_some().cmp(&id(a).is_some()).then(b.3.cmp(&a.3)).then_with(|| a.1.cmp(&b.1)).then_with(|| a.0.cmp(&b.0)));
+        let sorted = |r: &Row| cratarr_rules::names::in_sort_form(&r.1);
+        g.sort_by(|a, b| id(b).is_some().cmp(&id(a).is_some()).then(sorted(a).cmp(&sorted(b))).then(b.3.cmp(&a.3)).then_with(|| a.1.cmp(&b.1)).then_with(|| a.0.cmp(&b.0)));
         let first = &g[0].1;
         let mut others: Vec<&str> = g[1..].iter().map(|r| r.1.as_str()).filter(|n| *n != first.as_str()).collect();
         others.dedup();
@@ -529,7 +560,8 @@ pub fn artists_alike(rows: &[(String, String, Option<String>, u32)], apart: &[(S
     let count = items.len() as u64;
     let mut f = finding("library", "library:artists-alike", Level::Info, count, n(count, "artist perhaps listed twice", "artists perhaps listed twice"));
     f.detail = Some(
-        "Their names differ only in accents, case, punctuation, a leading \"The\" or \"&\" for \"and\". Where they are one artist, \
+        "Their names differ only in accents, case, punctuation, a leading \"The\", sort form (\"Beatles, The\") or \"&\" for \"and\". \
+         Where they are one artist, \
          keep the name that stays: the others are joined into it, their records with them. Two artists who only share a name: leave \
          them: Keep apart lists them no more."
             .into(),
@@ -657,6 +689,7 @@ impl Checks<'_> {
         findings.extend(self.check_players(acting));
         checked.insert("players", at);
         findings.extend(or_failed("changes", self.check_changes().await));
+        findings.extend(or_failed("requests", self.check_handovers().await));
         checked.insert("changes", at);
         findings.extend(or_failed("library", self.check_missing().await));
         findings.extend(or_failed("library", self.check_held().await));
@@ -806,6 +839,12 @@ impl Checks<'_> {
     }
 
     /// SE1b: the changes whose steps are stuck, and those waiting behind them (`changes_stuck`).
+    /// The Wants' hand-overs (DW6, DW17): Lidarr's refusals on its row, the Wants nothing fetches; nothing without Cratarr's library.
+    async fn check_handovers(&self) -> anyhow::Result<Vec<Finding>> {
+        let Some(serve) = self.0.served().clone() else { return Ok(Vec::new()) };
+        cratarr_requests::app::requests::handover_findings(self.0, &serve).await
+    }
+
     async fn check_changes(&self) -> anyhow::Result<Vec<Finding>> {
         let path = self.0.commands().clone();
         let stuck = cratarr_core::run::spawn_blocking(move || path.stuck()).await??;
@@ -906,6 +945,9 @@ impl Checks<'_> {
             }
         }
         out.extend(arrived(&self.0.intake_waiting().await));
+        // The conversion queue set aside or not kept (server outside 7), from its folder: said after a restart too.
+        let queue = self.0.incoming();
+        out.extend(conversion_queue(&queue.conversion_queues_set_aside(), queue.conversion_queue_frozen()));
         Ok(out)
     }
 
@@ -1203,6 +1245,24 @@ mod tests {
         assert!(artists_alike(&[row("ar-7", "Kettel", None, 4)], &[]).is_none());
     }
 
+    /// Issue #4 (SF2, the owner: the plain spelling wins unless an id decides): a name in sort form groups with the plain one; the
+    /// spelling offered first is the one with a MusicBrainz id, and where neither or both have one, the plain one before the sort
+    /// form, whatever their records. Red first.
+    #[test]
+    fn a_name_in_sort_form_is_offered_after_the_plain_one_unless_an_id_decides() {
+        let row = |id: &str, name: &str, mbid: Option<&str>, records: u32| (id.to_string(), name.to_string(), mbid.map(str::to_string), records);
+        let f = artists_alike(&[
+            row("ar-20", "Hawk and a Hacksaw, A", None, 9),
+            row("ar-21", "A Hawk and a Hacksaw", None, 1),
+            row("ar-22", "Beatles, The", Some("b1"), 1),
+            row("ar-23", "The Beatles", None, 5),
+            row("ar-24", "Mutantes, Os", Some("m1"), 7),
+            row("ar-25", "Os Mutantes", Some("m1"), 2),
+        ], &[]);
+        let firsts: Vec<(&str, &str)> = f.iter().flat_map(|f| &f.items).map(|i| (i.title.as_str(), i.artists[0].0.as_str())).collect();
+        assert_eq!(firsts, [("A Hawk and a Hacksaw", "ar-21"), ("Beatles, The", "ar-22"), ("Os Mutantes", "ar-25")]);
+    }
+
     /// Keep apart (the owner, 2026-12-08): a group whose every two are kept apart by hand is listed no more, either order; a third
     /// artist alike, not kept apart from them, lists it again.
     #[test]
@@ -1346,6 +1406,43 @@ mod tests {
             [("requests", "requests:soulseek-frozen", Level::Critical, "Soulseek's queue can't be kept")]
         );
         std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// Server outside 7 (the audit of 2026-12-10): the conversion queue set aside is a warning of Incoming's while any file set
+    /// aside lies there, counting them, naming each with its time, its detail how to put the latest back; one not kept (`frozen`)
+    /// is critical, said first. Nothing set aside and kept: nothing said.
+    #[test]
+    fn a_conversion_queue_set_aside_is_said_while_it_lies_there() {
+        assert_eq!(conversion_queue(&[], false), Vec::new(), "nothing to say");
+        let aside = [
+            ("convert-queue.json.unreadable-1700000200".to_string(), Some(1_700_000_200)),
+            ("convert-queue.json.unreadable-1700000100".to_string(), Some(1_700_000_100)),
+        ];
+        let found = conversion_queue(&aside, false);
+        assert_eq!(
+            found.iter().map(|f| (f.domain, f.key.as_str(), f.level, f.count, f.title.as_str())).collect::<Vec<_>>(),
+            [("incoming", "incoming:conversions-set-aside", Level::Warning, 2, "The conversion queue was set aside")]
+        );
+        let f = &found[0];
+        assert_eq!((f.thing.as_deref(), f.state.as_deref(), f.name.as_str()), (Some("Conversion queue"), Some("set aside"), "Conversion queue"));
+        assert_eq!(
+            f.items.iter().map(|i| (i.title.as_str(), i.since)).collect::<Vec<_>>(),
+            [(aside[0].0.as_str(), aside[0].1), (aside[1].0.as_str(), aside[1].1)],
+            "each file and its time"
+        );
+        let detail = f.detail.as_deref().unwrap_or_default();
+        let rename = "rename convert-queue.json.unreadable-1700000200 in the data folder to convert-queue.json";
+        for words in ["began an empty queue", "stop Cratarr", rename, "and start Cratarr"] {
+            assert!(detail.contains(words), "{words:?} in {detail:?}");
+        }
+        let frozen = conversion_queue(&[], true);
+        assert_eq!(
+            frozen.iter().map(|f| (f.domain, f.key.as_str(), f.level, f.title.as_str())).collect::<Vec<_>>(),
+            [("incoming", "incoming:conversions-frozen", Level::Critical, "The conversion queue can't be kept")]
+        );
+        assert_eq!((frozen[0].thing.as_deref(), frozen[0].state.as_deref()), (Some("Conversion queue"), Some("not kept")));
+        let both = conversion_queue(&aside, true);
+        assert_eq!(both.iter().map(|f| f.key.as_str()).collect::<Vec<_>>(), ["incoming:conversions-frozen", "incoming:conversions-set-aside"]);
     }
 
     /// O5: the background reading paused by an administrator is said on Health.
@@ -1631,6 +1728,8 @@ mod tests {
             seen: true,
             seen_why: None,
             naming: None,
+            cant_add: None,
+            cant_remove: None,
         };
         // Libraries are equal (0101 point 1): a main library is named by its own name, as any other.
         let libraries = [library("music", "Music", cratarr_store::settings::LibraryKind::Main), library("new", "New music", cratarr_store::settings::LibraryKind::Incoming), library("own", "Your music", cratarr_store::settings::LibraryKind::Own)];

@@ -99,3 +99,23 @@ internal fun playable(tracks: JSONArray?, mode: String): Pair<JSONArray, String?
     }
     return out to why
 }
+
+/**
+ * Where a play from the page starts in what of it plays (the 12-10 audit's Android 11), and from where in that track. The
+ * page's [index] is a place in its own list, of which the app plays this [mode]'s tracks ([playable]) that it can name
+ * ([named]): the tapped track's place among those, at the page's [position]; where it was dropped, the next one after it
+ * (the last, where none follows), from its start.
+ */
+internal fun pageStart(tracks: JSONArray?, index: Int, position: Long, mode: String): Pair<Int, Long> {
+    var before = 0
+    var plays = 0
+    var tapped = false
+    for (i in 0 until (tracks?.length() ?: 0)) {
+        val t = tracks?.optJSONObject(i) ?: continue
+        if (Prefs.modeOfSource(t.optString("source")) != mode || !named(t)) continue
+        if (i < index) before++
+        if (i == index) tapped = true
+        plays++
+    }
+    return before.coerceAtMost(maxOf(plays - 1, 0)) to if (tapped) position else 0L
+}

@@ -10,8 +10,9 @@
 //! - **Picking** ([`pick`]): which of a collection's tracks go in a queue, at most [`QUEUE_MOST`], and which plays
 //!   first.
 //! - **The queue after the playing track** (decisions 0033 and 0036, amended): where tracks added by hand go
-//!   ([`add_place`]), a Play into it ([`play_now`]), a track tapped in it ([`jump_place`]), a shuffle once
-//!   ([`shuffle_order`]), clearing ([`upcoming_start`]) and Undo of both ([`restore_order`]).
+//!   ([`add_place`]), a Play replacing it ([`play_replace`]) and what it asks about ([`added_waiting`]), a list's track
+//!   played now ([`play_now`]), a track tapped in it ([`jump_place`]), a shuffle once ([`shuffle_order`]), clearing
+//!   ([`upcoming_start`]) and Undo of both ([`restore_order`]).
 //! - **A let-go's brake** ([`brake`], decision 0075): its length, speed and way, for the page through WebAssembly too.
 //! - **Finding a name** ([`matcher`], 0.12): how a query meets a name (exact, alias, prefix, fuzzy), for the server's
 //!   search and the page's through WebAssembly alike.
@@ -54,6 +55,7 @@ pub mod lists;
 pub mod matcher;
 pub mod names;
 pub mod radio;
+pub mod scrobble;
 pub mod similarity;
 // The page's exports, and their own tests on the host with the device's module turned on (the page's asks through the exports).
 #[cfg(any(target_arch = "wasm32", all(test, feature = "wasm-index")))]
@@ -198,25 +200,28 @@ pub fn spread<K: Eq + std::hash::Hash>(records: &[K], gap: usize) -> Vec<usize> 
     out
 }
 
-/// The lane a queue track is in, as players hold it (decisions 0033 and 0036, amended): added by hand (Play next, Add to
-/// queue), Radio's inserts, Autoplay's tail. The queue's own tracks have none. One closed set, so no player holds another.
+/// The lane a queue track is in, as players hold it (decisions 0033 and 0036, amended): added by hand (Play next's, Add to
+/// queue's: each its own, SCENARIOS-PB), Radio's inserts, Autoplay's tail. The queue's own tracks have none. One closed
+/// set, so no player holds another.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum QueueLane {
     Next,
+    Last,
     Radio,
     Autoplay,
 }
 
 impl QueueLane {
-    pub const ALL: &'static [QueueLane] = &[QueueLane::Next, QueueLane::Radio, QueueLane::Autoplay];
+    pub const ALL: &'static [QueueLane] = &[QueueLane::Next, QueueLane::Last, QueueLane::Radio, QueueLane::Autoplay];
 }
 
 impl From<QueueLane> for Lane {
     fn from(lane: QueueLane) -> Self {
         match lane {
             QueueLane::Next => Lane::Next,
+            QueueLane::Last => Lane::Last,
             QueueLane::Radio => Lane::Radio,
             QueueLane::Autoplay => Lane::Autoplay,
         }
@@ -224,12 +229,13 @@ impl From<QueueLane> for Lane {
 }
 
 /// A queue entry's lane (decisions 0033 and 0036, amended): the queue's own tracks (the album, playlist or collection
-/// played), added by hand (Play next, Add to queue), Radio's inserts, Autoplay's tail, or one this does not know.
+/// played), added by Play next, added by Add to queue, Radio's inserts, Autoplay's tail, or one this does not know.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Lane {
     Own,
     Next,
+    Last,
     Radio,
     Autoplay,
     Other,
@@ -241,6 +247,7 @@ impl Lane {
         match self {
             Lane::Own | Lane::Other => None,
             Lane::Next => Some("next"),
+            Lane::Last => Some("last"),
             Lane::Radio => Some("radio"),
             Lane::Autoplay => Some("autoplay"),
         }
@@ -257,7 +264,8 @@ fn run(lanes: &[Lane], from: usize, lane: Lane) -> usize {
     lanes[from.min(lanes.len())..].iter().take_while(|&&l| l == lane).count()
 }
 
-/// How many tracks added by hand are still to come: the run of them right after the playing one.
+/// How many tracks added by Play next are still to come right after the playing one (the run of them): where Radio's
+/// inserts for it go after, and what a queue of its own brings along. Add to queue's come after the queue's own.
 pub fn added_ahead(lanes: &[Lane], current: Option<usize>) -> usize {
     current.map_or(0, |c| run(lanes, c + 1, Lane::Next))
 }
@@ -268,6 +276,17 @@ pub fn added_ahead(lanes: &[Lane], current: Option<usize>) -> usize {
 pub enum ByHand {
     Next,
     Last,
+}
+
+impl ByHand {
+    /// The lane the tracks it adds are in: each its own, so a Play that keeps them puts each back where it would go
+    /// (SCENARIOS-PB PB.8).
+    pub fn lane(self) -> QueueLane {
+        match self {
+            ByHand::Next => QueueLane::Next,
+            ByHand::Last => QueueLane::Last,
+        }
+    }
 }
 
 /// The place in the queue tracks added by hand go (decision 0033, amended): Play next (`next`) right after the playing
@@ -297,14 +316,15 @@ pub struct Placed {
 }
 
 /// Where a track tapped in the queue plays (decision 0033, amended: the history holds only what played): a later one than
-/// the next is moved right after the playing one first, so the tracks it passes stay to come; the next one, the playing
-/// one and a played one (Back) play where they are. With nothing playing it goes to the front; in a queue that ended,
-/// every track played, where it is. `target` is a place in the queue, `len` its length.
-pub fn jump_place(current: Option<usize>, target: usize, len: usize) -> usize {
+/// the next is moved right after the playing one first, so the tracks it passes stay to come; the next one and the playing
+/// one play where they are. With nothing playing it goes to the front. None for a played one, or any in a queue that ended:
+/// the queue's past only grows (SCENARIOS-PB PB.14), so it plays again as a new entry, [`play_now`]'s. `target` is a place
+/// in the queue, `len` its length.
+pub fn jump_place(current: Option<usize>, target: usize, len: usize) -> Option<usize> {
     match current {
-        None => 0,
-        Some(c) if c >= len => target,
-        Some(c) => target.min(c + 1),
+        None => Some(0),
+        Some(c) if c >= len || target < c => None,
+        Some(c) => Some(target.min(c + 1)),
     }
 }
 
@@ -315,27 +335,79 @@ pub struct PlayNow {
     pub at: usize,
 }
 
-/// Play is play now (decision 0033, amended): `added` tracks played from their `start` go in right after the playing one and
-/// start, in the same queue, those before `start` left out (the history holds only what played). What was played stays
-/// before them; what was to come stays after them in its order, the queue's own tracks turned added by hand (what plays
-/// from is the album or playlist played now); Autoplay's tail goes, to be chosen again from it. Over `most`, the oldest
-/// played go first. With nothing playing, the tracks played alone, from `start` on.
+/// A row's tap, or a track's Play now (decision 0033, amended 2026-12-14; SCENARIOS-PB PB.4: 2026-11-02's detour): `added`
+/// tracks played from their `start` go in right after the playing one and start, in the same queue, those before `start`
+/// left out (the history holds only what played). What was played stays before them; what was to come stays after them as
+/// it was, in its order and lanes, Autoplay's tail too ("Playing from" stays). Over `most`, the oldest played go first.
+/// With nothing playing, the tracks played alone, from `start` on; in a queue that ended, after all it played (its past only
+/// grows, SCENARIOS-PB PB.11j). A Play or Shuffle replaces the queue: [`play_replace`].
 pub fn play_now(lanes: &[Lane], current: Option<usize>, added: usize, start: usize, most: usize) -> PlayNow {
     let len = lanes.len();
     let start = start.min(added.saturating_sub(1));
     let new = (start..added).map(|i| Placed { from: len + i, lane: Lane::Own });
-    let Some(c) = current.filter(|&c| c < len) else {
+    let Some(c) = current else {
         return PlayNow { order: new.collect(), at: 0 };
     };
-    let played = (0..=c).map(|i| Placed { from: i, lane: lanes[i] });
-    let after = (c + 1..len)
-        .filter(|&i| lanes[i] != Lane::Autoplay)
-        .map(|i| Placed { from: i, lane: if lanes[i] == Lane::Own { Lane::Next } else { lanes[i] } });
-    let mut order: Vec<Placed> = played.chain(new).chain(after).collect();
-    let over = order.len().saturating_sub(most).min(c + 1);
+    let past = (c + 1).min(len);
+    let placed = |i: usize| Placed { from: i, lane: lanes[i] };
+    let mut order: Vec<Placed> = (0..past).map(placed).chain(new).chain((past..len).map(placed)).collect();
+    let over = order.len().saturating_sub(most).min(past);
     order.drain(..over);
     order.truncate(most);
-    PlayNow { order, at: c + 1 - over }
+    PlayNow { order, at: past - over }
+}
+
+/// A row's tap, or a track's Play now, of a track already in the queue (SCENARIOS-PB PB.11, the owner, 2026-12-17 and
+/// 2026-12-18): `matches` are its places in the queue (by source and id together, PB.11g). The queue moves to it rather than
+/// taking a copy: one still to come, the nearest, starts where it is, and what lay between goes, but tracks added by hand,
+/// each kept where it would go if added again now (Play next's right after it, Add to queue's before Autoplay's tail);
+/// else the playing one starts again (`at` its own place); else, played only, it plays again as a new entry, [`play_now`]'s,
+/// the queue's past only growing (the owner, 2026-12-18). Each track keeps its lane. None with nothing playing or the track
+/// not queued: [`play_now`].
+pub fn play_queued(lanes: &[Lane], current: Option<usize>, matches: &[usize], most: usize) -> Option<PlayNow> {
+    let len = lanes.len();
+    let c = current?;
+    let placed = |i: usize| Placed { from: i, lane: lanes[i] };
+    if let Some(t) = matches.iter().copied().filter(|&m| m > c && m < len).min() {
+        let tail = (len - lanes.iter().rev().take_while(|&&l| l == Lane::Autoplay).count()).max(t + 1);
+        let by_hand = |lane: Lane| (c + 1..t).filter(move |&i| lanes[i] == lane);
+        let order = (0..=c).chain([t]).chain(by_hand(Lane::Next)).chain(t + 1..tail).chain(by_hand(Lane::Last)).chain(tail..len);
+        return Some(PlayNow { order: order.map(placed).collect(), at: c + 1 });
+    }
+    if c < len && matches.contains(&c) {
+        return Some(PlayNow { order: (0..len).map(placed).collect(), at: c });
+    }
+    (!matches.is_empty()).then(|| play_now(lanes, current, 1, 0, most))
+}
+
+/// A Play or Shuffle replaces the queue (decision 0033, amended 2026-12-14; SCENARIOS-PB): `added` tracks played from their
+/// `start` are the queue, the first of them starting; what was played and what was to come go (the Undo brings them back).
+/// Tracks added by hand still to come are kept with `keep` (the sheet's Keep, or where no sheet can show), each where it
+/// would go if added again now, in their order: Play next's right after the first new track, Add to queue's after the new
+/// tracks. Radio's inserts and Autoplay's tail go with the queue they were for. Over `most`, the end of the queue goes.
+/// With nothing playing, or a queue that ended, the tracks played alone.
+pub fn play_replace(lanes: &[Lane], current: Option<usize>, added: usize, start: usize, keep: bool, most: usize) -> PlayNow {
+    let len = lanes.len();
+    let start = start.min(added.saturating_sub(1));
+    let mut new = (start..added).map(|i| Placed { from: len + i, lane: Lane::Own });
+    let mut order: Vec<Placed> = new.next().into_iter().collect();
+    match current.filter(|&c| keep && c < len) {
+        Some(c) => {
+            let kept = |lane: Lane| (c + 1..len).filter(move |&i| lanes[i] == lane).map(move |i| Placed { from: i, lane });
+            order.extend(kept(Lane::Next));
+            order.extend(new);
+            order.extend(kept(Lane::Last));
+        }
+        None => order.extend(new),
+    }
+    order.truncate(most);
+    PlayNow { order, at: 0 }
+}
+
+/// How many tracks added by hand (Play next, Add to queue) are still to come: what a replacing Play asks about (SCENARIOS-PB
+/// PB.8). None with nothing playing or a queue that ended.
+pub fn added_waiting(lanes: &[Lane], current: Option<usize>) -> usize {
+    current.filter(|&c| c < lanes.len()).map_or(0, |c| lanes[c + 1..].iter().filter(|&&l| matches!(l, Lane::Next | Lane::Last)).count())
 }
 
 /// Shuffle, once (the owner, 2026-10-23: a queue always has an order; shuffle is an action, not a state): the new order
@@ -376,13 +448,14 @@ pub fn take<T: Clone>(items: &[T], places: &[usize]) -> Vec<T> {
 mod tests {
     use super::*;
 
-    /// A queue track's lane is one of three, written as players have always held them; any other word is no lane.
+    /// A queue track's lane is one of four, written as players hold them (Add to queue's its own since SCENARIOS-PB); any
+    /// other word is no lane.
     #[test]
-    fn a_queue_lane_is_one_of_three() {
+    fn a_queue_lane_is_one_of_four() {
         let written: Vec<_> = QueueLane::ALL.iter().map(|l| serde_json::to_value(l).unwrap()).collect();
-        assert_eq!(written, ["next", "radio", "autoplay"].map(serde_json::Value::from));
-        assert!(serde_json::from_str::<QueueLane>("\"elsewhere\"").is_err(), "no fourth lane");
-        assert_eq!(QueueLane::ALL.iter().map(|&l| Lane::from(l)).collect::<Vec<_>>(), [Lane::Next, Lane::Radio, Lane::Autoplay]);
+        assert_eq!(written, ["next", "last", "radio", "autoplay"].map(serde_json::Value::from));
+        assert!(serde_json::from_str::<QueueLane>("\"elsewhere\"").is_err(), "no fifth lane");
+        assert_eq!(QueueLane::ALL.iter().map(|&l| Lane::from(l)).collect::<Vec<_>>(), [Lane::Next, Lane::Last, Lane::Radio, Lane::Autoplay]);
     }
 
     fn distinct(v: &[usize]) -> bool {
@@ -509,6 +582,67 @@ mod tests {
         assert_eq!(shuffle_order(&[W, W, W], Some(2), &mut rng), None, "the last plays");
         assert_eq!(shuffle_order(&[W], Some(5), &mut rng), None, "a place past the end");
         assert!(shuffle_order(&[W, W, W], Some(0), &mut rng).is_some());
+    }
+
+    /// A queue as places and the one that starts: what [`play_queued`] answers, its lanes left out.
+    fn moved(answer: Option<PlayNow>) -> Option<(Vec<usize>, usize)> {
+        answer.map(|p| (p.order.iter().map(|t| t.from).collect(), p.at))
+    }
+
+    /// PB.11's queue: record A's ten tracks, the third playing, then Autoplay's tail of three.
+    fn record_a() -> Vec<Lane> {
+        [[W; 10].as_slice(), &[A; 3]].concat()
+    }
+
+    #[test]
+    fn a_tap_on_a_track_queued_ahead_starts_it_where_it_is_and_takes_out_what_lay_between() {
+        let q = record_a();
+        let all: Vec<usize> = (0..13).collect();
+        assert_eq!(moved(play_queued(&q, Some(2), &[6], 500)), Some((vec![0, 1, 2, 6, 7, 8, 9, 10, 11, 12], 3)), "PB.11a: A4 to A6 out");
+        assert_eq!(moved(play_queued(&q, Some(2), &[3], 500)), Some((all.clone(), 3)), "PB.11b: the next one, nothing out");
+        let again: Vec<usize> = [0, 1, 2, 13].into_iter().chain(3..13).collect();
+        assert_eq!(moved(play_queued(&q, Some(2), &[0], 500)), Some((again.clone(), 3)), "PB.11c: A1 again, a new entry; the past stays");
+        assert_eq!(moved(play_queued(&q, Some(2), &[2], 500)), Some((all.clone(), 2)), "PB.11d: the playing one again");
+        assert_eq!(moved(play_queued(&q, Some(2), &[0, 9], 500)), Some((vec![0, 1, 2, 9, 10, 11, 12], 3)), "PB.11e: the one ahead wins");
+        assert_eq!(moved(play_queued(&q, Some(2), &[8, 5], 500)), Some((vec![0, 1, 2, 5, 6, 7, 8, 9, 10, 11, 12], 3)), "PB.11f: the nearest ahead");
+        assert_eq!(moved(play_queued(&q, Some(2), &[0, 1], 500)), Some((again, 3)), "PB.11f: none ahead, a new entry");
+        assert_eq!(moved(play_queued(&q, Some(2), &[11], 500)), Some((vec![0, 1, 2, 11, 12], 3)), "PB.11h: into Autoplay's tail");
+        assert_eq!(moved(play_queued(&q[..10], Some(10), &[3], 500)), Some(((0..11).collect(), 10)), "PB.11j: after the past it keeps");
+        let lanes: Vec<Lane> = play_queued(&q, Some(2), &[0], 500).unwrap().order.iter().map(|t| t.lane).collect();
+        assert_eq!(lanes[3], W, "PB.11c: the new entry is the queue's own");
+        assert_eq!(moved(Some(play_now(&q[..10], Some(10), 1, 0, 500))), Some(((0..11).collect(), 10)), "PB.11j: C5 after the past");
+        assert_eq!(play_queued(&q, None, &[6], 500), None, "PB.11k: nothing playing, play_now's");
+        assert_eq!(play_queued(&q, Some(2), &[], 500), None, "not queued, play_now's");
+        let lanes: Vec<Lane> = play_queued(&q, Some(2), &[11], 500).unwrap().order.iter().map(|t| t.lane).collect();
+        assert_eq!(lanes, [W, W, W, A, A], "each keeps its lane");
+    }
+
+    #[test]
+    fn the_queue_sheets_tap_of_a_played_entry_plays_it_again_as_a_new_one() {
+        assert_eq!(jump_place(Some(2), 6, 13), Some(3), "PB.14: one to come, right after the playing one");
+        assert_eq!(jump_place(Some(2), 3, 13), Some(3), "the next one, where it is");
+        assert_eq!(jump_place(Some(2), 2, 13), Some(2), "PB.11d: the playing one, again in its place");
+        assert_eq!(jump_place(None, 6, 13), Some(0), "nothing playing: to the front");
+        assert_eq!(jump_place(Some(2), 0, 13), None, "PB.14: a played one, a new entry");
+        assert_eq!(jump_place(Some(13), 4, 13), None, "a queue that ended: a new entry");
+    }
+
+    #[test]
+    fn a_tap_past_radios_inserts_takes_them_out_with_the_rest() {
+        let q = [W, W, W, R, W, R, W, R, W, R, A, A, A];
+        assert_eq!(moved(play_queued(&q, Some(2), &[8], 500)), Some((vec![0, 1, 2, 8, 9, 10, 11, 12], 3)), "PB.11h: R3 to R5 out, R6 stays");
+        assert_eq!(moved(play_queued(&q, Some(2), &[5], 500)), Some((vec![0, 1, 2, 5, 6, 7, 8, 9, 10, 11, 12], 3)), "PB.11h: a Radio insert");
+    }
+
+    #[test]
+    fn tracks_added_by_hand_between_are_kept_where_they_would_go_now() {
+        let l = Lane::Last;
+        // A1 A2 A3 X(next) A4..A10 Y(last) T1 T2 T3.
+        let q = [W, W, W, N, W, W, W, W, W, W, W, l, A, A, A];
+        assert_eq!(moved(play_queued(&q, Some(2), &[7], 500)), Some((vec![0, 1, 2, 7, 3, 8, 9, 10, 11, 12, 13, 14], 3)), "PB.11i: X after A7");
+        assert_eq!(moved(play_queued(&q, Some(2), &[13], 500)), Some((vec![0, 1, 2, 13, 3, 11, 14], 3)), "PB.11i: X then Y, T3 last");
+        let lanes: Vec<Lane> = play_queued(&q, Some(2), &[13], 500).unwrap().order.iter().map(|t| t.lane).collect();
+        assert_eq!(lanes, [W, W, W, A, N, l, A], "kept in their lanes");
     }
 
     #[test]

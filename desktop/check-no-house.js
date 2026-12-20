@@ -8,8 +8,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-/** What the package takes of this folder besides the icons (package.json's build.files). */
-const FILES = ['main.js', 'page.js', 'preload.js', 'window.js', 'setup.html', 'package.json'];
+/** What the package takes of this folder besides the icons: package.json's build.files, and package.json itself. */
+const FILES = [...JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8')).build.files.filter((f) => !f.includes('*')), 'package.json'];
 const PATTERNS = [
   // RFC 1918's ranges and link-local; RFC 5737's documentation ones (192.0.2.0/24 and the like) are fine.
   /\b(10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|169\.254\.\d{1,3}\.\d{1,3})\b/,

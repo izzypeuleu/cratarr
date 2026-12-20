@@ -24,6 +24,7 @@ pub mod matching;
 pub mod track_fetch;
 pub mod soulseek;
 pub mod refind;
+pub mod handover;
 pub mod requests;
 pub mod requests_host;
 #[cfg(test)]

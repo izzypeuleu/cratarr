@@ -41,6 +41,7 @@
   import { ed, IMPORT_WHAT } from './editor.svelte';
   import Group from './Group.svelte';
   import Item from './Item.svelte';
+  import { errorWords } from '../said';
 
   // `own`: one's own imports (ListenBrainz, Last.fm, files) into one's own history, under Personal (the owner,
   // 2026-10-26: importing is a personal concern); else the administrators' Import from a server, into any account.
@@ -79,7 +80,6 @@
 
   // The server's tasks, followed while this part shows.
   $effect(() => tasks.follow());
-  const said = (e: unknown) => (e instanceof Error ? e.message : String(e));
   /** An import's task as its row shows it: running (and how far), or what it brought; `hide`: a task an undo since took
    *  back, no longer shown. */
   function view<T>(kind: string, hide: number | null) {
@@ -118,7 +118,7 @@
     try {
       tasks.begun((what === 'preview' ? await previewListenBrainz(lbUser) : await importListenBrainz(lbUser)).task);
     } catch (e) {
-      lbOwn = { ...lbOwn, error: said(e) };
+      lbOwn = { ...lbOwn, error: errorWords(e, "It couldn't be started.") };
     }
   }
   async function undoLb() {
@@ -127,7 +127,7 @@
       const u = await undoListenBrainz();
       lbOwn = { busy: null, removed: u.removed, unstarred: u.unstarred ?? 0, error: null, hide: tasks.of('import:listenbrainz')?.id ?? null };
     } catch (e) {
-      lbOwn = { ...lbOwn, busy: null, error: said(e) };
+      lbOwn = { ...lbOwn, busy: null, error: errorWords(e, 'Could not take it back') };
     }
   }
   const n = (x: number) => x.toLocaleString();
@@ -186,7 +186,7 @@
         : 'Nothing was imported from here into that account';
       serverUndone = { source, line, error: null };
     } catch (e) {
-      serverUndone = { source, line: null, error: e instanceof Error ? e.message : String(e) };
+      serverUndone = { source, line: null, error: errorWords(e, 'Could not take it back') };
     }
   }
 
@@ -218,7 +218,7 @@
         fmKey = '';
       }
     } catch (e) {
-      fmOwn = { ...fmOwn, error: said(e) };
+      fmOwn = { ...fmOwn, error: errorWords(e, "It couldn't be started.") };
     }
   }
   async function undoFm() {
@@ -232,7 +232,7 @@
         hide: tasks.of('import:lastfm')?.id ?? null,
       };
     } catch (e) {
-      fmOwn = { ...fmOwn, busy: null, error: said(e) };
+      fmOwn = { ...fmOwn, busy: null, error: errorWords(e, 'Could not take it back') };
     }
   }
   const fmError = $derived(fmOwn.error ?? fm.error);
@@ -303,7 +303,7 @@
         const t = await ended(started.id);
         fileRuns = [...fileRuns, { file: f.name, done: t.error ? null : (t.result as FileBrought), error: t.error }];
       } catch (e) {
-        fileRuns = [...fileRuns, { file: f.name, done: null, error: said(e) }];
+        fileRuns = [...fileRuns, { file: f.name, done: null, error: errorWords(e, "It couldn't be imported.") }];
       }
     }
     fileNow = null;
@@ -334,7 +334,7 @@
       fileRuns = fileRuns.map((x) => (x === r ? { ...x, done: null, error: null } : x));
       filesUndone = `Playlist "${r.done.name}" taken back`;
     } catch (e) {
-      filesUndone = e instanceof Error ? e.message : String(e);
+      filesUndone = errorWords(e, 'Could not take it back');
     }
   }
   async function undoFrom(from: ImportedFrom) {
@@ -342,7 +342,7 @@
       const u = await undoFileImport(from);
       filesUndone = `${n(u.removed)} listens from ${FROM_NAMES[from]} files taken back`;
     } catch (e) {
-      filesUndone = e instanceof Error ? e.message : String(e);
+      filesUndone = errorWords(e, 'Could not take it back');
     }
   }
 

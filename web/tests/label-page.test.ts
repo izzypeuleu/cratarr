@@ -88,6 +88,14 @@ test("D1: a row says its credit, year, catalogue number, its type where it is no
   assert.equal(line(row({ year: 2012, editions: 2 })), 'Aphex Twin · 2012 · 2 editions');
 });
 
+test("Discogs' \"none\" is no catalogue number, on a row as on a record's label chip (0.19.8: \"Marumari · 1999 · none\")", () => {
+  const line = fn<(r: LabelEntry) => string>('rowLine');
+  assert.equal(line(row({ credit: 'Marumari', year: 1999, catno: 'none' })), 'Marumari · 1999');
+  assert.equal(line(row({ credit: 'Marumari', year: 1999, catno: 'None' })), 'Marumari · 1999', 'any case');
+  assert.equal(labelChip({ name: 'Cunsanto', catno: 'NONE' }), 'Cunsanto');
+  assert.equal(line(row({ credit: 'Marumari', year: 1999, catno: 'CUN 001' })), 'Marumari · 1999 · CUN 001');
+});
+
 test('D1: a row opens its record (`id`), else is opened by its references and tied to the label', () => {
   const openable = fn<(r: LabelEntry) => import('../src/lib/openRecord.ts').Openable>('rowOpenable');
   assert.deepEqual(howToOpen(openable(row({ id: 'al-9', release_group: 'g1' })), 'la-5'), { record: 'al-9' });
@@ -110,6 +118,24 @@ test("D1: Not in your library from the entity's reads: the loader naming what is
   assert.equal(sectionPlace(listRead(warp()), 1, when), 'rows');
   assert.deepEqual(sectionPlace(listRead(warp({ ...none, reads: [read({ source: 'discogs', said: 'unanswered' })] })), 0, when), { line: "No list: Discogs didn't answer" });
   assert.deepEqual(sectionPlace(listRead(warp({ ...none, reads: [read({ source: 'musicbrainz', said: 'off' })] })), 0, when), { line: 'No list: MusicBrainz is switched off' });
+});
+
+test("Not in your library once a source answered: nothing, whatever another didn't (the owner, 2026-12-20, by question)", () => {
+  // Cunsanto (0.19.8): Discogs answered, its one release had; MusicBrainz didn't answer, and the section said "No list:
+  // MusicBrainz didn't answer". The owner: "if there is a source for a label, then another source not answering is no reason to be
+  // suspicious about unknown content."
+  const listRead = fn<(e: LabelEntity) => import('../src/lib/api.ts').ListRead>('labelRead');
+  const none = { not_had: [] as LabelEntry[] };
+  const answered = read({ source: 'discogs', at: 1_766_000_000 });
+  assert.equal(sectionPlace(listRead(warp({ ...none, reads: [answered, read({ source: 'musicbrainz', said: 'unanswered' })] })), 0, when), null);
+  assert.equal(sectionPlace(listRead(warp({ ...none, reads: [answered, read({ source: 'musicbrainz', said: 'off' })] })), 0, when), null);
+  // Not read yet is no answer: the one that failed is said.
+  assert.deepEqual(sectionPlace(listRead(warp({ ...none, reads: [read({ source: 'discogs' }), read({ source: 'musicbrainz', said: 'unanswered' })] })), 0, when), {
+    line: "No list: MusicBrainz didn't answer",
+  });
+  // None answered: in the order they were read, never MusicBrainz first by its name.
+  const both = [read({ source: 'discogs', said: 'unanswered' }), read({ source: 'musicbrainz', said: 'unanswered' })];
+  assert.deepEqual(sectionPlace(listRead(warp({ ...none, reads: both })), 0, when), { line: "No list: Discogs and MusicBrainz didn't answer" });
 });
 
 test("D1: Discogs is credited where a row came from it, not for MusicBrainz's", () => {

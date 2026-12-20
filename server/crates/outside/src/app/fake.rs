@@ -54,6 +54,15 @@ impl Fake {
         *self.whole.lock().unwrap_or_else(|p| p.into_inner()) = Some(whole);
     }
 
+    /// The file at `url` answered whole: `body` as `mime` (a picture's bytes, as its host gives them); any other ask as before.
+    pub fn answer_file(&self, url: &str, mime: &'static str, body: Vec<u8>) {
+        let url = url.to_string();
+        self.answer_whole(Arc::new(move |req: &reqwest::Request| {
+            (req.url().as_str() == url)
+                .then(|| reqwest::Response::from(axum::http::Response::builder().header(axum::http::header::CONTENT_TYPE, mime).body(body.clone()).expect("a file's answer")))
+        }));
+    }
+
     /// `source`'s answers held: its asks counted as they come, answered once let go.
     pub fn hold(&self, source: &'static str) {
         self.held.lock().unwrap_or_else(|p| p.into_inner()).push(source);

@@ -25,5 +25,7 @@ export function complete(c: Condition): boolean {
   if (v.kind === 'all_of') return v.values.length > 0;
   if (v.kind === 'range') return v.min !== null || v.max !== null;
   if (v.kind === 'like') return v.of.length > 0;
+  // A title (0.19.8): its text, trimmed, or nothing asked.
+  if (v.kind === 'text') return v.text.trim().length > 0;
   return true;
 }

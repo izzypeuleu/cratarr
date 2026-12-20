@@ -288,6 +288,11 @@ export function startAnew(now = Date.now()) {
   lookAt(now + FIRST_LOOK_MS);
 }
 
+/** The account's index as this device holds it, read (`shownFromStore`): what the log is told it stands at waits for it. */
+let shown: Promise<void> = Promise.resolve();
+/** Done once the account's own index is read from the store (or its read failed): until then `indexSync.rev` is no one's (null). */
+export const indexShown = () => shown.catch(() => undefined);
+
 /** What was held of this account's, shown. */
 async function shownFromStore() {
   const who = whoOf(accountKey());
@@ -330,10 +335,10 @@ onApp('device-index', (m) => {
 });
 
 if (typeof window !== 'undefined' && !inApp) {
-  void shownFromStore();
+  shown = shownFromStore();
   startAnew();
   whenAccount.add(() => {
-    void shownFromStore();
+    shown = shownFromStore();
     startAnew();
   });
   whenReadsMove.add(() => void syncNow());

@@ -112,7 +112,7 @@ fn the_0163_queue_is_read_whole() {
     assert_eq!((k.items.len(), k.frozen), (57, false));
     assert_eq!(load_for_tests(&p), (57, false), "read again: every one");
     assert_eq!(std::fs::read(p.with_extension("json.016")).unwrap(), QUEUE, "kept aside byte for byte");
-    assert!(!std::fs::read_dir(&d).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(UNREADABLE)), "never set aside as unreadable");
+    assert!(!std::fs::read_dir(&d).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(&cratarr_store::data_file::prefix("soulseek.json"))), "never set aside as unreadable");
     assert_eq!(written["next"], was["next"]);
     for (a, b) in was["items"].as_array().unwrap().iter().zip(written["items"].as_array().unwrap()) {
         let id = a["id"].as_str().unwrap();

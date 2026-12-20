@@ -4,6 +4,7 @@
 // (the owner, 2026-11-08: "space should work everywhere"), except on a button or link reached by the keyboard, which
 // Space presses. Installed once by App.
 import { appInfo, inApp } from './app.svelte';
+import { FIELDS } from './fields';
 import { prefs } from './prefs.svelte';
 import { holdsHere } from './holdWind';
 import { playPause, playing, send, wind, windTouch } from './remote.svelte';
@@ -13,7 +14,7 @@ const HOLD_MS = 350;
 /** An element that keeps the arrows for itself. */
 function takesArrows(t: EventTarget | null): boolean {
   if (!(t instanceof Element)) return false;
-  if (t.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return true;
+  if (t.closest(FIELDS)) return true;
   // A modal sheet's own (the full player, a dialog too but not a modal one, keeps them for the transport).
   return !!t.closest('[role="slider"], [role="listbox"], [role="menu"], [aria-modal="true"], [role="tablist"], [role="radiogroup"], [role="grid"]');
 }

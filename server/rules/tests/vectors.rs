@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use cratarr_assign::{Fit, Side, assign, fit};
-use cratarr_rules::crates::{self, Alike, Avoid, Condition, Facts, Favourites, LikeMode, Target, Trait, Use, Value, View, World, credited_names};
+use cratarr_rules::crates::{self, Alike, Avoid, Condition, Facts, Favourites, LikeMode, Target, TextHow, Trait, Use, Value, View, World, credited_names};
 use cratarr_rules::excluded_artists;
 use cratarr_rules::holding::{CopyFacts, Holding, Kept as Lists, On, holding, holding_of};
 use cratarr_rules::ids::song;
@@ -19,7 +19,10 @@ use cratarr_rules::index::own::{Kept, List, Own};
 use cratarr_rules::index::{self, Artist, Library, Rows};
 use cratarr_rules::radio::{Ask, Index, Mode, RadioBy, Song, choose};
 use cratarr_rules::similarity::{MOODS, Signal, Track, Weights, mean_sound};
-use cratarr_rules::{ByHand, How, Lane, Picked, PlayNow, Rng, add_place, jump_place, pick, play_now, restore_order, shuffle_order};
+use cratarr_rules::{
+    ByHand, How, Lane, Picked, PlayNow, Rng, add_place, added_waiting, jump_place, pick, play_now, play_queued, play_replace, restore_order,
+    shuffle_order,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -61,6 +64,16 @@ struct AddCase {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+struct QueuedCase {
+    name: String,
+    lanes: Vec<Lane>,
+    current: Option<usize>,
+    matches: Vec<usize>,
+    most: usize,
+    expected: Option<PlayNow>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 struct PlayCase {
     name: String,
     lanes: Vec<Lane>,
@@ -72,12 +85,32 @@ struct PlayCase {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+struct ReplaceCase {
+    name: String,
+    lanes: Vec<Lane>,
+    current: Option<usize>,
+    added: usize,
+    start: usize,
+    keep: bool,
+    most: usize,
+    expected: PlayNow,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct WaitingCase {
+    name: String,
+    lanes: Vec<Lane>,
+    current: Option<usize>,
+    expected: usize,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 struct JumpCase {
     name: String,
     current: Option<usize>,
     target: usize,
     len: usize,
-    expected: usize,
+    expected: Option<usize>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -106,6 +139,7 @@ fn lanes(s: &str) -> Vec<Lane> {
         .map(|c| match c {
             'w' => Lane::Own,
             'n' => Lane::Next,
+            'l' => Lane::Last,
             'r' => Lane::Radio,
             'a' => Lane::Autoplay,
             _ => Lane::Other,
@@ -131,6 +165,24 @@ fn play_case(name: &str, l: &str, current: Option<usize>, added: usize, start: u
     PlayCase { name: name.into(), lanes, current, added, start, most, expected }
 }
 
+fn queued_case(name: &str, l: &str, current: Option<usize>, matches: &[usize], most: usize) -> QueuedCase {
+    let lanes = lanes(l);
+    let expected = play_queued(&lanes, current, matches, most);
+    QueuedCase { name: name.into(), lanes, current, matches: matches.to_vec(), most, expected }
+}
+
+fn replace_case(name: &str, l: &str, current: Option<usize>, added: usize, start: usize, keep: bool, most: usize) -> ReplaceCase {
+    let lanes = lanes(l);
+    let expected = play_replace(&lanes, current, added, start, keep, most);
+    ReplaceCase { name: name.into(), lanes, current, added, start, keep, most, expected }
+}
+
+fn waiting_case(name: &str, l: &str, current: Option<usize>) -> WaitingCase {
+    let lanes = lanes(l);
+    let expected = added_waiting(&lanes, current);
+    WaitingCase { name: name.into(), lanes, current, expected }
+}
+
 fn jump_case(name: &str, current: Option<usize>, target: usize, len: usize) -> JumpCase {
     JumpCase { name: name.into(), current, target, len, expected: jump_place(current, target, len) }
 }
@@ -150,6 +202,9 @@ struct File {
     track: i64,
     folder: i64,
     album: String,
+    /// Its record's title and its own (issue #5: the title axes).
+    record_title: String,
+    title: String,
     born: i64,
     artists: Vec<String>,
     credits: Vec<String>,
@@ -244,6 +299,8 @@ impl File {
             labels: cratarr_rules::crates::word_list(&self.labels),
             label_ids: Vec::new(),
             read_words: None,
+            record_title: Some(Arc::from(self.record_title.as_str())),
+            title: Some(Arc::from(self.title.as_str())),
         }
     }
 }
@@ -370,6 +427,25 @@ const RECORDS: [Record; 11] = [
     ("al-crossing", "Night Ferry", 2024.0, "Electronic", "idm", "", &["Album"], 4, 1),
     ("al-wake", "Night Ferry", 2025.0, "Ambient", "drone", "", &["EP"], 3, 2),
 ];
+/// Each record's title (issue #5): one with marks, one live, a volume, one with an article, so each way of the title axes finds
+/// some and not all.
+fn record_title(album: &str) -> &'static str {
+    match album {
+        "al-harbour" => "Harbour Lights",
+        "al-tideline" => "Tideline",
+        "al-lantern" => "Musique Électrique",
+        "al-ember" => "Embers",
+        "al-sidings" => "The Sidings",
+        "al-signal" => "Live at the Signal Box",
+        "al-moss" => "Moss & Stone",
+        "al-flare" => "Flare",
+        "al-various" => "Filament Vol. 2",
+        "al-crossing" => "Crossing",
+        _ => "Wake (Live)",
+    }
+}
+/// The tracks' titles, in turn: some start as a record's title does, so the two title axes part.
+const TITLES: [&str; 6] = ["Low Tide", "Live Wire", "Night Bus", "électrique", "Signal Fire", "The Long Way"];
 const GUESTS: [&str; 4] = ["Lamp Theory feat. Vale Sisters", "Mossback", "Dusk Harbour & Night Ferry", "Kiln & Ash"];
 const NOW: i64 = 1_800_000_000;
 const DAY: i64 = 86_400;
@@ -430,6 +506,8 @@ fn shared_library() -> Shared {
                 track: n,
                 folder,
                 album: album.to_string(),
+                record_title: record_title(album).to_string(),
+                title: TITLES[(n % 6) as usize].to_string(),
                 born: NOW - DAY * 3 * n,
                 artists,
                 credits,
@@ -499,6 +577,7 @@ fn crate_cases(lib: &Shared) -> Vec<CrateCase> {
     let any = |v: &[&str]| Value::AnyOf { values: strings(v) };
     let all = |v: &[&str]| Value::AllOf { values: strings(v) };
     let range = |min: Option<f64>, max: Option<f64>| Value::Range { min, max };
+    let text = |how: TextHow, text: &str| Value::Text { how, text: text.to_string() };
     let is = |axis: &str, value: Value| Condition::new(axis, false, value);
     let not = |axis: &str, value: Value| Condition::new(axis, true, value);
     let case = |name: &str, conditions: Vec<Condition>| CrateCase { name: name.to_string(), conditions, ..CrateCase::default() };
@@ -526,6 +605,16 @@ fn crate_cases(lib: &Shared) -> Vec<CrateCase> {
         case("not both of two genres", vec![not("genre", all(&["Electronic", "Experimental"]))]),
         case("an artist by any credit", vec![is("artist", any(&["Vale Sisters"]))]),
         case("a record", vec![is("album", any(&["al-moss"]))]),
+        // The title axes, one rule each way (issue #5): the same text on the record's title and on the track's finds apart.
+        case("a record title starting so", vec![is("title", text(TextHow::Starts, "live"))]),
+        case("not a record title starting so", vec![not("title", text(TextHow::Starts, "live"))]),
+        case("a record title holding so, marks aside", vec![is("title", text(TextHow::Contains, "electrique"))]),
+        case("a record title ending so", vec![is("title", text(TextHow::Ends, "vol. 2"))]),
+        case("a record title, whole", vec![is("title", text(TextHow::Is, "the sidings"))]),
+        case("a track title starting so", vec![is("track_title", text(TextHow::Starts, "live"))]),
+        case("a track title holding so, marks aside", vec![is("track_title", text(TextHow::Contains, "ÉLECTRIQUE"))]),
+        case("a track title ending so", vec![is("track_title", text(TextHow::Ends, "way"))]),
+        case("a track title, whole", vec![is("track_title", text(TextHow::Is, "night bus"))]),
         case("a label, in any case", vec![is("label", any(&["filament"]))]),
         case("a type", vec![is("type", any(&["EP"]))]),
         case("either of two release types", vec![is("type", any(&["EP", "Single"]))]),
@@ -704,7 +793,11 @@ const PICK: &str = include_str!("vectors/pick.json");
 const SHUFFLE: &str = include_str!("vectors/shuffle_order.json");
 const ADD: &str = include_str!("vectors/add_place.json");
 const PLAY: &str = include_str!("vectors/play_now.json");
+const QUEUED: &str = include_str!("vectors/play_queued.json");
+const REPLACE: &str = include_str!("vectors/play_replace.json");
+const WAITING: &str = include_str!("vectors/added_waiting.json");
 const JUMP: &str = include_str!("vectors/jump_place.json");
+const SCROBBLES: &str = include_str!("vectors/scrobbles.json");
 const RESTORE: &str = include_str!("vectors/restore_order.json");
 const LIBRARY: &str = include_str!("vectors/library.json");
 const CRATES: &str = include_str!("vectors/crates.json");
@@ -753,6 +846,64 @@ fn playing_now_answers_as_written() {
     assert!(!cases.is_empty());
     for c in cases {
         assert_eq!(play_now(&c.lanes, c.current, c.added, c.start, c.most), c.expected, "{}", c.name);
+    }
+}
+
+#[test]
+fn a_rows_tap_of_a_track_already_queued_answers_as_the_cases_say() {
+    let cases: Vec<QueuedCase> = serde_json::from_str(QUEUED).unwrap();
+    assert!(cases.len() >= 9);
+    for c in cases {
+        assert_eq!(play_queued(&c.lanes, c.current, &c.matches, c.most), c.expected, "{}", c.name);
+    }
+}
+
+#[test]
+fn replacing_answers_as_written() {
+    let cases: Vec<ReplaceCase> = serde_json::from_str(REPLACE).unwrap();
+    assert!(!cases.is_empty());
+    for c in cases {
+        assert_eq!(play_replace(&c.lanes, c.current, c.added, c.start, c.keep, c.most), c.expected, "{}", c.name);
+    }
+}
+
+#[test]
+fn added_waiting_answers_as_written() {
+    let cases: Vec<WaitingCase> = serde_json::from_str(WAITING).unwrap();
+    assert!(!cases.is_empty());
+    for c in cases {
+        assert_eq!(added_waiting(&c.lanes, c.current), c.expected, "{}", c.name);
+    }
+}
+
+/// SCENARIOS-PB PB.4: a row's tap plays the track now and the queue's own tracks after it stay its own, so a Play after it
+/// has nothing added by hand to ask about.
+#[test]
+fn a_tap_leaves_no_track_counted_as_added_by_hand() {
+    let before = lanes("wwwwwaa");
+    let made = play_now(&before, Some(1), 1, 0, 500);
+    let after: Vec<Lane> = made.order.iter().map(|p| p.lane).collect();
+    assert_eq!(after[made.at + 1..], [Lane::Own, Lane::Own, Lane::Own, Lane::Autoplay, Lane::Autoplay], "kept as they were");
+    assert_eq!(added_waiting(&after, Some(made.at)), 0, "{after:?}");
+}
+
+#[derive(Debug, Deserialize)]
+struct ScrobbleCase {
+    name: String,
+    /// Milliseconds, below 0 where not known (as `rules.wasm`'s `scrobbles` takes them).
+    heard_ms: i64,
+    length_ms: i64,
+    expected: bool,
+}
+
+/// The scrobble floor (the owner, 2026-12-20): the server's queue and a device's own sending answer every row alike.
+#[test]
+fn scrobbling_answers_as_written() {
+    let cases: Vec<ScrobbleCase> = serde_json::from_str(SCROBBLES).unwrap();
+    assert!(cases.len() >= 12);
+    let secs = |ms: i64| (ms >= 0).then(|| ms as f64 / 1000.0);
+    for c in cases {
+        assert_eq!(cratarr_rules::scrobble::scrobbles(secs(c.heard_ms), secs(c.length_ms)), c.expected, "{}", c.name);
     }
 }
 
@@ -912,13 +1063,14 @@ fn held(lib: &Shared) -> (index::Index, HashMap<String, String>) {
         let record = i64::from(records.of(&f.album)) + 1;
         moved.insert(f.album.clone(), format!("al-{record}"));
         if !rows.records.iter().any(|r| r.id == record) {
-            rows.records.push(index::Record { id: record, title: f.album.clone(), sort: f.album.clone(), ..index::Record::default() });
+            // Its title as written (issue #5: the device judges Record title by it, as the server does).
+            rows.records.push(index::Record { id: record, title: f.record_title.clone(), sort: f.album.clone(), ..index::Record::default() });
         }
         if !rows.libraries.iter().any(|l| l.id == f.folder) {
             rows.libraries.push(Library { id: f.folder, key: format!("library-{}", f.folder), name: format!("Library {}", f.folder), ..Library::default() });
         }
         let artist_ids = f.artists.iter().map(|a| moved[&lib.artist_ids[a]][3..].parse().unwrap()).collect();
-        rows.tracks.push(index::Track { id: f.track, record, number: Some(f.track as u32), title: f.rel.clone(), artist_ids, facts: f.facts(), ..index::Track::default() });
+        rows.tracks.push(index::Track { id: f.track, record, number: Some(f.track as u32), title: f.title.clone(), artist_ids, facts: f.facts(), ..index::Track::default() });
     }
     let saved = index::Index::build(1, &rows).unwrap().save();
     (index::Index::load(&saved).unwrap(), moved)
@@ -1243,21 +1395,87 @@ fn write() {
             add_case("Autoplay's track plays: right after it, ahead of the rest of its tail", "wwaaa", Some(3), ByHand::Last),
             add_case("nothing plays: at the end", "www", None, ByHand::Next),
             add_case("nothing plays, add to queue: at the end", "www", None, ByHand::Last),
+            add_case("after Add to queue's added before, ahead of Autoplay's tail", "wnwla", Some(0), ByHand::Last),
+            add_case("Play next: right after the playing one, ahead of Add to queue's", "wl", Some(0), ByHand::Next),
+        ])
+        .unwrap(),
+    );
+    save(
+        "play_queued.json",
+        serde_json::to_value([
+            queued_case("PB.11a: ahead, it starts where it is; what lay between goes", "wwwwwwwaa", Some(2), &[5], 500),
+            queued_case("PB.11b: the next one, nothing goes", "wwwww", Some(2), &[3], 500),
+            queued_case("PB.11c: played only, a new entry after the playing one; the past stays", "wwwww", Some(2), &[0], 500),
+            queued_case("PB.11d: the playing one starts again in its place", "wwwww", Some(2), &[2], 500),
+            queued_case("PB.11e/f: behind and ahead, the nearest ahead wins", "wwwwwww", Some(3), &[0, 6, 5], 500),
+            queued_case("PB.11h: Radio's inserts between go too", "wwwrwrwaa", Some(2), &[6], 500),
+            queued_case("PB.11i: added by hand between, kept where they would go now", "wwwnwwwlaa", Some(2), &[9], 500),
+            queued_case("PB.11j: a queue that ended keeps its past, a new entry after it", "wwww", Some(4), &[1], 500),
+            queued_case("PB.11k: nothing playing, play_now's", "wwww", None, &[1], 500),
+            queued_case("not queued, play_now's", "wwww", Some(1), &[], 500),
         ])
         .unwrap(),
     );
     save(
         "play_now.json",
         serde_json::to_value([
-            play_case("an album's Play: in right after the playing track, all that was to come after it", "wnwwwn", Some(0), 3, 0, 500),
-            play_case("Autoplay's tail goes: it chooses again from the new album", "wwaa", Some(0), 2, 0, 500),
-            play_case("Radio's inserts still to come keep their lane, after the album", "wrrw", Some(0), 1, 0, 500),
+            play_case("a row's tap: in right after the playing track, what was to come after it as it was", "wnwwwn", Some(0), 1, 0, 500),
+            play_case("Autoplay's tail stays", "wwaa", Some(0), 1, 0, 500),
+            play_case("Radio's inserts still to come keep their lane, after it", "wrrw", Some(0), 1, 0, 500),
             play_case("from its track 3: the tracks before it left out, it starts", "ww", Some(0), 3, 2, 500),
-            play_case("nothing plays: the album alone, from its track", "ww", None, 2, 1, 500),
-            play_case("what was played stays, before the album", "www", Some(2), 1, 0, 500),
+            play_case("nothing plays: the tracks alone, from the one asked", "ww", None, 2, 1, 500),
+            play_case("what was played stays, before it", "www", Some(2), 1, 0, 500),
             play_case("over the cap: the oldest played go first", "wwww", Some(2), 2, 0, 5),
             play_case("a lane not known keeps its own", "wx", Some(0), 1, 0, 500),
-            play_case("Autoplay's track plays: it stays as played, the rest of its tail goes", "waa", Some(1), 1, 0, 500),
+            play_case("Autoplay's track plays: the rest of its tail stays after it", "waa", Some(1), 1, 0, 500),
+            play_case("a queue that ended: after all it played", "www", Some(3), 1, 0, 500),
+        ])
+        .unwrap(),
+    );
+    save(
+        "play_replace.json",
+        serde_json::to_value([
+            replace_case("PB.1: a Play replaces: the new list alone, what was played and to come goes", "wwwwaa", Some(1), 3, 0, true, 500),
+            replace_case("PB.7: played from its track 2: the tracks before it left out, it starts", "ww", Some(0), 4, 1, true, 500),
+            replace_case(
+                "PB.8 Keep: Play next's right after the new first track, Add to queue's after the new list",
+                "wnnwwla",
+                Some(0),
+                3,
+                0,
+                true,
+                500,
+            ),
+            replace_case(
+                "PB.8 Keep at an album's last track: Play next's X after the new first, Add to queue's Y after the new list",
+                "wnl",
+                Some(0),
+                3,
+                0,
+                true,
+                500,
+            ),
+            replace_case("PB.8 Clear: the new list alone", "wnnwwla", Some(0), 3, 0, false, 500),
+            replace_case("PB.8: a track added by hand that played is not waiting", "nwn", Some(1), 1, 0, true, 500),
+            replace_case("PB.8: a Play next track moved further on is still Play next's", "wwn", Some(0), 2, 0, true, 500),
+            replace_case("PB.10: where no sheet can show, kept as Keep keeps them", "wnwla", Some(0), 2, 0, true, 500),
+            replace_case("PB.1: Radio's inserts and Autoplay's tail go with the old list", "wrra", Some(0), 1, 0, true, 500),
+            replace_case("nothing plays: the new list alone", "nlw", None, 2, 0, true, 500),
+            replace_case("the queue ended: nothing waits, the new list alone", "wl", Some(2), 2, 0, true, 500),
+            replace_case("over the cap: the end of the queue goes", "wnl", Some(0), 3, 0, true, 3),
+            replace_case("from its last track, Play next's kept: they follow it", "wn", Some(0), 3, 2, true, 500),
+        ])
+        .unwrap(),
+    );
+    save(
+        "added_waiting.json",
+        serde_json::to_value([
+            waiting_case("PB.8: Play next's and Add to queue's still to come", "wnnwwla", Some(0)),
+            waiting_case("PB.8: a played one is not waiting", "nwl", Some(1)),
+            waiting_case("none added: no sheet", "wwwaa", Some(0)),
+            waiting_case("Radio's inserts and Autoplay's tail are not added by hand", "wrra", Some(0)),
+            waiting_case("nothing plays: nothing waits", "wl", None),
+            waiting_case("the queue ended: nothing waits", "wn", Some(2)),
         ])
         .unwrap(),
     );
@@ -1268,9 +1486,9 @@ fn write() {
             jump_case("the last one, two along", Some(1), 4, 5),
             jump_case("the next one: where it is", Some(0), 1, 5),
             jump_case("the playing one: where it is", Some(2), 2, 5),
-            jump_case("a played one (Back): where it is", Some(3), 1, 5),
+            jump_case("a played one: none, a new entry (the past only grows)", Some(3), 1, 5),
             jump_case("nothing plays: to the front", None, 3, 5),
-            jump_case("the queue ended: every track played, where it is", Some(5), 2, 5),
+            jump_case("the queue ended: none, a new entry", Some(5), 2, 5),
         ])
         .unwrap(),
     );

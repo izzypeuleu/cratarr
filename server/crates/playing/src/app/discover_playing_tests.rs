@@ -98,7 +98,7 @@ async fn an_artists_bandcamp_list_joins_the_records_of_its_names() {
     assert_eq!(judged.timed.map(|(source, _)| source).as_deref(), Some("bandcamp"), "Bandcamp's list");
     let journal = Arc::new(cratarr_store::journal::Journal::open(None).unwrap());
     let sync = Arc::new(cratarr_base::app::sync::SyncService::new(lib.clone(), cratarr_store::sync_state::SyncState::open(None).unwrap(), journal.clone()));
-    let playing = crate::app::PlayingService::new(lib.clone(), Arc::new(cratarr_playlists::app::playlists::PlaylistService::new(lib.clone(), sync, journal, None)));
+    let playing = crate::app::PlayingService::new(lib.clone(), Arc::new(cratarr_playlists::app::playlists::PlaylistService::for_tests(lib.clone(), sync, journal, None)));
     let page = playing.record_view(&ids::record(answered), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap().expect("its page").0;
     let shown: Vec<Option<String>> = page.rows.iter().map(|r| r.name.clone()).collect();
     assert_eq!(shown, [Some("Lamplight".to_string()), Some("Morning".to_string())], "Answered opens with Bandcamp's tracks");

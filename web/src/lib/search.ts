@@ -92,6 +92,8 @@ export function onMatcherWanted(f: (() => void) | null) {
   wanted = f;
 }
 export const matcherReady = () => matcher !== null;
+/** How well a record's name matches the words typed (0.19.8, Best match; lib/bestMatch), the matcher's rank; -1 until it is in. */
+export const nameRank = (name: string, typed: readonly string[]): number => matcher?.matcher.rank(name, typed) ?? -1;
 
 /** A hit as `match` answers: a score the stronger the higher (exact 4, alias 3.5, prefix 2 to 3, fuzzy 1 to 2: its
  *  strength, then its own score), and a guess counted as a typo, for relevance's order. */

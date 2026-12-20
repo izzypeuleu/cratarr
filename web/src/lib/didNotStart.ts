@@ -7,6 +7,7 @@ import type { PlayReason } from './generated/PlayReason';
 import { playShown } from './pageLog';
 import { Shown, toast } from './toast.svelte';
 import { wasAborted } from './viewAsks.svelte';
+import { errorWords } from './said';
 
 /** Why, as the log names it (SCENARIOS-PF's reason codes): the server's own set, generated (api's page_errors PlayReason). */
 export type Reason = PlayReason;
@@ -36,14 +37,13 @@ export function recordOf(what: Collection): string {
   }
 }
 
-/** An error's why and reason: the server's words (refused), or the page's own for a server out of reach or too slow. */
+/** An error's why and reason: the words written for the user (refused; lib/said), or the page's own for a server out of
+ *  reach or too slow. */
 export function whyOf(e: unknown): { why: string; reason: Reason } {
   if (e instanceof ApiError && e.message === UNREACHED) return { why: 'Cratarr is out of reach', reason: 'unreached' };
   if (e instanceof ApiError && e.message === TOO_LONG) return { why: TOO_LONG, reason: 'too-long' };
   if (e instanceof ApiError && e.message === NOT_HERE) return { why: 'Cratarr is out of reach and none of it is on this device', reason: 'nothing-here' };
-  if (e instanceof ApiError && !e.generic) return { why: e.message, reason: 'refused' };
-  if (e instanceof Error && !(e instanceof ApiError) && e.message) return { why: e.message, reason: 'refused' };
-  return { why: 'it could not be started', reason: 'refused' };
+  return { why: errorWords(e, 'it could not be started'), reason: 'refused' };
 }
 
 /** Says that `name` (record `record`) did not start, and why; logs it. The error to throw on. */

@@ -35,6 +35,16 @@ impl Config {
             proxies: crate::serve::proxy::parse(get("CRATARR_PROXIES").as_deref()),
         })
     }
+
+    /// Where the container's health check dials the server (`--healthcheck`): where its bind says it listens. An unspecified
+    /// address (`0.0.0.0`, `[::]`, every interface) at its own family's loopback; a name (`localhost:8080`) as given.
+    pub fn health_address(&self) -> String {
+        let Ok(mut at) = self.bind.parse::<std::net::SocketAddr>() else { return self.bind.clone() };
+        if at.ip().is_unspecified() {
+            at.set_ip(if at.is_ipv4() { std::net::Ipv4Addr::LOCALHOST.into() } else { std::net::Ipv6Addr::LOCALHOST.into() });
+        }
+        at.to_string()
+    }
 }
 
 #[cfg(test)]
@@ -57,6 +67,24 @@ mod tests {
         assert_eq!(cfg(&[("CRATARR_SNAPCAST_BIND", "")]).unwrap().snapcast_bind, None, "set empty: not served");
         assert_eq!(cfg(&[("CRATARR_PLAYLIST_DIR", "/music")]).unwrap().playlist_dir.as_deref(), Some("/music"));
         assert_eq!(cfg(&[("CRATARR_PLAYLIST_DIR", "  ")]).unwrap().playlist_dir, None);
+    }
+
+    /// The audit of 2026-12-10 (server core 9): the health check dials the address the server is bound to, never 127.0.0.1
+    /// whatever that is. An unspecified address (`0.0.0.0`, `[::]`) is dialled at its own family's loopback; a name as given.
+    #[test]
+    fn the_health_check_dials_where_the_server_listens() {
+        for (bind, dialled) in [
+            ("", "127.0.0.1:8080"),
+            ("0.0.0.0:8080", "127.0.0.1:8080"),
+            ("127.0.0.1:9000", "127.0.0.1:9000"),
+            ("192.0.2.10:8080", "192.0.2.10:8080"),
+            ("[::]:8080", "[::1]:8080"),
+            ("[::1]:8080", "[::1]:8080"),
+            ("[2001:db8::5]:8080", "[2001:db8::5]:8080"),
+            ("localhost:8080", "localhost:8080"),
+        ] {
+            assert_eq!(cfg(&[("CRATARR_BIND", bind)]).unwrap().health_address(), dialled, "bound to {bind:?}");
+        }
     }
 
     #[test]

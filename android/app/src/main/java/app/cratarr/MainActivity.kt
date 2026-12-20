@@ -225,6 +225,8 @@ class MainActivity : AppCompatActivity() {
         // A debug build's page can be read with DevTools over adb (D22's timings on the tablet); a release's never.
         if (BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true)
         prefs = Prefs(this)
+        // Stay ready's channel before 0.19.6, which Android keeps as it was made: gone at the app's start.
+        Ready.forgetOld(this)
         openAt = openAtOf(intent)
         frame = FrameLayout(this)
         setContentView(frame)

@@ -21,6 +21,7 @@
   import { prefs } from './prefs.svelte';
   import PageLoading from './PageLoading.svelte';
   import ProximityGraph from './ProximityGraph.svelte';
+  import { shownLine } from './pageLog';
 
   const data = $derived(insights.data);
   const error = $derived(insights.error);
@@ -144,7 +145,7 @@
 
 <div class="map">
   {#if error}
-    <p class="error" role="alert">{error}</p>
+    <p class="error" role="alert" {@attach shownLine(error, 'InsightsMap')}>{error}</p>
   {:else if !data}
     <PageLoading />
   {:else if !shown || shown.playlists.length < 2}

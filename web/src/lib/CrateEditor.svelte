@@ -104,12 +104,13 @@
   let profileOpen = $state(false);
   let profile = $state<ListProfileData | null>(null);
   $effect(() => {
-    // Its rows read here, so a row turned asks again.
-    const [open, k] = [profileOpen, JSON.stringify(conditions), off];
+    // Its rows, the library mode's source and the libraries switched off read here, so a row turned or a library switched
+    // asks again (the repository audit of 2026-12-10, item 5).
+    const [open, k, rows, source, without] = [profileOpen, JSON.stringify(conditions), off, prefs.source || undefined, hiddenLibraries()];
     if (!open || !untrack(() => conditions.length)) return void (profile = null);
     let gone = false;
     const t = setTimeout(() => {
-      previewCrate(JSON.parse(k), 1, prefs.source || undefined, { without: hiddenLibraries(), off, profile: true }).then(
+      previewCrate(JSON.parse(k), 1, source, { without, off: rows, profile: true }).then(
         (p) => !gone && (profile = p.profile ?? null),
         () => {},
       );
@@ -156,12 +157,12 @@
   const counted = $derived(JSON.stringify(axesAsked(conditions)));
   let asked = 0;
   $effect(() => {
-    // Counted over the libraries switched on, as the crate's preview is (the owner, 2026-11-02: a mood said 18, the
-    // crate then 0: all 18 in Incoming, switched off).
-    const [key, without, rowsOff, n] = [counted, hiddenLibraries(), off, ++asked];
+    // Counted over the libraries switched on, in the library mode's source, both read here as the crate's preview reads them
+    // (the owner, 2026-11-02: a mood said 18, the crate then 0: all 18 in Incoming, switched off).
+    const [key, without, rowsOff, source, n] = [counted, hiddenLibraries(), off, prefs.source || undefined, ++asked];
     const t = setTimeout(
       () =>
-        getCrateAxes(prefs.source || undefined, without, rowsOff, JSON.parse(key)).then(
+        getCrateAxes(source, without, rowsOff, JSON.parse(key)).then(
           (a) => n === asked && (axes = a),
           (e) => {
             axes ??= [];
@@ -274,6 +275,9 @@
 
   .results {
     display: grid;
+    /* Its column no wider than the pane (0.19.9): a grid's column takes its content's widest line by default, so a row's
+       artists as one long line widened the pane and shifted it left; the row cuts that line with an ellipsis instead. */
+    grid-template-columns: minmax(0, 1fr);
     gap: 10px;
     margin: 18px 0 0;
   }

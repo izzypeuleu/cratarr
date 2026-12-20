@@ -34,7 +34,7 @@ fn a_copy_counts_its_files_as_they_land() {
     job.step("Copying Night Ferry", 0, Some(24));
     let stepper = job.stepper();
     let seen = std::sync::Mutex::new(Vec::new());
-    cratarr_gate::moves::copy_told(&plan, &|n| {
+    cratarr_gate::moves::copy_told(&cratarr_gate::turn::Turn::for_tests(), &plan, &|n| {
         stepper.step("Copying Night Ferry", n as u64, Some(24));
         let row = r.rows().into_iter().find(|x| x.kind == "copy").unwrap();
         seen.lock().unwrap().push((row.done, row.of));

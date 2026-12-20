@@ -19,6 +19,9 @@ pub trait ServeView: Send + Sync {
     fn data_dir(&self) -> Option<PathBuf>;
     /// When the library was last built, epoch seconds.
     fn built_at(&self) -> i64;
+    /// When a build last built something (a folder, or the whole library), epoch seconds: what the crate facts read, as a
+    /// build of no folder changes nothing of them (issue #12).
+    fn changed_at(&self) -> i64;
     fn has_catalogue(&self) -> bool;
     fn catalogue(&self) -> &Arc<Catalogue>;
     /// What the library's words are made from, cheaply (`app::words::stamp`).
@@ -69,6 +72,9 @@ impl ServeView for StandInForTests {
         None
     }
     fn built_at(&self) -> i64 {
+        0
+    }
+    fn changed_at(&self) -> i64 {
         0
     }
     fn has_catalogue(&self) -> bool {

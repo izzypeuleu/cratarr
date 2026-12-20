@@ -428,6 +428,12 @@ impl Tx<'_> {
     pub fn record_run(&self, at: i64, run: &crate::journal::FileRun, account: Option<&AccountId>, keep: i64) -> Result<crate::journal::EventId> {
         Journal::keep_run(self.0, at, run, account, keep)
     }
+
+    /// A file run kept before it wrote, kept again inside this transaction as it is closed (R2: with the rows of the step that made
+    /// it).
+    pub fn update_run(&self, id: crate::journal::EventId, run: &crate::journal::FileRun) -> Result<()> {
+        Journal::keep_run_again(self.0, id, run)
+    }
 }
 
 #[cfg(test)]

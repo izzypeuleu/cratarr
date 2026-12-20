@@ -6,6 +6,7 @@ pub mod moves;
 pub mod ports;
 pub mod retag;
 pub mod trash;
+pub mod turn;
 
 #[cfg(test)]
 mod moved_tests;

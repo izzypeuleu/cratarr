@@ -12,10 +12,25 @@ const { MENUS } = await import('../src/lib/menuTable.ts');
 const wanted = (state: string) => ({ state: { state } as never });
 
 test('its rows play nothing and say no missing file; a copy short of a file still says so', () => {
-  assert.equal(albumRowSub({ missing: true, artist: 'A' }, true, 'A'), undefined);
-  assert.equal(albumRowSub({ missing: true, artist: 'B' }, true, 'A'), 'B');
-  assert.equal(albumRowSub({ missing: true, artist: 'A' }, false, 'A'), 'Missing file');
-  assert.equal(albumRowSub({ missing: false, artist: 'B' }, false, 'A'), 'B');
+  assert.equal(albumRowSub({ missing: true, artist: 'A' }, true, { artist: 'A' }), undefined);
+  assert.equal(albumRowSub({ missing: true, artist: 'B' }, true, { artist: 'A' }), 'B');
+  assert.equal(albumRowSub({ missing: true, artist: 'A' }, false, { artist: 'A' }), 'Missing file');
+  assert.equal(albumRowSub({ missing: false, artist: 'B' }, false, { artist: 'A' }), 'B');
+});
+
+test("a row names its artists only where they, by id, are others than the record's (the owner, 2026-12-20: \"Compare by artist\")", () => {
+  // "My East Is Your West" (0.19.8): every row said "Sarathy Korwar & Upaj Collective" under a record credited "Sarathy Korwar
+  // And Upaj Collective", the two texts compared. The same artists, in any order or spelling: nothing.
+  const record = { artist: 'Sarathy Korwar And Upaj Collective', artists: [{ name: 'Sarathy Korwar', id: 'ar-1' }, { name: 'Upaj Collective', id: 'ar-2' }] };
+  const both = [{ id: 'ar-2', name: 'Upaj Collective' }, { id: 'ar-1', name: 'Sarathy Korwar' }];
+  assert.equal(albumRowSub({ artist: 'Sarathy Korwar & Upaj Collective', artists: both }, false, record), undefined);
+  assert.equal(albumRowSub({ artist: 'Sarathy Korwar & Guest', artists: [{ id: 'ar-1', name: 'Sarathy Korwar' }, { id: 'ar-3', name: 'Guest' }] }, false, record), 'Sarathy Korwar & Guest');
+  assert.equal(albumRowSub({ artist: 'Sarathy Korwar', artists: [{ id: 'ar-1', name: 'Sarathy Korwar' }] }, false, record), 'Sarathy Korwar', 'one of the two');
+  // No ids on the row or the record: the texts compared, as before.
+  assert.equal(albumRowSub({ artist: 'Sarathy Korwar & Upaj Collective' }, false, record), 'Sarathy Korwar & Upaj Collective');
+  assert.equal(albumRowSub({ artist: 'A', artists: [{ id: 'ar-9', name: 'A' }] }, false, { artist: 'A' }), undefined);
+  const view = readFileSync(new URL('../src/lib/PlaylistView.svelte', import.meta.url), 'utf8');
+  assert.ok(view.includes('sub={albumRowSub(r, notHad, albumHead)}'), "the record's page gives it the record's credit");
 });
 
 // F1.12 (the owner's F1, preview 1: "Answered" opened with "No tracks yet"): the page says why a record not had has no
@@ -64,17 +79,19 @@ test('every source it has a reference of switched off: said in one part', () => 
   assert.equal(emptyLine(notHad(of('musicbrainz', 'off')), when), 'No tracklist: MusicBrainz is switched off');
 });
 
-test('one switched off and one with none: both said', () => {
+test('one switched off and one with none: both said; a source with none quiets no failed one, the failed one is why', () => {
   assert.equal(emptyLine(notHad(of('musicbrainz', 'off'), of('bandcamp', 'none')), when), 'No tracklist: MusicBrainz is switched off; Bandcamp has none');
+  assert.equal(emptyLine(notHad(of('discogs', 'none'), of('musicbrainz', 'unanswered')), when), "No tracklist: MusicBrainz didn't answer; Discogs has none");
 });
 
 test('none of its references has a list: each named', () => {
   assert.equal(emptyLine(notHad(of('musicbrainz', 'none'), of('discogs', 'none'), of('bandcamp', 'none')), when), 'No tracklist: MusicBrainz, Discogs and Bandcamp have none');
 });
 
-test('Bandcamp held back says until when, as the page says a time, before what has none', () => {
-  const line = emptyLine(notHad(of('musicbrainz', 'none'), of('bandcamp', 'held', T)), when);
-  assert.equal(line, 'No tracklist: Bandcamp is held back until ' + when(T) + '; MusicBrainz has none');
+test('Bandcamp held back says until when, as the page says a time, where nothing answered', () => {
+  const line = emptyLine(notHad(of('bandcamp', 'held', T)), when);
+  assert.equal(line, 'No tracklist: Bandcamp is held back until ' + when(T));
+  assert.equal(emptyLine(notHad(of('musicbrainz', 'unanswered'), of('bandcamp', 'held', T)), at), `No tracklist: Bandcamp is held back until at ${T}; MusicBrainz didn't answer`);
   assert.equal(emptyLine(notHad(of('musicbrainz', 'none'), of('bandcamp', 'held', T)), at), `No tracklist: Bandcamp is held back until at ${T}; MusicBrainz has none`);
   assert.doesNotMatch(line, /didn't answer/, 'a hold Cratarr keeps itself is no silence');
 });
@@ -87,18 +104,18 @@ test('no reference to read one from', () => {
   assert.equal(emptyLine(notHad(), when), 'No tracklist: it has no reference to read one from');
 });
 
-test('parts in the order off, held, unanswered, none; sources in counting order inside a part', () => {
+test('parts in the order off, held, unanswered, none; sources in the order they were read inside a part, never by name', () => {
   assert.equal(
-    emptyLine(notHad(of('bandcamp', 'none'), of('musicbrainz', 'unanswered'), of('discogs', 'off')), at),
-    "No tracklist: Discogs is switched off; MusicBrainz didn't answer; Bandcamp has none",
+    emptyLine(notHad(of('bandcamp', 'unanswered'), of('musicbrainz', 'unanswered'), of('discogs', 'off')), at),
+    "No tracklist: Discogs is switched off; Bandcamp and MusicBrainz didn't answer",
   );
   assert.equal(
     emptyLine(notHad(of('musicbrainz', 'unanswered'), of('bandcamp', 'held', T), of('discogs', 'off')), at),
     `No tracklist: Discogs is switched off; Bandcamp is held back until at ${T}; MusicBrainz didn't answer`,
   );
-  assert.equal(emptyLine(notHad(of('bandcamp', 'none'), of('musicbrainz', 'none')), at), 'No tracklist: MusicBrainz and Bandcamp have none');
-  assert.equal(emptyLine(notHad(of('discogs', 'off'), of('musicbrainz', 'off')), at), 'No tracklist: MusicBrainz and Discogs are switched off');
-  assert.equal(emptyLine(notHad(of('bandcamp', 'none'), of('discogs', 'none'), of('musicbrainz', 'none')), at), 'No tracklist: MusicBrainz, Discogs and Bandcamp have none');
+  assert.equal(emptyLine(notHad(of('bandcamp', 'none'), of('musicbrainz', 'none')), at), 'No tracklist: Bandcamp and MusicBrainz have none');
+  assert.equal(emptyLine(notHad(of('discogs', 'off'), of('musicbrainz', 'off')), at), 'No tracklist: Discogs and MusicBrainz are switched off');
+  assert.equal(emptyLine(notHad(of('bandcamp', 'none'), of('discogs', 'none'), of('musicbrainz', 'none')), at), 'No tracklist: Bandcamp, Discogs and MusicBrainz have none');
 });
 
 test('an album or a playlist with no rows that is no record not had says "No tracks yet." as before; a record not had never', () => {
@@ -117,14 +134,14 @@ test('asked again every 4 s for its first eight asks, then every 30 s, with no l
 const view = readFileSync(new URL('../src/lib/PlaylistView.svelte', import.meta.url), 'utf8');
 
 test("an empty album's place: PageLoading naming the read while a record not had's list is read, else emptyLine's line in the .empty paragraph where \"No tracks yet.\" sat", () => {
-  assert.match(view, /import \{ albumRowSub, emptyPlace, keptRows, listCount, lookAgainAfter, opensOnView \} from '\.\/recordPage';/);
+  assert.match(view, /import \{ albumRowSub, emptyPlace, isNotHad, keptRows, listCount, lookAgainAfter, opensOnView \} from '\.\/recordPage';/);
   assert.match(
     view,
     /\{:else if rows && !rows\.length\}\s*\{#if nothing\}[\s\S]{0,300}?\{:else\}\s*(<!--[^>]*-->\s*)?\{@const place = emptyPlace\(notHad && albumHead \? \{ \.\.\.albumHead, not_had: true \} : \{\}\)\}\s*\{#if 'reading' in place\}<PageLoading held=\{false\}><p class="opening">\{place\.reading\}<\/p><\/PageLoading>\{:else\}<p class="empty">\{place\.line\}<\/p>\{\/if\}/,
   );
   assert.equal(view.split('<p class="empty">No tracks yet.</p>').length - 1, 1, "only several playlists' sections keep it");
-  assert.match(view, /'bandcamp' \| 'looking' \| 'no_list' \| 'reading'>/, "the album's head keeps them (its sources are its entity's links, RV9)");
-  assert.match(view, /bandcamp: r\.bandcamp, looking: r\.looking, no_list: r\.no_list, reading: r\.reading \};/);
+  assert.match(view, /'bandcamp' \| 'looking' \| 'no_list' \| 'reading' \| 'not_had'>/, "the album's head keeps them (its sources are its entity's links, RV9)");
+  assert.match(view, /bandcamp: r\.bandcamp, looking: r\.looking, no_list: r\.no_list, reading: r\.reading, not_had: r\.not_had \};/);
   assert.match(view, /\.opening \{\s*margin: 0;\s*color: var\(--muted\);\s*\}/, "said under the mark as PageLoading's own line");
 });
 

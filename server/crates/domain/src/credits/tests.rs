@@ -207,3 +207,16 @@ fn a_tracks_artist_line_is_its_credit_by_the_one_formatter() {
     assert_eq!(credit_line("AIR", &[], None, &[]).as_deref(), Some("AIR"), "names no one: as written");
     assert_eq!(credit_line(" ", &[], None, &[]), None);
 }
+
+/// Issue #4 (SF2): a track's files naming one artist in sort form and plainly credit one artist, shown by the plain spelling
+/// whichever comes first; the id either holds is theirs. Red first.
+#[test]
+fn spellings_alike_credit_one_artist_by_the_plain_one() {
+    let parts = ["Hawk and a Hacksaw, A".to_string(), "A Hawk and a Hacksaw".to_string()];
+    let ids = ["".to_string(), "5e6f".to_string()];
+    let names: Vec<(String, Option<String>)> = files_list("Hawk and a Hacksaw, A", &parts, &ids, None, &[], &|_| false)
+        .into_iter()
+        .map(|e| (e.name, e.person.map(|p| p.id)))
+        .collect();
+    assert_eq!(names, [("A Hawk and a Hacksaw".to_string(), Some("5e6f".to_string()))]);
+}

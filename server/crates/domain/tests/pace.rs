@@ -4,7 +4,7 @@
 //! The disks' rows of AN1.3's table (P9, P10) are not here: the NAS's kernel has no pressure reading and its disks run mq-deadline, so
 //! the ruling dropped the disks' input (Q-AN1-5's ruling, 2026-11-25); the byte budget is the lever.
 
-use cratarr_domain::pace::{Go, Last, MB, Machine, Memory, Pace, RESERVE_WAIT_MOST_MS, Room, Why, next, room, room_waited};
+use cratarr_domain::pace::{Go, Last, Let, MB, Machine, Memory, Pace, RESERVE_WAIT_MOST_MS, Room, Why, let_in, next, room};
 
 /// The test's own room: a limit of 768, filled to 90% (691), with 150 for requests.
 const RESERVE: u64 = 150;
@@ -37,25 +37,32 @@ fn room_counts_what_the_container_counts() {
     assert_eq!(room(&mem(None, None, Some(768)), 542, RESERVE, FILL), Room::Never, "542 + 150 past 691");
 }
 
-/// 0.18.4 (the owner 2026-12-02, "just a limit"): a whole-library build that has waited its most goes once it fits without the
-/// reserve; never past the fill. Production's numbers: about 420 steady, the crate facts' last growth 235.
+/// Issue #12 (the owner: one rule for every waiting job, no case per kind): every job waiting for memory, whatever its kind, goes
+/// with the reserve counted; past its most (15 min) it goes once it fits without the reserve, but only one job at a time: the one
+/// place past the reserve is held from the moment it goes until its work ends, even if memory frees meanwhile, so a second job past
+/// its most waits for it, unless it fits with the reserve. `Never` is a need alone above the fill (90% of the limit): no wait and no
+/// waiver lets it in; the job says so at warn in the log ("never fits in this container's memory"), with its need and the fill, and
+/// fails or is passed over, never waiting for ever. A need only the reserve keeps out is no `Never`: past its most it goes.
 #[test]
-fn past_its_most_a_wait_goes_without_the_reserve() {
+fn every_waiting_job_goes_by_one_rule() {
     let most = RESERVE_WAIT_MOST_MS;
     let steady = mem(Some(400), Some(420), Some(768));
-    let rows: [(&str, Memory, u64, u64, Room); 7] = [
-        ("W1: just begun: 420 + 235 + 150 past 691", steady, 235, 0, Room::Wait),
-        ("W2: a moment before its most, as W1", steady, 235, most - 1, Room::Wait),
-        ("W3: at its most: 420 + 235 = 655 within 691", steady, 235, most, Room::Fits),
-        ("W4: hours on, as W3", steady, 235, most * 50, Room::Fits),
-        ("W5: past its most, still never past the fill: 500 + 235", mem(Some(500), None, Some(768)), 235, most, Room::Wait),
-        ("W6: a work only the reserve kept out goes: 50 + 600 = 650", mem(Some(50), None, Some(768)), 600, most, Room::Fits),
-        ("W7: one past the fill alone never fits", mem(None, None, Some(768)), 692, most, Room::Never),
+    let rows: [(&str, Memory, u64, u64, bool, Let); 11] = [
+        ("L1: fits with the reserve: 420 + 60 + 150 within 691", steady, 60, 0, true, Let::Fits),
+        ("L2: just begun, only without the reserve: 420 + 235 + 150 past 691", steady, 235, 0, true, Let::Wait),
+        ("L3: a moment before its most, as L2", steady, 235, most - 1, true, Let::Wait),
+        ("L4: at its most, the place past the reserve free: 420 + 235 = 655", steady, 235, most, true, Let::PastReserve),
+        ("L5: at its most, another job past the reserve: it waits for that one's work to end", steady, 235, most, false, Let::Wait),
+        ("L6: another past the reserve, but this one fits with it: it goes", steady, 60, most, false, Let::Fits),
+        ("L7: hours on, still never past the fill: 500 + 235", mem(Some(500), None, Some(768)), 235, most * 50, true, Let::Wait),
+        ("L8: only the reserve keeps it out: waits, not never", mem(Some(50), None, Some(768)), 600, 0, true, Let::Wait),
+        ("L9: as L8 at its most: 50 + 600 = 650", mem(Some(50), None, Some(768)), 600, most, true, Let::PastReserve),
+        ("L10: its need alone above the fill: never, from the first look", mem(None, None, Some(768)), 692, 0, true, Let::Never),
+        ("L11: no limit known: it fits", mem(Some(5_000), None, None), 692, 0, false, Let::Fits),
     ];
-    for (row, m, need, waited, want) in rows {
-        assert_eq!(room_waited(&m, need, RESERVE, FILL, waited, most), want, "{row}");
+    for (row, m, need, waited, free, want) in rows {
+        assert_eq!(let_in(&m, need, RESERVE, FILL, waited, most, free), want, "{row}");
     }
-    assert_eq!(room_waited(&steady, 60, RESERVE, FILL, 0, most), room(&steady, 60, RESERVE, FILL), "before its most: room's answer");
 }
 
 /// The test's own pace: 4 MB/s, rest 3, a 2 s gap, 1 s for a waiting request, 5 s between looks.

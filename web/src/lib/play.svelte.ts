@@ -5,7 +5,6 @@
 import { ApiError, UNREACHED, pickCollection, type Collection, type CrateLook, type Picked, type Picking, type PlayHow } from './api';
 import { away, pickHere } from './away.svelte';
 import { crates, withoutFor } from './crates.svelte';
-import { hiddenLibraries } from './listFilter.svelte';
 import { notStarted, recordOf, startingPlay } from './didNotStart';
 import { choosePlayer, port } from './player/port.svelte';
 import { prefs } from './prefs.svelte';
@@ -13,8 +12,7 @@ import { prefs } from './prefs.svelte';
 /** A crate as its panel and card show it: its two toggles as set here (a tap may be on its way), a crate not listed
  *  here yet as saved; from the libraries switched on; in its panel, as filtered and ordered there (`look`). */
 function shown(what: Collection, look: CrateLook = {}): Picking {
-  // An artist's tracks from the libraries switched on, as their panel shows them.
-  if (what.kind === 'artist') return { ...what, ...(hiddenLibraries() ? { without: hiddenLibraries() } : {}) };
+  // An artist's tracks from every library, as their page shows them: it ignores the switch (0.19.7, the owner, 2026-12-18).
   if (what.kind !== 'crate') return what;
   const c = crates.list?.find((x) => x.id === what.id);
   const without = withoutFor(what.id);
@@ -54,8 +52,7 @@ export async function playCollection(what: Collection, how: PlayHow, name: strin
   } catch (e) {
     throw notStarted(e, name, recordOf(what), from ?? null);
   }
-  // A list of one is one track: it plays now and the queue stays (the owner, 2026-11-02); else the server's shuffle is
-  // in its pick already, played as it comes, not shuffled again.
-  const one = got.tracks.length === 1 && (how === 'play' || how === 'shuffle' || how === 'now');
-  return port().playTracks(got.tracks, one ? 'now' : how === 'shuffle' ? 'play' : how, name, got.source, got.index);
+  // A list of one is a Play like any other (SCENARIOS-PB PB.2; the owner, 2026-12-14); the server's shuffle is in its
+  // pick already, played as it comes, not shuffled again.
+  return port().playTracks(got.tracks, how === 'shuffle' ? 'play' : how, name, got.source, got.index);
 }

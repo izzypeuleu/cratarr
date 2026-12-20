@@ -9,9 +9,9 @@ export type LabelListRead = { source: "musicbrainz" | "discogs",
  */
 at?: number, 
 /**
- * Why it is not had now (`off`, `unanswered`), where it is not being read.
+ * Why it is not had now (`off`, `unanswered`; `none`: read, and nothing in it), where it is not being read.
  */
-said?: "off" | "unanswered", reading: boolean, 
+said?: "off" | "unanswered" | "none", reading: boolean, 
 /**
  * Whether it reads on ("More").
  */

@@ -363,12 +363,14 @@ test("VR49: References names each secondary type with the sources that say it, i
 
 // RV9: the record's page and RS01 draw one entity. The page's head reads the cache's record (`['record', id, epoch]`, the place it
 // was opened from); its header's actions (the preview's, Want or Requested) are that entity's Play row; it reads none of AlbumView's
-// record state, which leaves AlbumView with this. CN13: its record health is the server's to give or refuse, never `me.admin`'s.
+// record state, which leaves AlbumView with this, but for `not_had` (0.19.9 fix 8, as the server's RV9): it is there so the page
+// knows a record not had before the entity comes, its rows never "Missing file" meanwhile. CN13: its record health is the
+// server's to give or refuse, never `me.admin`'s.
 test("the record's page draws its head from the record's one entity, and reads no right for it (RV9, CN13)", () => {
   const view = read('lib/PlaylistView.svelte');
   assert.match(view, /\brecordOf\(/, 'the head reads the cache');
   assert.match(view, /\bplayRow\(/, "its header's actions are the entity's");
-  for (const f of ['not_had', 'was_until', 'have', 'request', 'sources', 'editions']) {
+  for (const f of ['was_until', 'have', 'request', 'sources', 'editions']) {
     assert.doesNotMatch(view, new RegExp(`\\b(?:r|albumHead\\??)\\.${f}\\b`), `the page reads AlbumView's ${f}`);
   }
   for (const line of view.split('\n')) {

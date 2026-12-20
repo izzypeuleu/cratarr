@@ -97,12 +97,12 @@ fn waiting(target: Target, asked_by: &[&str]) -> RecordCopy {
 fn record(copies: Vec<RecordCopy>, plays: Option<usize>, v: &Viewer) -> Record {
     let facts: Vec<CopyFacts> =
         copies.iter().map(|c| CopyFacts { folder: c.folder.number(), library: c.library.clone(), present: 10, paired: 10, went: None }).collect();
-    Record { holding: holding(&facts, Some(10), &v.account, &On::all()), copies, plays, preview: false, open_requests: Vec::new() }
+    Record { holding: holding(&facts, Some(10), &v.account, &On::all()), copies, plays, preview: false, open_requests: Vec::new(), rights: Vec::new() }
 }
 
 /// Each state of the table, for one viewer.
 fn fixture(state: &str, v: &Viewer) -> Record {
-    let not_had = Record { copies: Vec::new(), plays: None, preview: false, holding: Holding::NotHad, open_requests: Vec::new() };
+    let not_had = Record { copies: Vec::new(), plays: None, preview: false, holding: Holding::NotHad, open_requests: Vec::new(), rights: Vec::new() };
     match state {
         "not had, Bandcamp page P7" => Record { preview: true, ..not_had },
         "not had, alice's request open" => Record { open_requests: vec!["alice".to_string()], ..not_had },
@@ -132,6 +132,7 @@ fn actions(state: &str, action: &str) -> Vec<A> {
         // Play reads the record's tracks (a GET); the rest are queued or started on a player (a POST, never a reading key: ruling 1).
         (_, "Play") => vec![A::Play],
         (_, "Shuffle, Play next, Add to queue, Start radio") => vec![A::Shuffle, A::PlayNext, A::AddToQueue, A::StartRadio],
+        (_, "Shuffle, Play next, Add to queue") => vec![A::Shuffle, A::PlayNext, A::AddToQueue],
         (_, "Want") => vec![A::Want],
         (_, "Requested") => vec![A::Requested],
         (_, "Favourite, Rating, Download\u{2026}, Sync, Delete, Edit") => {
@@ -192,7 +193,7 @@ fn the_policy_table_is_the_spec() {
     assert!(table.about.contains("CN1"));
     assert_eq!(table.viewers, ["root", "key", "control", "admin2", "alice", "bob", "carol"]);
     let states: BTreeSet<&str> = table.rows.iter().map(|r| r.state.as_str()).collect();
-    assert_eq!((states.len(), table.rows.len()), (8, 29), "every state and row of CN1's table, the Play row split by ruling 1");
+    assert_eq!((states.len(), table.rows.len()), (8, 30), "every state and row of CN1's table, the Play row split by ruling 1, the preview's queue row (0.19.7)");
     for row in &table.rows {
         assert_eq!(row.answers.len(), table.viewers.len(), "{row:?}");
         for (name, answer) in table.viewers.iter().zip(&row.answers) {

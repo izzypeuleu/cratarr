@@ -6,7 +6,7 @@
 // change at all as an error. Playlist taps made meanwhile wait (`queued`) and go to the track they were made on once
 // the server confirms it; otherwise they are dropped, never added to another track.
 import { untrack } from 'svelte';
-import { ApiError, getState, readPlaylists, setMember, type NowPlaying, type Playlist, type State } from './api';
+import { getState, readPlaylists, setMember, type NowPlaying, type Playlist, type State } from './api';
 import { readsNow, whenReadsMove } from './deviceIndex.svelte';
 import { prefs } from './prefs.svelte';
 import { outputNow } from './outputNow.svelte';
@@ -20,6 +20,7 @@ import { on, open, close, stream } from './events.svelte';
 import { keepSaid } from './viewAsks.svelte';
 import { track } from './progress.svelte';
 import { reach } from './reach.svelte';
+import { errorWords } from './said';
 
 /** How a server answer relates to the expected result: it, something else, or not yet. */
 export type Settled = 'yes' | 'no' | 'wait';
@@ -81,6 +82,14 @@ export const live = $state<{
  *  (`prefs.sidebar`, Maximise) or it was folded to the mini-player for now (`min`, not remembered). Otherwise the
  *  mini-player shows, and `full` opens the player over everything. */
 export const player = $state({ full: false, min: false, roomy: false });
+
+/** The player over the page, whatever the window's width: its corner button, and the desktop app's word (0.19.7, the owner,
+ *  2026-12-17: the house's "show music"). Its own state, not the panel's place (the owner, 2026-12-04: the panel never
+ *  inherits the player's), so out of the panel's area: the panel put beside the page again shows itself, not the player. */
+export function playerOverPage() {
+  panel.playerTop = false;
+  player.full = true;
+}
 
 // The browser's (or the desktop window's) full screen, where the player took it: it was off before, so the player leaving its full
 // window, whichever way (its chevron, Esc, Back, beside the page), gives it back (0.19.2, the owner, 2026-12-08: leaving the
@@ -212,7 +221,7 @@ export async function refresh() {
       unreachable = null;
     }
   } catch (e) {
-    const text = e instanceof ApiError ? e.message : 'Unexpected error';
+    const text = errorWords(e, "What plays couldn't be read.");
     if (!live.view) {
       // Nothing to show yet: the page says so in place of its content.
       live.error = text;

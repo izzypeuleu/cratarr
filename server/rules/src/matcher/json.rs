@@ -294,6 +294,15 @@ pub fn ask_of(v: &Value) -> (String, usize) {
     (q, limit)
 }
 
+/// A record's score for the page's Best match, `{text, words}` in (its name, the query's words as `words` gives them): the one
+/// `rank` search scores library records by, as the first of one (`rank(text, words, 0, 1)`); none for JSON not of that shape.
+pub fn rank_of(bytes: &[u8]) -> Option<f32> {
+    let v = parse(bytes)?;
+    let text = v.get("text")?.as_str()?;
+    let words = v.get("words")?.as_arr()?.iter().map(|w| w.as_str().map(str::to_string)).collect::<Option<Vec<String>>>()?;
+    Some(crate::matcher::rank(text, &words, 0, 1))
+}
+
 fn put_int(out: &mut String, mut n: u64) {
     let mut d = [0u8; 20];
     let mut k = d.len();
@@ -367,6 +376,22 @@ pub fn strings<S: AsRef<str>>(list: &[S]) -> String {
 mod tests {
     use super::*;
     use crate::matcher::{How, Index};
+
+    /// The page's Best match over the Library's own records scores each by the one rank (search.rs's), not a second rule: the score
+    /// `{text, words}` reads is `rank(text, words, 0, 1)`, a direct hit, a typo, one found by the trigrams alone and none alike;
+    /// JSON not of that shape is none. Red first.
+    #[test]
+    fn a_records_score_on_the_page_is_the_matchers_rank() {
+        for (text, q) in [("Moon Safari", "moon safari"), ("Moon Safari", "mon safri"), ("Selected Ambient Works 85-92", "ambient"), ("Talkie Walkie", "zzz"), ("Björk", "bjork")] {
+            let words = crate::matcher::words(q);
+            let ask = format!("{{\"text\":\"{text}\",\"words\":{}}}", strings(&words));
+            let want = crate::matcher::rank(text, &words, 0, 1);
+            assert_eq!(rank_of(ask.as_bytes()), Some(want), "{text} / {q}");
+        }
+        for bad in [&b"not json"[..], br#"{"text":"Air"}"#, br#"{"words":["air"]}"#, br#"{"text":1,"words":["air"]}"#, br#"{"text":"Air","words":[1]}"#] {
+            assert_eq!(rank_of(bad), None, "{}", String::from_utf8_lossy(bad));
+        }
+    }
 
     #[test]
     fn a_list_of_strings_reads_back_as_written() {

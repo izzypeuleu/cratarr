@@ -116,10 +116,11 @@ pub fn proposal(served: &cratarr_served::serve::Serve, ids: &[String], how: Adju
 }
 
 /// Writes a track's BPM tag (none: removes it); the catalogue reads it again at once and carries Cratarr's analysis of
-/// it over to the rewritten file, so its measure and beats stay (`Catalogue::reread`). Blocking.
-pub fn write(cat: &cratarr_store::catalogue::Catalogue, source: &str, id: &str, to: Option<u32>) -> Result<()> {
+/// it over to the rewritten file, so its measure and beats stay (`Catalogue::reread`). Blocking, in the one turn over the
+/// libraries' files (0092).
+pub fn write(turn: &cratarr_gate::turn::Turn, cat: &cratarr_store::catalogue::Catalogue, source: &str, id: &str, to: Option<u32>) -> Result<()> {
     let (_, _, path) = place(cat, source, id).context("the track's file is not known")?;
-    cratarr_gate::retag::set_bpm(&path, to)?;
+    cratarr_gate::retag::set_bpm(turn, &path, to)?;
     cat.reread(std::slice::from_ref(&path)).map(drop)
 }
 

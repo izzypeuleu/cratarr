@@ -18,7 +18,7 @@ export type StoryRow = StoryItem | StoryChoice;
 /** Its groups, in this order, each only where it has something. */
 export type StoryGroup = { title: 'Lidarr' | 'Soulseek' | 'Set aside' | 'Asked'; rows: StoryRow[] };
 /** Its menu's entries (lib/MenuEntry), in this order. */
-export type StoryAction = 'fetch' | 'searchNow' | 'handOverAgain' | 'view' | 'takeBack';
+export type StoryAction = 'fetch' | 'searchNow' | 'askLidarr' | 'accept' | 'handOverAgain' | 'view' | 'takeBack';
 /** The sheet: its head (the row's own line, and its tone), its groups and its actions. */
 export type StorySheet = { head: string; tone: 'bad' | null; groups: StoryGroup[]; actions: StoryAction[] };
 
@@ -121,6 +121,10 @@ export function requestStory(s: RequestStory, admin: boolean, now: number, said:
   const actions: StoryAction[] = [];
   if (admin && i && tickable(i)) actions.push('fetch');
   if (admin && i && (searchable(i) || i.state === 'found')) actions.push('searchNow');
+  // Lidarr asked again where it didn't take it (0.19.9 fix 15): as the server says, its asker's or an administrator's.
+  if (s.ask_lidarr_again) actions.push('askLidarr');
+  // Accept as delivered where it arrived short (K7): as the server says, its asker's or an administrator's.
+  if (s.accept) actions.push('accept');
   if (handOverAgain(s, admin)) actions.push('handOverAgain');
   if (s.opens) actions.push('view');
   // Whoever reads a story is its asker or an administrator: Take back by the one rule (RF18).

@@ -168,6 +168,7 @@ GET /api/queue-requests/mine | /api/queue-requests/mine | 200 | - | reads only w
 GET /api/records/{id} | /api/records/{had} | 200 | - | reads only what is kept
 GET /api/repairs | /api/repairs | 200 | - | reads only what is kept
 GET /api/requests | /api/requests | 200 | - | reads only what is kept
+GET /api/requests/more | /api/requests/more?list=mine&before=1 | 200 | - | reads only what is kept
 GET /api/requests/watching | /api/requests/watching | 200 | - | reads only what is kept
 GET /api/requests/{id} | /api/requests/x | 400 | - | reads only what is kept
 GET /api/scrobble | /api/scrobble | 200 | - | reads only what is kept

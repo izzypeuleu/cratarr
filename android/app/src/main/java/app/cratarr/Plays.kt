@@ -54,7 +54,7 @@ object Plays {
         if (source.isEmpty() || id.isEmpty()) return
         // The play's own id, its report's and its scrobble's (decision 0091: one play sent once, whichever way).
         val playId = UUID.randomUUID().toString()
-        if (counts) Scrobblers.played(context, track, playId, atMs, lengthMs)
+        if (counts) Scrobblers.played(context, track, playId, atMs, heardMs, lengthMs)
         // A server's track (decision 0098): its play is that server's, never Cratarr's.
         if (source.startsWith(Servers.MODE_PREFIX)) {
             if (counts) Servers.played(context, source, id, atMs)

@@ -19,7 +19,8 @@
   import { innerWidth } from 'svelte/reactivity/window';
   import { filtersOn } from './listFilter.svelte';
   import { pageView, searchFor } from './pageView.svelte';
-  import { pageCovered, panelBeside } from './panel.svelte';
+  import { albumSubject, pageCovered, panelBeside, viewOver } from './panel.svelte';
+  import { albumIdOf, BANDCAMP, bandcampAlbumOf } from './bandcampPreview';
   import { askHidden, type Hidden } from './pageView.svelte';
   import { chooseScope, globalAsked, globalGroups, globalSearch } from './globalSearch.svelte';
   import type { PanelKind } from './prefs.svelte';
@@ -129,6 +130,14 @@
   function clear() {
     pageView.query = '';
     searching = false;
+  }
+  // A Bandcamp album link pasted (or typed, on Enter: never half typed) opens its Bandcamp view (Preview, Want) as a card
+  // found there does (0.19.7, the owner, 2026-12-17, by question), the words gone with it.
+  function openPasted() {
+    const page = bandcampAlbumOf(pageView.query);
+    if (!page) return;
+    viewOver(albumSubject(BANDCAMP, albumIdOf(page)));
+    clear();
   }
 
   // The page's work, as the search (the owner, 2026-10-24): a tap on its button unfolds the pill into its progress, the
@@ -363,7 +372,7 @@
               placeholder={words}
               aria-label={words}
               bind:value={pageView.query}
-              oninput={() => ((typedHere = true), noteChange('search'), follow())}
+              oninput={(e) => ((typedHere = true), noteChange('search'), follow(), e instanceof InputEvent && e.inputType === 'insertFromPaste' && openPasted())}
               onscroll={follow}
               onkeyup={follow}
               onselect={follow}
@@ -373,6 +382,7 @@
                 if (e.key === 'Escape') searching = false;
                 else if (e.key === 'Enter' && !e.isComposing) {
                   e.preventDefault();
+                  openPasted();
                   field?.blur();
                   searching = false;
                 }

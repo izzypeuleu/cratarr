@@ -1,6 +1,6 @@
 [
   {
-    "added": 3,
+    "added": 1,
     "current": 0,
     "expected": {
       "at": 1,
@@ -14,28 +14,20 @@
           "lane": "own"
         },
         {
-          "from": 7,
-          "lane": "own"
-        },
-        {
-          "from": 8,
-          "lane": "own"
-        },
-        {
           "from": 1,
           "lane": "next"
         },
         {
           "from": 2,
-          "lane": "next"
+          "lane": "own"
         },
         {
           "from": 3,
-          "lane": "next"
+          "lane": "own"
         },
         {
           "from": 4,
-          "lane": "next"
+          "lane": "own"
         },
         {
           "from": 5,
@@ -52,11 +44,11 @@
       "next"
     ],
     "most": 500,
-    "name": "an album's Play: in right after the playing track, all that was to come after it",
+    "name": "a row's tap: in right after the playing track, what was to come after it as it was",
     "start": 0
   },
   {
-    "added": 2,
+    "added": 1,
     "current": 0,
     "expected": {
       "at": 1,
@@ -70,12 +62,16 @@
           "lane": "own"
         },
         {
-          "from": 5,
+          "from": 1,
           "lane": "own"
         },
         {
-          "from": 1,
-          "lane": "next"
+          "from": 2,
+          "lane": "autoplay"
+        },
+        {
+          "from": 3,
+          "lane": "autoplay"
         }
       ]
     },
@@ -86,7 +82,7 @@
       "autoplay"
     ],
     "most": 500,
-    "name": "Autoplay's tail goes: it chooses again from the new album",
+    "name": "Autoplay's tail stays",
     "start": 0
   },
   {
@@ -113,7 +109,7 @@
         },
         {
           "from": 3,
-          "lane": "next"
+          "lane": "own"
         }
       ]
     },
@@ -124,7 +120,7 @@
       "own"
     ],
     "most": 500,
-    "name": "Radio's inserts still to come keep their lane, after the album",
+    "name": "Radio's inserts still to come keep their lane, after it",
     "start": 0
   },
   {
@@ -143,7 +139,7 @@
         },
         {
           "from": 1,
-          "lane": "next"
+          "lane": "own"
         }
       ]
     },
@@ -172,7 +168,7 @@
       "own"
     ],
     "most": 500,
-    "name": "nothing plays: the album alone, from its track",
+    "name": "nothing plays: the tracks alone, from the one asked",
     "start": 1
   },
   {
@@ -205,7 +201,7 @@
       "own"
     ],
     "most": 500,
-    "name": "what was played stays, before the album",
+    "name": "what was played stays, before it",
     "start": 0
   },
   {
@@ -232,7 +228,7 @@
         },
         {
           "from": 3,
-          "lane": "next"
+          "lane": "own"
         }
       ]
     },
@@ -291,6 +287,10 @@
         {
           "from": 3,
           "lane": "own"
+        },
+        {
+          "from": 2,
+          "lane": "autoplay"
         }
       ]
     },
@@ -300,7 +300,40 @@
       "autoplay"
     ],
     "most": 500,
-    "name": "Autoplay's track plays: it stays as played, the rest of its tail goes",
+    "name": "Autoplay's track plays: the rest of its tail stays after it",
+    "start": 0
+  },
+  {
+    "added": 1,
+    "current": 3,
+    "expected": {
+      "at": 3,
+      "order": [
+        {
+          "from": 0,
+          "lane": "own"
+        },
+        {
+          "from": 1,
+          "lane": "own"
+        },
+        {
+          "from": 2,
+          "lane": "own"
+        },
+        {
+          "from": 3,
+          "lane": "own"
+        }
+      ]
+    },
+    "lanes": [
+      "own",
+      "own",
+      "own"
+    ],
+    "most": 500,
+    "name": "a queue that ended: after all it played",
     "start": 0
   }
 ]

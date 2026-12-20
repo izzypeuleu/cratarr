@@ -21,6 +21,7 @@
   import { prefs } from './prefs.svelte';
   import type { ArtistOrderKey } from './generated/ArtistOrderKey';
   import { composersInOrder } from './composers';
+  import { shownLine } from './pageLog';
 
   $effect(() => loadComposers());
   const shown = $derived(composersInOrder((classical.composers ?? []).filter((c) => matchesSearch(c.name, c.sort_name)), prefs.composerOrder, prefs.composerDown));
@@ -52,7 +53,7 @@
 </script>
 
 {#if classical.error && !classical.composers}
-  <p class="why" role="alert">{classical.error}</p>
+  <p class="why" role="alert" {@attach shownLine(classical.error, 'ComposerList')}>{classical.error}</p>
 {:else if !classical.composers}
   <PageLoading />
 {:else if !shown.length}

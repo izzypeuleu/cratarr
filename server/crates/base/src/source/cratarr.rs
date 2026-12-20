@@ -536,8 +536,10 @@ impl Source for CratarrSource {
             let s = self.server()?;
             let ids: Vec<(String, String)> = queue.iter().map(|t| (t.source.clone(), t.id.clone())).collect();
             let want = track.to_string();
+            let current = usize::try_from(p.index).ok();
             let found = blocking(move || {
-                Ok(ids.iter().enumerate().skip(usize::try_from(p.index).unwrap_or(0)).find(|(_, (src, id))| own_id(&s, src, id).as_deref() == Some(want.as_str())).map(|(i, _)| i))
+                let matches: Vec<usize> = ids.iter().enumerate().filter(|(_, (src, id))| own_id(&s, src, id).as_deref() == Some(want.as_str())).map(|(i, _)| i).collect();
+                Ok(tapped(&matches, current))
             })
             .await?;
             let index = found.context("that track is not in the player's queue")?;
@@ -994,9 +996,28 @@ impl Source for CratarrSource {
     }
 }
 
+/// Which of a track's places in the queue a tap by its id means (`matches`, in order; `current` the playing one's): the
+/// nearest ahead, else the playing one, else the last played, which Play On plays again as a new entry (SCENARIOS-PB
+/// PB.11e, PB.14).
+fn tapped(matches: &[usize], current: Option<usize>) -> Option<usize> {
+    let Some(c) = current else { return matches.first().copied() };
+    matches.iter().copied().find(|&i| i > c).or_else(|| matches.iter().copied().find(|&i| i == c)).or_else(|| matches.last().copied())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tap_by_id_means_the_nearest_ahead_then_the_playing_one_then_a_played_one() {
+        // SCENARIOS-PB PB.11e, PB.14: the one ahead wins; only played, the last played, which Play On plays again as a new entry.
+        assert_eq!(tapped(&[0, 2, 5, 7], Some(2)), Some(5), "the nearest ahead");
+        assert_eq!(tapped(&[0, 2], Some(2)), Some(2), "the playing one, again in its place");
+        assert_eq!(tapped(&[0, 1], Some(2)), Some(1), "only played: the last played");
+        assert_eq!(tapped(&[0, 3], Some(4)), Some(3), "a queue that ended");
+        assert_eq!(tapped(&[3], None), Some(3), "nothing playing");
+        assert_eq!(tapped(&[], Some(2)), None, "not in the queue");
+    }
 
     #[test]
     fn libraries_are_the_music_folders_under_the_top_mounts() {

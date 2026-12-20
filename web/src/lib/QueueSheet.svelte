@@ -34,7 +34,7 @@
   import QueuesSheet from './QueuesSheet.svelte';
   import { Reorder } from './reorder.svelte';
   import TrackMenu, { type MenuTrack, type QueuePlace } from './TrackMenu.svelte';
-  import { clearUpcoming, local, jump as localJump, moveUpcoming, removeUpcoming, restoreUpcoming } from './localPlayer.svelte';
+  import { clearUpcoming, local, moveUpcoming, removeUpcoming, restoreUpcoming, tapQueue } from './localPlayer.svelte';
   import MoreMusicSheet, { moreMusicLine, moreMusicParts } from './MoreMusicSheet.svelte';
   import { canPreview, endPreview, preview, startPreview } from './preview.svelte';
   import { hold } from './hold';
@@ -49,7 +49,7 @@
   import { accept, askedOf, askerName, decline, follow, followingNow, loadAsked, playerShown, requestsOffered, waiting } from './following.svelte';
   import { mine } from './mySettings.svelte';
   import { prefs } from './prefs.svelte';
-  import { ACCEPTED_MS, requestsShown, stillComing, withRequests } from './queueRequests';
+  import { ACCEPTED_MS, laneEnd, requestsShown, stillComing, withRequests } from './queueRequests';
   import { lockScroll } from './scrollLock';
 
   /** `screen`: over the whole window, as the other sheets (opened from the mini-player, the owner 2026-10-25: it was
@@ -364,7 +364,7 @@
           <ol class="rows" transition:fade={{ duration: 150, easing: linear }}>
             {#each previous as t, j (t.id + ':' + j)}
               <li>
-                <button class="row" onclick={() => (tick(), localJump(j))} use:longpress={() => rowMenu(asTrack(t, t.source), { list: 'previous', at: j })}>
+                <button class="row" onclick={() => (tick(), tapQueue(j))} use:longpress={() => rowMenu(asTrack(t, t.source), { list: 'previous', at: j })}>
                   {@render heldCover({ source: t.source, id: t.id, album_id: t.album_id, duration_secs: t.duration_secs })}
                   <div><strong>{t.name || '…'}</strong><span>{@render byline(t)}</span></div>
                 </button>
@@ -427,7 +427,7 @@
             <li
               hidden={!matches(t)}
               class:lifted={drag?.from === i}
-              class:lane-end={i > 0 && np.upcoming[i - 1].lane !== t.lane && (np.upcoming[i - 1].lane === 'next' || t.lane === 'radio' || t.lane === 'autoplay')}
+              class:lane-end={i > 0 && laneEnd(np.upcoming[i - 1].lane, t.lane)}
               style:transform={drag ? `translateY(${reorder.offset(i)}px)` : null}
             >
               {#if editable}<SwipeBehind left={REMOVE} />{/if}

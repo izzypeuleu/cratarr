@@ -18,16 +18,18 @@ image.workspace = true
 libc.workspace = true
 lofty.workspace = true
 sha2.workspace = true
+tokio.workspace = true
 tracing.workspace = true
 # SE3: named directly, the re-export chain gone
 cratarr-core.workspace = true
 cratarr-media.workspace = true
 cratarr-store.workspace = true
 cratarr-catalogue.workspace = true
+# What Cratarr may do in a folder (SCENARIOS-WR): Files::rights answers in its words.
+cratarr-domain.workspace = true
 
 [dev-dependencies]
 cratarr-fetchers = { workspace = true, features = ["test-utils"] }
-cratarr-domain.workspace = true
 
 [lints]
 workspace = true

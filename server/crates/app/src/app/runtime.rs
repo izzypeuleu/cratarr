@@ -145,7 +145,8 @@ pub fn proxies_of(list: &[String]) -> std::result::Result<Vec<IpNet>, String> {
 pub const BEAT_THIS_NEVER_FITS: &str = "Beat this! needs more memory than this server has.";
 
 /// Whether Beat this! can never fit in this container (its measured peak for a five-minute track, and the reserve, past the fill:
-/// the pure core's `room` says `Never` whatever runs): its refusal's words, else none.
+/// the pure core's `room` says `Never` whatever runs): its refusal's words, else none. What Settings offers (AN1.2), not a wait:
+/// one past the reserve would wait for ever beside what always runs, so the reserve counts here (issue #12's rule is a wait's).
 pub fn beat_this_refused() -> Option<&'static str> {
     let need = cratarr_domain::pace::need_mb(cratarr_domain::pace::Work::BeatThis, 300, 44_100).unwrap_or(0);
     (cratarr_core::memwatch::room_of(need) == cratarr_domain::pace::Room::Never).then_some(BEAT_THIS_NEVER_FITS)

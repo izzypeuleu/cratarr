@@ -106,6 +106,8 @@ pub fn connect(app: &Arc<App>, follow: Option<String>, acting: &cratarr_core::se
     let mut runs = cratarr_incoming::app::file_runs::subscribe();
     // The library's words as they change, by any way (0.15, decision 0097).
     let mut words = cratarr_base::app::words::subscribe();
+    // The account's favourites as the crates heard them anew (0.19.9): a crate list read while they were not known is read again.
+    let mut crate_favourites = cratarr_playlists::app::playlists::subscribe_favourites();
     // Bandcamp pages whose artist's lookup changed (BCA.6), to every page.
     let mut bandcamp = cratarr_records::app::bandcamp_credit::subscribe();
     // Who the page is signed in as, handed to its channel's task.
@@ -219,6 +221,19 @@ pub fn connect(app: &Arc<App>, follow: Option<String>, acting: &cratarr_core::se
                         Some(m) => out.send(m).await.is_ok(),
                         None => true,
                     },
+                    Err(broadcast::error::RecvError::Closed) => false,
+                },
+                r = crate_favourites.recv() => match r {
+                    Ok(user) if user.as_deref() == account.as_ref().map(AccountId::as_str) => match Message::of("changed", &serde_json::json!({ "area": "crates" })) {
+                        Some(m) => out.send(m).await.is_ok(),
+                        None => true,
+                    },
+                    // Lagged: who was told is not known, so every page reads its crates again.
+                    Err(broadcast::error::RecvError::Lagged(_)) => match Message::of("changed", &serde_json::json!({ "area": "crates" })) {
+                        Some(m) => out.send(m).await.is_ok(),
+                        None => true,
+                    },
+                    Ok(_) => true,
                     Err(broadcast::error::RecvError::Closed) => false,
                 },
                 r = bandcamp.recv() => match r {

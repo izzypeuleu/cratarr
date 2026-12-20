@@ -9,6 +9,8 @@ use anyhow::{Context, Result, bail};
 
 use cratarr_store::catalogue::TRASH_DIR;
 
+use crate::turn::Turn;
+
 /// `rel` must be a plain relative path inside the folder: no `..`, no root, not the trash itself.
 fn checked(rel: &str) -> Result<PathBuf> {
     let p = Path::new(rel);
@@ -33,9 +35,14 @@ pub fn holds(folder: &Path, token: &str) -> bool {
     folder.join(TRASH_DIR).join(token).is_dir()
 }
 
+/// Whether the trash holds the track `token` names (`trash_file`'s: a track replaced went).
+pub fn holds_file(folder: &Path, token: &str) -> bool {
+    folder.join(TRASH_DIR).join(token).is_file()
+}
+
 /// Move `folder/rel` into the trash. Returns the undo token (`token`). Safe to repeat: when it is already in the
 /// trash under this token and gone from its place, that is success.
-pub fn trash(folder: &Path, rel: &str, now_epoch: i64) -> Result<String> {
+pub fn trash(_: &Turn, folder: &Path, rel: &str, now_epoch: i64) -> Result<String> {
     let rel_path = checked(rel)?;
     let src = folder.join(&rel_path);
     let token = token(now_epoch, rel);
@@ -55,7 +62,7 @@ pub fn trash(folder: &Path, rel: &str, now_epoch: i64) -> Result<String> {
 }
 
 /// Put a trashed album back where it was. `token` as returned by `trash`.
-pub fn restore(folder: &Path, token: &str) -> Result<String> {
+pub fn restore(_: &Turn, folder: &Path, token: &str) -> Result<String> {
     let (stamp, rel) = token.split_once('/').context("not an undo token")?;
     if stamp.is_empty() || !stamp.bytes().all(|b| b.is_ascii_digit()) {
         bail!("not an undo token");
@@ -89,7 +96,7 @@ pub fn restore(folder: &Path, token: &str) -> Result<String> {
 
 /// Move one track `folder/rel` into the trash (0.9.8: a track replaced by single-track replacement, or one it added and
 /// Undo takes away); its token, as `trash`'s.
-pub fn trash_file(folder: &Path, rel: &str, now_epoch: i64) -> Result<String> {
+pub fn trash_file(_: &Turn, folder: &Path, rel: &str, now_epoch: i64) -> Result<String> {
     let rel_path = checked(rel)?;
     let src = folder.join(&rel_path);
     let token = token(now_epoch, rel);
@@ -136,7 +143,7 @@ pub fn can_restore_file(folder: &Path, token: &str, leaving: &str) -> Result<()>
 }
 
 /// Put a trashed track back where it was; its path relative to the folder.
-pub fn restore_file(folder: &Path, token: &str) -> Result<String> {
+pub fn restore_file(_: &Turn, folder: &Path, token: &str) -> Result<String> {
     let (rel, src, dest) = trashed_file(folder, token)?;
     if !src.exists() && dest.is_file() {
         return Ok(rel.to_string());
@@ -161,7 +168,7 @@ pub fn restore_file(folder: &Path, token: &str) -> Result<String> {
 }
 
 /// Empty trash older than `keep_days`. Returns how many deletions were removed for good.
-pub fn purge(folder: &Path, now_epoch: i64, keep_days: u32) -> Result<usize> {
+pub fn purge(_: &Turn, folder: &Path, now_epoch: i64, keep_days: u32) -> Result<usize> {
     let trash = folder.join(TRASH_DIR);
     let Ok(entries) = std::fs::read_dir(&trash) else { return Ok(0) };
     let mut gone = 0;
@@ -195,11 +202,11 @@ mod tests {
         let f = tmp();
         std::fs::create_dir_all(f.join("Air/Moon Safari (1998)")).unwrap();
         std::fs::write(f.join("Air/Moon Safari (1998)/01.flac"), b"x").unwrap();
-        let token = trash(&f, "Air/Moon Safari (1998)", 1000).unwrap();
+        let token = trash(&crate::turn::Turn::for_tests(), &f, "Air/Moon Safari (1998)", 1000).unwrap();
         assert_eq!(token, "1000/Air/Moon Safari (1998)");
         assert!(!f.join("Air/Moon Safari (1998)").exists());
         assert!(f.join(".cratarr-trash/1000/Air/Moon Safari (1998)/01.flac").exists());
-        assert_eq!(restore(&f, &token).unwrap(), "Air/Moon Safari (1998)");
+        assert_eq!(restore(&crate::turn::Turn::for_tests(), &f, &token).unwrap(), "Air/Moon Safari (1998)");
         assert!(f.join("Air/Moon Safari (1998)/01.flac").exists());
         assert!(!f.join(".cratarr-trash/1000").exists(), "no empty folders left in the trash");
     }
@@ -208,19 +215,19 @@ mod tests {
     fn nothing_outside_the_folder_or_in_the_trash_can_be_named() {
         let f = tmp();
         for bad in ["", "../etc", "/etc", "a/../../b", ".cratarr-trash/1/x"] {
-            assert!(trash(&f, bad, 1).is_err(), "{bad:?}");
+            assert!(trash(&crate::turn::Turn::for_tests(), &f, bad, 1).is_err(), "{bad:?}");
         }
-        assert!(restore(&f, "abc/x").is_err());
-        assert!(restore(&f, "1/../x").is_err());
+        assert!(restore(&crate::turn::Turn::for_tests(), &f, "abc/x").is_err());
+        assert!(restore(&crate::turn::Turn::for_tests(), &f, "1/../x").is_err());
     }
 
     #[test]
     fn restore_never_overwrites() {
         let f = tmp();
         std::fs::create_dir_all(f.join("A/B")).unwrap();
-        let token = trash(&f, "A/B", 5).unwrap();
+        let token = trash(&crate::turn::Turn::for_tests(), &f, "A/B", 5).unwrap();
         std::fs::create_dir_all(f.join("A/B")).unwrap();
-        assert!(restore(&f, &token).is_err());
+        assert!(restore(&crate::turn::Turn::for_tests(), &f, &token).is_err());
     }
 
     #[test]
@@ -228,10 +235,10 @@ mod tests {
         let f = tmp();
         std::fs::create_dir_all(f.join("Old/X")).unwrap();
         std::fs::create_dir_all(f.join("New/Y")).unwrap();
-        trash(&f, "Old/X", 0).unwrap();
+        trash(&crate::turn::Turn::for_tests(), &f, "Old/X", 0).unwrap();
         let now = 20 * 86_400;
-        trash(&f, "New/Y", now - 86_400).unwrap();
-        assert_eq!(purge(&f, now, 14).unwrap(), 1);
+        trash(&crate::turn::Turn::for_tests(), &f, "New/Y", now - 86_400).unwrap();
+        assert_eq!(purge(&crate::turn::Turn::for_tests(), &f, now, 14).unwrap(), 1);
         assert!(!f.join(".cratarr-trash/0").exists());
         assert!(f.join(format!(".cratarr-trash/{}/New/Y", now - 86_400)).exists());
     }

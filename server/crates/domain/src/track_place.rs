@@ -45,3 +45,35 @@ mod tests {
         }
     }
 }
+
+/// Whether a folder's name is one disc's of a release (X3, MTC-8): "CD1", "CD 2", "Disc 1", "Disk 2 - …". Soulseek's search
+/// reads a candidate's disc folders by it, and the library gathers an untagged record's disc folders by their parent. Pure.
+pub fn is_disc_folder(name: &str) -> bool {
+    let n = name.trim().to_ascii_lowercase();
+    ["cd", "disc", "disk"].iter().any(|p| n.strip_prefix(p).is_some_and(|rest| rest.trim_start().starts_with(|c: char| c.is_ascii_digit())))
+}
+
+/// The folder a record's files gather by when they name no album or no artist (MTC-8): the file's own folder, or, where that is
+/// named for a disc, its parent, so one record's disc folders are one. `rel`: the file's path in its library. Pure.
+pub fn record_folder(rel: &str) -> &str {
+    let dir = rel.rsplit_once('/').map_or("", |(d, _)| d);
+    match dir.rsplit_once('/') {
+        Some((parent, last)) if is_disc_folder(last) => parent,
+        None if is_disc_folder(dir) => "",
+        _ => dir,
+    }
+}
+
+#[cfg(test)]
+mod folder_tests {
+    use super::*;
+
+    #[test]
+    fn a_disc_folder_gathers_by_its_parent() {
+        assert!(is_disc_folder("Disc 1") && is_disc_folder("cd2") && is_disc_folder("Disk 3 - Live") && !is_disc_folder("CDs and more"));
+        assert_eq!(record_folder("Zimerman/Préludes/CD 2/01 Brouillards.flac"), "Zimerman/Préludes");
+        assert_eq!(record_folder("Burgundy Grapes/Lagero (2009)/01 - Intro.mp3"), "Burgundy Grapes/Lagero (2009)");
+        assert_eq!(record_folder("CD 1/01.flac"), "");
+        assert_eq!(record_folder("01.flac"), "");
+    }
+}

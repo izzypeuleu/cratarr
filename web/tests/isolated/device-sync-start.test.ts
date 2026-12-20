@@ -25,6 +25,8 @@ const UNTOLD = ['/api/index/covers/changes?since=5'];
 /** What Cratarr was asked of the library, and what it says at the log to a device that says where it stands. Whether the module came. */
 let asked: string[] = [];
 let moduleFetched = false;
+/** The change log's reads, each as asked. */
+let logAsked: string[] = [];
 let log: Record<string, unknown> = {};
 const every = setInterval;
 g.setInterval = (...args: Parameters<typeof setInterval>) => every(...args).unref();
@@ -35,6 +37,7 @@ globalThis.fetch = (async (input: string) => {
     return new Response(wasm);
   }
   if (url.startsWith('/api/index')) asked.push(url);
+  if (url.startsWith('/api/changes')) logAsked.push(url);
   if (url === '/api/index') return new Response(vector('whole.bin'));
   if (url === '/api/index/sounds') return new Response(vector('sounds.bin'));
   if (url === '/api/index/covers') return new Response(COVERS);
@@ -151,6 +154,17 @@ test('back to the first, its date is there again', async () => {
   assert.equal(indexSync.rev, 5);
   assert.equal(indexSync.covers, 5);
   assert.notEqual(indexSync.at, null);
+  stopLooking();
+});
+
+test('back to an account that keeps its index, the log is asked from where it stands: what moved while it was away', async () => {
+  accountLearnt('bob');
+  await settle();
+  logAsked = [];
+  accountLearnt('ann');
+  await settle();
+  const index = logAsked.map((u) => new URL(u, 'http://page').searchParams.get('index'));
+  assert.ok(index.includes('5'), `her index's rev, 5, said to the log at her sign-in: ${JSON.stringify(logAsked)}`);
   stopLooking();
 });
 

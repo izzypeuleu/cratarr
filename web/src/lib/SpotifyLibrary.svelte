@@ -39,6 +39,8 @@
   import SectionHead from './SectionHead.svelte';
   import { spotifyPasses } from './spotify.svelte';
   import { toast } from './toast.svelte';
+  import { errorWords } from './said';
+  import { shownLine } from './pageLog';
 
   let { view }: { view: SpotifyView } = $props();
 
@@ -47,7 +49,7 @@
   let playlists = $state<SpotifyPlaylist[] | null>(null);
   let artists = $state<SpotifyArtist[] | null>(null);
   let error = $state<string | null>(null);
-  const said = (e: unknown) => (e instanceof Error && e.message ? e.message : 'It could not be read.');
+  const said = (e: unknown) => errorWords(e, 'It could not be read.');
   // Each list read when it shows (again each time: matching and requests move on).
   $effect(() => {
     const v = view;
@@ -187,7 +189,7 @@
 {/snippet}
 
 {#if error}
-  <p class="error" role="alert">{error}</p>
+  <p class="error" role="alert" {@attach shownLine(error, 'SpotifyLibrary')}>{error}</p>
 {:else if shown === null}
   <PageLoading />
 {:else if view === 'spotify-albums' && albumsShown}

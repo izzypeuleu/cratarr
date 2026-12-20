@@ -17,7 +17,7 @@
   import { canHear, hear, thirty, thirtyFailed, stop as stopHearing } from './lib/deezerPreview.svelte';
   import CoverStatus from './lib/CoverStatus.svelte';
   import { markOf } from './lib/requests.svelte';
-  import { cardStanding, requestOpen, standingTone } from './lib/requestState';
+  import { cardStanding, notFetching, requestOpen, standingTone } from './lib/requestState';
   import { when } from './lib/settings/when';
   import { hoursMinutes } from './lib/duration';
   import MenuCards from './lib/MenuCards.svelte';
@@ -25,7 +25,7 @@
   import MenuGroup from './lib/MenuGroup.svelte';
   import MenuSheet from './lib/MenuSheet.svelte';
   import LinkSheet from './lib/LinkSheet.svelte';
-  import { openArtistPage, openNotHad, sayWantFailed } from './lib/albums.svelte';
+  import { openArtistPage, openNotHad, sayWantFailed, sayNotFetching } from './lib/albums.svelte';
   import { cardOpenable, howToOpen } from './lib/openRecord';
   import { handOn } from './lib/handedOn';
   import { albumSubject } from './lib/panel.svelte';
@@ -50,6 +50,7 @@
   import { local, togglePlay } from './lib/localPlayer.svelte';
   import { ON_ITS_WAY } from './lib/requestState';
   import { toast } from './lib/toast.svelte';
+  import { errorWords } from './lib/said';
 
   // Want: a request for everyone who may ask (decision 0070); an administrator's (or Auto-approve) is handed to Lidarr
   // at once.
@@ -66,7 +67,7 @@
         // (with the live channel down it waited for ever, the owner 2026-11-02).
         if (!v.found && !tasks.running(KIND)) void tasks.ask();
       },
-      (e) => (error = e instanceof Error ? e.message : String(e)),
+      (e) => (error = errorWords(e, "Discover couldn't be read.")),
     );
   // Its open (SCENARIOS-LOOKUPS LK.D5), sent as the page opens: what is kept at once, the look it began followed (its task). Its
   // re-reads are the GET, which begins nothing; refused the open (a key that only reads), the GET shows what is kept.
@@ -215,7 +216,7 @@
     try {
       const { request } = await wantDiscover(a.key);
       if (view) view.requests = { ...view.requests, [a.key]: request };
-      if (request.fetched?.startsWith('Not handed over')) toast.show({ text: request.fetched, tone: 'error' });
+      sayNotFetching(request);
     } catch (e) {
       sayWantFailed(e);
     } finally {
@@ -248,10 +249,7 @@
   $effect(() => () => stopHearing());
   // What went wrong with a card's request or its play (the owner, 2026-10-26): its round mark a red "!", the message
   // in a sheet with Try again, never the card's words.
-  const problemOf = (a: DiscoverAlbum) => {
-    const f = view?.requests?.[a.key]?.fetched;
-    return f?.startsWith('Not handed over') ? f : null;
-  };
+  const problemOf = (a: DiscoverAlbum) => notFetching(view?.requests?.[a.key]);
   let problem = $state<{ title: string; text: string; retry: () => void } | null>(null);
   function onproblem(a: DiscoverAlbum, what: 'request' | 'play') {
     const text = what === 'play' ? (bandcampFailed[a.key] ?? thirtyFailed[a.key]) : problemOf(a);

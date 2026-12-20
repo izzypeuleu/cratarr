@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
+use crate::turn::Turn;
+
 /// What was done to an album's folder.
 #[derive(Debug, Default)]
 pub struct Done {
@@ -28,7 +30,7 @@ const AUDIO: [&str; 9] = ["flac", "mp3", "m4a", "ogg", "opus", "wav", "aiff", "a
 
 /// Makes an album's folder hold its cover twice: as a file next to its tracks and inside each of them. Changes
 /// nothing when there is no cover anywhere.
-pub fn complete(dir: &Path) -> Result<Done> {
+pub fn complete(turn: &Turn, dir: &Path) -> Result<Done> {
     let mut done = Done::default();
     let tracks = tracks_under(dir);
     if tracks.is_empty() {
@@ -57,7 +59,7 @@ pub fn complete(dir: &Path) -> Result<Done> {
         if cratarr_media::serve::art::embedded(&t).is_some() {
             continue;
         }
-        match embed(&t, &data, mime) {
+        match embed(turn, &t, &data, mime) {
             Ok(()) => done.embedded.push(t),
             Err(e) => done.left.push((t, format!("{e:#}"))),
         }
@@ -71,23 +73,29 @@ pub fn tracks_of(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// A cover file written (over one of that name): a cover changed by hand.
-pub fn write_file(path: &Path, data: &[u8]) -> Result<()> {
+pub fn write_file(_: &Turn, path: &Path, data: &[u8]) -> Result<()> {
     if path.exists() {
         std::fs::remove_file(path).with_context(|| format!("replacing {}", path.display()))?;
     }
     write_new(path, data)
 }
 
+/// Whether a picture goes inside `track` (`replace`): FLAC and MP3 carry one; any other track is left as it is.
+pub fn carries(track: &Path) -> bool {
+    track.extension().and_then(|x| x.to_str()).is_some_and(|x| matches!(x.to_ascii_lowercase().as_str(), "flac" | "mp3"))
+}
+
 /// The front cover inside each FLAC and MP3 track replaced by this picture (`None`: taken out), the audio untouched
 /// (crate::retag); a cover changed by hand, or that change undone. The tracks left as they were, and why.
-pub fn replace(tracks: &[PathBuf], picture: Option<(&[u8], &str)>) -> Vec<(PathBuf, String)> {
+pub fn replace(turn: &Turn, tracks: &[PathBuf], picture: Option<(&[u8], &str)>) -> Vec<(PathBuf, String)> {
     use lofty::picture::{MimeType, Picture, PictureType};
     let mut left = Vec::new();
     for t in tracks {
-        if !t.extension().and_then(|x| x.to_str()).is_some_and(|x| matches!(x.to_ascii_lowercase().as_str(), "flac" | "mp3")) {
+        if !carries(t) {
             continue;
         }
         let done = crate::retag::rewrite(
+            turn,
             t,
             |tag| {
                 tag.remove_picture_type(PictureType::CoverFront);
@@ -149,9 +157,10 @@ fn write_new(path: &Path, data: &[u8]) -> Result<()> {
 
 /// The picture inside one track, its front cover: through a copy whose audio must be the original's, byte for byte
 /// (crate::retag).
-fn embed(track: &Path, data: &[u8], mime: &str) -> Result<()> {
+fn embed(turn: &Turn, track: &Path, data: &[u8], mime: &str) -> Result<()> {
     use lofty::picture::{MimeType, Picture, PictureType};
     crate::retag::rewrite(
+        turn,
         track,
         |tag| tag.push_picture(Picture::unchecked(data.to_vec()).pic_type(PictureType::CoverFront).mime_type(MimeType::from_str(mime)).build()),
         |copy| {
@@ -200,7 +209,7 @@ mod tests {
         mp3(&two);
         let cover = jpeg(&d.join("cover.jpg"));
         let audio = [audio_of(&std::fs::read(&one).unwrap(), Kind::Flac).unwrap().to_vec(), audio_of(&std::fs::read(&two).unwrap(), Kind::Mp3).unwrap().to_vec()];
-        let done = complete(&d).unwrap();
+        let done = complete(&crate::turn::Turn::for_tests(), &d).unwrap();
         assert!(done.cover_file.is_none(), "the folder had one");
         assert_eq!(done.embedded.len(), 2, "{:?}", done.left);
         for (t, kind, a) in [(&one, Kind::Flac, &audio[0]), (&two, Kind::Mp3, &audio[1])] {
@@ -217,7 +226,7 @@ mod tests {
         }), "the ID3v1 tag kept");
         assert!(!std::fs::read_dir(&d).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().contains(".cratarr-cover")), "no copy left");
         // Done again: nothing more to do.
-        let again = complete(&d).unwrap();
+        let again = complete(&crate::turn::Turn::for_tests(), &d).unwrap();
         assert!(again.embedded.is_empty() && again.cover_file.is_none());
         std::fs::remove_dir_all(&d).ok();
     }
@@ -229,7 +238,7 @@ mod tests {
         let two = d.join("02.mp3");
         mp3(&two);
         let old = jpeg(&d.join("cover.jpg"));
-        complete(&d).unwrap();
+        complete(&crate::turn::Turn::for_tests(), &d).unwrap();
         let audio = audio_of(&std::fs::read(&one).unwrap(), Kind::Flac).unwrap().to_vec();
         let new = {
             let img = image::RgbImage::from_fn(32, 32, |x, _| image::Rgb([x as u8 * 8, 10, 200]));
@@ -238,14 +247,14 @@ mod tests {
             out.into_inner()
         };
         let tracks = tracks_of(&d);
-        assert!(replace(&tracks, Some((&new, "image/jpeg"))).is_empty());
+        assert!(replace(&crate::turn::Turn::for_tests(), &tracks, Some((&new, "image/jpeg"))).is_empty());
         for t in [&one, &two] {
             assert_eq!(cratarr_media::serve::art::embedded(t).unwrap().1, new, "one front cover inside: the new one");
         }
         assert_eq!(audio_of(&std::fs::read(&one).unwrap(), Kind::Flac).unwrap(), audio.as_slice(), "the audio as it was");
-        assert!(replace(&tracks, Some((&old, "image/jpeg"))).is_empty());
+        assert!(replace(&crate::turn::Turn::for_tests(), &tracks, Some((&old, "image/jpeg"))).is_empty());
         assert_eq!(cratarr_media::serve::art::embedded(&one).unwrap().1, old);
-        write_file(&d.join("cover.jpg"), &new).unwrap();
+        write_file(&crate::turn::Turn::for_tests(), &d.join("cover.jpg"), &new).unwrap();
         assert_eq!(std::fs::read(d.join("cover.jpg")).unwrap(), new);
         std::fs::remove_dir_all(&d).ok();
     }
@@ -264,18 +273,18 @@ mod tests {
         let one = flac(&d, "01");
         let (old, new) = (jpeg(&d.join("old.jpg")), b"a new picture".to_vec());
         let back = Picture::unchecked(b"the back".to_vec()).pic_type(PictureType::CoverBack).mime_type(MimeType::Jpeg).build();
-        crate::retag::rewrite(&one, |t| t.push_picture(back), |_| Ok(())).unwrap();
+        crate::retag::rewrite(&crate::turn::Turn::for_tests(), &one, |t| t.push_picture(back), |_| Ok(())).unwrap();
         let tracks = [one.clone()];
         let audio = audio_of(&std::fs::read(&one).unwrap(), Kind::Flac).unwrap().to_vec();
 
-        assert!(replace(&tracks, Some((&old, "image/jpeg"))).is_empty());
-        assert!(replace(&tracks, Some((&new, "image/jpeg"))).is_empty());
+        assert!(replace(&crate::turn::Turn::for_tests(), &tracks, Some((&old, "image/jpeg"))).is_empty());
+        assert!(replace(&crate::turn::Turn::for_tests(), &tracks, Some((&new, "image/jpeg"))).is_empty());
         let mut held = pictures_of(&one);
         held.sort_by_key(|(_, b)| b.len());
         assert_eq!(held, [(PictureType::CoverBack, b"the back".to_vec()), (PictureType::CoverFront, new.clone())], "one front cover, the new one");
         assert_eq!(cratarr_media::serve::art::embedded(&one).unwrap().1, new);
 
-        assert!(replace(&tracks, None).is_empty());
+        assert!(replace(&crate::turn::Turn::for_tests(), &tracks, None).is_empty());
         assert_eq!(pictures_of(&one), [(PictureType::CoverBack, b"the back".to_vec())], "only the front cover goes");
         assert_eq!(audio_of(&std::fs::read(&one).unwrap(), Kind::Flac).unwrap(), audio.as_slice(), "the audio as it was");
         std::fs::remove_dir_all(&d).ok();
@@ -287,8 +296,8 @@ mod tests {
         let d = dir("flac-keeps");
         let one = flac(&d, "01");
         let picture = jpeg(&d.join("cover.jpg"));
-        complete(&d).unwrap();
-        crate::retag::set_bpm(&one, Some(90)).unwrap();
+        complete(&crate::turn::Turn::for_tests(), &d).unwrap();
+        crate::retag::set_bpm(&crate::turn::Turn::for_tests(), &one, Some(90)).unwrap();
         assert_eq!(pictures_of(&one).into_iter().map(|p| p.1).collect::<Vec<_>>(), [picture]);
         std::fs::remove_dir_all(&d).ok();
     }
@@ -298,10 +307,10 @@ mod tests {
         let d = dir("file");
         let one = flac(&d, "01");
         let cover = jpeg(&d.join("cover.jpg"));
-        complete(&d).unwrap();
+        complete(&crate::turn::Turn::for_tests(), &d).unwrap();
         std::fs::remove_file(d.join("cover.jpg")).unwrap();
         let two = flac(&d, "02");
-        let done = complete(&d).unwrap();
+        let done = complete(&crate::turn::Turn::for_tests(), &d).unwrap();
         assert_eq!(done.cover_file.as_deref(), Some(d.join("cover.jpg").as_path()));
         assert_eq!(std::fs::read(d.join("cover.jpg")).unwrap(), cover);
         assert_eq!(done.embedded, vec![two], "the track without one got it too");
@@ -314,12 +323,12 @@ mod tests {
         let d = dir("none");
         let one = flac(&d, "01");
         let before = std::fs::read(&one).unwrap();
-        let done = complete(&d).unwrap();
+        let done = complete(&crate::turn::Turn::for_tests(), &d).unwrap();
         assert!(done.cover_file.is_none() && done.embedded.is_empty() && done.left.is_empty());
         assert_eq!(std::fs::read(&one).unwrap(), before);
         jpeg(&d.join("cover.jpg"));
         std::fs::write(d.join("03.ogg"), b"OggS not really").unwrap();
-        let done = complete(&d).unwrap();
+        let done = complete(&crate::turn::Turn::for_tests(), &d).unwrap();
         assert_eq!(done.embedded, vec![one]);
         assert_eq!(done.left.len(), 1);
         assert!(done.left[0].1.contains("only FLAC and MP3"));

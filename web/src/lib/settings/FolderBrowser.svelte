@@ -6,6 +6,8 @@
   import { keepWhile } from '../keepWhile.svelte';
   import MenuEntry from '../MenuEntry.svelte';
   import MenuSheet from '../MenuSheet.svelte';
+  import { errorWords } from '../said';
+  import { shownLine } from '../pageLog';
 
   let { chosen, choose = 'Add this folder', onadd, onclose }: { chosen: string[]; choose?: string; onadd: (path: string) => void; onclose: () => void } = $props();
 
@@ -31,7 +33,7 @@
       const listing = await browseFolders(path);
       if (mine === asked) at = listing;
     } catch (e) {
-      if (mine === asked) error = e instanceof Error ? e.message : String(e);
+      if (mine === asked) error = errorWords(e, "The folder couldn't be opened.");
     }
     if (mine === asked) waiting = 0;
   }
@@ -80,7 +82,7 @@
         {#if at}<p class="hint">No folders here.</p>{/if}
       {/each}
     {/if}
-    {#if error}<p class="error" role="alert">{error}</p>{/if}
+    {#if error}<p class="error" role="alert" {@attach shownLine(error, 'FolderBrowser')}>{error}</p>{/if}
   </div>
 </MenuSheet>
 

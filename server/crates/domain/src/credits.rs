@@ -782,7 +782,8 @@ pub fn files_list(line: &str, parts: &[String], ids: &[String], title: Option<&s
     }
     // Each name with the id at its place (the files pair them so), but (the owner, 2026-12-08, YIN YIN and Covert Coup): one id is one
     // name's, a second name at an id given already taking none rather than another's id; and the names that fold alike are one
-    // artist (`alike_key`), the first spelling kept, with the id any of them holds.
+    // artist (`alike_key`), the first spelling kept, but the plain one before one in sort form (issue #4, SF2), with the id any of
+    // them holds.
     let mut given: Vec<&str> = Vec::new();
     let mut out: Vec<Entry> = Vec::new();
     for (i, (name, role, phrase)) in names.into_iter().enumerate() {
@@ -791,7 +792,12 @@ pub fn files_list(line: &str, parts: &[String], ids: &[String], title: Option<&s
         let person = id.map(|id| Listed { source: "musicbrainz".into(), id: id.to_string() });
         let key = cratarr_rules::names::alike_key(&name);
         match out.iter_mut().find(|e| !key.is_empty() && cratarr_rules::names::alike_key(&e.name) == key) {
-            Some(first) => first.person = first.person.take().or(person),
+            Some(first) => {
+                first.person = first.person.take().or(person);
+                if cratarr_rules::names::in_sort_form(&first.name) && !cratarr_rules::names::in_sort_form(&name) {
+                    first.name = name;
+                }
+            }
             None => out.push(Entry { person, name, role, phrase }),
         }
     }

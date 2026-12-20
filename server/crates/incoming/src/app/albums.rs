@@ -88,6 +88,22 @@ pub struct LibraryView {
     /// A main library's naming template (Keep and Move rename by the target's); none: the Music naming.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub naming: Option<String>,
+    /// Why Cratarr can't make files in it, where a folder of it says no (SCENARIOS-WR WR22: no move into it is offered).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub cant_add: Option<String>,
+    /// Why Cratarr can't take files from it, where a folder of it says no (WR22: none of its records is moved out).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub cant_remove: Option<String>,
+}
+
+/// What a library's folders refuse (WR22), as the one owner keeps their rights for an offer: never a probe of a folder not tested
+/// (WR3), a fresh yes kept (WR7). Blocking.
+fn refused(folders: &[String]) -> (Option<String>, Option<String>) {
+    let owner = cratarr_core::writability::owner();
+    let rights: Vec<_> = folders.iter().map(|f| owner.rights(std::path::Path::new(f), cratarr_domain::writability::Use::Offer)).collect();
+    cratarr_domain::writability::refusals(&rights)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -167,7 +183,7 @@ pub struct AlbumsView {
 fn own_to_be(a: &Active, id: String, name: String, owner: String, mine: bool) -> LibraryView {
     let used = a.libraries();
     let colour = cratarr_store::settings::colour_among(used.iter().map(|u| (u.id.as_str(), u.kind)).chain([(id.as_str(), LibraryKind::Own)]), &id, None);
-    LibraryView { id, name, kind: LibraryKind::Own, fetcher: None, owner: Some(owner), mine, colour, quality: LibraryKind::Own.quality(), seen: true, seen_why: None, naming: None }
+    LibraryView { id, name, kind: LibraryKind::Own, fetcher: None, owner: Some(owner), mine, colour, quality: LibraryKind::Own.quality(), seen: true, seen_why: None, naming: None, cant_add: None, cant_remove: None }
 }
 
 /// The Library page's one list and the album actions, on the app that hosts them (`IncomingHost`): the app answers its
@@ -239,6 +255,7 @@ impl Albums<'_> {
                                     let seen = placed.is_some_and(|p| !p.folders.is_empty());
                                     let owner = used.iter().find(|u| &u.id == l).and_then(|u| u.owner.clone()).filter(|o| account_on(o));
                                     let mine = owner.is_some() && owner.as_deref() /* I2: incoming next */ == viewer.as_ref().map(AccountId::as_str);
+                                    let (cant_add, cant_remove) = placed.map_or((None, None), |p| refused(&p.folders));
                                     LibraryView {
                                         id: l.clone(),
                                         name: if mine { YOUR_MUSIC.to_string() } else { placed.map_or_else(|| l.clone(), |p| p.name.clone()) },
@@ -251,6 +268,8 @@ impl Albums<'_> {
                                         seen,
                                         seen_why: (!seen).then(|| "Cratarr can't see its files".to_string()),
                                         naming: None,
+                                        cant_add,
+                                        cant_remove,
                                     }
                                 })
                                 .collect();
@@ -398,6 +417,12 @@ fn folder_in(on: &Active, folders: &cratarr_store::catalogue::InUse, library: &s
 
 /// The catalogue folders of own music switched off for its account (it owns none, `Active::libraries`): no Want copies from them
 /// (T5), and no Replace takes a main library's place from them (RY01).
+/// WR24: the folder a write into `folder` is judged by: itself where it is there (`there`), else the nearest folder above it that
+/// is, where the missing ones are made; none where nothing of its path is there. Pure but for `there`.
+fn judged_dir(folder: &std::path::Path, there: impl Fn(&std::path::Path) -> bool) -> Option<std::path::PathBuf> {
+    folder.ancestors().filter(|p| !p.as_os_str().is_empty()).find(|p| there(p)).map(std::path::Path::to_path_buf)
+}
+
 fn own_off(on: &Active, folders: &cratarr_store::catalogue::InUse) -> Vec<i64> {
     on.libraries().into_iter().filter(|u| u.kind == LibraryKind::Own && u.owner.is_none()).filter_map(|u| folder_in(on, folders, &u.id)).collect()
 }
@@ -752,13 +777,13 @@ impl Albums<'_> {
     pub async fn copy_for(&self, account: &str, record: i64, sharing: bool, acting: &cratarr_core::serve::who::Acting) -> WantCopy {
         let source = cratarr_base::source::cratarr::KIND.id;
         let Some(served) = self.served.clone() else { return WantCopy::Failed("Cratarr's own library is not open".into()) };
-        let (own, used, asker, off) = {
+        let (own, own_dir, used, asker, off) = {
             let live = self.library.live();
             let Some(on) = live.iter().find(|x| x.cfg.id == source) else { return WantCopy::Failed("Cratarr's own source is not connected".into()) };
             let Some(own) = on.own_of(account) else { return WantCopy::Nothing };
             let folders = self.library.catalogue().folders();
             // Own music switched off for its account (it owns none, `Active::libraries`) is copied from by no one.
-            (own.clone(), on.used(&own), folder_in(on, &folders, &own), own_off(on, &folders))
+            (own.clone(), on.own_folder_of(account), on.used(&own), folder_in(on, &folders, &own), own_off(on, &folders))
         };
         let id = cratarr_library::ids::record(record);
         let s = served.clone();
@@ -780,8 +805,7 @@ impl Albums<'_> {
         };
         // Below the floor: only a copy that shares its blocks, probed into their own music, or the own-music folder it is made in.
         if sharing {
-            let target = std::path::PathBuf::from(&own);
-            let to = if target.is_dir() { Some(target) } else { target.parent().map(std::path::Path::to_path_buf) };
+            let to = own_dir.as_deref().and_then(|d| judged_dir(d, std::path::Path::is_dir));
             let incoming = self.incoming.clone();
             let shares = match (from, to) {
                 (Some(from), Some(to)) => cratarr_core::run::spawn_blocking(move || incoming.shares(&from, &to)).await.unwrap_or(false),
@@ -789,6 +813,17 @@ impl Albums<'_> {
             };
             if !shares {
                 return WantCopy::NoSpace;
+            }
+        }
+        // WR24: their own folder (its nearest folder there while it is not made yet) must take files, asked of the one owner as an
+        // action; a no says why on the Want's line and in the log (`hand_after`). Its folder by its path: `own` is its library's
+        // id once it is in use.
+        if let Some(dir) = own_dir.as_deref().and_then(|d| judged_dir(d, std::path::Path::is_dir)) {
+            let rights = cratarr_core::run::spawn_blocking(move || cratarr_core::writability::owner().rights(&dir, cratarr_domain::writability::Use::Act)).await;
+            if let Ok(rights) = rights
+                && let Some(why) = cratarr_domain::writability::cannot_create(&rights)
+            {
+                return WantCopy::Failed(format!("Cratarr can't write in your music ({why})"));
             }
         }
         let to = if used {
@@ -988,6 +1023,18 @@ mod tests {
     use cratarr_store::catalogue::identity::Lacks;
 
     /// SCENARIOS-S3 T2: a library's kind as the list sends it is the words it always was, now the settings' kind.
+    /// WR24: a write into own music is judged by its folder where it is there, else by the nearest folder above it that is (the
+    /// missing ones made on the way); never by an empty path, which is no folder.
+    #[test]
+    fn a_copy_into_own_music_is_judged_by_its_nearest_folder_there() {
+        use std::path::{Path, PathBuf};
+        let there = |made: &'static [&'static str]| move |p: &Path| made.iter().any(|m| Path::new(m) == p);
+        assert_eq!(judged_dir(Path::new("/own/ann"), there(&["/", "/own", "/own/ann"])), Some(PathBuf::from("/own/ann")), "made: itself");
+        assert_eq!(judged_dir(Path::new("/own/ann"), there(&["/", "/own"])), Some(PathBuf::from("/own")), "not made: its parent");
+        assert_eq!(judged_dir(Path::new("/own/ann"), there(&["/"])), Some(PathBuf::from("/")), "nor its parent: the nearest there");
+        assert_eq!(judged_dir(Path::new("ann"), there(&[])), None, "nothing of it there: none, never the empty path");
+    }
+
     #[test]
     fn a_librarys_kind_is_written_as_its_word() {
         for k in [LibraryKind::Main, LibraryKind::Incoming, LibraryKind::Own] {

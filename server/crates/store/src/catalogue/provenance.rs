@@ -62,6 +62,10 @@ pub(super) fn placed_for(placed: &HashMap<(i64, String), i64>, files: &[(i64, St
     super::records::expected_of(placed, files).map(|(_, record)| record)
 }
 
+/// A record's file that makes it a record with files for a placement's judgement (P3): neither gone nor in a trash, in a folder in
+/// use or a parked one (`PRESENT_F` without its folder in use).
+const HELD_F: &str = "f.gone_at IS NULL AND f.trashed IS NULL";
+
 /// The judgement of an arrival of `files` (an album's, in its order) placed for `record` (WM.8): its copy, each file to the record's
 /// track it pairs with; or its edition; none where the record is gone, or retired (C50: a retired record is never joined, OQ16).
 /// In the record pass's transaction.
@@ -74,13 +78,13 @@ pub(super) fn judged_in(tx: &Connection, files: &[(i64, String)], release: Optio
         return Ok(None);
     };
     let arrival: Vec<Present> = files.iter().map(|(folder, rel)| present_in(tx, FolderKey::of_row(*folder), rel)).collect::<Result<_>>()?;
-    // The lists that judge (no guess: VR8), and the record's own copies, each a folder's present files of its live tracks.
+    // The lists that judge (no guess: VR8), and the record's own copies, each a folder's files of its live tracks, neither gone nor
+    // in a trash: a parked library's too, as a record whose copy is parked has files (P3), so a download placed for it keeps WM.12.
     let lists: Vec<Vec<RefTrack>> = super::lists::lists_in(tx, record)?.into_iter().filter(|l| !l.guessed && !l.tracks.is_empty()).map(|l| l.tracks).collect();
     let held: Vec<(i64, String, i64, Option<u32>, Option<u32>)> = tx
         .prepare_cached(&format!(
             "SELECT f.folder, f.rel, t.id, t.disc, t.number FROM files f JOIN tracks t ON t.id = f.track
-             WHERE t.record = ?1 AND t.retired_at IS NULL AND {} ORDER BY f.folder, f.rel",
-            super::PRESENT_F
+             WHERE t.record = ?1 AND t.retired_at IS NULL AND {HELD_F} ORDER BY f.folder, f.rel"
         ))?
         .query_map([record], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
         .collect::<rusqlite::Result<_>>()?;

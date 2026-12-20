@@ -11,7 +11,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use cratarr_domain::pace::{Go, Last, Machine, Pace, Room, Why};
+use cratarr_domain::pace::{Go, Last, Machine, Pace, Why};
 use tokio::time::Instant;
 
 /// What the gate says while it holds an item back: why, and until when (epoch s) where the rule gives a time (its pace).
@@ -21,7 +21,7 @@ pub struct Held {
     pub until: Option<i64>,
 }
 
-/// An item whose work never fits in this container (`Room::Never`): nothing waits for it.
+/// An item whose work never fits in this container (`pace::Let::Never`): nothing waits for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Never;
 
@@ -82,6 +82,8 @@ pub fn read(bytes: u64) {
 pub struct Item {
     gate: &'static Gate,
     _turn: tokio::sync::SemaphorePermit<'static>,
+    /// Its place in memory, held until it ends (issue #12: past the reserve, the one place there).
+    _place: Option<crate::memwatch::Place>,
     started: Instant,
     bytes: u64,
     seen: Option<u64>,
@@ -205,25 +207,26 @@ impl Gate {
         }
     }
 
-    /// The machine now for an item whose work needs `need_mb` (none: it decodes nothing, so it always has room).
-    fn machine(&self, need_mb: Option<u64>) -> Result<Machine, Never> {
-        let room = match need_mb.map(crate::memwatch::room_of) {
-            None | Some(Room::Fits) => true,
-            Some(Room::Wait) => false,
-            Some(Room::Never) => return Err(Never),
+    /// The machine now for an item whose wait for memory is `waiting` (none: it decodes nothing, so it always has room), by the one
+    /// rule for every waiting job (issue #12), with its place where it has one.
+    fn machine(&self, waiting: Option<&mut crate::memwatch::Waiting>) -> Result<(Machine, Option<crate::memwatch::Place>), Never> {
+        let (room, place) = match waiting.map(crate::memwatch::Waiting::look) {
+            None => (true, None),
+            Some(Ok(place)) => (place.is_some(), place),
+            Some(Err(crate::memwatch::NeverFits)) => return Err(Never),
         };
-        Ok(Machine { waiting_ms: crate::memwatch::oldest_request().map(|d| d.as_millis() as u64), room })
+        Ok((Machine { waiting_ms: crate::memwatch::oldest_request().map(|d| d.as_millis() as u64), room }, place))
     }
 
     /// The next item's start now, by the rule.
-    fn go(&self, need_mb: Option<u64>) -> Result<Go, Never> {
-        let machine = self.machine(need_mb)?;
+    fn go(&self, waiting: Option<&mut crate::memwatch::Waiting>) -> Result<(Go, Option<crate::memwatch::Place>), Never> {
+        let (machine, place) = self.machine(waiting)?;
         let last = *self.last.lock().unwrap_or_else(|e| e.into_inner());
         let (last, now_ms) = match last {
             Some((bytes, took, ended)) => (Some(Last { bytes, took_ms: took.as_millis() as u64, ended_ms: 0 }), ended.elapsed().as_millis() as u64),
             None => (None, 0),
         };
-        Ok(cratarr_domain::pace::next(&self.pace(), last.as_ref(), now_ms, &machine))
+        Ok((cratarr_domain::pace::next(&self.pace(), last.as_ref(), now_ms, &machine), place))
     }
 
     /// Waits until the pace lets the next background item start, and takes its turn: one item at a time, whoever reads. `held` hears
@@ -252,10 +255,12 @@ impl Gate {
 
     async fn taken(&'static self, need_mb: Option<u64>, held: &(dyn Fn(Option<Held>) + Sync), seen: Option<u64>) -> Result<Item, Never> {
         let mut said: Option<Held> = None;
+        // Its wait for memory begun with its first look, kept across them (issue #12: past its most it may go without the reserve).
+        let mut waiting = need_mb.map(crate::memwatch::Waiting::begun);
         loop {
             let turn = self.one.acquire().await.expect("the gate is never closed");
-            match self.go(need_mb)? {
-                Go::Now => {
+            match self.go(waiting.as_mut())? {
+                (Go::Now, place) => {
                     if said.is_some() {
                         held(None);
                     } else if let Some(id) = seen {
@@ -264,9 +269,9 @@ impl Gate {
                     }
                     #[cfg(any(test, feature = "test-utils"))]
                     self.starts.lock().unwrap_or_else(|e| e.into_inner()).push(Instant::now());
-                    return Ok(Item { gate: self, _turn: turn, started: Instant::now(), bytes: 0, seen });
+                    return Ok(Item { gate: self, _turn: turn, _place: place, started: Instant::now(), bytes: 0, seen });
                 }
-                Go::After { ms, why } => {
+                (Go::After { ms, why }, _) => {
                     drop(turn);
                     let until = (why == Why::Pace).then(|| epoch() + ms.div_ceil(1_000) as i64);
                     let h = Held { why, until };

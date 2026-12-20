@@ -9,6 +9,7 @@
   import Notice from './Notice.svelte';
   import ConfirmSheet from './settings/ConfirmSheet.svelte';
   import { toast } from './toast.svelte';
+  import { errorWords } from './said';
 
   let { track, title, ongone }: { track: string; title: string; ongone: () => void } = $props();
 
@@ -26,7 +27,7 @@
       error = null;
     } catch (e) {
       found = null;
-      error = e instanceof Error ? e.message : "The library couldn't be searched.";
+      error = errorWords(e, "The library couldn't be searched.");
     } finally {
       busy = false;
     }
