@@ -24,6 +24,7 @@
 use cratarr_domain::ids::ArtistId;
 use cratarr_domain::ids::AccountId;
 use cratarr_domain::ids::AlbumKey;
+use cratarr_domain::ids::FolderKey;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -81,7 +82,8 @@ const DISCOGRAPHY_RETRY_SECS: i64 = 20 * 60;
 const FAILURES_IN_A_ROW: usize = 5;
 /// MusicBrainz's "Various Artists": no discography of its own.
 pub(crate) const VARIOUS_ARTISTS: &str = "89ad4ac3-39f7-470e-963a-56509c546377";
-/// Of the account's own most played artists (Cratarr's plays), how many seed Last.fm's artists like them.
+/// Of the account's own artists — the ones it plays most, then those its library holds most of — how many seed Last.fm's
+/// artists like them; only what is short of these is topped up from ListenBrainz's top artists, never past it.
 const OWN_SEEDS: usize = 25;
 /// The masonry's artists (0.9.2; the owner: more tiles should come from the related artists): of each seed
 /// (`app::around`, 0.9.7), this many of its related artists new to the library, an album each; sixteen run a group past
@@ -712,12 +714,14 @@ fn group_listings(groups: Vec<Group>) -> Vec<cratarr_store::catalogue::records::
         .collect()
 }
 
-/// An artist the library has, with how much the account plays them.
+/// An artist the library has, with how much the account plays them and how many of their albums it holds: `albums` settles
+/// the order of the seeds the plays leave short (`similar_seeds`), the fullest artist first.
 #[derive(Debug, Clone)]
 pub struct OwnArtist {
     pub name: String,
     pub mbid: Option<String>,
     pub plays: u32,
+    pub albums: u32,
 }
 
 /// Today as MusicBrainz writes dates (UTC).
@@ -1079,18 +1083,35 @@ pub async fn from_related(serve: &Arc<cratarr_served::serve::Serve>, seeds: &[(S
     out
 }
 
-/// The seeds of the artists like the account's (SCENARIOS-LF LF.5): its most played library artists by their MusicBrainz ids
-/// (`OWN_SEEDS`, the most played first; one never played or without an id is none), then the ListenBrainz user's top artists
-/// (`theirs`) not among them, each once by id.
+/// The seeds of the artists like the account's (SCENARIOS-LF LF.5), its own taste first and another service's only where its
+/// own cannot fill them: the account's library artists with a MusicBrainz id, the ones it plays most first and then those it
+/// holds most of, up to `OWN_SEEDS` — one never played is a seed by the albums held, one without an id is none. Only where
+/// those are short of `OWN_SEEDS` does the ListenBrainz user's top artists (`theirs`) top the list up, each once by id, and
+/// never past `OWN_SEEDS`: another service's taste fills the gaps the account's own leaves, and neither outnumbers nor
+/// outranks it (the owner, 2026-12-20: "niet de pop kant want die is van Ilse. Ik wil dat mijn kanten gevolgd worden").
 pub fn similar_seeds(artists: &[OwnArtist], theirs: &[(String, String)]) -> Vec<(String, String)> {
-    let mut played: Vec<&OwnArtist> = artists.iter().filter(|a| a.plays > 0 && a.mbid.is_some()).collect();
-    played.sort_by(|a, b| b.plays.cmp(&a.plays));
+    // Its own first: the most played, then the fullest library, then by name, so the list never turns on the order artists
+    // came in. `artists` is its own library's (`own`), so every one of them is held.
+    let mut held: Vec<&OwnArtist> = artists.iter().filter(|a| a.mbid.is_some()).collect();
+    held.sort_by(|a, b| b.plays.cmp(&a.plays).then_with(|| b.albums.cmp(&a.albums)).then_with(|| a.name.cmp(&b.name)));
     let mut out: Vec<(String, String)> = Vec::new();
-    let own = played.into_iter().take(OWN_SEEDS).filter_map(|a| Some((a.name.clone(), a.mbid.clone()?)));
-    for (name, mbid) in own.chain(theirs.iter().cloned()) {
+    for a in held {
+        if out.len() >= OWN_SEEDS {
+            break;
+        }
+        let Some(mbid) = a.mbid.as_deref().map(str::to_ascii_lowercase) else { continue };
+        if !out.iter().any(|(_, m)| *m == mbid) {
+            out.push((a.name.clone(), mbid));
+        }
+    }
+    // Another service's only here: what its own taste is short of, never above it, never past the cap.
+    for (name, mbid) in theirs {
+        if out.len() >= OWN_SEEDS {
+            break;
+        }
         let mbid = mbid.to_ascii_lowercase();
         if !out.iter().any(|(_, m)| *m == mbid) {
-            out.push((name, mbid));
+            out.push((name.clone(), mbid));
         }
     }
     out
@@ -2175,21 +2196,59 @@ fn artist_plays(ud: &cratarr_store::userdata::UserData, account: &str) -> Result
     Ok(ud.used(&AccountId::from_raw(account) /* I2: records next */, cratarr_store::userdata::Kind::Artist)?.into_iter().map(|(id, x)| (id, x.own_count)).collect())
 }
 
+/// The catalogue folders whose albums are `account`'s own taste: the main libraries' (the household's, every account's) and
+/// its own music's — the own-music folder's subfolder named after it (0101 point 9), read as `Active::libraries` reads it.
+/// Another account's own music is not the account's taste, nor is Incoming's: music on its way is not heard yet. No kinds
+/// known (a library nothing has built): none counted, and every album kept (`mine`).
+fn shelves_of(kinds: &[(i64, cratarr_store::settings::LibraryKind)], roots: &[(FolderKey, String)], own_music: Option<&Path>, account: &str) -> HashSet<i64> {
+    use cratarr_store::settings::LibraryKind;
+    // The own-music folder as a path, without a trailing slash: its subfolders' parent, compared as one.
+    let own = own_music.map(|o| Path::new(o.to_string_lossy().trim_end_matches('/')).to_path_buf());
+    let mut out = HashSet::new();
+    for (folder, kind) in kinds {
+        let mine = match kind {
+            LibraryKind::Main => true,
+            LibraryKind::Incoming => false,
+            // Its folder's name is the account's, its path's parent the own-music folder's (`Active::libraries`).
+            LibraryKind::Own => {
+                let at = roots.iter().find(|(f, _)| f.number() == *folder).map(|(_, p)| Path::new(p.trim_end_matches('/')));
+                at.is_some_and(|p| p.parent() == own.as_deref() && p.file_name().is_some_and(|n| n.to_string_lossy() == account))
+            }
+        };
+        if mine {
+            out.insert(*folder);
+        }
+    }
+    out
+}
+
+/// Whether an album, by the catalogue folders its copies lie in, is the account's own taste (`shelves_of`): one in a counted
+/// folder. One with no copy row counts, as the library holds it and nothing says whose it is; so does every album where the
+/// libraries' kinds are unknown (an empty `shelves`), as Discover counted them all before.
+fn mine(copies: &[i64], shelves: &HashSet<i64>) -> bool {
+    shelves.is_empty() || copies.is_empty() || copies.iter().any(|f| shelves.contains(f))
+}
+
 /// The library's artists, the account's most played first (its own plays, 0064, `artist_plays`), and what the library
-/// has.
+/// has. Only the account's own taste is gathered: the household's music's albums and its own music's (`shelves_of`), never
+/// another account's own music's nor Incoming's — those are theirs or still arriving, and neither seeds its Discover nor
+/// is one of the gaps it is shown (the owner, 2026-12-20: "die is van Ilse").
 pub async fn own(serve: &Arc<cratarr_served::serve::Serve>, cat: Arc<cratarr_store::catalogue::Catalogue>, account: &str) -> Result<(Have, Vec<OwnArtist>)> {
     let dir = serve.data_dir.clone().context("Discover needs Cratarr's data folder")?;
     let (lib, ud, a, s) = (serve.library.clone(), serve.userdata.clone(), account.to_string(), serve.clone());
     cratarr_core::run::spawn_blocking(move || -> Result<(Have, Vec<OwnArtist>)> {
-        let rows = lib.artist_albums()?;
+        let shelves = shelves_of(&lib.kinds(), &lib.roots(), s.own_music().as_deref(), &a);
+        let rows: Vec<_> = lib.artist_albums()?.into_iter().filter(|r| mine(&r.4, &shelves)).collect();
         let plays = artist_plays(&ud, &a)?;
         let mut by_id: HashMap<&str, OwnArtist> = HashMap::new();
         for (id, name, mbid, _, _, _) in &rows {
-            by_id.entry(id.as_str()).or_insert_with(|| OwnArtist {
+            let held = by_id.entry(id.as_str()).or_insert_with(|| OwnArtist {
                 name: name.clone(),
                 mbid: mbid.clone().filter(|m| !m.is_empty() && m != VARIOUS_ARTISTS),
                 plays: plays.get(id).copied().unwrap_or(0),
+                albums: 0,
             });
+            held.albums += 1;
         }
         let mut artists: Vec<OwnArtist> = by_id.into_values().collect();
         artists.sort_by(|x, y| y.plays.cmp(&x.plays).then_with(|| x.name.cmp(&y.name)));
@@ -5066,23 +5125,93 @@ mod tests {
     }
 
     /// SCENARIOS-LF LF.5: the artists like the account's come from ListenBrainz's similar artists (`from_related`, judged by id),
-    /// seeded by the most played library artists by their MusicBrainz ids, then the ListenBrainz user's top artists not among them.
+    /// seeded by the account's own first — its most played library artists by their MusicBrainz ids, then those it holds but
+    /// has not played — and only where those are short, the ListenBrainz user's top artists.
     #[test]
     fn similar_artists_come_from_listenbrainz_by_id() {
-        let own = |name: &str, mbid: Option<&str>, plays: u32| OwnArtist { name: name.into(), mbid: mbid.map(Into::into), plays };
+        let own = |name: &str, mbid: Option<&str>, plays: u32| OwnArtist { name: name.into(), mbid: mbid.map(Into::into), plays, albums: 1 };
         let artists = vec![
             own("Less", Some("m-less"), 3),
-            own("Unplayed", Some("m-unplayed"), 0),
+            own("Held", Some("m-held"), 0),
             own("No id", None, 50),
             own("Most", Some("m-most"), 9),
         ];
         let theirs = vec![("Most".to_string(), "M-MOST".to_string()), ("Theirs".to_string(), "m-theirs".to_string())];
         let pair = |n: &str, m: &str| (n.to_string(), m.to_string());
-        assert_eq!(similar_seeds(&artists, &theirs), [pair("Most", "m-most"), pair("Less", "m-less"), pair("Theirs", "m-theirs")]);
+        assert_eq!(
+            similar_seeds(&artists, &theirs),
+            [pair("Most", "m-most"), pair("Less", "m-less"), pair("Held", "m-held"), pair("Theirs", "m-theirs")],
+            "the account's own, played or held, then ListenBrainz's, once, lower case"
+        );
         let many: Vec<OwnArtist> = (0..OWN_SEEDS + 5).map(|i| own(&format!("A{i}"), Some(&format!("m{i}")), 100 - i as u32)).collect();
         assert_eq!(similar_seeds(&many, &[]).len(), OWN_SEEDS);
         let look = cratarr_test_utils::code::production(include_str!("discover.rs"));
         assert_eq!(look.matches(["from_related(serve, &similar", "_seeds("].concat().as_str()).count(), 1, "the look asks it");
+    }
+
+    /// The owner's complaint (2026-12-20: "niet de pop kant want die is van Ilse. Ik wil dat mijn kanten gevolgd worden"):
+    /// Discover followed the pop history of a stale ListenBrainz account past the techno it plays. The account's own seeds
+    /// fill the list and only what it is short of is topped up, so a pop-heavy `theirs` neither outnumbers nor outranks them,
+    /// and once the account has `OWN_SEEDS` of its own, none of `theirs` is a seed at all.
+    #[test]
+    fn a_pop_heavy_listenbrainz_history_no_longer_outnumbers_the_accounts_own() {
+        let own = |name: &str, mbid: &str, plays: u32, albums: u32| OwnArtist { name: name.into(), mbid: Some(mbid.into()), plays, albums };
+        // The account's own: forty techno artists, five played most of all.
+        let mut artists: Vec<OwnArtist> = (0..40).map(|i| own(&format!("Techno {i:02}"), &format!("m-tech-{i:02}"), (200 - i) as u32, 3)).collect();
+        let pop: Vec<(String, String)> = (0..30).map(|i| (format!("Pop {i:02}"), format!("m-pop-{i:02}"))).collect();
+
+        let seeds = similar_seeds(&artists, &pop);
+        assert_eq!(seeds.len(), OWN_SEEDS, "never more than the cap, whatever ListenBrainz answers");
+        assert_eq!(seeds[0], ("Techno 00".to_string(), "m-tech-00".to_string()), "the most played first");
+        assert!(seeds.iter().all(|(_, m)| m.starts_with("m-tech-")), "the account's own alone fill it: its pop history is no seed at all: {seeds:?}");
+
+        // The day its own taste is short: its own first, then ListenBrainz's, to the cap and no further.
+        artists.truncate(5);
+        let seeds = similar_seeds(&artists, &pop);
+        assert_eq!(seeds.len(), OWN_SEEDS, "the pop history tops it up, never past the cap");
+        assert!(seeds[..5].iter().all(|(_, m)| m.starts_with("m-tech-")), "the account's own five first: {seeds:?}");
+        assert!(seeds[5..].iter().all(|(_, m)| m.starts_with("m-pop-")), "ListenBrainz's fill in below them, never above");
+    }
+
+    /// The account's own seeds where it has played few of its artists: the artists its own library holds, with a MusicBrainz
+    /// id, fill the rest — the fullest library first — and no artist it does not hold is invented to fill the list.
+    #[test]
+    fn the_accounts_own_library_fills_the_seeds_its_plays_leave_short() {
+        // Its own plays are techno, and only some of those artists have an id.
+        let own = |name: &str, mbid: Option<&str>, plays: u32, albums: u32| OwnArtist { name: name.into(), mbid: mbid.map(Into::into), plays, albums };
+        let artists = vec![
+            own("Alarico", Some("m-alarico"), 14, 2),
+            own("Temudo", Some("m-temudo"), 14, 1),
+            own("Audio Werner", Some("m-werner"), 0, 4),
+            own("DVS1", Some("m-dvs1"), 0, 9),
+            own("Will & Ink", None, 0, 12),
+            own("No id played", None, 20, 1),
+        ];
+        let pair = |n: &str, m: &str| (n.to_string(), m.to_string());
+        assert_eq!(
+            similar_seeds(&artists, &[]),
+            [pair("Alarico", "m-alarico"), pair("Temudo", "m-temudo"), pair("DVS1", "m-dvs1"), pair("Audio Werner", "m-werner")],
+            "the played first, then the library's fullest; one with no id is no seed, whatever it holds or plays"
+        );
+        assert_eq!(similar_seeds(&artists[..2], &[]).len(), 2, "nothing invented to fill the rest: only artists the account holds");
+    }
+
+    /// The owner's complaint's other half ("die is van Ilse"): the household's music and the account's own music are what its
+    /// Discover follows; another account's own music and Incoming's are not.
+    #[test]
+    fn another_persons_own_music_is_not_the_accounts_own_taste() {
+        use cratarr_store::settings::LibraryKind::{Incoming, Main, Own};
+        // The household's, Incoming, Ilse's own, and Ismael's.
+        let kinds = [(0, Main), (1, Incoming), (2, Own), (3, Own)];
+        let roots = [(0, "/music"), (1, "/incoming"), (2, "/music-ilse/ilse"), (3, "/music-ilse/Ismael")].map(|(f, p)| (FolderKey::of_row(f), p.to_string()));
+        let shelves = shelves_of(&kinds, &roots, Some(Path::new("/music-ilse")), "Ismael");
+        assert_eq!(shelves, [0, 3].into(), "the household's and its own music's");
+        assert!(mine(&[0], &shelves), "in the household's music: everyone's");
+        assert!(mine(&[3, 2], &shelves), "also in its own: the account's");
+        assert!(!mine(&[2], &shelves), "only in Ilse's own music: not Ismael's");
+        assert!(!mine(&[1], &shelves), "only in Incoming: not heard yet");
+        assert!(mine(&[], &shelves), "no copy row to say otherwise: kept, as the library holds it");
+        assert!(mine(&[2], &HashSet::new()), "kinds unknown: nothing left out, as before");
     }
 
     /// LF.5: a ListenBrainz user's top artists read by their MusicBrainz ids; one without an id is no seed.
@@ -5665,7 +5794,7 @@ mod tests {
         cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
         let serve = cratarr_served::serve::Serve::open(None, cratarr_domain::list_values::Rules::default(), &|_| None).unwrap();
         let mbid = |i: usize| format!("00000000-0000-4000-8000-{i:012}");
-        let artists: Vec<OwnArtist> = (0..DISCOGRAPHIES_PER_LOOK + 50).map(|i| OwnArtist { name: format!("A{i:03}"), mbid: Some(mbid(i)), plays: (DISCOGRAPHIES_PER_LOOK + 50 - i) as u32 }).collect();
+        let artists: Vec<OwnArtist> = (0..DISCOGRAPHIES_PER_LOOK + 50).map(|i| OwnArtist { name: format!("A{i:03}"), mbid: Some(mbid(i)), plays: (DISCOGRAPHIES_PER_LOOK + 50 - i) as u32, albums: 1 }).collect();
         let steps = Arc::new(std::sync::Mutex::new(Vec::new()));
         let seen = steps.clone();
         let progress = move |name: &str, done: u64, total: Option<u64>| {
@@ -5725,7 +5854,7 @@ mod tests {
         let stand = failing_musicbrainz().await;
         let serve = cratarr_served::serve::Serve::open(None, cratarr_domain::list_values::Rules::default(), &|_| None).unwrap();
         let mbid = |i: usize| format!("00000000-0000-4000-8000-{i:012}");
-        let artists: Vec<OwnArtist> = (0..3).map(|i| OwnArtist { name: format!("A{i:03}"), mbid: Some(mbid(i)), plays: (3 - i) as u32 }).collect();
+        let artists: Vec<OwnArtist> = (0..3).map(|i| OwnArtist { name: format!("A{i:03}"), mbid: Some(mbid(i)), plays: (3 - i) as u32, albums: 1 }).collect();
         let none = |_: &str, _: u64, _: Option<u64>| {};
         let by = cratarr_outside::app::outside::By::background_for_tests();
         let first = from_discographies(&serve, &artists, &none, by.clone()).await.unwrap();
@@ -5760,7 +5889,7 @@ mod tests {
         let stand = failing_musicbrainz().await;
         let serve = cratarr_served::serve::Serve::open(None, cratarr_domain::list_values::Rules::default(), &|_| None).unwrap();
         let mbid = |i: usize| format!("00000000-0000-4000-8000-{i:012}");
-        let artists: Vec<OwnArtist> = (0..DISCOGRAPHIES_PER_LOOK).map(|i| OwnArtist { name: format!("A{i:03}"), mbid: Some(mbid(i)), plays: (DISCOGRAPHIES_PER_LOOK - i) as u32 }).collect();
+        let artists: Vec<OwnArtist> = (0..DISCOGRAPHIES_PER_LOOK).map(|i| OwnArtist { name: format!("A{i:03}"), mbid: Some(mbid(i)), plays: (DISCOGRAPHIES_PER_LOOK - i) as u32, albums: 1 }).collect();
         let none = |_: &str, _: u64, _: Option<u64>| {};
         let by = cratarr_outside::app::outside::By::background_for_tests();
         let first = from_discographies(&serve, &artists, &none, by.clone()).await.unwrap();
