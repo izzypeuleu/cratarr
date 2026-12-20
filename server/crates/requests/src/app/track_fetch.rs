@@ -260,10 +260,10 @@ pub async fn open_release(sk: &Arc<crate::app::soulseek::Soulseek>, served: &Arc
     cratarr_runner::runner().follow(RELEASE_KIND, album, account).map(ReleaseOpened::Reading).context("The task went missing.")
 }
 
-/// A release as MusicBrainz gives it, with its recordings and their credits: on MusicBrainz's turn, at its web service (a test's
-/// App's fake where it has one, G4).
+/// A release as MusicBrainz gives it, with its recordings and their credits, and its release group, which MusicBrainz gives only
+/// when asked (#2): on MusicBrainz's turn, at its web service (a test's App's fake where it has one, G4).
 async fn read_release(id: String, by: cratarr_outside::app::outside::By) -> Result<Value> {
-    Ok(cratarr_outside::app::musicbrainz::get(format!("{}/release/{id}?inc=recordings+artist-credits&fmt=json", cratarr_records::app::discover::mb_ws(&by)), by).await?.error_for_status()?.json().await?)
+    Ok(cratarr_outside::app::musicbrainz::get(format!("{}/release/{id}?inc=recordings+artist-credits+release-groups&fmt=json", cratarr_records::app::discover::mb_ws(&by)), by).await?.error_for_status()?.json().await?)
 }
 
 /// Tests: the releases kept so far forgotten (an open reads its release again).
@@ -502,6 +502,17 @@ where
 {
     let (wanted, c) = chosen(sk, search, candidate)?;
     fetching(sk, wanted, c, slskd, folder, staging, gate, acting).await
+}
+
+/// Tests elsewhere: a fetch of `track` for `album` (in place of the track `replace` where it is a better copy) that passed its check,
+/// its file staged at `staged`, as a finished fetch leaves one to Add; its id.
+#[cfg(any(test, feature = "test-utils"))]
+pub fn passed_for_tests(sk: &Arc<crate::app::soulseek::Soulseek>, album: &str, track: ReleaseTrack, replace: Option<String>, staged: PathBuf) -> String {
+    let id = new_id();
+    let wanted = Wanted { album: album.into(), track, replace };
+    let view = FetchView { state: Fetching::Passed, percent: 100.0, why: None, score: Some(1.0), failure: None };
+    jobs(sk, |j| j.fetches.insert(id.clone(), FetchJob { wanted, view, staged: Some(staged), candidate: None, asked_by: None }));
+    id
 }
 
 /// A search's candidate, and what the search was for.
@@ -831,7 +842,9 @@ pub async fn gate_track(sk: &Arc<crate::app::soulseek::Soulseek>, file: &Path, t
 }
 
 /// Soulseek's gate for a file, as [`gate_track_with`], with the notes its sound was heard to have (`Findings::notes()`: clipping,
-/// clicks, a pop at the very end), which pass it and show on its arrival (SK6.3), `lookup` asked what AcoustID knows of it.
+/// clicks, a pop at the very end), which pass it and show on its arrival (SK6.3), `lookup` asked what AcoustID knows of it. Read
+/// inside the check's turn at the background pace, which gave it room for a check (`check_while_as`): no second wait for room (one
+/// place past the reserve, issue #12; 2026-12-20's stall, where the second wait never ended and held the pace's one turn).
 pub(super) async fn gate_track_noted<F, Fut, A, AF>(file: &Path, track: &ReleaseTrack, lookup: F, ask: A) -> Result<(f32, Option<String>)>
 where
     F: FnOnce(cratarr_outside::acoustid::Print) -> Fut,
@@ -839,7 +852,7 @@ where
     A: FnOnce(String) -> AF,
     AF: std::future::Future<Output = Result<bool>>,
 {
-    let print = printed(file).await?;
+    let print = heard(file).await?;
     let heard = print.flaws.notes();
     // What its sound was heard to have, and how AcoustID's word was taken (a twin, a recording with no fingerprints: SKR1.3, SKR1.5).
     let (score, judged_as) = judged(print, track, refused_for_soulseek, lookup, ask).await?;
@@ -946,14 +959,28 @@ async fn paced_print(gate: &'static cratarr_core::run::pace::Gate, file: &Path) 
         tracing::warn!(target: "library", file = %file.display(), "{why}");
         bail!(why);
     };
-    item.counting(printed(file)).await
+    // The gate's turn gave it room for the check's figure: no second wait (one place past the reserve, issue #12).
+    item.counting(heard(file)).await
 }
 
 /// The file decoded whole and heard (`acoustid::print`), off the runtime's threads, once there is room for a decode
 /// (`memwatch::room`, CU15.1). A file that cannot be heard (gone, unreadable, not sound) is the file's fault (`Unfit`: TN.1's File).
+/// The tests' gate's (`gate_track_with`): Soulseek's check reads inside a turn that holds its room (`gate_track_noted`).
+#[cfg(any(test, feature = "test-utils"))]
 async fn printed(file: &Path) -> Result<cratarr_outside::acoustid::Print> {
-    // Room by the check's own figure (SCENARIOS-AN1 AN1.2), for an hour of sound: a check's file is not in the catalogue yet.
-    cratarr_core::memwatch::wait_for_room_of(cratarr_domain::pace::need_mb(cratarr_domain::pace::Work::Check, 3_600, 44_100).unwrap_or(0)).await;
+    // Room by the check's own figure (SCENARIOS-AN1 AN1.2), for an hour of sound: a check's file is not in the catalogue yet. By the
+    // one rule for every waiting job (issue #12); its place held until it is heard.
+    let need = cratarr_domain::pace::need_mb(cratarr_domain::pace::Work::Check, 3_600, 44_100).unwrap_or(0);
+    let Ok(_place) = cratarr_core::memwatch::wait_for_room_of(need).await else {
+        let why = "Its check never fits in this container's memory";
+        tracing::warn!(target: "library", file = %file.display(), "{why}");
+        bail!(why);
+    };
+    heard(file).await
+}
+
+/// The file decoded whole and heard, with its room already had (`printed`, or a paced item's turn).
+async fn heard(file: &Path) -> Result<cratarr_outside::acoustid::Print> {
     let f = file.to_path_buf();
     // Its bytes counted at the reader, for the background item it is part of, where it is one (a Soulseek check: SCENARIOS-AN1).
     let (print, bytes) = cratarr_core::run::spawn_blocking(move || cratarr_media::analysis::reads::counted(|| cratarr_outside::acoustid::print(&f))).await?;
@@ -1302,9 +1329,15 @@ struct Added {
     /// The replaced file's track, handed to the new one and back by Undo (0101 point 11).
     #[serde(default)]
     track: Option<i64>,
+    /// The new track's print as placed (`journal::print`; placed untouched, WM.23, it is the print of the file it is made from): its
+    /// Undo takes out only that file (decision 0092). None in an Undo kept before the print was: that one takes out what is there,
+    /// into the trash.
+    #[serde(default)]
+    wrote: Option<String>,
 }
 
-/// Where a placed track's Undo is kept, in the server `s`'s data folder.
+/// Where the Undo of the track fetch `id` placed is kept, in the server `s`'s data folder: under the fetch's own name, so that a
+/// second Add of it finds what the first kept.
 fn undo_file_in(s: &cratarr_served::serve::Serve, id: &str) -> Result<PathBuf> {
     let data = s.data_dir.clone().context("Cratarr's data folder is needed")?;
     Ok(Path::new(&data).join("track-fetch-undo").join(format!("{id}.json")))
@@ -1323,7 +1356,10 @@ pub async fn add_with<H: RequestsHost>(app: &Arc<H>, fetch: &str, also: Option<c
     add_on(app.clone(), fetch, also, acting, by).await
 }
 
-/// [`add`], on its host.
+/// [`add`], on its host. Planned first, nothing written: the run is kept with what it will write before the album changes
+/// (decision 0092: "in before its first file"), then the plan placed (`TrackPlan::write`). Its Undo is kept under the fetch's own
+/// name: a second Add of the fetch, as the bulk intake's next turn or a second tap makes it after a stop, takes up the run the
+/// first left and writes nothing again (DS5; the owner, 2026-12-16, by question: "Adopt the run").
 async fn add_on(app: Arc<dyn RequestsHost>, fetch: &str, also: Option<cratarr_store::intake::Also>, acting: &cratarr_core::serve::who::Acting, by: cratarr_core::run::job::Builder) -> Result<cratarr_base::app::file_runs_base::Status> {
     // Its own handle: the host goes to `made`, which takes it.
     let sk = &app.soulseek().clone();
@@ -1334,32 +1370,37 @@ async fn add_on(app: Arc<dyn RequestsHost>, fetch: &str, also: Option<cratarr_st
     .context("That track has not passed the check")?;
     let staged = staged.context("That track is not staged")?;
     let s = served(sk)?;
-    let status = app.made(Box::new(move || {
-        let (_, artist, title) = s.library.album_names(&wanted.album)?.context("No such album in Cratarr's own library")?;
-        let replaced = match &wanted.replace {
-            Some(id) => cratarr_base::app::renumber_base::tracks_of_in(&s, &wanted.album)?.0.into_iter().find(|t| &t.id == id).map(|t| t.title),
-            None => None,
-        };
-        let (dest, undo) = place_track(&s, &wanted, &staged, by)?;
-        let what = if wanted.replace.is_some() { "Better copy" } else { "Missing tracks" };
-        Ok(cratarr_base::app::file_runs_base::Proposal {
-            kind: "track".into(),
-            title: format!("{what} · {title}"),
-            records: vec![cratarr_store::journal::RunRecord { album: wanted.album.clone(), title, artist }],
-            files: vec![cratarr_store::journal::FileWrite {
-                album: wanted.album.clone(),
-                path: dest,
-                track: Some(wanted.track.title.clone()),
-                before: vec![("track".into(), replaced.into_iter().collect())],
-                after: vec![("track".into(), vec![wanted.track.title.clone()])],
-                from: vec![("track".into(), "its check".into())],
-                undone: false,
-                whole: Some(cratarr_store::journal::Whole { op: "track".into(), ms: None, kept: Some(undo), planned: String::new(), wrote: None }),
-            }],
-            failed: Vec::new(),
-        })
-    }), also, acting)
-    .await?;
+    let kept = undo_file_in(&s, fetch)?;
+    let undo = kept.clone();
+    let status = app
+        .made(
+            kept,
+            Box::new(move |_: &cratarr_gate::turn::Turn| {
+                let (_, artist, title) = s.library.album_names(&wanted.album)?.context("No such album in Cratarr's own library")?;
+                let plan = plan_track(&s, &wanted, &staged, undo)?;
+                let what = if wanted.replace.is_some() { "Better copy" } else { "Missing tracks" };
+                let proposal = cratarr_base::app::file_runs_base::Proposal {
+                    kind: "track".into(),
+                    title: format!("{what} · {title}"),
+                    records: vec![cratarr_store::journal::RunRecord { album: wanted.album.clone(), title, artist }],
+                    files: vec![cratarr_store::journal::FileWrite {
+                        album: wanted.album.clone(),
+                        path: plan.dest.clone(),
+                        track: Some(wanted.track.title.clone()),
+                        before: vec![("track".into(), plan.replaced.iter().map(|(_, t)| t.clone()).collect())],
+                        after: vec![("track".into(), vec![wanted.track.title.clone()])],
+                        from: vec![("track".into(), "its check".into())],
+                        undone: false,
+                        whole: Some(cratarr_store::journal::Whole { op: "track".into(), ms: None, kept: Some(plan.kept.clone()), planned: String::new(), wrote: None }),
+                    }],
+                    failed: Vec::new(),
+                };
+                Ok(cratarr_base::app::file_runs_base::Planned { proposal, write: Box::new(move |turn: &cratarr_gate::turn::Turn| plan.write(turn, &s, by)) })
+            }),
+            also,
+            acting,
+        )
+        .await?;
     jobs(sk, |j| {
         if let Some(f) = j.fetches.get_mut(fetch) {
             f.view.state = Fetching::Added;
@@ -1370,8 +1411,35 @@ async fn add_on(app: Arc<dyn RequestsHost>, fetch: &str, also: Option<cratarr_st
     Ok(status)
 }
 
-/// Places a passed track in its album: where it went, and what its Undo needs (`undo_at`).
-fn place_track(s: &cratarr_served::serve::Serve, wanted: &Wanted, staged: &Path, by: cratarr_core::run::job::Builder) -> Result<(PathBuf, PathBuf)> {
+/// A passed track planned into its album, nothing written yet (`plan_track`): where it goes, what it replaces, and where its Undo
+/// is kept; `write` places it.
+struct TrackPlan {
+    /// Its library's folder, and that folder's key.
+    root: PathBuf,
+    folder: cratarr_domain::ids::FolderKey,
+    /// Where it goes, and the file it is made from.
+    dest: PathBuf,
+    staged: PathBuf,
+    /// The quality its lossless file is made FLAC at, above its library's limit (decision 0096's amendment).
+    limit: Option<cratarr_media::convert::Limit>,
+    /// The track it replaces: its file and its title.
+    replaced: Option<(PathBuf, String)>,
+    /// The file it replaces, relative to the root; the file its permissions are taken from.
+    old: Option<String>,
+    like: PathBuf,
+    /// The replaced file's track, handed to the new one (0101 point 11).
+    handed: Option<i64>,
+    record: i64,
+    place: (u32, u32),
+    album: String,
+    now: i64,
+    /// Where what its Undo needs is kept (`undo_at`).
+    kept: PathBuf,
+}
+
+/// A passed track planned into its album, reading only: what `TrackPlan::write` will do, so its run is kept before anything
+/// changes. A missing track whose name is taken already is refused here, before a run is kept for it.
+fn plan_track(s: &cratarr_served::serve::Serve, wanted: &Wanted, staged: &Path, kept: PathBuf) -> Result<TrackPlan> {
     let copy = s.library.row_copy(&wanted.album)?.context("No such album in Cratarr's own library")?;
     let (folder, dir) = (copy.folder, copy.dir);
     let root = PathBuf::from(s.library.roots().into_iter().find(|(f, _)| *f == folder).map(|(_, r)| r).context("Its library is not there")?);
@@ -1387,62 +1455,142 @@ fn place_track(s: &cratarr_served::serve::Serve, wanted: &Wanted, staged: &Path,
             .min_by_key(|x| (x.disc.unwrap_or(1) != t.disc, x.track.map_or(u32::MAX, |n| n.abs_diff(t.position))))
             .context("The album has no other track to name it like")?,
     };
-    let album_dir = root.join(&dir);
     // Lossless above its library's quality limit is made FLAC at it, as a move into that library is (decision 0096's
     // amendment; before, always CD's 16 bit / 44.1 kHz).
     let saved = s.data_dir.as_ref().and_then(|d| cratarr_store::settings::load(&d.join("settings.json"), &|k: &str| std::env::var(k).ok()).ok().flatten());
-    let source = match quality_at(saved.as_ref(), &root).limit() {
-        Some(limit) if cratarr_media::convert::needs_conversion(staged, limit)?.is_some() => {
-            let converted = staged.with_extension("converted.flac");
-            cratarr_media::convert::to_flac_told(staged, &converted, limit, |_| {})?;
-            converted
-        }
-        _ => staged.to_path_buf(),
+    let limit = match quality_at(saved.as_ref(), &root).limit() {
+        Some(limit) if cratarr_media::convert::needs_conversion(staged, limit)?.is_some() => Some(limit),
+        _ => None,
     };
-    let ext = source.extension().and_then(|x| x.to_str()).unwrap_or("flac").to_ascii_lowercase();
+    let ext = if limit.is_some() { "flac".to_string() } else { staged.extension().and_then(|x| x.to_str()).unwrap_or("flac").to_ascii_lowercase() };
     let dest = match replaced {
         // A better copy: named as the file it replaces was, with its own extension, in its folder (COU.2).
         Some(r) => r.path.with_extension(&ext),
-        None => album_dir.join(name_like(&neighbour.file, t.position, &t.title, &ext)),
+        None => root.join(&dir).join(name_like(&neighbour.file, t.position, &t.title, &ext)),
     };
+    if replaced.is_none() && dest.exists() {
+        bail!("{} is there already", dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+    }
     // The replaced file's track, handed to the new one (0101 point 11: a better copy keeps the id, as Replace does).
     let handed = replaced.and_then(|r| s.catalogue().place_of_path(&r.path)).and_then(|(f, rel)| s.catalogue().track_of(cratarr_domain::ids::FolderKey::of_row(f), &rel));
     let old = replaced.map(|r| rel_of(&root, &r.path)).transpose()?;
-    let now = cratarr_store::app::moment::now_secs();
-    // Its placement said to the catalogue before it appears under its name (WM.23, COU.18 (d), T-COU-17): its record, the track it
-    // replaces where it has one, and its place on the record's list; it joins by it, whatever its tags say. Placed untouched: no tag
-    // written, no cover put inside (writing is quiet in 0.18; covers live in the database, C-WM-7).
     let record = cratarr_library::ids::record_number(&wanted.album).context("No such album in Cratarr's own library")?;
-    s.catalogue().place_file(folder, &rel_of(&root, &dest)?, record, handed, (t.disc, t.position))?;
-    // The replaced file's picture, where it gives the record's, kept in Cratarr's store before the file goes to the trash (T-COU-15).
-    if let Some(old) = old.as_deref() {
-        let by = format!("files@{}", root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
-        if let Err(e) = s.keep_picture_of(&wanted.album, folder, old, &by) {
+    Ok(TrackPlan {
+        folder,
+        dest,
+        staged: staged.to_path_buf(),
+        limit,
+        replaced: replaced.map(|r| (r.path.clone(), r.title.clone())),
+        old,
+        like: neighbour.path.clone(),
+        handed,
+        record,
+        place: (t.disc, t.position),
+        album: wanted.album.clone(),
+        now: cratarr_store::app::moment::now_secs(),
+        kept,
+        root,
+    })
+}
+
+impl TrackPlan {
+    /// The track placed as planned. What its Undo needs is kept first, its trash token known before the old track goes
+    /// (`trash::token`): a stop after that finds it (`reached`), and the run kept before this names it.
+    fn write(self, turn: &cratarr_gate::turn::Turn, s: &cratarr_served::serve::Serve, by: cratarr_core::run::job::Builder) -> Result<()> {
+        let source = self.source()?;
+        // Its placement said to the catalogue before it appears under its name (WM.23, COU.18 (d), T-COU-17): its record, the track it
+        // replaces where it has one, and its place on the record's list; it joins by it, whatever its tags say. Placed untouched: no tag
+        // written, no cover put inside (writing is quiet in 0.18; covers live in the database, C-WM-7).
+        s.catalogue().place_file(self.folder, &rel_of(&self.root, &self.dest)?, self.record, self.handed, self.place)?;
+        self.keep_old_picture(s);
+        self.keep_undo(&source)?;
+        if let Err(e) = swap_in(turn, &self.root, &source, &self.dest, self.old.as_deref(), &self.like, self.now, |_| Ok(())) {
+            // The album as it was (`swap_in`): nothing to undo.
+            std::fs::remove_file(&self.kept).ok();
+            return Err(e);
+        }
+        self.told(s, by);
+        Ok(())
+    }
+
+    /// The file placed: the staged one, or made FLAC at its library's limit beside it.
+    fn source(&self) -> Result<PathBuf> {
+        let Some(limit) = self.limit else {
+            return Ok(self.staged.clone());
+        };
+        let converted = self.staged.with_extension("converted.flac");
+        cratarr_media::convert::to_flac_told(&self.staged, &converted, limit, |_| {})?;
+        Ok(converted)
+    }
+
+    /// The replaced file's picture, where it gives the record's, kept in Cratarr's store before the file goes to the trash (T-COU-15).
+    fn keep_old_picture(&self, s: &cratarr_served::serve::Serve) {
+        let Some(old) = self.old.as_deref() else {
+            return;
+        };
+        let by = format!("files@{}", self.root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+        if let Err(e) = s.keep_picture_of(&self.album, self.folder, old, &by) {
             tracing::warn!("track fetch: the replaced file's picture not kept: {e:#}");
         }
     }
-    let trashed = swap_in(&root, &source, &dest, old.as_deref(), &neighbour.path, now, |_| Ok(()))?;
-    let id = now.to_string() + &new_id()[..4];
-    if let (Some(track), Some(r)) = (handed, replaced)
-        && let Err(e) = s.catalogue().hand_over(&dest, &r.path, track)
-    {
-        tracing::warn!("track fetch: {} not handed its track: {e:#}", dest.display());
+
+    /// What its Undo needs, kept at `kept` before the album changes: the trash token the replaced track will get, and the print the
+    /// new one will have (`source`'s: placed untouched, WM.23).
+    fn keep_undo(&self, source: &Path) -> Result<()> {
+        let undo = Added {
+            root: self.root.clone(),
+            added: rel_of(&self.root, &self.dest)?,
+            trashed: self.old.as_deref().map(|o| cratarr_gate::trash::token(self.now, o)),
+            track: self.handed,
+            wrote: Some(cratarr_store::journal::print(source)?),
+        };
+        std::fs::create_dir_all(self.kept.parent().context("no folder")?)?;
+        Ok(cratarr_store::data_file::write_whole(&self.kept, &serde_json::to_vec(&undo)?)?)
     }
-    let undo = Added { root: root.clone(), added: rel_of(&root, &dest)?, trashed, track: handed };
-    let file = undo_file_in(s, &id)?;
-    std::fs::create_dir_all(file.parent().context("no folder")?)?;
-    std::fs::write(&file, serde_json::to_vec(&undo)?)?;
-    let mut changed = vec![dest.clone()];
-    changed.extend(replaced.map(|r| r.path.clone()));
-    s.reread(by, &changed);
-    s.catalogue().poke();
-    Ok((dest, file))
+
+    /// The catalogue told: the replaced file's track handed to the new one (0101 point 11), both read again.
+    fn told(self, s: &cratarr_served::serve::Serve, by: cratarr_core::run::job::Builder) {
+        if let (Some(track), Some((r, _))) = (self.handed, &self.replaced)
+            && let Err(e) = s.catalogue().hand_over(&self.dest, r, track)
+        {
+            tracing::warn!("track fetch: {} not handed its track: {e:#}", self.dest.display());
+        }
+        let mut changed = vec![self.dest];
+        changed.extend(self.replaced.map(|(r, _)| r));
+        s.reread(by, &changed);
+        s.catalogue().poke();
+    }
+}
+
+/// Places a passed track in its album at once, its Undo kept as `test` (the tests of placing): where it went, and its Undo.
+#[cfg(test)]
+fn place_track(turn: &cratarr_gate::turn::Turn, s: &cratarr_served::serve::Serve, wanted: &Wanted, staged: &Path, by: cratarr_core::run::job::Builder) -> Result<(PathBuf, PathBuf)> {
+    let plan = plan_track(s, wanted, staged, undo_file_in(s, "test")?)?;
+    let (dest, kept) = (plan.dest.clone(), plan.kept.clone());
+    plan.write(turn, s, by)?;
+    Ok((dest, kept))
+}
+
+/// Whether an Add a stop cut off reached its album, by what its Undo keeps (`kept`), written before anything changed: none kept,
+/// nothing changed; the track it replaces in the trash, or the new one in its place where it replaces none, it did. Its run keeps
+/// it then, and its Undo puts the album back.
+pub fn reached(kept: &Path) -> Result<bool> {
+    let a: Added = match std::fs::read(kept) {
+        Ok(bytes) => serde_json::from_slice(&bytes)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e.into()),
+    };
+    Ok(match &a.trashed {
+        Some(token) => cratarr_gate::trash::holds_file(&a.root, token),
+        None => a.root.join(&a.added).is_file(),
+    })
 }
 
 /// A new track into its album at `dest`, the one it replaces (`old`, relative to `root`) to the trash: its token. Made whole
 /// first, copied in under a hidden name and tagged there, so no walk sees it half-written and a stop in this long part
 /// leaves the album as it was; only then the two renames. The hidden name keeps its extension: the tag writer goes by it.
-fn swap_in(root: &Path, source: &Path, dest: &Path, old: Option<&str>, like: &Path, now: i64, tag: impl FnOnce(&Path) -> Result<()>) -> Result<Option<String>> {
+#[allow(clippy::too_many_arguments)]
+fn swap_in(turn: &cratarr_gate::turn::Turn, root: &Path, source: &Path, dest: &Path, old: Option<&str>, like: &Path, now: i64, tag: impl FnOnce(&Path) -> Result<()>) -> Result<Option<String>> {
     let name = dest.file_name().context("no file name")?.to_string_lossy().into_owned();
     let part = dest.with_file_name(format!(".cratarr-part-{name}"));
     let swapped = (|| -> Result<Option<String>> {
@@ -1452,11 +1600,11 @@ fn swap_in(root: &Path, source: &Path, dest: &Path, old: Option<&str>, like: &Pa
         }
         tag(&part)?;
         // The replaced track out first: the new one may take its name.
-        let trashed = old.map(|rel| cratarr_gate::trash::trash_file(root, rel, now)).transpose()?;
+        let trashed = old.map(|rel| cratarr_gate::trash::trash_file(turn, root, rel, now)).transpose()?;
         let placed = if dest.exists() { Err(anyhow::anyhow!("{name} is there already")) } else { std::fs::rename(&part, dest).map_err(anyhow::Error::from) };
         if let Err(e) = placed {
             if let Some(tok) = &trashed {
-                cratarr_gate::trash::restore_file(root, tok).ok();
+                cratarr_gate::trash::restore_file(turn, root, tok).ok();
             }
             return Err(e);
         }
@@ -1481,35 +1629,24 @@ fn rel_of(root: &Path, p: &Path) -> Result<String> {
     Ok(p.strip_prefix(root).context("not inside its library")?.to_string_lossy().replace('\\', "/"))
 }
 
-/// An added track's Undo from what its add kept (`file`): the new track to the trash, the one it replaced back.
-/// Blocking.
-pub fn undo_at(served: Option<&cratarr_served::serve::Serve>, file: &Path) -> Result<()> {
+/// An added track's Undo from what its add kept (`file`), where the added track is now (`added`, as the Undo loop finds it: CU17,
+/// a Change folder since): the new track to the trash, the one it replaced back. Only the track it placed: one at its place that
+/// changed since is left as it is (decision 0092, "changed since it was written"). Blocking.
+pub fn undo_at(turn: &cratarr_gate::turn::Turn, served: Option<&cratarr_served::serve::Serve>, file: &Path, added: &Path) -> Result<()> {
     {
-        let a: Added = serde_json::from_slice(&std::fs::read(file).context("That can no longer be undone")?)?;
-        let now = cratarr_store::app::moment::now_secs();
+        let mut a: Added = serde_json::from_slice(&std::fs::read(file).context("That can no longer be undone")?)?;
+        a.root = root_now(&a, added);
+        if changed_since(&a)? {
+            bail!("changed since it was written");
+        }
         // Asked first: a run stays listed after the trash let the old track go, and the album must not lose both.
         if let Some(tok) = &a.trashed {
             cratarr_gate::trash::can_restore_file(&a.root, tok, &a.added)?;
         }
-        let taken = cratarr_gate::trash::trash_file(&a.root, &a.added, now)?;
+        let taken = taken_out(turn, &a)?;
         let mut changed = vec![a.root.join(&a.added)];
         if let Some(tok) = &a.trashed {
-            let back = match cratarr_gate::trash::restore_file(&a.root, tok) {
-                Ok(rel) => a.root.join(rel),
-                Err(e) => {
-                    if let Err(again) = cratarr_gate::trash::restore_file(&a.root, &taken) {
-                        tracing::error!("track fetch undo: {} left in the trash: {again:#}", a.added);
-                    }
-                    return Err(e);
-                }
-            };
-            // The track back to the file it was (0101 point 11).
-            if let (Some(s), Some(track)) = (served, a.track)
-                && let Err(e) = s.catalogue().hand_over(&back, &a.root.join(&a.added), track)
-            {
-                tracing::warn!("track fetch undo: {} not handed its track back: {e:#}", back.display());
-            }
-            changed.push(back);
+            changed.push(put_back(turn, served, &a, tok, taken.as_deref())?);
         }
         std::fs::remove_file(file).ok();
         if let Some(s) = served {
@@ -1518,6 +1655,60 @@ pub fn undo_at(served: Option<&cratarr_served::serve::Serve>, file: &Path) -> Re
             s.catalogue().poke();
         }
         Ok(())
+    }
+}
+
+/// Its library's folder where the added track is now (`added`: CU17, a Change folder since moved it with the trash in it); where
+/// it was, where `added` is not the added track's place under one.
+fn root_now(a: &Added, added: &Path) -> PathBuf {
+    match added.ancestors().nth(Path::new(&a.added).components().count()) {
+        Some(root) if added.ends_with(&a.added) => root.to_path_buf(),
+        _ => a.root.clone(),
+    }
+}
+
+/// Whether the file at the added track's place is no longer the one it placed (its print as placed, `Added::wrote`): a person's
+/// own since, a later Better copy's. One not there is no change: a stop between a better copy's renames left it out (`taken_out`).
+fn changed_since(a: &Added) -> Result<bool> {
+    let at = a.root.join(&a.added);
+    match &a.wrote {
+        Some(wrote) if at.is_file() => Ok(cratarr_store::journal::print(&at)? != *wrote),
+        _ => Ok(false),
+    }
+}
+
+/// An added track out of its album, to the trash: its token. A stop between a better copy's two renames left it out of its place,
+/// the old one in the trash: nothing to take out.
+fn taken_out(turn: &cratarr_gate::turn::Turn, a: &Added) -> Result<Option<String>> {
+    if a.trashed.is_some() && !a.root.join(&a.added).exists() {
+        return Ok(None);
+    }
+    cratarr_gate::trash::trash_file(turn, &a.root, &a.added, cratarr_store::app::moment::now_secs()).map(Some)
+}
+
+/// The track a better copy replaced back from the trash (`tok`), handed its track again: where it is. Where it cannot come
+/// back, the added track taken out (`taken`) goes back in its place.
+fn put_back(turn: &cratarr_gate::turn::Turn, served: Option<&cratarr_served::serve::Serve>, a: &Added, tok: &str, taken: Option<&str>) -> Result<PathBuf> {
+    let back = a.root.join(cratarr_gate::trash::restore_file(turn, &a.root, tok).inspect_err(|_| taken_back(turn, a, taken))?);
+    handed_back(served, a, &back);
+    Ok(back)
+}
+
+/// The added track taken out (`taken`) back in its place, where the one it replaced cannot come back.
+fn taken_back(turn: &cratarr_gate::turn::Turn, a: &Added, taken: Option<&str>) {
+    if let Some(taken) = taken
+        && let Err(again) = cratarr_gate::trash::restore_file(turn, &a.root, taken)
+    {
+        tracing::error!("track fetch undo: {} left in the trash: {again:#}", a.added);
+    }
+}
+
+/// The track back to the file it was (0101 point 11).
+fn handed_back(served: Option<&cratarr_served::serve::Serve>, a: &Added, back: &Path) {
+    if let (Some(s), Some(track)) = (served, a.track)
+        && let Err(e) = s.catalogue().hand_over(back, &a.root.join(&a.added), track)
+    {
+        tracing::warn!("track fetch undo: {} not handed its track back: {e:#}", back.display());
     }
 }
 
@@ -1560,7 +1751,7 @@ mod tests {
         std::fs::create_dir_all(root.join("A")).unwrap();
         std::fs::write(root.join(added), b"new").unwrap();
         let undo = root.join("undo.json");
-        let a = Added { root: root.clone(), added: added.into(), trashed: Some(format!("100/{old}")), track: None };
+        let a = Added { root: root.clone(), added: added.into(), trashed: Some(format!("100/{old}")), track: None, wrote: None };
         std::fs::write(&undo, serde_json::to_vec(&a).unwrap()).unwrap();
         (root, undo)
     }
@@ -1589,7 +1780,7 @@ mod tests {
         let before = sha2::Sha256::digest(std::fs::read(&staged).unwrap());
         let track = ReleaseTrack { disc: 1, position: 3, title: "Night Pier".into(), artist: "Glass Harbour".into(), length_ms: Some(200_000), recording: "rec-3".into(), have: None, track_id: "t-3".into(), artist_id: None, path: None, ..track_for(0, 0, "", "", None, "") };
         let wanted = Wanted { album: album.clone(), track, replace: None };
-        let (dest, _undo) = place_track(&serve, &wanted, &staged, cratarr_core::run::job::Builder::Job(cratarr_core::run::job::Job::for_tests())).expect("placed");
+        let (dest, _undo) = place_track(&cratarr_gate::turn::Turn::for_tests(), &serve, &wanted, &staged, cratarr_core::run::job::Builder::Job(cratarr_core::run::job::Job::for_tests())).expect("placed");
         assert_eq!(dest, music.join("Glass Harbour/Deep Water/03 Night Pier.mp3"), "named as its neighbours are");
         assert_eq!(sha2::Sha256::digest(std::fs::read(&dest).unwrap()), before, "its bytes the staged file's: no tag written, no cover inside");
         let mut names: Vec<String> = std::fs::read_dir(music.join("Glass Harbour/Deep Water")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
@@ -1618,7 +1809,7 @@ mod tests {
         std::fs::create_dir_all(&single).unwrap();
         let old = cratarr_catalogue::tags::fixtures::flac(&single, "01 Pier");
         let p302: Vec<u8> = b"\x89PNG\r\n\x1a\nP302-picture".to_vec();
-        assert!(cratarr_gate::covers_inside::replace(std::slice::from_ref(&old), Some((&p302, "image/png"))).is_empty(), "P302 inside");
+        assert!(cratarr_gate::covers_inside::replace(&cratarr_gate::turn::Turn::for_tests(), std::slice::from_ref(&old), Some((&p302, "image/png"))).is_empty(), "P302 inside");
         let cat = std::sync::Arc::new(cratarr_store::catalogue::Catalogue::open(None, vec![music.clone()]).unwrap());
         let serve = cratarr_served::serve::Serve::open(Some(&data), cratarr_domain::list_values::Rules::default(), &|_| None).unwrap();
         serve.library.set_kinds(vec![(0, cratarr_store::serve::copies::Kind::Main)]);
@@ -1636,7 +1827,7 @@ mod tests {
         std::fs::write(&staged, b"the better copy's bytes").unwrap();
         let track = ReleaseTrack { disc: 1, position: 1, title: "Pier".into(), artist: "Glass Harbour".into(), length_ms: Some(200_000), recording: "rec-1".into(), have: None, track_id: "t-1".into(), artist_id: None, path: None, ..track_for(0, 0, "", "", None, "") };
         let wanted = Wanted { album: album.clone(), track, replace: Some(tracks[0].id.clone()) };
-        let (dest, _undo) = place_track(&serve, &wanted, &staged, cratarr_core::run::job::Builder::Job(cratarr_core::run::job::Job::for_tests())).expect("never refused for want of a neighbour");
+        let (dest, _undo) = place_track(&cratarr_gate::turn::Turn::for_tests(), &serve, &wanted, &staged, cratarr_core::run::job::Builder::Job(cratarr_core::run::job::Job::for_tests())).expect("never refused for want of a neighbour");
         assert_eq!(dest, single.join("01 Pier.mp3"), "named as the file it replaces was, its own extension, in its folder");
         assert_eq!(std::fs::read(&dest).unwrap(), b"the better copy's bytes", "untouched");
         assert!(!old.exists(), "the replaced file to the trash");
@@ -1670,7 +1861,7 @@ mod tests {
             std::fs::write(part, b"new, tagged")?;
             Ok(())
         };
-        let token = swap_in(&root, &root.join("staged.flac"), &dest, Some("A/one.flac"), &root.join("A/one.flac"), 100, tagged).unwrap();
+        let token = swap_in(&cratarr_gate::turn::Turn::for_tests(), &root, &root.join("staged.flac"), &dest, Some("A/one.flac"), &root.join("A/one.flac"), 100, tagged).unwrap();
         assert_eq!(token.as_deref(), Some("100/A/one.flac"));
         assert_eq!(std::fs::read(&dest).unwrap(), b"new, tagged");
         assert_eq!(std::fs::read(root.join(cratarr_store::catalogue::TRASH_DIR).join("100/A/one.flac")).unwrap(), b"old");
@@ -1683,7 +1874,7 @@ mod tests {
         let root = album("fails");
         let dest = root.join("A/one.flac");
         let refused = |_: &Path| -> Result<()> { bail!("its tags did not read back as written") };
-        swap_in(&root, &root.join("staged.flac"), &dest, Some("A/one.flac"), &dest, 100, refused).unwrap_err();
+        swap_in(&cratarr_gate::turn::Turn::for_tests(), &root, &root.join("staged.flac"), &dest, Some("A/one.flac"), &dest, 100, refused).unwrap_err();
         assert_eq!(std::fs::read(&dest).unwrap(), b"old");
         assert_eq!(names_in(&root.join("A")), ["one.flac"]);
         assert!(!root.join(cratarr_store::catalogue::TRASH_DIR).exists(), "the old track never left");
@@ -1696,8 +1887,8 @@ mod tests {
         std::fs::write(root.join("A/two.flac"), b"in the way").unwrap();
         let dest = root.join("A/two.flac");
         let tagged = |_: &Path| -> Result<()> { Ok(()) };
-        assert!(swap_in(&root, &root.join("staged.flac"), &dest, None, &dest, 100, tagged).unwrap_err().to_string().contains("there already"));
-        swap_in(&root, &root.join("staged.flac"), &dest, Some("A/one.flac"), &dest, 100, tagged).unwrap_err();
+        assert!(swap_in(&cratarr_gate::turn::Turn::for_tests(), &root, &root.join("staged.flac"), &dest, None, &dest, 100, tagged).unwrap_err().to_string().contains("there already"));
+        swap_in(&cratarr_gate::turn::Turn::for_tests(), &root, &root.join("staged.flac"), &dest, Some("A/one.flac"), &dest, 100, tagged).unwrap_err();
         assert_eq!(names_in(&root.join("A")), ["one.flac", "two.flac"]);
         assert_eq!(std::fs::read(root.join("A/one.flac")).unwrap(), b"old");
         std::fs::remove_dir_all(&root).ok();
@@ -1713,7 +1904,7 @@ mod tests {
     fn undo_of_a_better_copy_takes_the_new_track_out_and_puts_the_old_one_back() {
         let (root, undo) = better_copy("plain", "A/new.flac", "A/old.flac");
         in_trash(&root, "A/old.flac");
-        undo_at(None, &undo).unwrap();
+        undo_at(&cratarr_gate::turn::Turn::for_tests(), None, &undo, &root.join("A/new.flac")).unwrap();
         assert_eq!(std::fs::read(root.join("A/old.flac")).unwrap(), b"old");
         assert!(!root.join("A/new.flac").exists());
         assert!(!undo.exists(), "done once");
@@ -1724,16 +1915,34 @@ mod tests {
     fn a_new_track_with_the_old_ones_name_does_not_stand_in_the_way_of_its_undo() {
         let (root, undo) = better_copy("same-name", "A/one.flac", "A/one.flac");
         in_trash(&root, "A/one.flac");
-        undo_at(None, &undo).unwrap();
+        undo_at(&cratarr_gate::turn::Turn::for_tests(), None, &undo, &root.join("A/one.flac")).unwrap();
         assert_eq!(std::fs::read(root.join("A/one.flac")).unwrap(), b"old");
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// Server outside 2 (the audit of 2026-12-10): a better copy's Add a stop cut off between its two renames, the track it
+    /// replaces in the trash and the new one not in its place yet; its run keeps it, its Undo kept first. The Undo puts the old
+    /// track back, there being nothing to take out. Never an album left a track short by its Undo. Red first: the Undo stopped on
+    /// the new track not being there, and the old one stayed in the trash.
+    #[test]
+    fn undo_of_a_better_copy_cut_off_between_its_renames_puts_the_old_one_back() {
+        for (tag, added) in [("between", "A/new.flac"), ("between-same-name", "A/old.flac")] {
+            let (root, undo) = better_copy(tag, added, "A/old.flac");
+            // Not in its place yet.
+            std::fs::remove_file(root.join(added)).unwrap();
+            in_trash(&root, "A/old.flac");
+            undo_at(&cratarr_gate::turn::Turn::for_tests(), None, &undo, &root.join(added)).unwrap();
+            assert_eq!(std::fs::read(root.join("A/old.flac")).unwrap(), b"old", "{tag}");
+            assert!(!undo.exists(), "done once");
+            std::fs::remove_dir_all(&root).ok();
+        }
     }
 
     #[test]
     fn undo_of_a_better_copy_leaves_the_new_track_when_the_trash_has_let_the_old_one_go() {
         for (tag, added) in [("purged", "A/new.flac"), ("purged-same-name", "A/old.flac")] {
             let (root, undo) = better_copy(tag, added, "A/old.flac");
-            assert!(undo_at(None, &undo).unwrap_err().to_string().contains("no longer in the trash"), "{tag}");
+            assert!(undo_at(&cratarr_gate::turn::Turn::for_tests(), None, &undo, &root.join(added)).unwrap_err().to_string().contains("no longer in the trash"), "{tag}");
             assert_eq!(std::fs::read(root.join(added)).unwrap(), b"new", "{tag}");
             assert!(undo.exists(), "{tag}: still its Undo, to say why again");
             std::fs::remove_dir_all(&root).ok();
@@ -1745,7 +1954,7 @@ mod tests {
         let (root, undo) = better_copy("taken", "A/new.flac", "A/old.flac");
         in_trash(&root, "A/old.flac");
         std::fs::write(root.join("A/old.flac"), b"someone else's").unwrap();
-        assert!(undo_at(None, &undo).unwrap_err().to_string().contains("exists again"));
+        assert!(undo_at(&cratarr_gate::turn::Turn::for_tests(), None, &undo, &root.join("A/new.flac")).unwrap_err().to_string().contains("exists again"));
         assert_eq!(std::fs::read(root.join("A/new.flac")).unwrap(), b"new");
         assert_eq!(std::fs::read(root.join("A/old.flac")).unwrap(), b"someone else's");
         std::fs::remove_dir_all(&root).ok();
@@ -1757,9 +1966,67 @@ mod tests {
         let (root, undo) = better_copy("late", "A/new.flac", "B/old.flac");
         in_trash(&root, "B/old.flac");
         std::fs::write(root.join("B"), b"a file where its folder was").unwrap();
-        undo_at(None, &undo).unwrap_err();
+        undo_at(&cratarr_gate::turn::Turn::for_tests(), None, &undo, &root.join("A/new.flac")).unwrap_err();
         assert_eq!(std::fs::read(root.join("A/new.flac")).unwrap(), b"new", "back in its album");
         assert!(root.join(cratarr_store::catalogue::TRASH_DIR).join("100/B/old.flac").is_file(), "the old one where it was");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// 0092's Undo for an added track: it takes out only the file it placed. A file at its place
+    /// that is not that one any more (a person's own, a later Better copy's) is left as it is, and said. Red first: whatever lay at
+    /// the added track's place went to the trash.
+    #[tokio::test]
+    async fn an_added_tracks_undo_leaves_a_file_changed_since_as_it_is() {
+        let d = std::env::temp_dir().join(format!("cratarr-added-since-{}", std::process::id()));
+        std::fs::remove_dir_all(&d).ok();
+        let (music, data) = (d.join("music"), d.join("data"));
+        std::fs::create_dir_all(&data).unwrap();
+        let cat = std::sync::Arc::new(cratarr_store::catalogue::Catalogue::open(None, vec![music.clone()]).unwrap());
+        let serve = cratarr_served::serve::Serve::open(Some(&data), cratarr_domain::list_values::Rules::default(), &|_| None).unwrap();
+        serve.library.set_kinds(vec![(0, cratarr_store::serve::copies::Kind::Main)]);
+        serve.attach_catalogue(cat.clone());
+        cratarr_served::serve::testing::add(&cat, &music, 0, &[("Glass Harbour/Deep Water/01 Breakwater.flac", "Breakwater"), ("Glass Harbour/Deep Water/02 Sea Wall.flac", "Sea Wall")]);
+        serve.refresh(cratarr_core::run::job::Builder::Job(cratarr_core::run::job::Job::for_tests())).unwrap();
+        let album = serve.library.album_in(cratarr_domain::ids::FolderKey::of_row(0), "Glass Harbour/Deep Water").unwrap().expect("built");
+        let staged = d.join("a1b2c3.mp3");
+        std::fs::write(&staged, b"the staged bytes").unwrap();
+        let track = ReleaseTrack { disc: 1, position: 3, title: "Night Pier".into(), artist: "Glass Harbour".into(), length_ms: Some(200_000), recording: "rec-3".into(), have: None, track_id: "t-3".into(), artist_id: None, path: None, ..track_for(0, 0, "", "", None, "") };
+        let (dest, undo) = place_track(&cratarr_gate::turn::Turn::for_tests(), &serve, &Wanted { album, track, replace: None }, &staged, cratarr_core::run::job::Builder::Job(cratarr_core::run::job::Job::for_tests())).expect("placed");
+        std::fs::write(&dest, b"their own since").unwrap();
+
+        let undone = undo_at(&cratarr_gate::turn::Turn::for_tests(), Some(&serve), &undo, &dest);
+        assert_eq!(std::fs::read(&dest).ok().as_deref(), Some(&b"their own since"[..]), "never taken");
+        assert!(undone.is_err_and(|e| e.to_string().contains("changed since it was written")), "and said");
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// An added track's Undo where its library's folder is now (CU17: a Change folder since, the trash in it moved with it, as the
+    /// Undo loop finds the track): the new one out and the old one back there. Red first: it acted at the folder's old path.
+    #[test]
+    fn an_added_tracks_undo_acts_where_its_library_is_now() {
+        let (root, _) = better_copy("moved", "A/new.flac", "A/old.flac");
+        in_trash(&root, "A/old.flac");
+        let now = root.with_file_name(format!("cratarr-better-moved-now-{}", std::process::id()));
+        std::fs::remove_dir_all(&now).ok();
+        std::fs::rename(&root, &now).unwrap();
+
+        let undone = undo_at(&cratarr_gate::turn::Turn::for_tests(), None, &now.join("undo.json"), &now.join("A/new.flac"));
+        assert_eq!(std::fs::read(now.join("A/old.flac")).ok().as_deref(), Some(&b"old"[..]), "{undone:?}");
+        assert!(!now.join("A/new.flac").exists(), "the new one out");
+        std::fs::remove_dir_all(&now).ok();
+    }
+
+    /// An added track's Undo with its print as placed takes out that track, still as placed, and puts the old one back.
+    #[test]
+    fn an_added_tracks_undo_takes_out_the_one_it_placed() {
+        let (root, undo) = better_copy("as-placed", "A/new.flac", "A/old.flac");
+        in_trash(&root, "A/old.flac");
+        let mut a: Added = serde_json::from_slice(&std::fs::read(&undo).unwrap()).unwrap();
+        a.wrote = Some(cratarr_store::journal::print(&root.join("A/new.flac")).unwrap());
+        std::fs::write(&undo, serde_json::to_vec(&a).unwrap()).unwrap();
+        undo_at(&cratarr_gate::turn::Turn::for_tests(), None, &undo, &root.join("A/new.flac")).unwrap();
+        assert_eq!(std::fs::read(root.join("A/old.flac")).unwrap(), b"old");
+        assert!(!root.join("A/new.flac").exists(), "the one it placed out");
         std::fs::remove_dir_all(&root).ok();
     }
 
@@ -1856,7 +2123,7 @@ mod tests {
 
     fn tags(path: &Path, items: &[(ItemKey, &str)]) {
         use lofty::tag::{ItemValue, TagItem};
-        cratarr_gate::retag::rewrite(
+        cratarr_gate::retag::rewrite(&cratarr_gate::turn::Turn::for_tests(),
             path,
             |tag| {
                 for (k, v) in items {
@@ -2352,6 +2619,34 @@ mod tests {
     /// through the door. A twin by title and length passes both, Soulseek's saying so beside its notes. Another recording that is no
     /// twin: the requested recording's fingerprints asked once, the answer kept with the request (its track), never asked again; it
     /// has some, so the file is refused naming the other. A requested recording with none: judged as unknown, passing, saying why.
+    /// 0.19.8 production, 2026-12-20 06:51–07:22 Amsterdam: Soulseek's check reads each file inside the background pace's turn, which
+    /// took its room (the one place past the reserve, after its wait); its read waited for room again and, with memory above the
+    /// reserve, never had it. The gate's one turn stayed held, and the folder pass's tag reads waited behind it ("Cratarr has stopped
+    /// processing changes"). The check's read takes no second wait: with no room at all now, it still reads.
+    #[tokio::test]
+    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
+    async fn the_checks_read_waits_for_no_room_its_turn_gave() {
+        let served = cratarr_served::serve::Serve::with_catalogue_for_tests(Arc::new(cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap()));
+        let (sk, by) = (&Arc::new(crate::app::soulseek::Soulseek::of(&served)), cratarr_outside::app::outside::By::for_tests());
+        let _one = cratarr_store::app::switches::TEST_STATE.read().await;
+        let d = cratarr_catalogue::tags::fixtures::dir("gate-no-second-wait");
+        let tide = crate::fixtures::gate::TIDE_TABLES;
+        let file = d.join("02 Neap.flac");
+        std::fs::copy(crate::fixtures::gate::gate_cases_once().join(crate::fixtures::gate::CLEAN).join(tide.folder()).join(tide.file(2)), &file).unwrap();
+        let track = track_for(1, 2, "Neap", "Glass Harbour", Some(4_000), "rec-none");
+        let door = cratarr_records::app::references_door::StandIn::new().prints_of("rec-none", false).hand(&served);
+        cratarr_core::memwatch::FULL.set(true);
+        let read = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            gate_track_noted(&file, &track, |p| looked_up(sk, p, by.clone()), |r| super::asked_prints(sk, r, by.clone())),
+        )
+        .await;
+        cratarr_core::memwatch::FULL.set(false);
+        assert!(read.is_ok(), "the check's read waited for room its turn had given");
+        drop(door);
+        std::fs::remove_dir_all(&d).ok();
+    }
+
     #[tokio::test]
     #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
     async fn every_gate_judges_by_the_one_twin_rule() {
@@ -2532,5 +2827,35 @@ mod tests {
         assert_eq!(fetch_view(sk, &fid).map(|v| v.state), Some(Fetching::Passed), "followed by its batch to its end");
         assert_eq!(slskd.posts().len(), posts, "no second POST");
         std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// #2: a release read for a fetch knows its release group, the twin rule's second route (SKR1.4: AcoustID knows a file as
+    /// another recording of the same release group). MusicBrainz's web service as its API page has it: a release's lookup gives
+    /// its "release-group" only when its `inc` names release-groups.
+    #[tokio::test]
+    async fn a_release_read_for_a_fetch_knows_its_release_group() {
+        const RELEASE: &str = "5b0c1a2e-3d4f-4a5b-8c6d-7e8f9a0b1c2d";
+        const GROUP: &str = "9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b";
+        const ARTIST: &str = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+        let fake = cratarr_outside::app::fake::Fake::new(Arc::new(|a: &cratarr_outside::app::fake::Asked| {
+            Some(if a.path == format!("/ws/2/release/{RELEASE}") {
+                let credit = serde_json::json!([{ "name": "Low Harbour", "joinphrase": "", "artist": { "id": ARTIST, "name": "Low Harbour" } }]);
+                let mut release = serde_json::json!({ "id": RELEASE, "title": "Tidal Charts", "artist-credit": credit,
+                    "media": [{ "position": 1, "format": "CD", "tracks": [{ "id": "2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f", "position": 1,
+                        "title": "Slack Water", "length": 201000, "artist-credit": credit,
+                        "recording": { "id": "3d4e5f6a-7b8c-4d9e-8f0a-1b2c3d4e5f6a", "title": "Slack Water", "length": 201000 } }] }] });
+                let inc = a.query.split('&').find_map(|p| p.strip_prefix("inc=")).unwrap_or_default();
+                if inc.split('+').any(|i| i == "release-groups") {
+                    release["release-group"] = serde_json::json!({ "id": GROUP, "title": "Tidal Charts", "primary-type": "Album" });
+                }
+                (200, release.to_string())
+            } else {
+                (404, String::new())
+            })
+        }));
+        let read = read_release(RELEASE.to_string(), cratarr_outside::app::outside::By::faked_alone(&fake)).await.expect("the release read");
+        let view = release_of(&read);
+        let groups: Vec<Vec<String>> = view.tracks.iter().map(|t| t.groups.clone()).collect();
+        assert_eq!((view.group.as_deref(), groups), (Some(GROUP), vec![vec![GROUP.to_string()]]), "the release's group, and each track's");
     }
 }

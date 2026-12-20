@@ -134,6 +134,10 @@ export type Prefs = {
   navHidesOnItem: boolean;
   /** Where the mini-player floats below 1024 px: along the bottom, or the top (under the bar there). */
   miniAt: 'top' | 'bottom';
+  /** Previous on the mini player, at its right end (the owner, 2026-12-14: for tablets and desktops): off until turned on. */
+  miniPrevious: boolean;
+  /** Next on the mini player, after Previous: off until turned on. */
+  miniNext: boolean;
   /** Where back (or ✕), Home and the title float below 1024 px, next to the mini-player on that edge. */
   navControlsAt: 'top' | 'bottom';
   /** Where the pill (the search, the filter, View, the page's own button) floats below 1024 px. */
@@ -273,8 +277,16 @@ export type Prefs = {
   panelLocked: boolean;
   /** The radio sheet's last choices (decision 0094 #5: it opens on them): where, how it moves on, whole records. */
   radioLast: { where: 'within' | 'like'; mode: 'similar' | 'artist' | 'era' | 'random' | 'taste'; albums: boolean };
+  /** What a Play over tracks added by hand still to come does with them (SCENARIOS-PB PB.8, PB.9): asks (a sheet), keeps
+   *  them or clears them. The account's, as its sheet's "Always do this" or Settings' Player part left it. */
+  addedOnPlay: 'ask' | 'keep' | 'clear';
   /** The navigation folded to a strip of icons on a wide window (decision 0042). */
   navFolded: boolean;
+  /** A sidebar section (Library, Discover) stays open once one of its links is chosen (and through a page change), so
+   *  several of them can be picked in a row without opening the section again. Off, today's way: the section folds as
+   *  soon as a link is chosen (0.18.6, the owner, 2026-12-02: it is only expanded for the user to make a decision), so
+   *  this keeps that way the default. */
+  sidebarStaysOpen: boolean;
   /** The part of the settings last open: Settings opens on it beside its list on a roomy window ('' = the first). */
   settingsPart: string;
   /** The Health problem last open beside its list. */
@@ -461,6 +473,8 @@ export const DEFAULTS: Prefs = {
   navHides: false,
   navHidesOnItem: true,
   miniAt: 'bottom',
+  miniPrevious: false,
+  miniNext: false,
   navControlsAt: 'top',
   contentControlsAt: 'top',
   zoom: 2,
@@ -524,7 +538,9 @@ export const DEFAULTS: Prefs = {
   sidebar: true,
   panelLocked: false,
   radioLast: { where: 'like', mode: 'similar', albums: false },
+  addedOnPlay: 'ask',
   navFolded: false,
+  sidebarStaysOpen: false,
   settingsPart: '',
   healthPart: '',
   settingsAdvanced: null,
@@ -559,7 +575,7 @@ export const DEFAULTS: Prefs = {
 };
 
 /** The person's own (decision 0101): about their music, their players, their crates, never this device's look. */
-const PERSONAL = ['pinned', 'hiddenLibraries', 'filters', 'crateViews', 'crateDrafts', 'homeParts', 'homeCrates', 'serverHome', 'radioLast', 'discoverMode', 'output', 'source'] as const;
+const PERSONAL = ['pinned', 'hiddenLibraries', 'filters', 'crateViews', 'crateDrafts', 'homeParts', 'homeCrates', 'serverHome', 'radioLast', 'addedOnPlay', 'discoverMode', 'output', 'source'] as const;
 
 /** The device's settings as kept, with those of [PERSONAL] the account's (`who`, lib/account's whoOf) on top. */
 // Fields as JSON.parse's: each is checked by read().
@@ -595,6 +611,24 @@ function takeChoices(saved: Record<string, unknown>, p: Prefs) {
   }
 }
 
+/** What a Play does with tracks added by hand, as kept: one of its three, else `or`. */
+function addedOnPlayOf(v: unknown, or: Prefs['addedOnPlay']): Prefs['addedOnPlay'] {
+  return (['ask', 'keep', 'clear'] as const).find((x) => x === v) ?? or;
+}
+
+/** The mini player's Previous and Next (Layout), as kept: each where it was kept as a yes or no. */
+function takeMiniButtons(saved: Record<string, unknown>, p: Prefs) {
+  for (const k of ['miniPrevious', 'miniNext'] as const) {
+    const v = saved[k];
+    if (typeof v === 'boolean') p[k] = v;
+  }
+}
+
+/** Whether a sidebar section stays open past a pick (Layout), as kept: where it was kept as a yes or no. */
+function takeSidebarStaysOpen(saved: Record<string, unknown>, p: Prefs) {
+  if (typeof saved.sidebarStaysOpen === 'boolean') p.sidebarStaysOpen = saved.sidebarStaysOpen;
+}
+
 function parse(kept: string | null): Prefs {
   const p = { ...DEFAULTS, signals: { ...DEFAULTS.signals }, pinned: [] as string[], hiddenLibraries: [] as string[], panelSorts: {}, crateViews: {}, filters: {}, groupLast: {}, crateDrafts: {}, albumCards: {} } as Prefs;
   try {
@@ -612,6 +646,7 @@ function parse(kept: string | null): Prefs {
       if (typeof saved.navHides === 'boolean') p.navHides = saved.navHides;
       if (typeof saved.navHidesOnItem === 'boolean') p.navHidesOnItem = saved.navHidesOnItem;
       for (const k of ['miniAt', 'navControlsAt', 'contentControlsAt'] as const) if (saved[k] === 'top' || saved[k] === 'bottom') p[k] = saved[k];
+      takeMiniButtons(saved, p);
       if (Number.isInteger(saved.zoom) && saved.zoom >= 0 && saved.zoom < ZOOM_STEPS) p.zoom = saved.zoom;
       if (Number.isInteger(saved.listZoom) && saved.listZoom >= 0 && saved.listZoom < LIST_WIDTHS.length) p.listZoom = saved.listZoom;
       if (typeof saved.filterOpen === 'boolean') p.filterOpen = saved.filterOpen;
@@ -711,7 +746,9 @@ function parse(kept: string | null): Prefs {
       const r = saved.radioLast;
       if (r && (r.where === 'within' || r.where === 'like') && ['similar', 'artist', 'era', 'random', 'taste'].includes(r.mode) && typeof r.albums === 'boolean')
         p.radioLast = { where: r.where, mode: r.mode, albums: r.albums };
+      p.addedOnPlay = addedOnPlayOf(saved.addedOnPlay, p.addedOnPlay);
       if (typeof saved.navFolded === 'boolean') p.navFolded = saved.navFolded;
+      takeSidebarStaysOpen(saved, p);
       if (typeof saved.settingsPart === 'string') p.settingsPart = saved.settingsPart;
       if (typeof saved.healthPart === 'string') p.healthPart = saved.healthPart;
       takeChoices(saved, p);

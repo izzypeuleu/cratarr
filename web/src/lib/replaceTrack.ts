@@ -3,6 +3,7 @@
 // track, its candidates, one fetched and checked (decoded whole, its length, AcoustID naming that recording), then added
 // to the album's folder, tagged from MusicBrainz, with Undo. Administrators only.
 import type { FileRun, Task } from './api';
+import { Said } from './said';
 
 export type ReleaseTrack = {
   disc: number;
@@ -60,7 +61,7 @@ export async function getRelease(source: string, album: string): Promise<Release
   if (!('task' in opened)) return opened;
   const { tasks } = await import('./tasks.svelte');
   const ended = await tasks.ended(opened.task);
-  if (ended.error) throw new Error(ended.error);
+  if (ended.error) throw new Said(ended.error);
   return call<Release>(path);
 }
 /** A release read once and kept (Health's Work through reads the next album's ahead, and an album opened in Health's

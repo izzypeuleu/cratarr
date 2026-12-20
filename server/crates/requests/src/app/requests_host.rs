@@ -28,9 +28,9 @@ pub trait RequestsHost: Send + Sync + 'static {
     fn lidarr_add_with(&self) -> cratarr_fetchers::lidarr::AddWith;
     /// The house's copy of a record into an account's own music, as a Want's hands take it (`App::copy_for`).
     fn house(&self) -> &dyn super::requests::House;
-    /// A passed fetch's proposal made a run on the one path (`file_runs::made`); `also` written in its run's own transaction, given
-    /// its Undo (RN's R2).
-    fn made(self: Arc<Self>, work: Box<dyn FnOnce() -> Result<cratarr_base::app::file_runs_base::Proposal> + Send>, also: Option<cratarr_store::intake::Also>, acting: &cratarr_core::serve::who::Acting) -> Asked<'static, Result<cratarr_base::app::file_runs_base::Status>>;
+    /// A passed fetch's change made a run on the one path (`file_runs::made`): kept before its file changes, taken up where a run
+    /// names `kept` (what its Undo keeps) already; `also` written in its run's own transaction, given its Undo (RN's R2).
+    fn made(self: Arc<Self>, kept: std::path::PathBuf, plan: Box<dyn FnOnce(&cratarr_gate::turn::Turn) -> Result<cratarr_base::app::file_runs_base::Planned> + Send>, also: Option<cratarr_store::intake::Also>, acting: &cratarr_core::serve::who::Acting) -> Asked<'static, Result<cratarr_base::app::file_runs_base::Status>>;
     /// The requests' marks (`requests::marks`).
     fn request_marks<'a>(&'a self, serve: &'a cratarr_served::serve::Serve) -> Asked<'a, Result<Arc<cratarr_base::app::requests_base::Marks>>>;
     /// The records waiting in Incoming with their intake cards (`intake_card::waiting`).

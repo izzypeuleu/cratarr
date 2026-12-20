@@ -6,6 +6,7 @@ use cratarr_base::{
     app::health_findings::n, app::health_findings::Open,
 };
 use cratarr_domain::issues::Level;
+use cratarr_domain::request::Handed;
 
 /// The fetchers out of reach for over an hour (X1: a dead fetcher raises an alert), each named with since when. None, no finding.
 /// Pure.
@@ -20,6 +21,86 @@ pub fn fetchers_down(down: &[(&'static str, i64)], now: i64) -> Option<Finding> 
                 m if m < 120 => format!("for {m} min"),
                 m => format!("for {} hours", m / 60),
             }), ..Item::default() }).collect();
+    Some(f)
+}
+
+/// The Wants Lidarr refused (DW6; the owner by question: counted on Health's Lidarr row): approved and open, Lidarr's part Refused,
+/// their count, the newest answered one's reason its detail (a known limit: `decided_at` is when it was approved, not refused); Soulseek
+/// may fetch them meanwhile. None refused, no finding. Pure.
+pub fn lidarr_refused(open: &[cratarr_store::userdata::Request]) -> Option<Finding> {
+    let refused: Vec<(&cratarr_store::userdata::Request, Handed)> =
+        handed(open).filter(|(_, h)| h.lidarr == cratarr_domain::request::Lidarr::Refused).collect();
+    let (_, newest) = refused.iter().max_by_key(|(r, _)| r.decided_at)?;
+    let count = refused.len() as u64;
+    let state = format!("refused {}", n(count, "Want", "Wants"));
+    let mut f = finding("servers", "servers:lidarr-refused", Level::Warning, count, format!("Lidarr · {state}"));
+    f.name = "Lidarr".to_string();
+    (f.thing, f.state) = (Some(f.name.clone()), Some(state));
+    f.detail = newest.said.clone();
+    f.open = Some(Open { page: "requests", switch: None, thing: None });
+    Some(f)
+}
+
+/// The Wants nothing fetches (DW17; the owner by question: one counted item): approved and open, handed, neither Lidarr taking it
+/// nor Soulseek searching for it while each is `on`, each with the line saying why. A Want waiting on purpose (for room, for its
+/// release) is not one. None, no finding. Pure.
+pub fn nothing_fetches(open: &[cratarr_store::userdata::Request], on: cratarr_domain::request::On) -> Option<Finding> {
+    let none: Vec<(&cratarr_store::userdata::Request, Handed)> = handed(open).filter(|(_, h)| !h.fetches(on)).collect();
+    if none.is_empty() {
+        return None;
+    }
+    let count = none.len() as u64;
+    let mut f = finding("requests", "requests:nothing-fetches", Level::Warning, count, n(count, "Want nothing fetches", "Wants nothing fetches"));
+    f.open = Some(Open { page: "requests", switch: None, thing: None });
+    f.items = none
+        .into_iter()
+        .take(ITEMS)
+        .map(|(r, h)| Item { title: r.album.clone(), line: Some(super::handover::shown_line(&h, on)), ..Item::default() })
+        .collect();
+    Some(f)
+}
+
+/// Of these requests, the approved ones handed to the fetchers, each with its hand-over as its line reads (`handover::line_of`): never
+/// one waiting on purpose, stopped, nor one whose line is not a hand-over's.
+fn handed(open: &[cratarr_store::userdata::Request]) -> impl Iterator<Item = (&cratarr_store::userdata::Request, Handed)> {
+    open.iter().filter(|r| r.status == super::requests::APPROVED).filter_map(|r| match super::handover::line_of(r.fetched.as_deref()) {
+        super::handover::Line::Handed(h) if super::handover::handing(&h) => Some((r, h)),
+        _ => None,
+    })
+}
+
+/// A Want whose copy, placed for its record, arrived short (K7): its request, its record, the album's name, and the tracks there of
+/// the list that judges them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Short {
+    pub request: i64,
+    pub record: i64,
+    pub album: String,
+    pub has: u32,
+    pub of: u32,
+}
+
+/// The Wants whose copy, placed for their record, arrived short (K7, P31, P36; the owner's ruling by question): one warning, each
+/// Want an item opening its record, "Arrived short: {has} of {of} tracks", with Accept as delivered by its request. None, no
+/// finding. Pure.
+pub fn arrived_short(short: &[Short]) -> Option<Finding> {
+    if short.is_empty() {
+        return None;
+    }
+    let count = short.len() as u64;
+    let mut f = finding("requests", "requests:short", Level::Warning, count, n(count, "Want arrived short", "Wants arrived short"));
+    f.open = Some(Open { page: "requests", switch: None, thing: None });
+    f.items = short
+        .iter()
+        .take(ITEMS)
+        .map(|s| Item {
+            title: s.album.clone(),
+            line: Some(format!("Arrived short: {} of {} tracks", s.has, s.of)),
+            album: Some((cratarr_domain::record::SOURCE.to_string(), cratarr_domain::record::record_id(s.record))),
+            accept: Some(s.request.to_string()),
+            ..Item::default()
+        })
+        .collect();
     Some(f)
 }
 
@@ -169,6 +250,18 @@ mod soulseek_named {
     fn healths_fetchers_out_of_reach_name_soulseek() {
         let f = super::fetchers_down(&[("lidarr", 0), ("slskd", 0)], 600).unwrap();
         assert_eq!(f.items.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(), ["Lidarr", "Soulseek"]);
+    }
+
+    /// K7 (P31, P36): Health's Arrived short, one item per Want, its line the tracks there of its list, opening its record, Accept as
+    /// delivered by its request; none, nothing. Red first: never said.
+    #[test]
+    fn healths_arrived_short_names_each_want_and_its_count() {
+        assert!(super::arrived_short(&[]).is_none());
+        let f = super::arrived_short(&[super::Short { request: 7, record: 160, album: "Long Pier".into(), has: 8, of: 10 }]).expect("one Want");
+        assert_eq!((f.key.as_str(), f.count, f.title.as_str()), ("requests:short", 1, "1 Want arrived short"));
+        let i = &f.items[0];
+        assert_eq!((i.title.as_str(), i.line.as_deref(), i.accept.as_deref()), ("Long Pier", Some("Arrived short: 8 of 10 tracks"), Some("7")));
+        assert_eq!(i.album, Some(("cratarr".to_string(), "al-160".to_string())));
     }
 
     /// The owner, 2026-12-08: Soulseek's records out of its round until their list is chosen, each opening its record, where it is

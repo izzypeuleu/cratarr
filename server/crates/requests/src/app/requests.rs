@@ -12,6 +12,7 @@
 use cratarr_domain::ids::FolderKey;
 use cratarr_domain::ids::AccountId;
 use cratarr_domain::ids::AlbumKey;
+use cratarr_domain::request::{Handed, Lidarr, On};
 use cratarr_core::run::Blocking;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -108,7 +109,7 @@ fn album_state_of(s: &RequestState) -> Album {
 /// Whether no fetcher has said a word of a request (W5, G2): none written, or only that it was not handed over: an approved one still
 /// wanted shows it (`View::hand_over_again`).
 fn no_fetcher_spoke(r: &Request) -> bool {
-    r.fetched.as_deref().is_none_or(|f| f.starts_with("Not handed over"))
+    r.fetched.is_none() || super::handover::lidarr_missed(r.fetched.as_deref())
 }
 
 /// The Requests page: the account's own requests, everyone's waiting ones for those who answer them, and what the
@@ -125,6 +126,62 @@ pub struct Listing {
     /// Soulseek siblings, either or both): "lidarr", "soulseek". An approved request goes to each.
     #[cfg_attr(any(test, feature = "test-utils"), ts(type = "Array<\"lidarr\" | \"soulseek\">"))]
     pub fetchers: Vec<&'static str>,
+    /// How many there are in all, past the lists' cap (issue #2).
+    pub totals: Totals,
+}
+
+/// The Requests page's totals (issue #2): every request counted, though each list shows only its newest `LIST`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(any(test, feature = "test-utils"), derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
+pub struct Totals {
+    /// All of the account's requests.
+    pub mine: usize,
+    /// The account's requests still waiting for an answer.
+    pub mine_waiting: usize,
+    /// Everyone's requests waiting for an answer; none for an account that answers none (as `Listing::waiting`).
+    pub waiting: Option<usize>,
+}
+
+/// The totals for `account`, everyone's waiting with them where it answers requests (`manages`).
+pub fn totals(ud: &cratarr_store::userdata::UserData, account: &AccountId, manages: bool) -> Result<Totals> {
+    Ok(Totals {
+        mine: ud.request_count(Some(account), None)?,
+        mine_waiting: ud.request_count(Some(account), Some(PENDING))?,
+        waiting: if manages { Some(ud.request_count(None, Some(PENDING))?) } else { None },
+    })
+}
+
+/// Which of the Requests page's lists reads on (`more`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Which {
+    /// The account's own.
+    Mine,
+    /// Everyone's waiting, for one who answers them.
+    Waiting,
+}
+
+/// More of a Requests list (issue #2): the next `LIST` older than request `before` (the last one shown), each with its album's
+/// state, as `list` shows them. Everyone's waiting is refused as a right to one who answers none.
+pub async fn more<H: RequestsHost>(app: &Arc<H>, serve: &Serve, account: &str, which: Which, before: i64, acting: &cratarr_core::serve::who::Acting) -> Result<Vec<View>> {
+    more_on(&**app, serve, account, which, before, acting).await
+}
+
+/// [`more`], on its host.
+async fn more_on(app: &dyn RequestsHost, serve: &Serve, account: &str, which: Which, before: i64, acting: &cratarr_core::serve::who::Acting) -> Result<Vec<View>> {
+    let may = rights(serve, acting);
+    let rs = match which {
+        Which::Mine => {
+            let account = AccountId::from_raw(account.to_owned());
+            serve.userdata.blocking(move |ud| ud.requests_before(Some(&account), None, LIST, Some(before))).await?
+        }
+        Which::Waiting if may.manage_requests => serve.userdata.blocking(move |ud| ud.requests_before(None, Some(PENDING), LIST, Some(before))).await?,
+        Which::Waiting => bail!("Answering requests is not yours to do"),
+    };
+    let f = fetcher(app);
+    let views = views(app.soulseek(), serve, f.as_deref(), rs).await;
+    Ok(shown_to(views, cratarr_served::serve::access::administering(Some(serve), acting)))
 }
 
 /// Want's right, by `decide()` at the top of each Want (CN2, CN9): without "Request albums", or by a key that changes nothing, it
@@ -133,7 +190,7 @@ pub struct Listing {
 /// record's facts come with RS01's actions (DC1a): here none are read, and none is needed for a right.
 fn may_want(serve: &Serve, acting: &cratarr_core::serve::who::Acting) -> Result<()> {
     use cratarr_domain::can::{Action, Decision, Record, Why, decide};
-    let not_had = Record { copies: Vec::new(), plays: None, preview: false, holding: cratarr_rules::holding::Holding::NotHad, open_requests: Vec::new() };
+    let not_had = Record { copies: Vec::new(), plays: None, preview: false, holding: cratarr_rules::holding::Holding::NotHad, open_requests: Vec::new(), rights: Vec::new() };
     match decide(&viewer(serve, acting), &Action::Want, &not_had) {
         Decision::Deny(Why::Right(words)) => Err(cratarr_store::app::error::ToggleError::Forbidden(words.into()).into()),
         _ => Ok(()),
@@ -377,7 +434,7 @@ pub const WAITS_FOR_ROOM: &str = "Waits for room";
 
 /// Whether an approved request waits for its asker's room (AL02.2): its line the room's word.
 pub fn waits_for_room(r: &Request) -> bool {
-    r.status == APPROVED && r.fetched.as_deref() == Some(WAITS_FOR_ROOM)
+    r.status == APPROVED && matches!(super::handover::wait_of(r.fetched.as_deref()), Some((cratarr_domain::request::Wait::Room, _)))
 }
 
 /// What a user's Want says, on its line, while the server is short of space (AL03): below the disk floor it is handed to no fetcher,
@@ -387,7 +444,7 @@ pub const WAITS_FOR_SPACE: &str = "Waits for space";
 
 /// Whether an approved request waits for space (AL03): its line the floor's word.
 pub fn waits_for_space(r: &Request) -> bool {
-    r.status == APPROVED && r.fetched.as_deref() == Some(WAITS_FOR_SPACE)
+    r.status == APPROVED && matches!(super::handover::wait_of(r.fetched.as_deref()), Some((cratarr_domain::request::Wait::Space, _)))
 }
 
 /// A Want goes ahead (AL02, the owner's "No approval per request": room is a brake, not an approval): its asker over their room,
@@ -526,6 +583,78 @@ pub fn fetchers_down(now: i64) -> Vec<(&'static str, i64)> {
     DOWN.lock().unwrap_or_else(|p| p.into_inner()).iter().filter(|(_, since)| now - **since > DOWN_FOR).map(|(f, s)| (*f, *s)).collect()
 }
 
+/// Health's word on the Wants' hand-overs now (DW6, DW17): the approved requests read once, Lidarr's refusals and the Wants nothing
+/// fetches by the switches as they are (`health_requests::lidarr_refused`, `health_requests::nothing_fetches`).
+pub async fn handover_findings(app: &dyn RequestsHost, serve: &Serve) -> Result<Vec<cratarr_base::app::health_findings::Finding>> {
+    let open = serve.userdata.blocking(|ud| ud.requests(None, Some(APPROVED), OPEN)).await?;
+    let lidarr = fetcher(app);
+    let on = on_now(app.soulseek(), lidarr.as_deref()).await;
+    let short = shorts(serve).await?;
+    Ok(super::health_requests::lidarr_refused(&open)
+        .into_iter()
+        .chain(super::health_requests::nothing_fetches(&open, on))
+        .chain(super::health_requests::arrived_short(&short))
+        .collect())
+}
+
+/// The Wants whose copy, placed for their record, arrived short now (K7: `shorts_in`); none without Cratarr's library.
+async fn shorts(serve: &Serve) -> Result<Vec<super::health_requests::Short>> {
+    if !serve.has_catalogue() {
+        return Ok(Vec::new());
+    }
+    let (ud, cat, kinds) = (serve.userdata.clone(), serve.catalogue().clone(), serve.library.kinds());
+    cratarr_core::run::spawn_blocking(move || shorts_in(&ud, &cat, &kinds)).await?
+}
+
+/// The views Accept is open for (K7, in the asker's Requests view too): those `short` names (`shorts_in`'s requests), as their state
+/// says partly there. Pure.
+fn mark_accept(views: &mut [View], short: &std::collections::HashSet<i64>) {
+    for v in views {
+        v.accept = short.contains(&v.request.id) && matches!(v.state, RequestState::PartlyThere { .. });
+    }
+}
+
+/// `mark_accept` over the requests that arrived short now, read only where a view is partly there (most lists have none). One
+/// that cannot be read opens none, and says so.
+async fn accept_open(serve: &Serve, views: &mut [View]) {
+    if !views.iter().any(|v| matches!(v.state, RequestState::PartlyThere { .. })) {
+        return;
+    }
+    match shorts(serve).await {
+        Ok(short) => mark_accept(views, &short.iter().map(|s| s.request).collect()),
+        Err(e) => tracing::warn!(target: "requests", "which requests arrived short, for their Accept: {e:#}"),
+    }
+}
+
+/// The approved Wants whose copy arrived short (K7, P31-P35, P45), oldest first: their record's holding in the asker's view Partly
+/// (some of its list's tracks in a library the asker reads, not all), and its copies all placed for it (`only_placed_copies`), as
+/// the domain's `arrived_short` has it. Never one waiting for room or space (RF17). Blocking.
+pub fn shorts_in(ud: &cratarr_store::userdata::UserData, cat: &cratarr_store::catalogue::Catalogue, kinds: &[(i64, cratarr_store::settings::LibraryKind)]) -> Result<Vec<super::health_requests::Short>> {
+    let approved: Vec<Request> = ud.requests(None, Some(APPROVED), usize::MAX)?.into_iter().filter(|r| !waits_for_room(r) && !waits_for_space(r)).collect();
+    let of = records_held(cat, &approved, kinds)?;
+    let partly: Vec<(&Request, i64, u32, u32)> = approved
+        .iter()
+        .zip(of)
+        .filter_map(|(r, o)| {
+            let o = o?;
+            match o.holding {
+                Holding::Partly { has, of: all } => Some((r, o.record, has, all)),
+                _ => None,
+            }
+        })
+        .collect();
+    let placed = cat.only_placed_copies(&partly.iter().map(|(_, record, ..)| *record).collect::<Vec<_>>())?;
+    let mut out: Vec<super::health_requests::Short> = partly
+        .into_iter()
+        .filter_map(|(r, record, has, all)| {
+            let (has, of) = cratarr_domain::request::arrived_short(placed.contains(&record), has, all)?;
+            Some(super::health_requests::Short { request: r.id, record, album: r.album.clone(), has, of })
+        })
+        .collect();
+    out.sort_by_key(|s| s.request);
+    Ok(out)
+}
+
 /// The approved requests a copy arrived for (W4): those whose record it is or whose record it holds (R13), asked before it came,
 /// as R32 has it for a requester's rights; each as the pages show it (its record's group). Read before the copy goes, as its going
 /// ends the holding. A copy whose coming is not known arrived for none.
@@ -650,8 +779,9 @@ pub async fn deleted(lidarr: Option<&dyn Fetcher>, soulseek: bool, serve: &Serve
     // Never told to stop while another asks for it.
     let closed = reject(None, &serve.userdata, closing, undo).await;
     for r in closing.iter().filter(|r| closed.iter().any(|c| c.id == r.id)) {
-        if let Some(said) = r.fetched.as_deref().filter(|f| f.contains("Lidarr") && !f.starts_with("Not handed over")) {
-            let _ = serve.userdata.blocking({ let id = r.id; let text = format!("{said}; {LIDARR_KEPT}"); move |ud| ud.set_request_fetched(id, &text) }).await;
+        // X2, DW1': its stop in place of any before it (the arrival's), so the line reads again; one Lidarr never took, none.
+        if let Some(text) = super::handover::stop_line(r.fetched.as_deref(), Lidarr::KeptForAnother) {
+            let _ = serve.userdata.blocking({ let id = r.id; move |ud| ud.set_request_fetched(id, &text) }).await;
         }
     }
     for r in &left {
@@ -688,13 +818,14 @@ fn hand_while_away(soulseek: bool, serve: &Serve, r: &Request) {
 /// not asked this round (one wait a round). A request taken back meanwhile is not handed. Their ids handed.
 pub(crate) async fn ask_lidarr_again(lidarr: Option<&dyn Fetcher>, soulseek: bool, serve: &Serve) -> Result<Vec<i64>> {
     let Some(f) = lidarr else { return Ok(Vec::new()) };
-    let mut waiting: Vec<Request> = serve.userdata.blocking(move |ud| ud.requests(None, Some(APPROVED), OPEN)).await?.into_iter().filter(|r| r.fetched.as_deref().is_some_and(|f| f.starts_with(LIDARR_AWAY))).collect();
+    let mut waiting: Vec<Request> = serve.userdata.blocking(move |ud| ud.requests(None, Some(APPROVED), OPEN)).await?.into_iter().filter(|r| super::handover::lidarr_away(r.fetched.as_deref())).collect();
     waiting.sort_by_key(|r| (r.at, r.id));
     let mut handed = Vec::new();
     for r in waiting {
         let said = hand_to(Some(f), soulseek, serve, &r).await;
-        if said.starts_with("Not handed over to Lidarr") {
-            // Still away: its line as it was, asked again at the next round.
+        if super::handover::lidarr_away(Some(&said)) {
+            // Still away: its line as it was, asked again at the next round. Any other answer (it doesn't know it, refused it)
+            // is kept as said.
             if let Some(was) = r.fetched.as_deref() {
                 serve.userdata.blocking({ let id = r.id; let was = was.to_owned(); move |ud| ud.set_request_fetched(id, &was) }).await?;
             }
@@ -849,60 +980,22 @@ async fn hand_to_as(lidarr: Option<&dyn Fetcher>, soulseek: bool, serve: &Serve,
     // Its record had (W3, F4): no fetcher's to fetch, so neither is asked (Lidarr would fetch it again where its own folder no
     // longer holds it, and Soulseek takes no item of it, R26). It reads as had; C52 makes the asker's copy of it (OQ3).
     if had && of.as_ref().is_some_and(RecordOf::had) {
-        if let Err(e) = serve.userdata.blocking({ let id = r.id; move |ud| ud.set_request_fetched(id, ALREADY_HAD) }).await {
-            tracing::warn!("request {}: what the fetchers were not told was not kept: {e:#}", r.id);
-        }
+        keep_fetched(serve, r.id, ALREADY_HAD, "what the fetchers were not told").await;
         return ALREADY_HAD.to_string();
     }
     // An album not out yet waits for its release, for both fetchers (X1): Lidarr is asked once it is out (`start`'s round), and
     // Soulseek's turn comes then too (`soulseek::first_search`).
     if let Some(day) = of.as_ref().and_then(|o| o.released.clone()).filter(|d| release_day(d).is_some_and(|at| at > cratarr_store::app::moment::now_secs())) {
         let said = format!("{WAITS_FOR_RELEASE} {day}");
-        if let Err(e) = serve.userdata.blocking({ let id = r.id; let said = said.to_owned(); move |ud| ud.set_request_fetched(id, &said) }).await {
-            tracing::warn!("request {}: what the fetchers were not told was not kept: {e:#}", r.id);
-        }
+        keep_fetched(serve, r.id, &said, "what the fetchers were not told").await;
         return said;
     }
     let mut said = Vec::new();
     if let Some(f) = lidarr {
         let credited: Vec<String> = of.as_ref().map(|o| o.artists.clone()).unwrap_or_default();
         said.push(match f.want(r.release_group.as_deref(), &r.artist, &credited, &r.album).await {
-            Ok(handed) => {
-                fetcher_said("lidarr", true);
-                // The group it was asked with kept on the request (X1): what it is told to stop by.
-                let asked = r.release_group.clone().unwrap_or_else(|| handed.release_group.to_ascii_lowercase());
-                if let Err(e) = serve.userdata.blocking({ let id = r.id; let asked = asked.to_owned(); move |ud| ud.keep_request_group(id, &asked) }).await {
-                    tracing::warn!("request {}: the group Lidarr was asked by was not kept: {e:#}", r.id);
-                }
-                if r.release_group.is_none()
-                    && let Some(record) = r.record
-                {
-                    let (cat, group) = (serve.catalogue().clone(), handed.release_group.to_ascii_lowercase());
-                    // Lidarr's guess, by names, goes only onto a record no reference speaks for at all (X3): over a Bandcamp page or a
-                    // Discogs release it would become the list Soulseek judges by.
-                    let kept = cratarr_core::run::spawn_blocking(move || -> Result<bool> {
-                        let subject = cratarr_library::ids::record(record);
-                        if !cat.references_of(&subject)?.is_empty() {
-                            return Ok(false);
-                        }
-                        cat.set_reference(&subject, &cratarr_store::catalogue::records::Ref::new("musicbrainz", "release-group", &group), "search")
-                    })
-                    .await;
-                    if let Err(e) = kept.map_err(anyhow::Error::from).and_then(|k| k) {
-                        tracing::warn!("request {}: its release group was not kept: {e:#}", r.id);
-                    }
-                }
-                handed.said
-            }
-            Err(e) => {
-                // Out of reach, not an answer about the album: Health hears of it after an hour (X1).
-                if e.downcast_ref::<reqwest::Error>().is_some() {
-                    fetcher_said("lidarr", false);
-                }
-                // In the log too (0.9.6: a Lidarr timeout the owner saw left no trace to follow).
-                tracing::warn!("request {}: not handed to Lidarr: {e:#}", r.id);
-                format!("Not handed over to Lidarr: {e:#}")
-            }
+            Ok(handed) => took_by_lidarr(serve, &r, handed).await,
+            Err(e) => missed_by_lidarr(r.id, &e),
         });
     }
     if soulseek {
@@ -910,10 +1003,90 @@ async fn hand_to_as(lidarr: Option<&dyn Fetcher>, soulseek: bool, serve: &Serve,
         said.push(SOULSEEK_SEARCHES.to_string());
     }
     let said = if said.is_empty() { "Not handed over: no fetcher is connected, or they are switched off".to_string() } else { said.join("; ") };
-    if let Err(e) = serve.userdata.blocking({ let id = r.id; let said = said.to_owned(); move |ud| ud.set_request_fetched(id, &said) }).await {
-        tracing::warn!("request {}: what the fetcher said was not kept: {e:#}", r.id);
-    }
+    keep_fetched(serve, r.id, &said, "what the fetcher said").await;
     said
+}
+
+/// A request's hand-over line kept (DW1'), a failure warned in the log as `what` not kept.
+async fn keep_fetched(serve: &Serve, id: i64, said: &str, what: &str) {
+    if let Err(e) = serve.userdata.blocking({ let said = said.to_owned(); move |ud| ud.set_request_fetched(id, &said) }).await {
+        tracing::warn!("request {id}: {what} was not kept: {e:#}");
+    }
+}
+
+/// Lidarr took the request's record (X1): the group it was asked with kept on the request, what it is told to stop by, and its
+/// guess of the group onto a record no reference speaks for (X3). Lidarr's words.
+async fn took_by_lidarr(serve: &Serve, r: &Request, handed: cratarr_fetchers::lidarr::Handed) -> String {
+    fetcher_said("lidarr", true);
+    let asked = r.release_group.clone().unwrap_or_else(|| handed.release_group.to_ascii_lowercase());
+    if let Err(e) = serve.userdata.blocking({ let id = r.id; let asked = asked.to_owned(); move |ud| ud.keep_request_group(id, &asked) }).await {
+        tracing::warn!("request {}: the group Lidarr was asked by was not kept: {e:#}", r.id);
+    }
+    if r.release_group.is_none()
+        && let Some(record) = r.record
+    {
+        keep_lidarrs_group(serve, r.id, record, handed.release_group.to_ascii_lowercase()).await;
+    }
+    handed.said
+}
+
+/// Lidarr's guess of a record's release group, by names, kept only on a record no reference speaks for at all (X3): over a Bandcamp
+/// page or a Discogs release it would become the list Soulseek judges by.
+async fn keep_lidarrs_group(serve: &Serve, id: i64, record: i64, group: String) {
+    let cat = serve.catalogue().clone();
+    let kept = cratarr_core::run::spawn_blocking(move || -> Result<bool> {
+        let subject = cratarr_library::ids::record(record);
+        if !cat.references_of(&subject)?.is_empty() {
+            return Ok(false);
+        }
+        cat.set_reference(&subject, &cratarr_store::catalogue::records::Ref::new("musicbrainz", "release-group", &group), "search")
+    })
+    .await;
+    if let Err(e) = kept.map_err(anyhow::Error::from).and_then(|k| k) {
+        tracing::warn!("request {id}: its release group was not kept: {e:#}");
+    }
+}
+
+/// Lidarr's part where it didn't take the record, by what its answer is (K14): out of reach, or failing in itself (a server error,
+/// DW6), is away, asked again once it answers (DW5, as a Delete's away: `ask_lidarr_again`), Health hearing of it after an hour (X1);
+/// a record it doesn't know by its names is an answer (DW4, N30); anything else it refused. Pure.
+fn missed_by_lidarr_with(e: &anyhow::Error) -> Handed {
+    let failing = e.downcast_ref::<cratarr_fetchers::lidarr::Answered>().is_some_and(|a| a.0.is_server_error());
+    if e.downcast_ref::<reqwest::Error>().is_some() || failing {
+        return Handed { lidarr: Lidarr::Away, ..Handed::default() };
+    }
+    match e.downcast_ref::<cratarr_fetchers::lidarr::NotKnown>() {
+        Some(not) => Handed { lidarr: Lidarr::Unknown, said: Some(not.to_string()), ..Handed::default() },
+        None => Handed { lidarr: Lidarr::Refused, said: Some(format!("{e:#}")), ..Handed::default() },
+    }
+}
+
+/// [`missed_by_lidarr_with`]'s part, said: away in the log as a warning and to Health (0.9.6: a Lidarr timeout the owner saw left no trace
+/// to follow), one it doesn't know as information, never Lidarr down, a refusal as a warning. Its line, by the one writer (DW1').
+fn missed_by_lidarr(id: i64, e: &anyhow::Error) -> String {
+    let lidarr = missed_by_lidarr_with(e);
+    match lidarr.lidarr {
+        Lidarr::Away => lidarr_away(id, e),
+        Lidarr::Unknown => lidarr_unknown(id, lidarr.said.as_deref().unwrap_or_default()),
+        _ => lidarr_refused(id, e),
+    }
+    super::handover::handover_line(&lidarr)
+}
+
+/// [`missed_by_lidarr`]'s away: Health told Lidarr is down, and a warning.
+fn lidarr_away(id: i64, e: &anyhow::Error) {
+    fetcher_said("lidarr", false);
+    tracing::warn!("request {id}: not handed to Lidarr, away: {e:#}");
+}
+
+/// [`missed_by_lidarr`]'s album Lidarr doesn't know: information.
+fn lidarr_unknown(id: i64, said: &str) {
+    tracing::info!("request {id}: {said}");
+}
+
+/// [`missed_by_lidarr`]'s refusal: a warning.
+fn lidarr_refused(id: i64, e: &anyhow::Error) {
+    tracing::warn!("request {id}: not handed to Lidarr: {e:#}");
 }
 
 /// The requests' round (X1), once a minute: an album now out handed to Lidarr; the first arrival stopping the other fetcher; Lidarr
@@ -935,7 +1108,7 @@ fn start_on(app: Arc<dyn RequestsHost>) {
             let lidarr = fetcher(&*app).is_some();
             let open = |status| serve.userdata.requests(None, Some(status), 1).is_ok_and(|r| !r.is_empty());
             let (pending, approved) = (open(PENDING), open(APPROVED));
-            let stops_owed = serve.userdata.requests(None, Some(CANCELLED), OPEN).is_ok_and(|rs| rs.iter().any(|r| r.fetched.as_deref().is_some_and(|f| f.ends_with(LIDARR_TO_TELL))));
+            let stops_owed = serve.userdata.requests(None, Some(CANCELLED), OPEN).is_ok_and(|rs| rs.iter().any(|r| super::handover::stop_owed(r.fetched.as_deref())));
             let at = cratarr_domain::rounds::Requests { lidarr, asked_at: ASKED_AT.load(SeqCst), ask_every: ASK_LIDARR_EVERY, pending, approved, stops_owed };
             cratarr_domain::rounds::requests_due(&at, cratarr_store::app::moment::now_secs()).then(|| (ROUND_KIND.to_string(), (app, serve)))
         }
@@ -1014,21 +1187,26 @@ pub(crate) async fn round_with(h: &Hands<'_>, serve: &Serve, now: i64, acting: &
         pause_for_space(h, serve).await?;
     }
     copy_for_askers(h, serve, short, acting).await?;
-    // Out now: handed to Lidarr, Soulseek's turn coming with it.
-    let approved = serve.userdata.blocking(move |ud| ud.requests(None, Some(APPROVED), OPEN)).await?;
-    let of = named(serve, &approved).await;
-    for (r, o) in approved.iter().zip(&of) {
-        let out = o.as_ref().and_then(|o| o.released.as_deref()).and_then(release_day).is_none_or(|day| day <= now);
-        if out && r.fetched.as_deref().is_some_and(|f| f.starts_with(WAITS_FOR_RELEASE)) {
-            hand_with(h, serve, r, &for_asker(serve, acting, r.user.as_str())).await;
-        }
-    }
+    hand_released(h, serve, now, acting).await?;
     ask_lidarr_again(h.lidarr, h.soulseek, serve).await?;
     stop_arrived(h.lidarr, serve).await;
     retry_stops(h.lidarr, serve).await;
     let delivered = deliver(serve).await;
     if !delivered.is_empty() {
         tracing::info!(target: "requests", count = delivered.len(), "requests delivered: their albums are done in a library for their askers");
+    }
+    Ok(())
+}
+
+/// The approved requests waiting for their album's release, handed to Lidarr once it is out (X1), Soulseek's turn coming with it.
+async fn hand_released(h: &Hands<'_>, serve: &Serve, now: i64, acting: &cratarr_core::serve::who::Acting) -> Result<()> {
+    let approved = serve.userdata.blocking(move |ud| ud.requests(None, Some(APPROVED), OPEN)).await?;
+    let of = named(serve, &approved).await;
+    for (r, o) in approved.iter().zip(&of) {
+        let out = o.as_ref().and_then(|o| o.released.as_deref()).and_then(release_day).is_none_or(|day| day <= now);
+        if out && matches!(super::handover::wait_of(r.fetched.as_deref()), Some((cratarr_domain::request::Wait::Release, _))) {
+            hand_with(h, serve, r, &for_asker(serve, acting, r.user.as_str())).await;
+        }
     }
     Ok(())
 }
@@ -1100,7 +1278,7 @@ pub(crate) async fn hand_waiting(h: &Hands<'_>, serve: &Serve, short: bool, acti
 async fn pause_for_space(h: &Hands<'_>, serve: &Serve) -> Result<Vec<i64>> {
     let Some(f) = h.lidarr else { return Ok(Vec::new()) };
     let approved = serve.userdata.blocking(move |ud| ud.requests(None, Some(APPROVED), OPEN)).await?;
-    let lidarrs = |r: &Request| r.fetched.as_deref().is_some_and(|f| f.contains("Lidarr") && !f.starts_with("Not handed over") && !f.contains(STOPPED_ON_ARRIVAL));
+    let lidarrs = |r: &Request| super::handover::lidarr_at_it(r.fetched.as_deref());
     let handed: Vec<Request> = approved.iter().filter(|r| is_user(serve, r.user.as_str()) && r.release_group.is_some() && lidarrs(r)).cloned().collect();
     if handed.is_empty() {
         return Ok(Vec::new());
@@ -1141,7 +1319,7 @@ async fn pause_for_space(h: &Hands<'_>, serve: &Serve) -> Result<Vec<i64>> {
 /// nothing to copy into, or waiting for room or for space. One that says none of these, held whole only in another's own music, is
 /// still to have its asker's copy (`copy_for_askers`).
 fn house_said(r: &Request) -> bool {
-    r.fetched.as_deref().is_some_and(|f| f == COPIED_INTO_OWN || f == ALREADY_HAD || f == WAITS_FOR_ROOM || f == WAITS_FOR_SPACE || f.starts_with(NOT_COPIED))
+    super::handover::house_looked(r.fetched.as_deref())
 }
 
 /// The second asker's copy (AL02.9, I05, the Want path's taken default: "a copy goes into each other asker's, free when shared"):
@@ -1295,7 +1473,7 @@ pub async fn stop_arrived(lidarr: Option<&dyn Fetcher>, serve: &Serve) -> Vec<i6
     let mut told = Vec::new();
     for (r, o) in open.iter().zip(&of) {
         let Some(o) = o.as_ref().filter(|o| o.had()) else { continue };
-        let Some(said) = r.fetched.as_deref().filter(|f| f.contains("Lidarr") && !f.starts_with("Not handed over") && !f.contains(STOPPED_ON_ARRIVAL)) else { continue };
+        let Some(said) = r.fetched.as_deref().filter(|f| super::handover::lidarr_at_it(Some(f))) else { continue };
         if r.status != APPROVED {
             continue;
         }
@@ -1339,43 +1517,137 @@ pub(crate) async fn cancel_with(lidarr: Option<&dyn Fetcher>, serve: &Serve, acc
     Ok(())
 }
 
+/// "Ask Lidarr again" (0.19.9, the owner by question; SCENARIOS DW13'' (b)): an open, approved request Lidarr didn't take (didn't
+/// know it, was away, refused it) handed to Lidarr alone again, Soulseek's part kept as it is; quiet, no mark. The account's own, or
+/// anyone's by those who answer requests (as taking one back). A POST, never a GET (N31). What it says now.
+pub async fn ask_lidarr_by_hand<H: RequestsHost>(app: &Arc<H>, serve: &Serve, account: &AccountId, id: i64, acting: &cratarr_core::serve::who::Acting) -> Result<String> {
+    ask_lidarr_by_hand_with(fetcher(&**app).as_deref(), serve, account, id, acting).await
+}
+
+/// [`ask_lidarr_by_hand`], Lidarr as `lidarr`.
+pub(crate) async fn ask_lidarr_by_hand_with(lidarr: Option<&dyn Fetcher>, serve: &Serve, account: &AccountId, id: i64, acting: &cratarr_core::serve::who::Acting) -> Result<String> {
+    let r = serve.userdata.blocking(move |ud| ud.request(id)).await?.context("That request is gone")?;
+    if &r.user != account && !rights(serve, acting).manage_requests {
+        bail!("That request is another account's");
+    }
+    if r.status != APPROVED {
+        bail!("That request is {} already", r.status);
+    }
+    let Some(f) = lidarr else { bail!("Lidarr is not connected") };
+    // Lidarr alone asked again: Soulseek's part as it is (searching on, its item kept).
+    let soulseek = match super::handover::line_of(r.fetched.as_deref()) {
+        super::handover::Line::Handed(h) if matches!(h.lidarr, Lidarr::Unknown | Lidarr::Away | Lidarr::Refused) => h.soulseek,
+        _ => bail!("Lidarr has that request already"),
+    };
+    Ok(hand_to(Some(f), soulseek, serve, &r).await)
+}
+
+/// Accept as delivered (K7, P37, P40, P44; the owner's ruling by question): a Want whose copy, placed for its record, arrived short
+/// (`shorts_in`), delivered by hand: its asker's own, or anyone's by those who answer requests, as the domain's `may_accept` says.
+/// Delivered as the round delivers (who approved it stays, when is now), so it pulls no copy, room or Soulseek search any more:
+/// Soulseek woken drops its item, and Lidarr is told to stop where it took it (`tell_stopped`). Its undo token (`ACCEPT_UNDO`).
+pub async fn accept_short<H: RequestsHost>(app: &Arc<H>, serve: &Serve, account: &AccountId, id: i64, acting: &cratarr_core::serve::who::Acting) -> Result<String> {
+    accept_short_with(fetcher(&**app).as_deref(), serve, account, id, acting).await
+}
+
+/// [`accept_short`], Lidarr as `lidarr`.
+pub(crate) async fn accept_short_with(lidarr: Option<&dyn Fetcher>, serve: &Serve, account: &AccountId, id: i64, acting: &cratarr_core::serve::who::Acting) -> Result<String> {
+    use cratarr_domain::request::Accept;
+    let r = serve.userdata.blocking(move |ud| ud.request(id)).await?.context("That request is gone")?;
+    let short = r.status == APPROVED && shorts(serve).await?.iter().any(|s| s.request == id);
+    match cratarr_domain::request::may_accept(&r.user == account, rights(serve, acting).manage_requests, r.status == APPROVED, short) {
+        Accept::Yes => {}
+        Accept::NotYours => bail!("That request is another account's"),
+        Accept::NotOpen => bail!("That request is {} already", r.status),
+        Accept::NotShort => bail!("That request's copy didn't arrive short"),
+    }
+    let by = r.decided_by.clone();
+    if !serve.userdata.blocking(move |ud| ud.set_request_status(id, APPROVED, DELIVERED, None, by.as_deref().map(AccountId::from_raw).as_ref() /* I2: requests next */)).await? {
+        bail!("That request was answered meanwhile");
+    }
+    super::soulseek::wake();
+    tell_stopped(lidarr, serve, &r).await;
+    Ok(format!("{ACCEPT_UNDO}{id}:{}", r.decided_at.map(|at| at.to_string()).unwrap_or_default()))
+}
+
+/// Accept as delivered's undo tokens (K7, P39; the one undo, decision 0026): `qu:<id>:<when it was approved>` opens the request
+/// again as it was, `qr:<id>` accepts it again. Kept in the token alone, as Discover's are: no row.
+pub const ACCEPT_UNDO: &str = "qu:";
+const ACCEPT_REDO: &str = "qr:";
+
+/// An Accept undone or redone (P39): undone, the request approved again as it was, where it still reads delivered (an answer since
+/// wins), with no notice and no search begun by it (the next round decides); redone, accepted again by its rule. Its asker's own,
+/// or anyone's by those who answer requests. The token that reverses it.
+pub async fn undo_accept<H: RequestsHost>(app: &Arc<H>, serve: &Serve, account: &AccountId, token: &str, acting: &cratarr_core::serve::who::Acting) -> Result<String> {
+    if let Some(id) = token.strip_prefix(ACCEPT_REDO) {
+        let id: i64 = id.parse().context("Not an Accept's undo")?;
+        return accept_short(app, serve, account, id, acting).await;
+    }
+    let (id, at) = token.strip_prefix(ACCEPT_UNDO).and_then(|rest| rest.split_once(':')).context("Not an Accept's undo")?;
+    let id: i64 = id.parse().context("Not an Accept's undo")?;
+    let at: Option<i64> = if at.is_empty() { None } else { Some(at.parse().context("Not an Accept's undo")?) };
+    let r = serve.userdata.blocking(move |ud| ud.request(id)).await?.context("That request is gone")?;
+    if &r.user != account && !rights(serve, acting).manage_requests {
+        bail!("That request is another account's");
+    }
+    let (reason, by) = (r.reason.clone(), r.decided_by.clone());
+    let opened = serve
+        .userdata
+        .blocking(move |ud| ud.restore_request_status(id, DELIVERED, APPROVED, reason.as_deref(), by.as_deref().map(AccountId::from_raw).as_ref() /* I2: requests next */, at))
+        .await?;
+    if !opened {
+        bail!("That request was answered meanwhile");
+    }
+    Ok(format!("{ACCEPT_REDO}{id}"))
+}
+
 /// What a request taken back says once Lidarr was told to stop looking for its album (X2), and while it is still to be told.
-const LIDARR_TOLD: &str = "Lidarr told to stop";
-const LIDARR_TO_TELL: &str = "Lidarr to be told to stop";
+pub(crate) const LIDARR_TOLD: &str = "Lidarr told to stop";
+pub(crate) const LIDARR_TO_TELL: &str = "Lidarr to be told to stop";
 /// What one says where another open request still wants its record, so Lidarr goes on (X2).
-const LIDARR_KEPT: &str = "Lidarr goes on for another request";
+pub(crate) const LIDARR_KEPT: &str = "Lidarr goes on for another request";
 
 /// Lidarr told to stop looking for a request's album, taken back (X2): by the group it was asked with (kept on the request, X1),
 /// else its record's; only where no other open request names the record. Best effort: one not told says so, and the requests' round
 /// tells it again (`retry_stops`). A request Lidarr never took is left as it is.
 async fn tell_stopped(lidarr: Option<&dyn Fetcher>, serve: &Serve, r: &Request) {
-    let Some(said) = r.fetched.clone().filter(|f| f.contains("Lidarr") && !f.starts_with("Not handed over")) else { return };
-    let said = said.trim_end_matches(&format!("; {LIDARR_TO_TELL}")).to_string();
+    if !super::handover::lidarr_took(r.fetched.as_deref()) {
+        return;
+    }
     let of = named(serve, std::slice::from_ref(r)).await.pop().flatten();
     let open: Vec<Request> = serve.userdata.blocking(move |ud| ud.requests(None, None, OPEN)).await.unwrap_or_default().into_iter().filter(|o| o.id != r.id && (o.status == PENDING || o.status == APPROVED)).collect();
     let others = named(serve, &open).await;
     let record = of.as_ref().map(|o| o.record).or(r.record);
-    let words = if others.iter().flatten().any(|o| Some(o.record) == record) {
-        LIDARR_KEPT
+    let stop = if others.iter().flatten().any(|o| Some(o.record) == record) {
+        Lidarr::KeptForAnother
     } else {
-        match (lidarr, r.release_group.clone().or_else(|| of.as_ref()?.groups.first().cloned())) {
-            (Some(f), Some(group)) => match f.cancel(&group).await {
-                Ok(()) => LIDARR_TOLD,
-                Err(e) => {
-                    tracing::warn!("request {}: Lidarr not told to stop yet: {e:#}", r.id);
-                    LIDARR_TO_TELL
-                }
-            },
-            (None, Some(_)) => LIDARR_TO_TELL,
-            (_, None) => return,
-        }
+        let Some(stop) = stop_by_group(lidarr, r.release_group.clone().or_else(|| of.as_ref()?.groups.first().cloned()), r.id).await else { return };
+        stop
     };
-    let _ = serve.userdata.blocking({ let id = r.id; let text = format!("{said}; {words}"); move |ud| ud.set_request_fetched(id, &text) }).await;
+    // X2, DW1': the stop in place of any before it, so the line reads again.
+    let Some(text) = super::handover::stop_line(r.fetched.as_deref(), stop) else { return };
+    let _ = serve.userdata.blocking({ let id = r.id; move |ud| ud.set_request_fetched(id, &text) }).await;
+}
+
+/// Lidarr told to stop looking by `group` (X2): stopped, or still owed where it is away or not connected; none without a group to tell
+/// it by.
+async fn stop_by_group(lidarr: Option<&dyn Fetcher>, group: Option<String>, id: i64) -> Option<Lidarr> {
+    match (lidarr, group) {
+        (Some(f), Some(group)) => match f.cancel(&group).await {
+            Ok(()) => Some(Lidarr::StoppedTakenBack),
+            Err(e) => {
+                tracing::warn!("request {id}: Lidarr not told to stop yet: {e:#}");
+                Some(Lidarr::StopOwed)
+            }
+        },
+        (None, Some(_)) => Some(Lidarr::StopOwed),
+        (_, None) => None,
+    }
 }
 
 /// The requests taken back whose Lidarr is still to be told to stop, told again (X2, at the requests' round). Their ids.
 async fn retry_stops(lidarr: Option<&dyn Fetcher>, serve: &Serve) -> Vec<i64> {
-    let waiting: Vec<Request> = serve.userdata.blocking(move |ud| ud.requests(None, Some(CANCELLED), OPEN)).await.unwrap_or_default().into_iter().filter(|r| r.fetched.as_deref().is_some_and(|f| f.ends_with(LIDARR_TO_TELL))).collect();
+    let waiting: Vec<Request> = serve.userdata.blocking(move |ud| ud.requests(None, Some(CANCELLED), OPEN)).await.unwrap_or_default().into_iter().filter(|r| super::handover::stop_owed(r.fetched.as_deref())).collect();
     for r in &waiting {
         tell_stopped(lidarr, serve, r).await;
     }
@@ -1401,7 +1673,8 @@ async fn list_on(app: &dyn RequestsHost, serve: &Serve, account: &str, acting: &
     };
     let fetchers = connected(sk, f.is_some()).await;
     let administering = cratarr_served::serve::access::administering(Some(serve), acting);
-    Ok(Listing { mine: shown_to(mine, administering), waiting: waiting.map(|w| shown_to(w, administering)), may, fetchers })
+    let totals = serve.userdata.blocking({ let account = AccountId::from_raw(account.to_owned()); let manages = may.manage_requests; move |ud| totals(ud, &account, manages) }).await?;
+    Ok(Listing { mine: shown_to(mine, administering), waiting: waiting.map(|w| shown_to(w, administering)), may, fetchers, totals })
 }
 
 /// The account's requests by their suggestion's key, for Discover's cards: the newest of each album, with its state.
@@ -1463,7 +1736,7 @@ async fn viewed(sk: &super::soulseek::Soulseek, serve: &Serve, f: Option<&dyn Fe
     };
     match read {
         Some(v) => v,
-        None => views_read(sk, vec![(r.clone(), Holding::None)], None).remove(0),
+        None => views_read(sk, vec![(r.clone(), Holding::None)], None, on_now(sk, f).await).remove(0),
     }
 }
 
@@ -1629,7 +1902,8 @@ pub(crate) async fn story_with(sk: &super::soulseek::Soulseek, serve: &Serve, f:
     // Its record's item (RQ01.4, RQ01.5: a second asker of the record reads the first's), for an open request alone (RQ01.7).
     let soulseek = if open { super::soulseek::part_of(sk, shown.id, shown.record, cratarr_store::app::moment::now_secs()) } else { None };
     let read: HashMap<String, Progress> = progress.filter(|_| for_state).into_iter().collect();
-    let Some(view) = with_rooms(serve, views_read(sk, vec![(shown, held)], Some(&read))).await.pop() else { return Ok(None) };
+    let Some(mut view) = with_rooms(serve, views_read(sk, vec![(shown, held)], Some(&read), on_now(sk, f).await)).await.pop() else { return Ok(None) };
+    accept_open(serve, std::slice::from_mut(&mut view)).await;
     let held_in = copy.map(|c| Where { library: c.folder.number(), name: if c.own && view.request.user == AccountId::from_raw(account.as_str()) /* I2: requests next */ { cratarr_store::settings::YOUR_MUSIC.to_string() } else { named(c.folder) } });
     let delivered = (view.request.status == DELIVERED).then_some(view.request.decided_at).flatten();
     let story = Story {
@@ -1704,7 +1978,7 @@ fn copy_folder(copies: &cratarr_store::catalogue::holding::Copies, holding: Hold
 
 /// Whether a request was handed to Lidarr (X1): its line names Lidarr, and not as one Lidarr did not take ("Not handed over").
 fn handed_to_lidarr(r: &Request) -> bool {
-    r.fetched.as_deref().is_some_and(|f| f.contains("Lidarr") && !f.starts_with("Not handed over"))
+    super::handover::lidarr_took(r.fetched.as_deref())
 }
 
 /// Lidarr's part of a request (RQ01.3; PB4, the review of preview 1's fixes: what is true), from its line and what Lidarr says of
@@ -1714,7 +1988,6 @@ fn handed_to_lidarr(r: &Request) -> bool {
 /// knows or wants it no longer though never told to stop; none where Lidarr said nothing of it. None where Lidarr was never its
 /// fetcher: Soulseek's alone, had, not answered yet. Its words: the queue's, else what the request's line says of Lidarr. Pure.
 fn lidarr_part(r: &Request, progress: Option<&Progress>) -> Option<LidarrPart> {
-    let fetched = r.fetched.as_deref().unwrap_or_default();
     let waits = |step: Step, day: Option<String>| Some(LidarrPart { step, done: None, said: None, day });
     if waits_for_room(r) {
         return waits(Step::WaitsForRoom, None);
@@ -1722,17 +1995,17 @@ fn lidarr_part(r: &Request, progress: Option<&Progress>) -> Option<LidarrPart> {
     if waits_for_space(r) {
         return waits(Step::WaitsForSpace, None);
     }
-    if let Some(day) = fetched.strip_prefix(WAITS_FOR_RELEASE) {
-        return waits(Step::WaitsForRelease, Some(day.trim().to_string()).filter(|d| !d.is_empty()));
+    if let Some((cratarr_domain::request::Wait::Release, day)) = super::handover::wait_of(r.fetched.as_deref()) {
+        return waits(Step::WaitsForRelease, day);
     }
-    let line = Some(fetched.split("; ").filter(|s| s.contains("Lidarr")).collect::<Vec<_>>().join("; ")).filter(|s| !s.is_empty());
-    if fetched.starts_with("Not handed over") {
+    let line = super::handover::lidarr_words(r.fetched.as_deref());
+    if super::handover::lidarr_missed(r.fetched.as_deref()) {
         return Some(LidarrPart { step: Step::NotHanded, done: None, said: line, day: None });
     }
     if !handed_to_lidarr(r) {
         return None;
     }
-    let stopped = fetched.contains(STOPPED_ON_ARRIVAL);
+    let stopped = !super::handover::lidarr_at_it(r.fetched.as_deref());
     let (step, done, said) = match progress {
         Some(Progress::Fetched { .. }) => (Step::Imported, None, None),
         // Told to stop, its album come (X1: the first arrival stops the other): not at it, as told.
@@ -2134,7 +2407,9 @@ pub fn waiting(serve: &Serve) -> Result<Vec<Request>> {
 /// record is had; the fetcher asked once, for every approved one not had.
 async fn views(sk: &super::soulseek::Soulseek, serve: &Serve, f: Option<&dyn Fetcher>, rs: Vec<Request>) -> Vec<View> {
     let of = named(serve, &rs).await;
-    with_rooms(serve, views_of(sk, f, rs, &of).await).await
+    let mut views = with_rooms(serve, views_of(sk, f, rs, &of).await).await;
+    accept_open(serve, &mut views).await;
+    views
 }
 
 /// `views`, each request's record read (`of`, in the requests' order); a Want waiting for room with no numbers yet (`with_rooms`).
@@ -2145,7 +2420,7 @@ async fn views_of(sk: &super::soulseek::Soulseek, f: Option<&dyn Fetcher>, rs: V
         Some(f) if !asked.is_empty() => f.statuses(&asked).await.ok(),
         _ => None,
     };
-    views_read(sk, rs, progress.as_ref())
+    views_read(sk, rs, progress.as_ref(), on_now(sk, f).await)
 }
 
 /// Whether a view asks Lidarr how far it is with a request (W5): approved, not had, and waiting neither for room nor for space.
@@ -2155,15 +2430,34 @@ fn asks_lidarr(r: &Request, held: Holding) -> bool {
 
 /// `views_of`'s views, each request as shown with how its record is held, Lidarr's word of each group as it was read (`progress`),
 /// Soulseek's read now.
-fn views_read(sk: &super::soulseek::Soulseek, rs: Vec<(Request, Holding)>, progress: Option<&HashMap<String, Progress>>) -> Vec<View> {
+fn views_read(sk: &super::soulseek::Soulseek, rs: Vec<(Request, Holding)>, progress: Option<&HashMap<String, Progress>>, on: On) -> Vec<View> {
     let soulseek = super::soulseek::item_words(sk, &rs.iter().map(|(r, _)| (r.id, r.record)).collect::<Vec<_>>());
     rs.into_iter()
         .map(|(r, held)| {
             let lidarr = r.release_group.as_deref().and_then(|g| progress?.get(g));
             let state = request_state(&r, held, lidarr, soulseek.get(&r.id));
-            View { album_state: album_state_of(&state), hand_over_again: matches!(state, RequestState::Wanted { .. }) && no_fetcher_spoke(&r), state, request: r }
+            let wanted = matches!(state, RequestState::Wanted { .. });
+            // The hand-over as its one reader reads the stored line (DW1'): what fetches, the line shown, whether Lidarr may be asked
+            // again. A line that waits, or that no rule wrote, is shown as stored.
+            let handed = match super::handover::line_of(r.fetched.as_deref()) {
+                super::handover::Line::Handed(h) => Some(h),
+                _ => None,
+            };
+            let fetches = handed.as_ref().is_some_and(|h| h.fetches(on));
+            let line = match (&handed, r.fetched.as_deref()) {
+                (_, None) => String::new(),
+                (Some(h), Some(_)) => super::handover::shown_line(h, on),
+                (None, Some(stored)) => stored.to_owned(),
+            };
+            let ask_lidarr_again = wanted && on.lidarr && handed.as_ref().is_some_and(|h| matches!(h.lidarr, Lidarr::Unknown | Lidarr::Away | Lidarr::Refused));
+            View { album_state: album_state_of(&state), hand_over_again: wanted && !fetches, fetches, line, ask_lidarr_again, accept: false, state, request: r }
         })
         .collect()
+}
+
+/// Which fetchers are on now, as a view reads them (DW21): Lidarr connected, Soulseek set up and switched on.
+async fn on_now(sk: &super::soulseek::Soulseek, lidarr: Option<&dyn Fetcher>) -> On {
+    On { lidarr: lidarr.is_some(), soulseek: super::soulseek::connected(sk).await }
 }
 
 /// Of these requests, those whose record is not had yet (the owner, 2026-10-30: "Once something is actually in the library,
@@ -2214,7 +2508,7 @@ pub mod tests {
         };
         let of = records_of(&cat, std::slice::from_ref(&r)).unwrap();
         assert_eq!(of[0].as_ref().map(|o| o.record), Some(record), "merged: the record it went into");
-        let views = vec![View { request: shown(r, of[0].as_ref()), state: RequestState::WaitingForApproval, album_state: Album::Requested, hand_over_again: false }];
+        let views = vec![View { request: shown(r, of[0].as_ref()), state: RequestState::WaitingForApproval, album_state: Album::Requested, hand_over_again: false, fetches: false, line: String::new(), ask_lidarr_again: false, accept: false }];
         assert_eq!((views[0].request.artist.as_str(), views[0].request.album.as_str(), views[0].request.release_group.as_deref()), ("Tape Club", "After Hours", Some(group)));
         let marks = marks_of(&views, &of);
         let wanted = Some(Mark { state: "wanted", done: None });
@@ -2656,12 +2950,22 @@ pub mod tests {
         }
     }
 
+    /// K7 in the Requests view (the owner, 12-20): Accept is open on a row that arrived short, never on one partly there by another
+    /// way, nor on another state.
+    #[test]
+    fn accept_is_open_on_a_row_that_arrived_short() {
+        let view = |id: i64, state: RequestState| View { request: Request { id, ..asked_for(id) }, state, album_state: Album::Unknown, hand_over_again: false, fetches: false, line: String::new(), ask_lidarr_again: false, accept: false };
+        let mut views = vec![view(1, RequestState::PartlyThere { has: 9, of: 12 }), view(2, RequestState::PartlyThere { has: 3, of: 12 }), view(3, RequestState::Wanted { lidarr: None, soulseek: None })];
+        mark_accept(&mut views, &std::collections::HashSet::from([1, 3]));
+        assert_eq!(views.iter().map(|v| v.accept).collect::<Vec<_>>(), [true, false, false]);
+    }
+
     /// W6 (H): an account other than an administrator reads each request's state, never the fetchers' own words (Lidarr's errors
     /// name its address).
     #[test]
     fn others_see_the_state_words_not_lidarrs() {
         let r = Request { fetched: Some("Not handed over to Lidarr: error sending request for url (http://192.168.1.20:8686/api/v1/album)".into()), ..asked_for(1) };
-        let v = View { request: r, state: RequestState::Wanted { lidarr: None, soulseek: None }, album_state: Album::Unknown, hand_over_again: true };
+        let v = View { request: r, state: RequestState::Wanted { lidarr: None, soulseek: None }, album_state: Album::Unknown, hand_over_again: true, fetches: false, line: String::new(), ask_lidarr_again: false, accept: false };
         assert_eq!(shown_to(vec![v.clone()], false)[0].request.fetched, None);
         assert_eq!(shown_to(vec![v.clone()], false)[0].state, v.state, "the state stays");
         assert!(shown_to(vec![v], true)[0].request.fetched.is_some(), "an administrator's");
@@ -2693,6 +2997,28 @@ pub mod tests {
         assert_eq!(not_in_library(&serve, rs.clone()).await.iter().map(|r| r.id).collect::<Vec<_>>(), [asking.id, asked.id], "the requested lists");
         let marks = marks_of(&shown, &named(&serve, &rs).await);
         assert!(!marks.by_record.contains_key(&owned) && marks.by_record.contains_key(&wanted) && marks.by_record.contains_key(&other), "the marks");
+    }
+
+    /// DW2, DW3, DW13'' (b): a Discogs-only Want Lidarr didn't know, Soulseek searching for it (the 57 of 2026-12-20), is fetched: its
+    /// line says only Soulseek's, no Hand over again (no red mark, N28), and Ask Lidarr again is open. Soulseek switched off since:
+    /// nothing fetches it, and the line says why. Red first: "Not handed over" in its words opened Hand over again, the page's red.
+    #[tokio::test]
+    async fn a_want_lidarr_didnt_know_is_fetched_while_soulseek_searches() {
+        let sk = &Arc::new(crate::app::soulseek::Soulseek::without_server());
+        let serve = served();
+        let wanted = record_of_album(serve.catalogue(), None, "Rowan Fell", "Quiet Lanes", None, None).unwrap();
+        let r = Request { fetched: Some("Not handed over to Lidarr: Lidarr does not know Quiet Lanes by Rowan Fell; Soulseek searches for it".into()), ..asked_for(wanted) };
+        let v = views_read(sk, vec![(r.clone(), Holding::None)], None, On { lidarr: true, soulseek: true }).remove(0);
+        assert!(matches!(v.state, RequestState::Wanted { .. }), "{:?}", v.state);
+        assert!(v.fetches, "Soulseek searches for it");
+        assert!(!v.hand_over_again, "no red mark while something fetches");
+        assert_eq!(v.line, SOULSEEK_SEARCHES, "Lidarr's miss left to the log");
+        assert!(v.ask_lidarr_again, "asked again from its menu, quietly");
+        let v = views_read(sk, vec![(r.clone(), Holding::None)], None, On { lidarr: true, soulseek: false }).remove(0);
+        assert!(!v.fetches && v.hand_over_again, "Soulseek off since: nothing fetches it");
+        assert_eq!(v.line, "Nothing fetches it: Lidarr doesn't know it, and Soulseek is off");
+        let v = views_read(sk, vec![(r, Holding::None)], None, On { lidarr: false, soulseek: true }).remove(0);
+        assert!(!v.ask_lidarr_again, "Lidarr off: not asked again");
     }
 
     /// C54: a record not had's page shows the account's newest request of it, whatever its status, as the Requests page shows it, by
@@ -2863,6 +3189,9 @@ pub mod tests {
         let now = |id: i64| serve.userdata.request(id).unwrap().unwrap();
         assert_eq!((now(ann.id).status, now(bob.id).status), (REJECTED.to_string(), APPROVED.to_string()));
         assert!(now(ann.id).fetched.unwrap().ends_with(LIDARR_KEPT), "hers says Lidarr goes on");
+        // X2, DW1': her line ended in the arrival's stop; the one it says now takes its place, so it reads again. Red first: both.
+        assert_eq!(now(ann.id).fetched.as_deref(), Some(format!("Lidarr added it and is looking for it; {LIDARR_KEPT}").as_str()), "one stop");
+        assert!(matches!(super::super::handover::line_of(now(ann.id).fetched.as_deref()), super::super::handover::Line::Handed(h) if h.lidarr == Lidarr::KeptForAnother));
         assert_eq!(now(bob.id).fetched.unwrap(), format!("Lidarr added it and is looking for it; {SOULSEEK_SEARCHES}"), "his no longer told to stop");
         let (arrived, open) = (arrived_for(&serve, record, Some(200)).await, open_of(&serve, record).await);
         assert!(!deleted(Some(&lidarr), false, &serve, &closed_by(arrived, true, Some("root")), open, Some(&lidarrs_copy()), None).await, "none left");
@@ -3421,6 +3750,221 @@ pub mod tests {
         }
     }
 
+    /// A Lidarr that can't be reached: its want fails as a refused connection does (reqwest's own error).
+    struct Unreachable;
+
+    impl Fetcher for Unreachable {
+        fn want<'a>(&'a self, _: Option<&'a str>, _: &'a str, _: &'a [String], _: &'a str) -> cratarr_store::source::Fut<'a, cratarr_fetchers::lidarr::Handed> {
+            Box::pin(async { Err(reqwest::get("http://127.0.0.1:9/").await.expect_err("nothing listens there").into()) })
+        }
+
+        fn statuses<'a>(&'a self, _: &'a [String]) -> cratarr_store::source::Fut<'a, HashMap<String, Progress>> {
+            Box::pin(async { Ok(HashMap::new()) })
+        }
+
+        fn cancel<'a>(&'a self, _: &'a str) -> cratarr_store::source::Fut<'a, ()> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn fail_grab<'a>(&'a self, _: &'a str, _: &'a str) -> cratarr_store::source::Fut<'a, cratarr_fetchers::lidarr::Imported> {
+            Box::pin(async { Err(anyhow::anyhow!("not asked here")) })
+        }
+    }
+
+    /// A Lidarr that doesn't know the record by its names (K14's typed answer).
+    struct Unknowing;
+
+    impl Fetcher for Unknowing {
+        fn want<'a>(&'a self, _: Option<&'a str>, artist: &'a str, _: &'a [String], album: &'a str) -> cratarr_store::source::Fut<'a, cratarr_fetchers::lidarr::Handed> {
+            let not = cratarr_fetchers::lidarr::NotKnown { album: album.into(), artist: artist.into() };
+            Box::pin(async move { Err(not.into()) })
+        }
+
+        fn statuses<'a>(&'a self, _: &'a [String]) -> cratarr_store::source::Fut<'a, HashMap<String, Progress>> {
+            Box::pin(async { Ok(HashMap::new()) })
+        }
+
+        fn cancel<'a>(&'a self, _: &'a str) -> cratarr_store::source::Fut<'a, ()> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn fail_grab<'a>(&'a self, _: &'a str, _: &'a str) -> cratarr_store::source::Fut<'a, cratarr_fetchers::lidarr::Imported> {
+            Box::pin(async { Err(anyhow::anyhow!("not asked here")) })
+        }
+    }
+
+    /// A Lidarr that now finds every record it is asked for.
+    struct Finding;
+
+    impl Fetcher for Finding {
+        fn want<'a>(&'a self, _: Option<&'a str>, _: &'a str, _: &'a [String], _: &'a str) -> cratarr_store::source::Fut<'a, cratarr_fetchers::lidarr::Handed> {
+            Box::pin(async { Ok(cratarr_fetchers::lidarr::Handed { said: cratarr_fetchers::lidarr::LOOKING.into(), release_group: "rg-found".into() }) })
+        }
+
+        fn statuses<'a>(&'a self, _: &'a [String]) -> cratarr_store::source::Fut<'a, HashMap<String, Progress>> {
+            Box::pin(async { Ok(HashMap::new()) })
+        }
+
+        fn cancel<'a>(&'a self, _: &'a str) -> cratarr_store::source::Fut<'a, ()> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn fail_grab<'a>(&'a self, _: &'a str, _: &'a str) -> cratarr_store::source::Fut<'a, cratarr_fetchers::lidarr::Imported> {
+            Box::pin(async { Err(anyhow::anyhow!("not asked here")) })
+        }
+    }
+
+    /// DW13'' (b): "Ask Lidarr again" hands a Want Lidarr didn't know to Lidarr alone again, Soulseek's part kept; its asker or one
+    /// who answers requests may; not another asker, not one Lidarr took, not with Lidarr off. Red first: nothing asked Lidarr again
+    /// about a Want it didn't know while Soulseek searched (no red mark, so no Retry).
+    #[tokio::test]
+    async fn ask_lidarr_by_hand_hands_a_want_it_didnt_know_to_lidarr_alone() {
+        let serve = served();
+        let record = record_of_album(serve.catalogue(), None, "Rowan Fell", "Quiet Lanes", None, None).unwrap();
+        let unknown = "Not handed over to Lidarr: Lidarr does not know Quiet Lanes by Rowan Fell; Soulseek searches for it";
+        let mut r = Request { status: APPROVED.into(), fetched: Some(unknown.into()), ..asked_for(record) };
+        r.id = serve.userdata.add_request(&r).unwrap();
+        let as_ = |who: &str| cratarr_core::serve::who::Acting::Account { account: AccountId::from_raw(who), admin: false, scope: cratarr_core::serve::who::Scope::Full, home: true };
+        let carol = ask_lidarr_by_hand_with(Some(&Finding), &serve, &AccountId::from_raw("carol"), r.id, &as_("carol")).await;
+        assert!(carol.is_err_and(|e| e.to_string().contains("another account's")), "not another asker's");
+        assert!(ask_lidarr_by_hand_with(None, &serve, &r.user, r.id, &as_(r.user.as_str())).await.is_err(), "Lidarr off: nothing to ask");
+        assert_eq!(now_of(&serve, r.id).fetched.as_deref(), Some(unknown), "refused: unchanged");
+        let said = ask_lidarr_by_hand_with(Some(&Finding), &serve, &r.user, r.id, &as_(r.user.as_str())).await.unwrap();
+        assert_eq!(said, format!("{}; {SOULSEEK_SEARCHES}", cratarr_fetchers::lidarr::LOOKING), "Lidarr took it; Soulseek's part kept");
+        assert_eq!(now_of(&serve, r.id).fetched.as_deref(), Some(said.as_str()));
+        assert!(ask_lidarr_by_hand_with(Some(&Finding), &serve, &r.user, r.id, &as_(r.user.as_str())).await.is_err(), "Lidarr took it: nothing to ask again");
+    }
+
+    /// K7 (P40, P44): Accept as delivered refuses another asker's request, and one whose copy did not arrive short (here none came),
+    /// changing nothing; an undo token not Accept's is refused.
+    #[tokio::test]
+    async fn accept_short_refuses_what_did_not_arrive_short() {
+        let serve = served();
+        let record = record_of_album(serve.catalogue(), None, "Rowan Fell", "Quiet Lanes", None, None).unwrap();
+        let mut r = Request { status: APPROVED.into(), fetched: Some(SOULSEEK_SEARCHES.into()), ..asked_for(record) };
+        r.id = serve.userdata.add_request(&r).unwrap();
+        let as_ = |who: &str| cratarr_core::serve::who::Acting::Account { account: AccountId::from_raw(who), admin: false, scope: cratarr_core::serve::who::Scope::Full, home: true };
+        let carol = accept_short_with(None, &serve, &AccountId::from_raw("carol"), r.id, &as_("carol")).await;
+        assert!(carol.is_err_and(|e| e.to_string().contains("another account's")), "not another asker's");
+        let own = accept_short_with(None, &serve, &r.user, r.id, &as_(r.user.as_str())).await;
+        assert!(own.is_err_and(|e| e.to_string().contains("didn't arrive short")), "nothing arrived: nothing to accept");
+        assert_eq!(now_of(&serve, r.id).status, APPROVED, "refused: unchanged");
+    }
+
+    /// DW6, DW17: Health counts the Wants Lidarr refused on Lidarr's row, the newest's reason said, and lists the Wants nothing fetches
+    /// as one item, each saying why; Unknown never shows (Soulseek searches), nor a request closed. Red first: Health said neither.
+    #[test]
+    fn health_counts_lidarr_refusals_and_the_wants_nothing_fetches() {
+        use crate::app::handover::handover_line;
+        use cratarr_domain::request::{Handed, House, Lidarr as L, On};
+        let line = |lidarr: L, soulseek: bool, said: Option<&str>| handover_line(&Handed { lidarr, soulseek, house: House::Nothing, said: said.map(Into::into) });
+        let row = |id: i64, status: &str, at: i64, fetched: String| Request { id, status: status.into(), decided_at: Some(at), fetched: Some(fetched), album: format!("Record {id}"), ..asked_for(id) };
+        let open = [
+            row(1, APPROVED, 10, line(L::Refused, true, Some("quality profile missing"))),
+            row(2, APPROVED, 20, line(L::Refused, true, Some("root folder missing"))),
+            row(3, APPROVED, 30, line(L::Unknown, true, Some("Lidarr does not know Record 3 by Rowan Fell"))),
+            row(4, APPROVED, 40, line(L::Away, false, None)),
+            row(5, CANCELLED, 50, line(L::Refused, false, Some("closed since"))),
+        ];
+        let both = On { lidarr: true, soulseek: true };
+        let f = crate::app::health_requests::lidarr_refused(&open).expect("Lidarr's row says it");
+        assert_eq!((f.key.as_str(), f.count, f.thing.as_deref(), f.detail.as_deref()), ("servers:lidarr-refused", 2, Some("Lidarr"), Some("root folder missing")));
+        assert_eq!(f.title, "Lidarr · refused 2 Wants");
+        let f = crate::app::health_requests::nothing_fetches(&open, both).expect("one item");
+        assert_eq!((f.key.as_str(), f.count, f.title.as_str()), ("requests:nothing-fetches", 1, "1 Want nothing fetches"));
+        assert_eq!(f.items.iter().map(|i| (i.title.as_str(), i.line.as_deref())).collect::<Vec<_>>(), [("Record 4", Some("Nothing fetches it: Lidarr can't be reached, and Soulseek isn't searching for it"))]);
+        let off = crate::app::health_requests::nothing_fetches(&open, On { lidarr: true, soulseek: false }).unwrap();
+        assert_eq!(off.count, 4, "Soulseek off: none of the four open fetches");
+        assert!(crate::app::health_requests::nothing_fetches(&open[2..3], both).is_none(), "Unknown while Soulseek searches: nothing to say");
+        assert!(crate::app::health_requests::lidarr_refused(&open[2..]).is_none(), "a closed refusal: nothing to say");
+    }
+
+    /// A Lidarr that answers every want with this status.
+    struct Failing(reqwest::StatusCode);
+
+    impl Fetcher for Failing {
+        fn want<'a>(&'a self, _: Option<&'a str>, _: &'a str, _: &'a [String], _: &'a str) -> cratarr_store::source::Fut<'a, cratarr_fetchers::lidarr::Handed> {
+            let status = self.0;
+            Box::pin(async move { Err(cratarr_fetchers::lidarr::Answered(status).into()) })
+        }
+
+        fn statuses<'a>(&'a self, _: &'a [String]) -> cratarr_store::source::Fut<'a, HashMap<String, Progress>> {
+            Box::pin(async { Ok(HashMap::new()) })
+        }
+
+        fn cancel<'a>(&'a self, _: &'a str) -> cratarr_store::source::Fut<'a, ()> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn fail_grab<'a>(&'a self, _: &'a str, _: &'a str) -> cratarr_store::source::Fut<'a, cratarr_fetchers::lidarr::Imported> {
+            Box::pin(async { Err(anyhow::anyhow!("not asked here")) })
+        }
+    }
+
+    /// DW6: Lidarr failing in itself at a hand-over (a server error: 22 of production's open Wants said "Lidarr answered 503" or
+    /// "500") is away, asked again once it answers; any other status is about the record, refused. Red first: both were refused,
+    /// never asked again, and Health would count them as Lidarr's refusals.
+    #[tokio::test]
+    async fn lidarr_failing_in_itself_at_a_hand_over_is_away() {
+        let serve = served();
+        let record = record_of_album(serve.catalogue(), None, "Rowan Fell", "Quiet Lanes", None, None).unwrap();
+        let mut r = asked_for(record);
+        r.id = serve.userdata.add_request(&r).unwrap();
+        let said = hand_to(Some(&Failing(reqwest::StatusCode::SERVICE_UNAVAILABLE)), true, &serve, &r).await;
+        assert_eq!(said, format!("{LIDARR_AWAY}; {SOULSEEK_SEARCHES}"));
+        let said = hand_to(Some(&Failing(reqwest::StatusCode::BAD_REQUEST)), true, &serve, &r).await;
+        assert_eq!(said, format!("Not handed over to Lidarr: Lidarr answered 400 Bad Request; {SOULSEEK_SEARCHES}"));
+    }
+
+    /// DW20: the round asks Lidarr again about every Want it was away for, as the line reads: 0.19.8's own errors (19 open on
+    /// production) and Lidarr's server errors (22) too. Red first: it picked only today's away words.
+    #[tokio::test]
+    async fn the_round_asks_again_every_want_lidarr_was_away_for() {
+        let serve = served();
+        let mut ids = Vec::new();
+        for (n, line) in [
+            "Not handed over to Lidarr: asking Lidarr: error sending request for url (http://lidarr.test:8686/api/v1/album/lookup); Soulseek searches for it",
+            "Not handed over to Lidarr: Lidarr answered 503 Service Unavailable; Soulseek searches for it",
+            "Not handed over to Lidarr: away, asked again once it answers; Soulseek searches for it",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let record = record_of_album(serve.catalogue(), None, "Rowan Fell", &format!("Quiet Lanes {n}"), None, None).unwrap();
+            let mut r = Request { status: APPROVED.into(), fetched: Some(line.into()), at: n as i64, ..asked_for(record) };
+            r.id = serve.userdata.add_request(&r).unwrap();
+            ids.push(r.id);
+        }
+        assert_eq!(ask_lidarr_again(Some(&Finding), true, &serve).await.unwrap(), ids);
+        for id in ids {
+            assert_eq!(now_of(&serve, id).fetched, Some(format!("{}; {SOULSEEK_SEARCHES}", cratarr_fetchers::lidarr::LOOKING)));
+        }
+    }
+
+    /// DW5, DW20: Lidarr away at a Want's hand-over leaves the away line, as a Delete's away does, so the round asks it again
+    /// (`ask_lidarr_again`); Lidarr not knowing it reads as Unknown (DW4), Soulseek searching on in both. Red first: an away
+    /// hand-over wrote reqwest's own words, which the round never picks: such a Want was never handed to Lidarr again.
+    #[tokio::test]
+    async fn lidarr_away_at_a_hand_over_is_asked_again() {
+        let serve = served();
+        let record = record_of_album(serve.catalogue(), None, "Rowan Fell", "Quiet Lanes", None, None).unwrap();
+        let mut r = asked_for(record);
+        r.id = serve.userdata.add_request(&r).unwrap();
+        let said = hand_to(Some(&Unreachable), true, &serve, &r).await;
+        assert_eq!(said, format!("{LIDARR_AWAY}; {SOULSEEK_SEARCHES}"));
+        assert_eq!(now_of(&serve, r.id).fetched.as_deref(), Some(said.as_str()), "kept as said");
+        let said = hand_to(Some(&Unknowing), true, &serve, &r).await;
+        assert_eq!(
+            crate::app::handover::line_of(Some(&said)),
+            crate::app::handover::Line::Handed(cratarr_domain::request::Handed {
+                lidarr: cratarr_domain::request::Lidarr::Unknown,
+                soulseek: true,
+                house: cratarr_domain::request::House::Nothing,
+                said: Some("Lidarr does not know Quiet Lanes by Rowan Fell".into()),
+            })
+        );
+    }
+
     /// 0.18.4 (the owner 2026-12-02: "Lidarr wait off the page"; lookups are jobs): a page's read of the marks never waits on
     /// Lidarr. With none kept they are read from the store at once (a request approved: wanted), Lidarr's word coming with the build
     /// begun beside it; kept ones past `MARKS_KEEP` are answered as kept while that build runs, and no second build begins.
@@ -3752,6 +4296,38 @@ pub mod tests {
     }
 
     /// A request as it is kept now.
+    /// Issue #2: the page's totals are every request, past the lists' cap of `LIST`: all of the account's, those of them waiting, and
+    /// everyone's waiting for one who answers them (none for one who does not). Red first.
+    #[test]
+    fn the_requests_totals_count_past_the_lists_cap() {
+        let ud = cratarr_store::userdata::UserData::open(None).unwrap();
+        let r = |user: &str, n: usize, status: &str| Request {
+            record: None,
+            id: 0,
+            user: AccountId::from_raw(user),
+            album_key: cratarr_domain::ids::AlbumKey::from_raw(format!("rg-{user}-{n}")),
+            artist_key: "air".into(),
+            release_group: None,
+            album: format!("Album {n}"),
+            artist: "Air".into(),
+            year: None,
+            cover: None,
+            at: n as i64,
+            status: status.into(),
+            reason: None,
+            decided_by: None,
+            decided_at: None,
+            fetched: None,
+        };
+        for n in 0..LIST + 5 {
+            ud.add_request(&r("ann", n, if n % 2 == 0 { PENDING } else { APPROVED })).unwrap();
+        }
+        ud.add_request(&r("bob", 0, PENDING)).unwrap();
+        let ann = AccountId::from_raw("ann");
+        assert_eq!(totals(&ud, &ann, true).unwrap(), Totals { mine: LIST + 5, mine_waiting: (LIST + 5).div_ceil(2), waiting: Some((LIST + 5).div_ceil(2) + 1) });
+        assert_eq!(totals(&ud, &ann, false).unwrap().waiting, None, "one who answers none: no everyone's");
+    }
+
     fn now_of(serve: &Serve, id: i64) -> Request {
         serve.userdata.request(id).unwrap().unwrap()
     }
@@ -4129,7 +4705,10 @@ pub mod tests {
     /// story, as hers does. Nothing in his answers names ann or her request. Never his Wanted with no Soulseek word while X's item
     /// fetches.
     #[tokio::test]
+    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: read beside the other readers (TEST_STATE), until G4 removes it")]
     async fn two_askers_of_one_record_each_see_its_soulseek_part() {
+        // Its stories read slskd's switch (`part_of`'s `off`), which the next test turns off for a while: read under the lock.
+        let _state = cratarr_store::app::switches::TEST_STATE.read().await;
         let sk = &Arc::new(crate::app::soulseek::Soulseek::without_server());
         use crate::{app::soulseek::change_for_tests, app::soulseek::list_for_tests, app::soulseek::State};
         use cratarr_base::app::soulseek_base::Word;

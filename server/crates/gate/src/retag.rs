@@ -7,6 +7,8 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use lofty::tag::{ItemKey, Tag};
 
+use crate::turn::Turn;
+
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Kind {
     Flac,
@@ -15,13 +17,13 @@ pub(crate) enum Kind {
 
 /// Rewrites a track's tag with `edit` (its main tag, made where it has none), through a copy whose audio must be the
 /// original's; `check` looks at the written copy before it takes the original's place.
-pub fn rewrite(track: &Path, edit: impl FnOnce(&mut Tag), check: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
-    rewrite_named(track, edit, &[], check)
+pub fn rewrite(turn: &Turn, track: &Path, edit: impl FnOnce(&mut Tag), check: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+    rewrite_named(turn, track, edit, &[], check)
 }
 
 /// As [`rewrite`], and fields lofty has no key for set by their name (0.15, decision 0097: a style as Vorbis `STYLE`,
 /// ID3v2 `TXXX:STYLE`, as the reader reads them): each named field's values replaced (none: the field gone).
-pub fn rewrite_named(track: &Path, edit: impl FnOnce(&mut Tag), by_name: &[(String, Vec<String>)], check: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+pub fn rewrite_named(_: &Turn, track: &Path, edit: impl FnOnce(&mut Tag), by_name: &[(String, Vec<String>)], check: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
     use lofty::config::{ParseOptions, WriteOptions};
     use lofty::ogg::OggPictureStorage;
     use lofty::prelude::*;
@@ -210,8 +212,9 @@ pub fn bpm(track: &Path) -> Option<String> {
 
 /// Sets a track's BPM tag to `to` (none: removes it), a whole number as BPM tags are: ID3v2's TBPM (lofty's whole-number
 /// key), Vorbis's BPM.
-pub fn set_bpm(track: &Path, to: Option<u32>) -> Result<()> {
+pub fn set_bpm(turn: &Turn, track: &Path, to: Option<u32>) -> Result<()> {
     rewrite(
+        turn,
         track,
         |tag| {
             tag.remove_key(ItemKey::Bpm);
@@ -381,11 +384,11 @@ mod tests {
         let fake = d.join("three.flac");
         std::fs::copy(&m, &fake).unwrap();
         let before = std::fs::read(&fake).unwrap();
-        let e = set_bpm(&fake, Some(120)).unwrap_err().to_string();
+        let e = set_bpm(&crate::turn::Turn::for_tests(), &fake, Some(120)).unwrap_err().to_string();
         assert!(e.starts_with("not a FLAC file"), "{e}");
         let junk = d.join("four.mp3");
         std::fs::write(&junk, b"not audio at all").unwrap();
-        let e = set_bpm(&junk, Some(120)).unwrap_err().to_string();
+        let e = set_bpm(&crate::turn::Turn::for_tests(), &junk, Some(120)).unwrap_err().to_string();
         assert!(e.starts_with("not a"), "{e}");
         assert_eq!(std::fs::read(&fake).unwrap(), before, "untouched");
         std::fs::remove_dir_all(&d).ok();
@@ -399,11 +402,11 @@ mod tests {
         mp3(&m);
         for t in [&f, &m] {
             let before = std::fs::read(t).unwrap();
-            set_bpm(t, Some(170)).unwrap();
+            set_bpm(&crate::turn::Turn::for_tests(), t, Some(170)).unwrap();
             assert_eq!(bpm(t).as_deref(), Some("170"), "{}", t.display());
-            set_bpm(t, Some(85)).unwrap();
+            set_bpm(&crate::turn::Turn::for_tests(), t, Some(85)).unwrap();
             assert_eq!(bpm(t).as_deref(), Some("85"), "halved, one BPM tag: {}", t.display());
-            set_bpm(t, None).unwrap();
+            set_bpm(&crate::turn::Turn::for_tests(), t, None).unwrap();
             assert_eq!(bpm(t), None, "{}", t.display());
             let kind = if t.extension().unwrap() == "flac" { Kind::Flac } else { Kind::Mp3 };
             assert_eq!(audio_of(&std::fs::read(t).unwrap(), kind), audio_of(&before, kind), "the audio as it was");
@@ -429,7 +432,7 @@ mod tests {
         vc.push("ORIGINALYEAR".into(), "2010".into());
         file.set_vorbis_comments(vc);
         file.save_to_path(&f, WriteOptions::default()).unwrap();
-        set_bpm(&f, Some(120)).unwrap();
+        set_bpm(&crate::turn::Turn::for_tests(), &f, Some(120)).unwrap();
         let vc = read(&f).remove_vorbis_comments().unwrap();
         for (k, v) in [("STYLE", "Dub Techno"), ("MUSICBRAINZ_ALBUMTYPE", "album"), ("RELEASESTATUS", "official"), ("ARTIST", "Ott"), ("BPM", "120")] {
             assert_eq!(vc.get(k), Some(v), "{k}");
@@ -455,7 +458,7 @@ mod tests {
         tag.set_artist("Ott".into());
         file.set_id3v2(tag);
         file.save_to_path(&m, WriteOptions::default()).unwrap();
-        set_bpm(&m, Some(120)).unwrap();
+        set_bpm(&crate::turn::Turn::for_tests(), &m, Some(120)).unwrap();
         let tag = read(&m).remove_id3v2().unwrap();
         assert_eq!(tag.get_user_text("Fancy Field"), Some("kept"));
         assert_eq!(tag.get_user_text("MusicBrainz Album Status"), Some("official"));

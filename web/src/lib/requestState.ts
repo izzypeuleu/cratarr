@@ -22,10 +22,14 @@ export type Asked = {
   state?: RequestState | null;
   reason?: string | null;
   fetched?: string | null;
+  /** The words to show for it, as the server gives them (0.19.9 fix 15): "" where nothing was handed yet. Never read for meaning. */
+  line?: string;
   at: number;
   /** When it was answered, or delivered (seconds). */
   decided_at?: number | null;
   hand_over_again?: boolean;
+  /** It arrived short, its copies all placed for it (K7, the server's `accept`): said so, and Accept is offered. */
+  accept?: boolean;
 };
 
 /** Whether a request is still open: by its state; one just made, by its status (it has no state yet). */
@@ -50,7 +54,7 @@ export const ON_ITS_WAY = 'On its way';
 /** Its state in words, as the Requests page says it: the server's state, never worked out again here. `said` says when. */
 export function standing(r: Asked, said: (t: number) => string): string {
   const s = r.state;
-  if (!s) return r.status === 'pending' ? `Waiting · ${said(r.at)}` : (r.fetched ?? ON_ITS_WAY);
+  if (!s) return r.status === 'pending' ? `Waiting · ${said(r.at)}` : (r.line || ON_ITS_WAY);
   switch (s.state) {
     case 'waiting_for_approval':
       return `Waiting · ${said(r.at)}`;
@@ -74,34 +78,39 @@ export function standing(r: Asked, said: (t: number) => string): string {
     case 'arrived':
       return 'Arrived';
     case 'partly_there':
-      return `Partly there · ${s.has} of ${s.of}`;
-    case 'wanted': {
-      const done = fillOf(s);
-      if (done !== null) return `Being fetched · ${Math.round(done * 100)}%`;
-      if (s.lidarr?.state === 'looking') return 'Lidarr is looking for it';
-      const w = s.soulseek;
-      if (w?.state === 'searching') return 'Soulseek is looking for it';
-      if (w?.state === 'found') return 'Found on Soulseek';
-      if (w?.state === 'waiting') return w.why || 'Not found yet';
-      if (w?.state === 'stuck') return w.why || 'Stuck';
-      return r.fetched ?? ON_ITS_WAY;
-    }
+      // Arrived short (K7's words) where nothing more will come for it; else still partly there, more on its way.
+      return r.accept ? `Arrived short: ${s.has} of ${s.of} tracks` : `Partly there · ${s.has} of ${s.of}`;
+    case 'wanted':
+      return wantedWords(r, s);
   }
 }
 
-/** Its row's tone: declined, rejected, stuck, or not handed over, said so. */
+/** A Want under way in words: how far its fetch has come, who looks for it, Soulseek's word, else the server's line. */
+function wantedWords(r: Asked, s: Extract<RequestState, { state: 'wanted' }>): string {
+  const done = fillOf(s);
+  if (done !== null) return `Being fetched · ${Math.round(done * 100)}%`;
+  if (s.lidarr?.state === 'looking') return 'Lidarr is looking for it';
+  const w = s.soulseek;
+  if (w?.state === 'searching') return 'Soulseek is looking for it';
+  if (w?.state === 'found') return 'Found on Soulseek';
+  if (w?.state === 'waiting') return w.why || 'Not found yet';
+  if (w?.state === 'stuck') return w.why || 'Stuck';
+  return r.line || ON_ITS_WAY;
+}
+
+/** Its row's tone: declined, rejected, stuck, or wanted with nothing fetching it (the server's `hand_over_again`), said so. */
 export function standingTone(r: Asked): 'bad' | null {
   const s = r.state?.state;
   const stuck = r.state?.state === 'wanted' && r.state.soulseek?.state === 'stuck';
-  return s === 'declined' || s === 'rejected' || stuck || !!r.fetched?.startsWith('Not handed over') ? 'bad' : null;
+  return s === 'declined' || s === 'rejected' || stuck || !!r.hand_over_again ? 'bad' : null;
 }
 
 /** What a card says of its request (Discover's): "Requested" while it waits for an answer; nothing once taken back, nor where
- *  its mark says it was not handed over; else its standing, never the fetcher's own words. */
+ *  its mark says nothing fetches it; else its standing, never the fetcher's own words. */
 export function cardStanding(r: Asked, said: (t: number) => string): string {
   if (r.state?.state === 'waiting_for_approval' || (!r.state && r.status === 'pending')) return 'Requested';
-  if (r.state?.state === 'cancelled' || (!r.state && r.status === 'cancelled') || r.fetched?.startsWith('Not handed over')) return '';
-  return standing({ ...r, fetched: null }, said);
+  if (r.state?.state === 'cancelled' || (!r.state && r.status === 'cancelled') || r.hand_over_again) return '';
+  return standing({ ...r, line: '' }, said);
 }
 
 /** A cover's mark for its request (lib/CoverStatus): coming (how far) once fetched or arriving, else wanted while open; none
@@ -122,3 +131,8 @@ export const mayTakeBack = (r: { status: string; user: string }, me: string | nu
 
 /** Hand over again (W5, G2): for those who answer requests, where the server says no fetcher has spoken of one wanted. */
 export const handOverAgain = (r: Asked, answers: boolean) => answers && r.hand_over_again === true;
+
+/** A Want nothing fetches (0.19.9 fix 15): the server's `hand_over_again` (wanted, and neither Lidarr nor Soulseek fetches it), its
+ *  words the server's `line`; null where something fetches it. Its red "!", its toast and Try again, whoever made it: a Want
+ *  Soulseek searches for says "Soulseek searches for it" in grey (the owner's ruling), never read out of `fetched`. */
+export const notFetching = (r: Asked | null | undefined): string | null => (r?.hand_over_again ? r.line || 'Not handed over' : null);

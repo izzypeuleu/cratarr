@@ -14,7 +14,7 @@ mod catalogue {
         read_as_audio(&cat);
         cat.identify().unwrap();
         let one = cat.track_of(cratarr_domain::ids::FolderKey::of_row(0), "A - B (2020)/01 One.mp3").unwrap();
-        let token = crate::trash::trash(&d, "A - B (2020)", 1_000).unwrap();
+        let token = crate::trash::trash(&crate::turn::Turn::for_tests(), &d, "A - B (2020)", 1_000).unwrap();
         assert_eq!(cat.mark_trashed(cratarr_domain::ids::FolderKey::of_row(0), "A - B (2020)", &token).unwrap(), 2);
         cat.walk_all();
         cat.identify().unwrap();
@@ -22,14 +22,14 @@ mod catalogue {
         assert_eq!(cat.file_of(cratarr_domain::ids::TrackId::from_raw(one)), None);
         assert!(!retired(&cat, one), "still in the trash: not retired");
         // Undo: back, same ids.
-        crate::trash::restore(&d, &token).unwrap();
+        crate::trash::restore(&crate::turn::Turn::for_tests(), &d, &token).unwrap();
         assert_eq!(cat.unmark_trashed(cratarr_domain::ids::FolderKey::of_row(0), "A - B (2020)", &token).unwrap(), 2);
         cat.walk_all();
         assert_eq!(cat.file_of(cratarr_domain::ids::TrackId::from_raw(one)), Some((0, "A - B (2020)/01 One.mp3".to_string())));
         // Trashed again and the trash emptied: retired.
-        let token = crate::trash::trash(&d, "A - B (2020)", 2_000).unwrap();
+        let token = crate::trash::trash(&crate::turn::Turn::for_tests(), &d, "A - B (2020)", 2_000).unwrap();
         cat.mark_trashed(cratarr_domain::ids::FolderKey::of_row(0), "A - B (2020)", &token).unwrap();
-        crate::trash::purge(&d, 2_000 + 30 * 86_400, 1).unwrap();
+        crate::trash::purge(&crate::turn::Turn::for_tests(), &d, 2_000 + 30 * 86_400, 1).unwrap();
         cat.identify().unwrap();
         assert!(retired(&cat, one));
         std::fs::remove_dir_all(&d).ok();
@@ -46,7 +46,7 @@ mod catalogue {
         std::fs::rename(a.join("A - B (2020)"), b.join("C - D (2021)")).unwrap();
         cat.move_files(0, "A - B (2020)", 1, "C - D (2021)").unwrap();
         // Delete of c's: into its trash, the rows marked.
-        let token = crate::trash::trash(&c, "A - B (2020)", 100).unwrap();
+        let token = crate::trash::trash(&crate::turn::Turn::for_tests(), &c, "A - B (2020)", 100).unwrap();
         cat.mark_trashed(cratarr_domain::ids::FolderKey::of_row(2), "A - B (2020)", &token).unwrap();
         assert_eq!(cat.walk_all(), Vec::<String>::new());
         for d in [a, b, c] {

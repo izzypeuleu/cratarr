@@ -20,6 +20,7 @@ import {
 } from './scrobbleDevice';
 
 import type { ScrobbleWay } from './generated/ScrobbleWay';
+import { errorWords } from './said';
 export type { ScrobbleWay };
 /** This device's sign-ins, as the page may know them: whose, and whether it still takes them (`broken`: why not). */
 export type HereService = { name: string; broken: string | null };
@@ -131,7 +132,7 @@ export async function lastFmBack(): Promise<string | null> {
     readHere();
     return null;
   } catch (e) {
-    return e instanceof Error ? e.message : 'Last.fm refused the sign-in';
+    return errorWords(e, 'Last.fm refused the sign-in');
   } finally {
     try {
       localStorage.removeItem(perAccount(PENDING));

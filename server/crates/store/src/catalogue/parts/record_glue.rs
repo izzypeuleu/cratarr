@@ -210,7 +210,7 @@ impl Catalogue {
         Ok(cratarr_domain::facts_due::Stamps {
             folders: stamp_of(&self.folders()),
             rules: stamp_of(&self.folder_rules()),
-            built: served.as_ref().map_or(0, |s| s.built_at()),
+            built: served.as_ref().map_or(0, |s| s.changed_at()),
             marks: served.as_ref().map_or(0, |s| s.userdata().marks_stamp().unwrap_or(0)),
             credited: library.as_ref().map_or(0, |l| l.builds()),
             by_hand: library.as_ref().map_or(0, |l| l.builds_by_hand()),
@@ -249,6 +249,14 @@ impl Catalogue {
         let kept = self.facts.lock().unwrap_or_else(|p| p.into_inner()).as_ref().map(|k| k.kept);
         let failed = self.facts_failed.lock().unwrap_or_else(|p| p.into_inner()).as_ref().map(|(f, _)| *f);
         Ok(cratarr_domain::facts_due::due(kept.as_ref(), &self.facts_inputs()?, self.facts_writes.since(), failed.as_ref(), now))
+    }
+
+    /// The job's waits before the build just kept (for room, for the whole-library turn), counted in how long it took (issue #12):
+    /// what spaces the next build is the whole job's time, never the build's alone.
+    pub fn facts_waited(&self, secs: i64) {
+        if let Some(kept) = self.facts.lock().unwrap_or_else(|p| p.into_inner()).as_mut() {
+            kept.kept.took = kept.kept.took.saturating_add(secs.max(0));
+        }
     }
 
     /// What the facts are read from as it stands now, as stamps: the job keeps them beside a build that fails (SCENARIOS-FB FB3).
@@ -396,6 +404,8 @@ impl Catalogue {
                 Err(e) => tracing::warn!("crates: the records' years not read: {e:#}"),
             }
         }
+        // Each track's own title and its record's, as served (issue #5: the crates' title axes).
+        Self::titles_served(&mut facts, served.as_deref());
         steps.at("years");
         // Its credited artists, the catalogue's credit by id as the library serves it (NAMES.11, NAMES.17, CRED.26; DC3a 3a-3).
         if let Some(l) = &library {
@@ -516,6 +526,26 @@ impl Catalogue {
                 }
             }
             (f.credits, f.credit_names) = (cratarr_rules::crates::word_list(&ids), cratarr_rules::crates::word_list(&names));
+        }
+    }
+
+    /// The titles as `served` reads them, into the facts (`with_titles`); a read that fails leaves them without and is logged.
+    fn titles_served(facts: &mut [cratarr_rules::crates::Facts], served: Option<&dyn crate::serve::view::ServeView>) {
+        let Some(s) = served else { return };
+        match s.library().song_titles() {
+            Ok(titles) => Self::with_titles(facts, &titles),
+            Err(e) => tracing::warn!("crates: the titles not read: {e:#}"),
+        }
+    }
+
+    /// Each file's own title and its record's (`song_titles`, by song; issue #5), the record's one copy shared by its tracks. A file
+    /// of a song the library has not built has neither.
+    pub fn with_titles(facts: &mut [cratarr_rules::crates::Facts], titles: &HashMap<String, (String, String)>) {
+        let mut records: HashMap<&str, Arc<str>> = HashMap::new();
+        for f in facts {
+            let Some((title, record)) = f.track.and_then(|t| titles.get(&cratarr_rules::ids::song(t))) else { continue };
+            f.title = Some(Arc::from(title.as_str()));
+            f.record_title = Some(records.entry(record.as_str()).or_insert_with(|| Arc::from(record.as_str())).clone());
         }
     }
 
@@ -724,6 +754,9 @@ impl Catalogue {
                     // Its record's (LBL.7), as the albums are read below.
                     label_ids: Vec::new(),
                     read_words,
+                    // Its record's title and its own, as served (issue #5), set below.
+                    record_title: None,
+                    title: None,
                 })
             })
             .collect())

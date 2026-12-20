@@ -76,6 +76,23 @@ fn gated(gate: &Arc<tokio::sync::Semaphore>, asked: &Arc<AtomicUsize>) -> impl F
     }
 }
 
+/// `read` held at a gate until the test opens it (closes it): a page's open said "being read" before its read can end, however
+/// quickly `read` answers (F1.6 failed 1 in 100 alone, 14 in 100 under load, 2026-12-20: its read ended between the open and its page).
+fn held<R, F>(gate: &Arc<tokio::sync::Semaphore>, read: R) -> impl Fn(Ref) -> Asking + Send + Sync + 'static
+where
+    R: Fn(Ref) -> F + Send + Sync + 'static,
+    F: std::future::Future<Output = Result<Option<Read>>> + Send + 'static,
+{
+    let (gate, read) = (gate.clone(), Arc::new(read));
+    move |r: Ref| -> Asking {
+        let (gate, read) = (gate.clone(), read.clone());
+        Box::pin(async move {
+            let _open = gate.acquire().await;
+            read(r).await
+        })
+    }
+}
+
 /// Waits for a gated reader's first question (its read begun), then a beat for any other.
 async fn first_asked(asked: &AtomicUsize) {
     for _ in 0..1_000 {
@@ -273,8 +290,10 @@ async fn a_source_switched_on_since_is_read_at_once() {
     assert_eq!(*asked.lock().unwrap(), ["discogs:master"], "nothing asked of MusicBrainz while it was off");
     set_for_tests(MUSICBRAINZ, true);
     for record in [off, away] {
-        let v = opened(&cat, record, t + 60, read()).await;
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        let v = opened(&cat, record, t + 60, held(&gate, read())).await;
         assert!(v.more.looking && v.more.no_list.is_none(), "{record}: read at once, nothing said off");
+        gate.close();
         page_read_settled(&cat, record).await;
         let v = opened(&cat, record, t + 61, read()).await;
         assert_eq!((titles(&v), v.more.looking, v.more.no_list.clone()), (vec!["Lamplight".to_string()], false, None), "{record}: MusicBrainz's list shown");

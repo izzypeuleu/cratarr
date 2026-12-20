@@ -12,10 +12,10 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
-use cratarr_domain::pace::{FILL_PCT, Memory, RESERVE_MB, Room};
+use cratarr_domain::pace::{FILL_PCT, Let, Memory, RESERVE_MB, Room};
 use tokio::time::Instant;
 
 /// A jump this large (MB) over the lowest of the last while is written down.
@@ -319,51 +319,115 @@ pub fn room_for(need_mb: u64) -> bool {
     room_of(need_mb) == Room::Fits
 }
 
-/// Waits until a work of `need_mb` fits; the wait is written down once.
-pub async fn wait_for_room_of(need_mb: u64) {
-    let mut said = false;
-    while !room_for(need_mb) {
-        if !said {
-            let m = memory();
-            tracing::info!(target: "memory", mb = m.resident_mb.unwrap_or(0), charged_mb = m.charged_mb.unwrap_or(0), limit_mb = m.limit_mb.unwrap_or(0), need_mb, "waiting for room");
-            said = true;
-        }
-        tokio::time::sleep(ROOM_EVERY).await;
+/// A job's place in memory once let in (issue #12): held until its work ends, as past the reserve it holds the one place there.
+#[must_use]
+pub struct Place(Option<PastReserve>);
+
+impl Place {
+    /// Whether it went past the reserve.
+    pub fn past_reserve(&self) -> bool {
+        self.0.is_some()
     }
 }
 
-/// Waits until a whole-library build of `need_mb` fits (the crate facts, 0.18.4, the owner 2026-12-02: "just a limit"): with the
-/// reserve counted for `RESERVE_WAIT_MOST_MS`, from then on without it, never past the fill (`pace::room_waited`). The wait is
-/// written down once, and its going without the reserve.
-pub async fn wait_for_room_of_build(need_mb: u64) {
-    let most = cratarr_domain::pace::RESERVE_WAIT_MOST_MS;
-    let started = tokio::time::Instant::now();
-    let mut said = false;
-    loop {
-        let waited = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-        if build_room_of(need_mb, waited, most) == Room::Fits {
-            if said && waited >= most {
-                let m = memory();
-                tracing::info!(target: "memory", mb = m.resident_mb.unwrap_or(0), charged_mb = m.charged_mb.unwrap_or(0), need_mb, waited_s = waited / 1_000, "room without the reserve: the build goes");
+/// A work whose need alone is above the fill: no wait lets it in (`pace::Let::Never`), said at warn as its wait finds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NeverFits;
+
+impl std::fmt::Display for NeverFits {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("never fits in this container's memory")
+    }
+}
+
+impl std::error::Error for NeverFits {}
+
+/// A job's wait for memory, by the one rule for every waiting job (issue #12, `pace::let_in`): begun at its first look and kept
+/// across its looks, so past `RESERVE_WAIT_MOST_MS` it may go without the reserve, one job at a time.
+pub struct Waiting {
+    need_mb: u64,
+    began: Instant,
+    warned: bool,
+}
+
+impl Waiting {
+    /// A wait for a work of `need_mb`, begun now.
+    pub fn begun(need_mb: u64) -> Self {
+        Waiting { need_mb, began: Instant::now(), warned: false }
+    }
+
+    /// One look: its place where it goes now, none while it waits, `NeverFits` where it never fits (said once, at warn: the log holds
+    /// what a person is told).
+    pub fn look(&mut self) -> Result<Option<Place>, NeverFits> {
+        let waited = u64::try_from(self.began.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let m = memory();
+        let past_free = !PAST_RESERVE.load(Ordering::Acquire);
+        let answer = if full() { Let::Wait } else { cratarr_domain::pace::let_in(&m, self.need_mb, RESERVE_MB, FILL_PCT, waited, cratarr_domain::pace::RESERVE_WAIT_MOST_MS, past_free) };
+        match answer {
+            Let::Fits => Ok(Some(Place(None))),
+            Let::PastReserve => Ok(take_past_reserve().map(|p| {
+                tracing::info!(target: "memory", mb = m.resident_mb.unwrap_or(0), charged_mb = m.charged_mb.unwrap_or(0), need_mb = self.need_mb, waited_s = waited / 1_000, "room without the reserve: the job goes");
+                Place(Some(p))
+            })),
+            Let::Wait => Ok(None),
+            Let::Never => {
+                if !self.warned {
+                    let fill_mb = m.limit_mb.map_or(0, |l| l.saturating_mul(FILL_PCT) / 100);
+                    tracing::warn!(target: "memory", need_mb = self.need_mb, fill_mb, "a work never fits in this container's memory: its need alone is above the fill");
+                    self.warned = true;
+                }
+                Err(NeverFits)
             }
-            return;
         }
-        if !said {
-            let m = memory();
-            tracing::info!(target: "memory", mb = m.resident_mb.unwrap_or(0), charged_mb = m.charged_mb.unwrap_or(0), limit_mb = m.limit_mb.unwrap_or(0), need_mb, "waiting for room");
-            said = true;
+    }
+
+    /// Waits until it goes (its place) or is found never to fit; the wait is written down once.
+    pub async fn wait(mut self) -> Result<Place, NeverFits> {
+        let mut said = false;
+        loop {
+            if let Some(place) = self.look()? {
+                return Ok(place);
+            }
+            if !said {
+                let m = memory();
+                tracing::info!(target: "memory", mb = m.resident_mb.unwrap_or(0), charged_mb = m.charged_mb.unwrap_or(0), limit_mb = m.limit_mb.unwrap_or(0), need_mb = self.need_mb, "waiting for room");
+                said = true;
+            }
+            tokio::time::sleep(ROOM_EVERY).await;
         }
-        tokio::time::sleep(ROOM_EVERY).await;
     }
 }
 
-/// `room_of` for a build that has waited `waited_ms` (`wait_for_room_of_build`).
-fn build_room_of(need_mb: u64, waited_ms: u64, most_ms: u64) -> Room {
+/// Waits until a work of `need_mb` goes, by the one rule (`Waiting`): its place, held until the work ends.
+pub async fn wait_for_room_of(need_mb: u64) -> Result<Place, NeverFits> {
+    Waiting::begun(need_mb).wait().await
+}
+
+/// A test's word that there is no room, on this thread.
+fn full() -> bool {
     #[cfg(any(test, feature = "test-utils"))]
     if FULL.get() {
-        return Room::Wait;
+        return true;
     }
-    cratarr_domain::pace::room_waited(&memory(), need_mb, RESERVE_MB, FILL_PCT, waited_ms, most_ms)
+    false
+}
+
+/// Whether a job holds the one place past the reserve (issue #12).
+static PAST_RESERVE: AtomicBool = AtomicBool::new(false);
+
+/// The one place past the reserve (issue #12, `pace::Let::PastReserve`): held by the job that went past it until its work ends.
+#[must_use]
+pub struct PastReserve(());
+
+impl Drop for PastReserve {
+    fn drop(&mut self) {
+        PAST_RESERVE.store(false, Ordering::Release);
+    }
+}
+
+/// The place past the reserve, taken when no other job holds it (one at a time, whatever the kind); none while one does.
+pub fn take_past_reserve() -> Option<PastReserve> {
+    PAST_RESERVE.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).ok().map(|_| PastReserve(()))
 }
 
 /// How long the oldest request not yet answered has waited (AN1.4), from its start until its answer starts; none: none waits.
@@ -634,6 +698,18 @@ mod tests {
         assert_eq!(oldest_named(0), "");
         drop((first, second));
         assert!(!oldest_named(usize::MAX).contains("/api/test/oldest-"));
+    }
+
+    /// Issue #12: one job at a time past the reserve, whatever its kind: the place is held until the job that took it lets it go
+    /// (its work ended), memory freed or not meanwhile; then the next may take it. Red first.
+    #[test]
+    fn one_job_at_a_time_goes_past_the_reserve() {
+        let first = take_past_reserve();
+        assert!(first.is_some(), "none holds it: the first takes it");
+        assert!(take_past_reserve().is_none(), "held: a second waits, however much memory freed");
+        drop(first);
+        let next = take_past_reserve();
+        assert!(next.is_some(), "its work ended: the next takes it");
     }
 
     #[test]

@@ -23,8 +23,11 @@ pub(crate) fn routes() -> Router<Arc<App>> {
         .route("/api/bandcamp/find", get(bandcamp_find))
         .route("/api/requests", get(requests))
         .route("/api/requests/watching", get(requests_watching))
+        .route("/api/requests/more", get(requests_more))
         .route("/api/requests/{id}", get(request_story))
         .route("/api/requests/{id}/cancel", post(requests_cancel))
+        .route("/api/requests/{id}/ask-lidarr", post(requests_ask_lidarr))
+        .route("/api/requests/{id}/accept", post(requests_accept))
 }
 
 pub(crate) fn admin_routes() -> Router<Arc<App>> {
@@ -228,7 +231,7 @@ async fn undo(ctx: Ctx, Json(req): Json<UndoRequest>) -> Result<Response, ApiErr
     // or the account's own (X5: a user's Add to or Delete of their request, by the account the journal names).
     if !cratarr_served::serve::access::administering(ctx.served.as_deref(), &ctx.acting) {
         let me = (&ctx.acting).account().map(ToString::to_string);
-        if theirs.iter().filter(|t| !t.starts_with('c') && !t.starts_with('d')).any(|t| me.is_none() || app.incoming.done_by(t) != me) {
+        if theirs.iter().filter(|t| !t.starts_with('c') && !t.starts_with('d') && !t.starts_with('q')).any(|t| me.is_none() || app.incoming.done_by(t) != me) {
             return Err(ToggleError::Forbidden("That isn't yours to undo.".into()).into());
         }
     }
@@ -243,6 +246,10 @@ async fn undo(ctx: Ctx, Json(req): Json<UndoRequest>) -> Result<Response, ApiErr
                     .map_err(|e| ToggleError::Refused(format!("{e:#}")))?
                     .map_err(|e| ToggleError::Refused(format!("{e:#}")))?,
             );
+        } else if token.starts_with('q') {
+            // Accept as delivered's (K7, P39): its asker's own or one who answers requests', said by its rule.
+            let (serve, account) = discoverer(&ctx)?;
+            redo.push(cratarr_requests::app::requests::undo_accept(&app, &serve, &account, token, &ctx.acting).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?);
         } else if token.starts_with('c') {
             redo.extend(app.playlists.undo(token, &ctx.acting).await?);
         } else {
@@ -343,6 +350,20 @@ async fn bandcamp_find(ctx: Ctx, Query(q): Query<FindOnBandcamp>) -> Result<Json
     Ok(Json(FindOnBandcampAnswer { page }))
 }
 
+/// Which list reads on, from which request (issue #2: a cursor, the last one shown).
+#[derive(Deserialize)]
+struct MoreQuery {
+    list: cratarr_requests::app::requests::Which,
+    before: i64,
+}
+
+/// More of a Requests list (issue #2): the next requests older than the last one shown.
+async fn requests_more(ctx: Ctx, Query(q): Query<MoreQuery>) -> Result<Json<Vec<cratarr_base::app::requests_base::View>>, ApiError> {
+    let app = ctx.app.clone();
+    let (serve, account) = discoverer(&ctx)?;
+    Ok(Json(cratarr_requests::app::requests::more(&app, &serve, account.as_str(), q.list, q.before, &ctx.acting).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?))
+}
+
 /// The Requests page (decision 0070): the account's requests, everyone's waiting ones for those who answer them.
 pub(crate) async fn requests(ctx: Ctx) -> Result<Json<cratarr_requests::app::requests::Listing>, ApiError> {
     let app = ctx.app.clone();
@@ -383,6 +404,32 @@ async fn requests_cancel(ctx: Ctx, Path(id): Path<i64>) -> Result<StatusCode, Ap
     let (serve, account) = discoverer(&ctx)?;
     cratarr_requests::app::requests::cancel(&app, &serve, &account, id, &ctx.acting).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// "Ask Lidarr again" (DW13'' (b)): a request Lidarr didn't take handed to Lidarr alone again; the request as the pages show it now.
+async fn requests_ask_lidarr(ctx: Ctx, Path(id): Path<i64>) -> Result<Json<cratarr_base::app::requests_base::View>, ApiError> {
+    let app = ctx.app.clone();
+    let (serve, account) = discoverer(&ctx)?;
+    cratarr_requests::app::requests::ask_lidarr_by_hand(&app, &serve, &account, id, &ctx.acting).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
+    use cratarr_core::run::Blocking as _;
+    let r = serve.userdata.blocking(move |ud| ud.request(id)).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?.ok_or_else(|| ToggleError::Refused("That request is gone".into()))?;
+    Ok(Json(cratarr_requests::app::requests::as_viewed(&app, &serve, &account, r, &ctx.acting).await))
+}
+
+/// What Accept as delivered answers (K7): its undo, the requests' own token (not a Change's, so a string).
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
+struct AcceptAnswer {
+    undo: String,
+}
+
+/// Accept as delivered (K7, P37): a Want whose copy, placed for its record, arrived short, delivered by hand; its undo token.
+async fn requests_accept(ctx: Ctx, Path(id): Path<i64>) -> Result<Json<AcceptAnswer>, ApiError> {
+    let app = ctx.app.clone();
+    let (serve, account) = discoverer(&ctx)?;
+    let undo = cratarr_requests::app::requests::accept_short(&app, &serve, &account, id, &ctx.acting).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
+    Ok(Json(AcceptAnswer { undo }))
 }
 
 #[derive(Deserialize)]

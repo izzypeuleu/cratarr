@@ -120,14 +120,35 @@ impl UserData {
 
     /// Requests, newest first: `user`'s own, or everyone's (`None`); only those of `status` when given.
     pub fn requests(&self, user: Option<&AccountId>, status: Option<&str>, limit: usize) -> Result<Vec<Request>> {
+        self.requests_before(user, status, limit, None)
+    }
+
+    /// Requests as `requests` reads them, older than request `before` (the last one shown: a cursor, never an offset), at most
+    /// `limit`; none given, the newest (issue #2).
+    /// The cursor is the shown request's place in that order (its time, then its id), so one at the same second is neither skipped
+    /// nor shown twice; a cursor no longer kept reads none.
+    pub fn requests_before(&self, user: Option<&AccountId>, status: Option<&str>, limit: usize, before: Option<i64>) -> Result<Vec<Request>> {
         // SE2: the requests' tables read here, made as the requests.
         let _requests = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Requests>();
         let db = self.reader()?;
         let mut st = db.prepare_cached(&format!(
-            "SELECT {REQUEST_COLUMNS} FROM request WHERE (?1 IS NULL OR user = ?1) AND (?2 IS NULL OR status = ?2) ORDER BY at DESC, id DESC LIMIT ?3"
+            "SELECT {REQUEST_COLUMNS} FROM request WHERE (?1 IS NULL OR user = ?1) AND (?2 IS NULL OR status = ?2)
+             AND (?4 IS NULL OR (at, id) < (SELECT at, id FROM request WHERE id = ?4)) ORDER BY at DESC, id DESC LIMIT ?3"
         ))?;
-        let rows = st.query_map(params![user.map(AccountId::as_str), status, limit as i64], request_row)?;
+        let rows = st.query_map(params![user.map(AccountId::as_str), status, limit as i64, before], request_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// How many requests there are, as `requests` would read them with no limit (issue #2: the page's totals).
+    pub fn request_count(&self, user: Option<&AccountId>, status: Option<&str>) -> Result<usize> {
+        // SE2: the requests' tables read here, made as the requests.
+        let _requests = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Requests>();
+        let n: i64 = self.reader()?.query_row(
+            "SELECT COUNT(*) FROM request WHERE (?1 IS NULL OR user = ?1) AND (?2 IS NULL OR status = ?2)",
+            params![user.map(AccountId::as_str), status],
+            |r| r.get(0),
+        )?;
+        Ok(usize::try_from(n).unwrap_or(0))
     }
 
     pub fn request(&self, id: i64) -> Result<Option<Request>> {

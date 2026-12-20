@@ -22,6 +22,14 @@ export function withRequests<T extends Lane>(upcoming: readonly T[], asked: read
   return [...tracks.slice(0, nextAt), ...lines('next'), ...tracks.slice(nextAt, lastAt), ...lines('last'), ...tracks.slice(lastAt)];
 }
 
+/** Whether the queue sheet draws a line above track lane `now`, `before` the one above it: where the tracks added by hand
+ *  end (Play next's and Add to queue's as one, SCENARIOS-PB) and the album or playlist goes on, and where Radio's or
+ *  Autoplay's begin (decisions 0033, 0036). */
+export function laneEnd(before: string | null | undefined, now: string | null | undefined): boolean {
+  const group = (l: string | null | undefined) => (l === 'next' || l === 'last' ? 'hand' : (l ?? 'own'));
+  return group(before) !== group(now) && (group(before) === 'hand' || now === 'radio' || now === 'autoplay');
+}
+
 /** Whether the requests show: as this device's user last chose, else on while they let others follow them. */
 export const requestsShown = (chosen: boolean | null, followable: boolean) => chosen ?? followable;
 

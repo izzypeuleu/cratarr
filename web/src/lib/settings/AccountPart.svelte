@@ -19,6 +19,7 @@
   import { openThing } from '../panel.svelte';
   import { loadSpotify, spotify } from '../spotify.svelte';
   import SpotifyPart from './SpotifyPart.svelte';
+  import { errorWords } from '../said';
 
   let { thing = null }: { thing?: string | null } = $props();
   loadSpotify(true);
@@ -52,7 +53,7 @@
       current = '';
       next = '';
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorWords(e, "The app password wasn't set.");
     } finally {
       busy = false;
     }
@@ -67,7 +68,7 @@
       current = '';
       next = '';
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorWords(e, "The password wasn't changed.");
     } finally {
       busy = false;
     }

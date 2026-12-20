@@ -49,8 +49,8 @@ test('CU20.1: the crate editor has library rows (SCENARIOS-DC1b CU20.1)', () => 
   const editor = read('lib/CrateEditor.svelte');
   assert.match(editor, /off = \$bindable\(\[\]\)/);
   assert.match(editor, /<LibraryChip\b/, "the control's chips, the same component");
-  assert.match(editor, /\[counted, hiddenLibraries\(\), off, \+\+asked\][\s\S]*getCrateAxes\(prefs\.source \|\| undefined, without, rowsOff, /);
-  assert.match(editor, /without: hiddenLibraries\(\), off, profile: true/);
+  assert.match(editor, /\[counted, hiddenLibraries\(\), off, prefs\.source \|\| undefined, \+\+asked\][\s\S]*getCrateAxes\(source, without, rowsOff, /);
+  assert.match(editor, /\[profileOpen, JSON\.stringify\(conditions\), off, [^\]]*\][\s\S]*\{ without, off: rows, profile: true \}/);
   assert.match(read('lib/FilterSheet.svelte'), /<LibraryChip\b/, "the switch's chips are the same component");
   const results = read('lib/CrateResults.svelte');
   for (const call of results.match(/previewCrate\([^;]*?\{ without: [^}]*\}/g) ?? []) assert.match(call, /off/, `the preview counts the crate's rows: ${call}`);

@@ -219,6 +219,8 @@ impl RecordFacts {
             preview: self.preview.is_some() && present.is_empty(),
             holding: holding_of(&self.facts(), self.kept(), &viewer.account, &On::all()),
             open_requests: self.requests.iter().map(|(asker, _)| asker.clone()).collect(),
+            // The folders' rights come from the owner, by the caller that knows them (WR1).
+            rights: Vec::new(),
         }
     }
 
@@ -361,9 +363,20 @@ fn address(r: &RecordFacts, action: &Action) -> Option<(Method, String, Fields)>
             (None, Some(page)) if present.is_empty() => Some((Method::Get, format!("/api/albums/bandcamp/{}", encoded(page)), Fields::default())),
             _ => Some((Method::Get, album.clone(), Fields::default())),
         },
-        Action::Shuffle => play("shuffle", SOURCE, &id, None),
-        Action::PlayNext => play("next", SOURCE, &id, None),
-        Action::AddToQueue => play("last", SOURCE, &id, None),
+        Action::Shuffle | Action::PlayNext | Action::AddToQueue => {
+            let how = match action {
+                Action::Shuffle => "shuffle",
+                Action::PlayNext => "next",
+                _ => "last",
+            };
+            match (&r.plays, &r.preview) {
+                // A preview queues as its card menu does (0.19.7): its album view read as its Play reads it, saying how.
+                (None, Some(page)) if present.is_empty() => {
+                    Some((Method::Get, format!("/api/albums/bandcamp/{}", encoded(page)), Fields { how: Some(how.into()), ..Fields::default() }))
+                }
+                _ => play(how, SOURCE, &id, None),
+            }
+        }
         Action::StartRadio => Some((Method::Post, "/api/radio/next".into(), Fields { what: Some(What { kind: "album".into(), source: SOURCE.into(), id }), ..Fields::default() })),
         Action::PlayFrom { copy } => Some((Method::Get, album.clone(), Fields { from: library_id(*copy), ..Fields::default() })),
         Action::Want => Some((Method::Post, "/api/requests/want".into(), Fields { record: Some(id), ..Fields::default() })),
@@ -1229,7 +1242,13 @@ mod tests {
         let e = entity(&answered, &seen);
         assert_eq!((e.class.as_str(), e.id.as_str(), e.state.words.as_str()), ("record", "al-7", "Not in your library"));
         let names: Vec<&str> = e.actions.iter().map(|a| a.name.as_str()).collect();
-        assert_eq!(names, ["play", "want"], "the preview's Play row, then Want");
+        assert_eq!(names, ["play", "shuffle", "play_next", "add_to_queue", "want"], "the preview's Play rows, then Want");
+        // Its queue rows read the preview's album view as its Play does, each saying how it queues (0.19.7).
+        for (name, how) in [("shuffle", "shuffle"), ("play_next", "next"), ("add_to_queue", "last")] {
+            let a = e.actions.iter().find(|a| a.name == name).unwrap();
+            assert!(a.href.starts_with("/api/albums/bandcamp/"), "{name}: {}", a.href);
+            assert_eq!((a.method, a.fields.as_ref().and_then(|f| f.how.as_deref())), (Method::Get, Some(how)), "{name}");
+        }
         assert!(e.entities.is_empty(), "no copy, no versions");
         assert_eq!(e.sections, [Section::Head, Section::Play, Section::Go]);
         assert_eq!(chip(&answered), Chip { id: "al-7".into(), title: "Answered".into(), word: "EP".into() });

@@ -194,7 +194,9 @@ impl App {
         sync_state.key_by(cratarr_store::playlists::OwnerKeys::root(playlists_db.clone()));
         let sync = Arc::new(sync::SyncService::new(library.clone(), sync_state, journal.clone()));
         sync.listen();
-        let playlists = Arc::new(PlaylistService::new(library.clone(), sync.clone(), journal.clone(), served.clone()));
+        // The one turn over the libraries' files (0092's one lock): made once, handed to every writer of them.
+        let turns = cratarr_incoming::app::file_runs::turns(journal.clone());
+        let playlists = Arc::new(PlaylistService::new(library.clone(), sync.clone(), journal.clone(), served.clone(), turns.clone()));
         let crates = Arc::new(CrateService::new(playlists.clone()));
         let files = cratarr_gate::ports::disk();
         let shelves = Arc::new(shelf::Shelves::new(library.clone(), cfg.data_dir.as_deref()));
@@ -208,6 +210,7 @@ impl App {
             cfg.data_dir.as_deref(),
             shelves,
             soulseek.clone(),
+            turns,
         ));
         incoming.listen();
         incoming.work();

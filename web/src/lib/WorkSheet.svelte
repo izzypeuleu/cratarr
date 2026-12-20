@@ -19,6 +19,8 @@
   import Row from './Row.svelte';
   import { toast } from './toast.svelte';
   import { inPartOrder, movementLabel } from './works';
+  import { errorWords } from './said';
+  import { shownLine } from './pageLog';
 
   let { mbid, title, onclose }: { mbid: string; title: string; onclose: () => void } = $props();
 
@@ -44,7 +46,7 @@
         view = v;
         chosen = v.recordings[0]?.album_id ?? null;
       },
-      (e) => !gone && (failed = e instanceof Error ? e.message : String(e)),
+      (e) => !gone && (failed = errorWords(e, "The work couldn't be read.")),
     );
     return () => (gone = true);
   });
@@ -93,7 +95,7 @@
   {onclose}
 >
   {#if failed}
-    <p class="note" role="alert">{failed}</p>
+    <p class="note" role="alert" {@attach shownLine(failed, 'WorkSheet')}>{failed}</p>
   {:else if !view}
     <Asking />
   {:else if !view.recordings.length}

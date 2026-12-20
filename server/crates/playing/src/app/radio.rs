@@ -117,7 +117,7 @@ pub struct NextRequest {
 }
 
 /// The listener's own "Similar by" ([similar_by_of] the account asking).
-fn similar_by_of_listener(served: &cratarr_served::serve::Serve, acting: &cratarr_core::serve::who::Acting) -> Option<Vec<Signal>> {
+pub(crate) fn similar_by_of_listener(served: &cratarr_served::serve::Serve, acting: &cratarr_core::serve::who::Acting) -> Option<Vec<Signal>> {
     similar_by_of(served, (served.account_for(acting)?).as_str())
 }
 

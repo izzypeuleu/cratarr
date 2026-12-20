@@ -508,6 +508,111 @@ fn a_differing_arrival_is_an_edition_by_its_item() {
     assert_eq!(groups, [vec![r, edition]], "one card, two versions");
 }
 
+/// P3, P5 (the owner's rulings by question): a record whose only copy lies in a parked library has files, so a download placed for
+/// it that differs is WM.12's edition, as for a copy in use; with no copy at all it is the record's copy (P1). Red first: the parked
+/// copy unseen, the twelve joined Long Pier.
+#[test]
+fn a_parked_copy_keeps_the_edition_rule() {
+    for parked in [true, false] {
+        let f = Folders::new(if parked { "p3" } else { "p1" });
+        let pier: Vec<(String, i64)> = (1..=12).map(|n| (format!("P{n}"), 150_000 + n * 9_000)).collect();
+        let r = record(&f.cat, "Long Pier", "Kite Theory");
+        let refs = |n: usize| pier[..n].iter().map(|(t, ms)| (t.as_str(), *ms)).collect::<Vec<_>>();
+        keep(&f.cat, r, "R152", &list(&refs(10)));
+        if parked {
+            // Its ten in a parked library: a parked folder's rows are negative (`set_folders`).
+            for (n, (title, ms)) in (1_i64..).zip(&pier[..10]) {
+                f.cat.db().execute("INSERT INTO tracks (born, record, disc, number) VALUES (1, ?1, 1, ?2)", params![r, n]).unwrap();
+                let track = f.cat.db().last_insert_rowid();
+                f.cat.db()
+                    .execute("INSERT INTO files (folder, rel, size, mtime, state, track, duration_ms) VALUES (-1, ?1, 1, 1, 1, ?2, ?3)", params![format!("Kite Theory/Long Pier/{n:02} {title}.flac"), track, ms])
+                    .unwrap();
+            }
+        }
+        let dir = "soulseek/Kite Theory/Long Pier";
+        f.cat.place_copy(cratarr_domain::ids::FolderKey::of_row(1), dir, r).unwrap();
+        let arrived: Vec<String> = (1..=12).map(|n| format!("{dir}/{n:02} P{n}.flac")).collect();
+        for rel in &arrived {
+            f.add(1, &[(rel.as_str(), vec![("album", STAMP), ("artist", "Kite Theory")])]);
+        }
+        f.lengths(1, &arrived.iter().zip(&pier).map(|(rel, (_, ms))| (rel.as_str(), ms + 300)).collect::<Vec<_>>());
+        f.pass();
+        let links: i64 = f.cat.db().query_row("SELECT count(*) FROM edition_links WHERE of = ?1 AND how = 'placement'", [r], |row| row.get(0)).unwrap();
+        if parked {
+            assert_ne!(f.record_of(1, &arrived[0]), Some(r), "a parked copy is a copy: WM.12");
+            assert_eq!(links, 1);
+        } else {
+            assert!(arrived.iter().all(|rel| f.record_of(1, rel) == Some(r)), "no copy: the record's (P1)");
+            assert_eq!(links, 0, "no edition");
+        }
+    }
+}
+
+/// P23-P28 (K8; the owner's rulings by question): Long Pier, with no files, has the edition a download placed for it was made into
+/// (twelve tracks against its ten, linked by the placement, a Discogs hit of its own): its tracks move to Long Pier, the edition
+/// merges into it with its hit, and the link goes; Ocean Days' edition stays, as Ocean Days has a copy of its own (N14). A second run
+/// and a pass after join nothing. Red first: nothing joined.
+#[test]
+fn placed_splits_join_their_record_once() {
+    let f = Folders::new("p23");
+    let pier: Vec<(String, i64)> = (1..=12).map(|n| (format!("P{n}"), 150_000 + n * 9_000)).collect();
+    let r = record(&f.cat, "Long Pier", "Kite Theory");
+    keep(&f.cat, r, "R152", &list(&pier[..10].iter().map(|(t, ms)| (t.as_str(), *ms)).collect::<Vec<_>>()));
+    let dir = "soulseek/Kite Theory/Long Pier";
+    let arrived: Vec<String> = (1..=12).map(|n| format!("{dir}/{n:02} P{n}.flac")).collect();
+    for (rel, (title, _)) in arrived.iter().zip(&pier) {
+        f.add(1, &[(rel.as_str(), vec![("album", "Long Pier"), ("albumartist", "Kite Theory"), ("title", title.as_str())])]);
+    }
+    f.lengths(1, &arrived.iter().zip(&pier).map(|(rel, (_, ms))| (rel.as_str(), ms + 300)).collect::<Vec<_>>());
+    f.pass();
+    // As 0.19.8 left it: the twelve a record of their own, linked to Long Pier by the placement.
+    let split = f.record_of(1, &arrived[0]).expect("a record");
+    assert_ne!(split, r);
+    f.cat.place_copy(cratarr_domain::ids::FolderKey::of_row(1), dir, r).unwrap();
+    f.cat.db().execute("INSERT INTO edition_links (record, of, how, at) VALUES (?1, ?2, 'placement', 1)", params![split, r]).unwrap();
+    f.cat.db().execute("INSERT INTO \"references\" (subject, source, kind, value, at, how) VALUES (?1, 'discogs', 'master', 'M152', 1, 'search')", [ids::record(split)]).unwrap();
+    // Ocean Days has a copy in MUSIC; its edition stays.
+    f.add(MUSIC, &[("Polo & Pan/Ocean Days/01 O1.mp3", vec![("album", "Ocean Days"), ("albumartist", "Polo & Pan"), ("title", "O1")])]);
+    f.add(1, &[("soulseek/Polo & Pan/Ocean Days/01 O1.mp3", vec![("album", "Ocean Days (Live)"), ("albumartist", "Polo & Pan"), ("title", "O1")])]);
+    f.pass();
+    let ocean = f.record_of(MUSIC, "Polo & Pan/Ocean Days/01 O1.mp3").expect("Ocean Days");
+    let live = f.record_of(1, "soulseek/Polo & Pan/Ocean Days/01 O1.mp3").expect("its edition");
+    assert_ne!(live, ocean);
+    f.cat.db().execute("INSERT INTO edition_links (record, of, how, at) VALUES (?1, ?2, 'placement', 1)", params![live, ocean]).unwrap();
+    assert_eq!(f.cat.join_placed_splits().unwrap(), [(split, r)]);
+    assert!(arrived.iter().all(|rel| f.record_of(1, rel) == Some(r)), "the twelve are Long Pier's");
+    let merged: Option<i64> = f.cat.db().query_row("SELECT merged_into FROM records WHERE id = ?1", [split], |row| row.get(0)).unwrap();
+    assert_eq!(merged, Some(r), "the edition answers as Long Pier");
+    let links = |of: i64| -> i64 { f.cat.db().query_row("SELECT count(*) FROM edition_links WHERE of = ?1", [of], |row| row.get(0)).unwrap() };
+    assert_eq!((links(r), links(ocean)), (0, 1), "Long Pier's link gone, Ocean Days' kept");
+    assert!(f.cat.references_of(&ids::record(r)).unwrap().iter().any(|(at, row)| at.value == "M152" && row.how == "search"), "its hit carried");
+    assert_eq!(f.record_of(1, "soulseek/Polo & Pan/Ocean Days/01 O1.mp3"), Some(live));
+    assert!(f.cat.join_placed_splits().unwrap().is_empty(), "a second run joins nothing");
+    f.pass();
+    assert!(arrived.iter().all(|rel| f.record_of(1, rel) == Some(r)), "a pass after keeps them");
+}
+
+/// K7 (P45): Tide Tables' one copy was placed for it, so its copies are a placement's alone; Mumia holds a copy of its own in MUSIC
+/// beside the one placed for it, and Long Pier holds none: neither. Red first: none.
+#[test]
+fn only_placed_copies_are_a_placements_alone() {
+    let f = Folders::new("k7");
+    let tide = record(&f.cat, "Tide Tables", "Glass Harbour");
+    let dir = "soulseek/Glass Harbour/Tide Tables";
+    let rel = format!("{dir}/01 Q1.flac");
+    f.cat.place_copy(cratarr_domain::ids::FolderKey::of_row(1), dir, tide).unwrap();
+    f.add(1, &[(rel.as_str(), vec![("album", "Tide Tables"), ("albumartist", "Glass Harbour"), ("title", "Q1")])]);
+    f.pass();
+    assert_eq!(f.record_of(1, &rel), Some(tide), "its copy (P1)");
+    let mumia = mumia_in_music(&f);
+    f.cat.place_copy(cratarr_domain::ids::FolderKey::of_row(1), MUMIA_DIR, mumia).unwrap();
+    electronicfresh(&f, false);
+    f.pass();
+    let pier = record(&f.cat, "Long Pier", "Kite Theory");
+    let only = f.cat.only_placed_copies(&[tide, mumia, pier]).unwrap();
+    assert_eq!(only, [tide].into_iter().collect(), "Tide Tables alone");
+}
+
 /// WM.13 (T-WM-3): the placement row alone (no expectation, the item gone) is the evidence, at the first read a fortnight later and
 /// at every pass after; a placement whose folder holds none of its files decides nothing for them. Red first: the expectation let go
 /// after its week, and nothing else kept the placing.

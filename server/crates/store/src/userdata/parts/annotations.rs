@@ -409,9 +409,10 @@ impl UserData {
                 return Ok(false);
             }
             // A counted play goes to the listening services the user connected (app::scrobble), queued in the same
-            // transaction (decision 0068). Imported listens never count, so none of them goes back. Nothing is queued for an
+            // transaction (decision 0068), once heard past their floor (`scrobble::scrobbles`: a tap's cut after a second
+            // counts here, never there). Imported listens never count, so none of them goes back. Nothing is queued for an
             // account that scrobbles from each device (decision 0091).
-            if h.counts {
+            if h.counts && cratarr_domain::scrobble::scrobbles(h.heard_secs, h.length_secs) {
                 tx.execute(
                     &format!(
                         "INSERT INTO scrobble_queue (user, target, song, at) SELECT ?1, target, ?2, ?3 FROM scrobble_target

@@ -1,9 +1,10 @@
 //! Change cover (0.9.5, the owner: not happy with an album's cover, look up others and choose one): an album's cover
 //! candidates (its Discogs master's and some of its releases', the Cover Art Archive's), and the one chosen kept as the record's
 //! chosen cover in Cratarr's own store (0.18, the owner, 2026-11-20 21:42: "Cover in the database"; COU.11): a command on the one
-//! path (`PickCover`), its Undo the cover shown before; no file written (writing into and beside files is 0.19's). What remains of
-//! the 0.17 writer (`prepared`, `write_kept`, `undo_kept`) serves Health's cover fix and the Undo of a 0.17 run. Cratarr's own
-//! library only: the albums whose files it holds.
+//! path (`PickCover`), its Undo the cover shown before; no file written (writing into and beside files is 0.19's). "Before
+//! adding"'s cover is kept the same way, as an entry of the sheet's own run (`fetched`, `keep_picked`, `undo_picked`; the owner,
+//! 2026-12-16: "Keep it in the store", "One run, one Undo"). What remains of the 0.17 writer (`write_kept`, `undo_kept`) serves
+//! the Undo of the cover runs written before 0.19.6. Cratarr's own library only: the albums whose files it holds.
 
 use cratarr_domain::ids::FolderKey;
 use cratarr_domain::ids::AccountId;
@@ -357,12 +358,81 @@ pub fn proposal(served: &cratarr_served::serve::Serve, album: &str, data: &[u8],
     Ok(cratarr_base::app::file_runs_base::Proposal { kind: "cover".into(), title: format!("Cover · {title}"), records: vec![cratarr_store::journal::RunRecord { album: album.to_string(), title, artist }], files, failed: Vec::new() })
 }
 
-/// A candidate's picture fetched once and kept for each copy, ready for a run to write (a cover fix on Health's sheet or
-/// before Keep): each copy's folder with where it is kept, and the picture as the sheet says it.
-pub async fn prepared(served: &std::sync::Arc<cratarr_served::serve::Serve>, album: &str, url: &str, at: Option<&(i64, String)>, by: cratarr_outside::app::outside::By) -> Result<(Vec<(PathBuf, PathBuf)>, String)> {
+/// A run's entry that keeps a record's chosen cover in Cratarr's store ("Before adding"'s cover): nothing written into or
+/// beside a file.
+pub const PICK: &str = "pick";
+
+/// What a run's pick keeps beside its picture (`new`): its record, its source, and the chosen cover it set aside (by source and
+/// when, its bytes kept as a candidate), what its Undo puts back.
+#[derive(Debug, Serialize, Deserialize)]
+struct Picked {
+    record: i64,
+    source: String,
+    before: Option<(String, i64)>,
+}
+
+/// "Before adding"'s cover, ticked: the picture at `url` (one of its candidates' hosts) fetched once and kept beside the journal
+/// for its run to keep in the store (`keep_picked`): where it is kept, and the picture as the sheet says it ("1200×1200 JPEG").
+pub async fn fetched(served: &std::sync::Arc<cratarr_served::serve::Serve>, album: &str, url: &str, by: cratarr_outside::app::outside::By) -> Result<(PathBuf, String)> {
+    let record = cratarr_library::ids::record_number(album).context("No such album in Cratarr's own library")?;
+    let source = if url.contains("discogs.com") { "discogs" } else { "coverartarchive" };
     let data = fetch(url, by).await?;
-    let (served, a, at) = (served.clone(), album.to_string(), at.cloned());
-    cratarr_core::run::spawn_blocking(move || prepare(&served, &copies(&served, &a, at.as_ref())?, &data)).await?
+    let served = served.clone();
+    cratarr_core::run::spawn_blocking(move || -> Result<(PathBuf, String)> {
+        let (_, ext) = kind_of(&data)?;
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis();
+        let keep = kept_dir(&served, &format!("{at}-pick-{record}"))?;
+        std::fs::create_dir_all(&keep)?;
+        std::fs::write(keep.join("new"), &data)?;
+        std::fs::write(keep.join("picked.json"), serde_json::to_vec(&Picked { record, source: source.to_string(), before: None })?)?;
+        Ok((keep, said(&data, ext)))
+    })
+    .await?
+}
+
+/// A run's pick (`fetched`) kept as its record's chosen cover, as Change cover keeps one: the cover it sets aside noted beside it
+/// first, then `noted` given the pick's print (the run's entry holds all its Undo needs before the store changes), then kept, the
+/// run its own (`run`: its id, who wrote it). Blocking.
+pub fn keep_picked(served: &cratarr_served::serve::Serve, keep: &Path, run: (Option<i64>, Option<&str>), noted: impl FnOnce(&str)) -> Result<()> {
+    let mut picked: Picked = serde_json::from_slice(&std::fs::read(keep.join("picked.json")).context("The picture is no longer kept")?)?;
+    let bytes = std::fs::read(keep.join("new")).context("The picture is no longer kept")?;
+    picked.before = served.catalogue().kept_cover(picked.record)?.filter(cratarr_store::catalogue::covers::Cover::chosen).map(|b| (b.source, b.at));
+    std::fs::write(keep.join("picked.json"), serde_json::to_vec(&picked)?)?;
+    let cover = cratarr_store::catalogue::covers::Cover {
+        mime: cratarr_media::serve::art::sniff(&bytes).to_string(),
+        bytes,
+        source: picked.source,
+        who: run.1.filter(|a| !a.is_empty()).map(AccountId::from_raw),
+        at: cratarr_store::app::moment::now_secs(),
+        how: cratarr_store::catalogue::covers::HAND.to_string(),
+        run: run.0,
+        change: None,
+    };
+    noted(&cover.print());
+    set_cover(served, picked.record, Some(cover))
+}
+
+/// A run's pick undone with its run: the cover shown before back (a candidate set aside, or none), where the store still holds
+/// the pick as the run kept it (`wrote`, its print); else "changed since", nothing changed (0092's Undo). Blocking.
+pub fn undo_picked(served: &cratarr_served::serve::Serve, keep: &Path, wrote: Option<&str>) -> Result<()> {
+    let picked: Picked = serde_json::from_slice(&std::fs::read(keep.join("picked.json")).context("Its cover before is no longer kept")?)?;
+    let cat = served.catalogue();
+    let now = cat.kept_cover(picked.record)?.filter(cratarr_store::catalogue::covers::Cover::chosen);
+    if wrote.is_none() || now.as_ref().map(cratarr_store::catalogue::covers::Cover::print).as_deref() != wrote {
+        bail!("changed since it was written");
+    }
+    let back = match &picked.before {
+        Some((source, at)) => Some(cat.candidate_cover(picked.record, source, *at)?.context("Its cover before is no longer kept")?),
+        None => None,
+    };
+    set_cover(served, picked.record, back)
+}
+
+/// A picture as the sheet says it ("1200×1200 JPEG"), its file's extension given.
+fn said(data: &[u8], ext: &str) -> String {
+    let size = image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format().ok().and_then(|r| r.into_dimensions().ok());
+    let kind = ext.to_uppercase().replace("JPG", "JPEG");
+    size.map_or(kind.clone(), |(w, h)| format!("{w}×{h} {kind}"))
 }
 
 /// A picture's type and its cover file's extension; refused where it is no image Cratarr can use (its header read
@@ -400,15 +470,13 @@ fn prepare(served: &cratarr_served::serve::Serve, copies: &[CopyAt], data: &[u8]
         std::fs::write(keep.join("kept.json"), serde_json::to_vec(&kept)?)?;
         out.push((copy.dir.clone(), keep));
     }
-    let size = image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format().ok().and_then(|r| r.into_dimensions().ok());
-    let kind = ext.to_uppercase().replace("JPG", "JPEG");
-    Ok((out, size.map_or(kind.clone(), |(w, h)| format!("{w}×{h} {kind}"))))
+    Ok((out, said(data, ext)))
 }
 
 /// The picture kept in `keep` (`prepare`) written into its copy: the old pictures kept first (written ahead), then the old cover file
 /// out, the new one beside the tracks and inside each; the tracks read again. `ready` comes between the two: from there on
 /// `undo_kept` puts it all back, however far this gets, and before there it would take the tracks' pictures out. Blocking.
-pub fn write_kept(served: Option<&cratarr_served::serve::Serve>, keep: &Path, ready: impl FnOnce()) -> Result<()> {
+pub fn write_kept(turn: &cratarr_gate::turn::Turn, served: Option<&cratarr_served::serve::Serve>, keep: &Path, ready: impl FnOnce()) -> Result<()> {
     let mut kept: Kept = serde_json::from_slice(&std::fs::read(keep.join("kept.json")).context("The picture is no longer kept")?)?;
     let data = std::fs::read(keep.join("new"))?;
     let mime = kept.new_mime.clone().unwrap_or_else(|| cratarr_media::serve::art::sniff(&data).to_string());
@@ -428,8 +496,8 @@ pub fn write_kept(served: Option<&cratarr_served::serve::Serve>, keep: &Path, re
     if let Some(f) = &old_file {
         std::fs::remove_file(f)?;
     }
-    cratarr_gate::covers_inside::write_file(&kept.dir.join(&kept.new_file), &data)?;
-    for (t, why) in &cratarr_gate::covers_inside::replace(&tracks, Some((&data, mime.as_str()))) {
+    cratarr_gate::covers_inside::write_file(turn, &kept.dir.join(&kept.new_file), &data)?;
+    for (t, why) in &cratarr_gate::covers_inside::replace(turn, &tracks, Some((&data, mime.as_str()))) {
         tracing::warn!("covers: {} kept its old picture: {why}", t.display());
     }
     if let Some(served) = served {
@@ -438,32 +506,96 @@ pub fn write_kept(served: Option<&cratarr_served::serve::Serve>, keep: &Path, re
     Ok(())
 }
 
-/// A cover change put back from what `write_kept` kept. Blocking.
-pub fn undo_kept(served: Option<&cratarr_served::serve::Serve>, keep: &Path) -> Result<()> {
+/// A cover change put back from what `write_kept` kept, in its copy's folder where it is now (`dir`, as the Undo loop finds it:
+/// CU17, a Change folder since). Only what still holds what the run wrote (decision 0092): its cover file out, the old one back,
+/// its tracks given their old picture. A file changed since is left as it is and said ("changed since it was written"), what the
+/// change kept kept for its Undo again. Blocking.
+pub fn undo_kept(turn: &cratarr_gate::turn::Turn, served: Option<&cratarr_served::serve::Serve>, keep: &Path, dir: &Path) -> Result<()> {
     let kept: Kept = serde_json::from_slice(&std::fs::read(keep.join("kept.json")).context("That cover change can no longer be undone")?)?;
-    let new = kept.dir.join(&kept.new_file);
-    if new.exists() {
-        std::fs::remove_file(&new)?;
-    }
-    if let Some(name) = &kept.old_file {
-        let back = kept.dir.join(name);
-        if !back.exists() {
-            std::fs::copy(keep.join("old-file"), &back)?;
-        }
-    }
-    let tracks = kept.tracks.clone();
+    let new = std::fs::read(keep.join("new")).context("That cover change can no longer be undone")?;
     let old = match &kept.old_inside {
         Some(mime) => Some((std::fs::read(keep.join("old-inside"))?, mime.clone())),
         None => None,
     };
-    for (t, why) in cratarr_gate::covers_inside::replace(&tracks, old.as_ref().map(|(b, m)| (b.as_slice(), m.as_str()))) {
+    let file_back = cover_file_back(turn, served, &kept, keep, dir)?;
+    let (tracks, since) = tracks_written(&kept, dir, &new, old.as_ref().map(|(b, _)| b.as_slice()));
+    for (t, why) in cratarr_gate::covers_inside::replace(turn, &tracks, old.as_ref().map(|(b, m)| (b.as_slice(), m.as_str()))) {
         tracing::warn!("covers: {} not given its old picture back: {why}", t.display());
     }
-    std::fs::remove_dir_all(keep).ok();
     if let Some(served) = served {
         served.reread(cratarr_core::run::job::ByHand::hand_edit().into(), &tracks);
     }
+    if !file_back || since {
+        bail!("changed since it was written");
+    }
+    std::fs::remove_dir_all(keep).ok();
     Ok(())
+}
+
+/// The copy's cover file put back in `dir`, told by its print (`journal::print`): the run's out (`cover_out`) where it still holds
+/// what the run wrote, and the old one back under its name where that is free. False where either changed since: left as it is.
+/// The old one back already (an Undo cut short) is as before.
+fn cover_file_back(turn: &cratarr_gate::turn::Turn, served: Option<&cratarr_served::serve::Serve>, kept: &Kept, keep: &Path, dir: &Path) -> Result<bool> {
+    let written = dir.join(&kept.new_file);
+    let old = match &kept.old_file {
+        Some(name) => Some((dir.join(name), cratarr_store::journal::print(&keep.join("old-file"))?)),
+        None => None,
+    };
+    let new = cratarr_store::journal::print(&keep.join("new"))?;
+    match print_at(&written)? {
+        Some(p) if p == new => cover_out(turn, served, &written)?,
+        Some(p) => return Ok(old.is_some_and(|(at, before)| at == written && p == before)),
+        None => {}
+    }
+    let Some((at, before)) = old else { return Ok(true) };
+    match print_at(&at)? {
+        Some(p) => Ok(p == before),
+        None => {
+            std::fs::copy(keep.join("old-file"), &at)?;
+            Ok(true)
+        }
+    }
+}
+
+/// The run's own cover file out of its folder: into its library's trash (decision 0092: deletes into the trash), removed where no
+/// library holds it.
+fn cover_out(turn: &cratarr_gate::turn::Turn, served: Option<&cratarr_served::serve::Serve>, file: &Path) -> Result<()> {
+    let held = served.and_then(|s| {
+        let cat = s.catalogue();
+        let (folder, rel) = cat.place_of_path(file)?;
+        Some((cat.folders().get(cratarr_domain::ids::FolderKey::of_row(folder))?.clone(), rel))
+    });
+    match held {
+        Some((root, rel)) => cratarr_gate::trash::trash_file(turn, &root, &rel, cratarr_store::app::moment::now_secs()).map(|_| ()),
+        None => Ok(std::fs::remove_file(file)?),
+    }
+}
+
+/// The copy's tracks that still hold the picture the run wrote, where they are now (under `dir`), and whether one changed since:
+/// another picture in it, none where it had one, or gone. One holding its old picture is as before; one no picture goes inside
+/// (`covers_inside::carries`) the run never wrote.
+fn tracks_written(kept: &Kept, dir: &Path, new: &[u8], old: Option<&[u8]>) -> (Vec<PathBuf>, bool) {
+    let mut written = Vec::new();
+    let mut since = false;
+    for t in kept.tracks.iter().map(|t| t.strip_prefix(&kept.dir).map_or_else(|_| t.clone(), |rel| dir.join(rel))) {
+        if !cratarr_gate::covers_inside::carries(&t) {
+            continue;
+        }
+        match t.is_file().then(|| cratarr_media::serve::art::embedded(&t).map(|(_, b)| b)) {
+            Some(Some(b)) if b == new => written.push(t),
+            Some(b) if b.as_deref() == old => {}
+            _ => since = true,
+        }
+    }
+    (written, since)
+}
+
+/// A file's print (`journal::print`); none where it is not there.
+fn print_at(path: &Path) -> Result<Option<String>> {
+    if !path.try_exists()? {
+        return Ok(None);
+    }
+    cratarr_store::journal::print(path).map(Some)
 }
 
 /// Change cover on the one path (SCENARIOS-COUPLING COU.11, FA14; the owner, 2026-11-20 21:42: "Cover in the database"; GF's kind
@@ -726,7 +858,7 @@ mod tests {
     fn album_with_a_new_cover_kept(d: &Path) -> (PathBuf, Vec<PathBuf>) {
         std::fs::write(d.join("cover.jpg"), b"old file").unwrap();
         let tracks = vec![cratarr_catalogue::tags::fixtures::flac(d, "one"), cratarr_catalogue::tags::fixtures::flac(d, "two")];
-        assert!(cratarr_gate::covers_inside::replace(&tracks, Some((b"old inside", "image/jpeg"))).is_empty());
+        assert!(cratarr_gate::covers_inside::replace(&cratarr_gate::turn::Turn::for_tests(), &tracks, Some((b"old inside", "image/jpeg"))).is_empty());
         let keep = d.join("keep");
         std::fs::create_dir_all(&keep).unwrap();
         std::fs::write(keep.join("new"), b"new picture").unwrap();
@@ -744,7 +876,7 @@ mod tests {
         let d = cratarr_catalogue::tags::fixtures::dir("cover-ready");
         let (keep, tracks) = album_with_a_new_cover_kept(&d);
         let mut heard = false;
-        write_kept(None, &keep, || {
+        write_kept(&cratarr_gate::turn::Turn::for_tests(), None, &keep, || {
             heard = true;
             let kept: Kept = serde_json::from_slice(&std::fs::read(keep.join("kept.json")).unwrap()).unwrap();
             assert_eq!((kept.old_file.as_deref(), kept.old_inside.as_deref()), (Some("cover.jpg"), Some("image/jpeg")));
@@ -763,13 +895,54 @@ mod tests {
     fn a_cover_stopped_part_way_through_its_tracks_is_put_back_whole_by_its_undo() {
         let d = cratarr_catalogue::tags::fixtures::dir("cover-cut");
         let (keep, tracks) = album_with_a_new_cover_kept(&d);
-        write_kept(None, &keep, || ()).unwrap();
-        assert!(cratarr_gate::covers_inside::replace(&tracks[1..], Some((b"old inside", "image/jpeg"))).is_empty());
+        write_kept(&cratarr_gate::turn::Turn::for_tests(), None, &keep, || ()).unwrap();
+        assert!(cratarr_gate::covers_inside::replace(&cratarr_gate::turn::Turn::for_tests(), &tracks[1..], Some((b"old inside", "image/jpeg"))).is_empty());
         assert_eq!((inside(&tracks[0]), inside(&tracks[1])), (b"new picture".to_vec(), b"old inside".to_vec()));
 
-        undo_kept(None, &keep).unwrap();
+        undo_kept(&cratarr_gate::turn::Turn::for_tests(), None, &keep, &d).unwrap();
         assert_eq!(std::fs::read(d.join("cover.jpg")).unwrap(), b"old file");
         assert_eq!((inside(&tracks[0]), inside(&tracks[1])), (b"old inside".to_vec(), b"old inside".to_vec()));
         std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// 0092's Undo for a cover run: a file is put back only where it still holds what the run wrote;
+    /// one changed since is left as it is, and said. Here a person's own cover file since, and a track holding its own picture:
+    /// neither taken nor written over, the other track put back. Red first: the person's cover file went for good, and both tracks
+    /// were given the old picture.
+    #[test]
+    fn a_cover_runs_undo_leaves_what_changed_since_as_it_is() {
+        let d = cratarr_catalogue::tags::fixtures::dir("cover-since");
+        let (keep, tracks) = album_with_a_new_cover_kept(&d);
+        write_kept(&cratarr_gate::turn::Turn::for_tests(), None, &keep, || ()).unwrap();
+        std::fs::write(d.join("cover.jpg"), b"their own").unwrap();
+        let left = cratarr_gate::covers_inside::replace(&cratarr_gate::turn::Turn::for_tests(), &tracks[1..], Some((b"its own picture", "image/jpeg")));
+        assert!(left.is_empty(), "{left:?}");
+
+        let undone = undo_kept(&cratarr_gate::turn::Turn::for_tests(), None, &keep, &d);
+        assert_eq!(std::fs::read(d.join("cover.jpg")).ok().as_deref(), Some(&b"their own"[..]), "never taken");
+        assert_eq!((inside(&tracks[0]), inside(&tracks[1])), (b"old inside".to_vec(), b"its own picture".to_vec()), "the run's put back, the other left");
+        assert!(undone.is_err_and(|e| e.to_string().contains("changed since it was written")), "and said");
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// A cover run's Undo where its copy's folder is now (CU17: a Change folder since, the path the Undo loop finds): put back
+    /// there, nothing written where it was. Red first: it acted at the folder's old path.
+    #[test]
+    fn a_cover_runs_undo_puts_it_back_where_its_folder_is_now() {
+        let d = cratarr_catalogue::tags::fixtures::dir("cover-moved");
+        let (keep, tracks) = album_with_a_new_cover_kept(&d);
+        write_kept(&cratarr_gate::turn::Turn::for_tests(), None, &keep, || ()).unwrap();
+        let now = cratarr_catalogue::tags::fixtures::dir("cover-moved-now");
+        let cover = d.join("cover.jpg");
+        for f in tracks.iter().chain([&cover]) {
+            std::fs::rename(f, now.join(f.file_name().unwrap())).unwrap();
+        }
+
+        let undone = undo_kept(&cratarr_gate::turn::Turn::for_tests(), None, &keep, &now);
+        assert_eq!(std::fs::read(now.join("cover.jpg")).ok().as_deref(), Some(&b"old file"[..]), "{undone:?}");
+        assert_eq!(tracks.iter().map(|t| inside(&now.join(t.file_name().unwrap()))).collect::<Vec<_>>(), [b"old inside".to_vec(), b"old inside".to_vec()]);
+        assert!(!cover.exists(), "nothing written where it was");
+        std::fs::remove_dir_all(&d).ok();
+        std::fs::remove_dir_all(&now).ok();
     }
 }

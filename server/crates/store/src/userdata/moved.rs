@@ -343,6 +343,23 @@ fn move_tracks(tx: &Transaction, moved: &[(i64, i64)]) -> Result<Vec<(&'static s
     Ok(counts)
 }
 
+/// What follows a song to its new id at a fresh start of the track ids (`UserData::follow_pids`, COU.9): its annotations, imports
+/// and bookmarks fold into the new id's own by each table's rule, as a move's do (0101), and its play history and playlist lines,
+/// with no key to meet under, name the new id. Its saved queues keep the old ids (T-COU-19). How many annotations moved.
+pub(super) fn follow_songs(tx: &Transaction, pairs: &HashMap<String, String>) -> Result<u64> {
+    if pairs.is_empty() {
+        return Ok(0);
+    }
+    let moved = fold(tx, "annotation", "item", "kind = 'song'", pairs, annotations)?;
+    fold(tx, "imported", "item", "kind = 'song'", pairs, imports)?;
+    fold(tx, "bookmark", "item", "1", pairs, bookmarks)?;
+    hold(tx, pairs)?;
+    for (table, column) in [("plays", "song"), ("playlist_item", "track")] {
+        plain(tx, table, column)?;
+    }
+    Ok(moved)
+}
+
 /// Where tracks are named, as the report says each: its name there, `move_tracks`' for it, and which rows.
 const TRACK_PLACES: [(&str, &str, &str); 11] = [
     ("annotation: tracks", "annotation", "annotation WHERE kind = 'song'"),

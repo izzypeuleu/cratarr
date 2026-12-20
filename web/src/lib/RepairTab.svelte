@@ -24,6 +24,8 @@
   import { prefs } from './prefs.svelte';
   import { toast } from './toast.svelte';
   import { withUndo } from './undo.svelte';
+  import { errorWords } from './said';
+  import { shownLine } from './pageLog';
 
   let { ids }: { ids: string[] } = $props();
 
@@ -58,7 +60,7 @@
       repeatsOf = Object.fromEntries(rows.map(([id, all]) => [id, repeated(all)]));
       error = null;
     } catch (e) {
-      if (!loaded) error = e instanceof Error ? e.message : 'Unexpected error';
+      if (!loaded) error = errorWords(e, "The repairs couldn't be read.");
       else toast.fail(e, 'Could not reload the repairs');
     } finally {
       loaded = true;
@@ -162,7 +164,7 @@
 
 <div class="tab">
   {#if error}
-    <p class="error" role="alert">{error}</p>
+    <p class="error" role="alert" {@attach shownLine(error, 'RepairTab')}>{error}</p>
   {:else if !loaded}
     <PageLoading />
   {:else if nothing}

@@ -18,6 +18,7 @@
   import DownloadEntry from './lib/DownloadEntry.svelte';
   import type { LocalTrack } from './lib/localPlayer.svelte';
   import { serverAlbums, serverAlbumTracks, serverMode, serverSource } from './lib/serverMode.svelte';
+  import { errorWords } from './lib/said';
 
   const server = serverMode();
   const source = server ? serverSource(server.id) : DEVICE;
@@ -26,7 +27,7 @@
     if (!server) return askLibrary();
     serverAlbums(source).then(
       (albums) => (fromServer = { albums, error: null }),
-      (e) => (fromServer = { albums: [], error: e instanceof Error ? e.message : "Can't reach the server" }),
+      (e) => (fromServer = { albums: [], error: errorWords(e, "Can't reach the server") }),
     );
   });
   let order = $state<RecordOrderKey>('added');

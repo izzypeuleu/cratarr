@@ -11,6 +11,7 @@
   import FormSheet from './FormSheet.svelte';
   import Group from './Group.svelte';
   import Item from './Item.svelte';
+  import { errorWords, Said } from '../said';
 
   const host = (url: string | null) => {
     try {
@@ -33,7 +34,7 @@
     form?.stop?.();
     form = null;
   }
-  const said = (e: unknown, url: string) => (e instanceof TypeError ? `Can't reach ${host(url) ?? 'the server'}` : e instanceof Error ? e.message : 'The sign-in failed');
+  const said = (e: unknown, url: string) => (e instanceof TypeError ? `Can't reach ${host(url) ?? 'the server'}` : errorWords(e, 'The sign-in failed'));
   const ready = (f: Form) => !!f.url.trim() && (f.how === 'quick' || (!!f.secret && (f.how === 'key' || !!f.user.trim())));
 
   async function submit(f: Form) {
@@ -42,7 +43,7 @@
     try {
       if (f.how === 'quick') {
         const q = await startQuickConnect(f.url);
-        if (!q) throw new Error('Quick Connect is off on this server');
+        if (!q) throw new Said('Quick Connect is off on this server');
         f.code = q.code;
         f.stop = q.stop;
         keepServer(await q.wait());

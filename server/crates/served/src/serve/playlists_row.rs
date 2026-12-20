@@ -95,4 +95,8 @@ pub struct PlaylistRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(any(test, feature = "test-utils"), ts(optional))]
     pub work: Option<super::classical_works::RowWork>,
+    /// The source that plays it where not its view's own: a record not had's row its Bandcamp page has (0.19.9), `bandcamp`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(any(test, feature = "test-utils"), ts(optional))]
+    pub source: Option<String>,
 }

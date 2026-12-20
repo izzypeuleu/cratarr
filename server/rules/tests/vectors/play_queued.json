@@ -1,0 +1,390 @@
+[
+  {
+    "current": 2,
+    "expected": {
+      "at": 3,
+      "order": [
+        {
+          "from": 0,
+          "lane": "own"
+        },
+        {
+          "from": 1,
+          "lane": "own"
+        },
+        {
+          "from": 2,
+          "lane": "own"
+        },
+        {
+          "from": 5,
+          "lane": "own"
+        },
+        {
+          "from": 6,
+          "lane": "own"
+        },
+        {
+          "from": 7,
+          "lane": "autoplay"
+        },
+        {
+          "from": 8,
+          "lane": "autoplay"
+        }
+      ]
+    },
+    "lanes": [
+      "own",
+      "own",
+      "own",
+      "own",
+      "own",
+      "own",
+      "own",
+      "autoplay",
+      "autoplay"
+    ],
+    "matches": [
+      5
+    ],
+    "most": 500,
+    "name": "PB.11a: ahead, it starts where it is; what lay between goes"
+  },
+  {
+    "current": 2,
+    "expected": {
+      "at": 3,
+      "order": [
+        {
+          "from": 0,
+          "lane": "own"
+        },
+        {
+          "from": 1,
+          "lane": "own"
+        },
+        {
+          "from": 2,
+          "lane": "own"
+        },
+        {
+          "from": 3,
+          "lane": "own"
+        },
+        {
+          "from": 4,
+          "lane": "own"
+        }
+      ]
+    },
+    "lanes": [
+      "own",
+      "own",
+      "own",
+      "own",
+      "own"
+    ],
+    "matches": [
+      3
+    ],
+    "most": 500,
+    "name": "PB.11b: the next one, nothing goes"
+  },
+  {
+    "current": 2,
+    "expected": {
+      "at": 3,
+      "order": [
+        {
+          "from": 0,
+          "lane": "own"
+        },
+        {
+          "from": 1,
+          "lane": "own"
+        },
+        {
+          "from": 2,
+          "lane": "own"
+        },
+        {
+          "from": 5,
+          "lane": "own"
+        },
+        {
+          "from": 3,
+          "lane": "own"
+        },
+        {
+          "from": 4,
+          "lane": "own"
+        }
+      ]
+    },
+    "lanes": [
+      "own",
+      "own",
+      "own",
+      "own",
+      "own"
+    ],
+    "matches": [
+      0
+    ],
+    "most": 500,
+    "name": "PB.11c: played only, a new entry after the playing one; the past stays"
+  },
+  {
+    "current": 2,
+    "expected": {
+      "at": 2,
+      "order": [
+        {
+          "from": 0,
+          "lane": "own"
+        },
+        {
+          "from": 1,
+          "lane": "own"
+        },
+        {
+          "from": 2,
+          "lane": "own"
+        },
+        {
+          "from": 3,
+          "lane": "own"
+        },
+        {
+          "from": 4,
+          "lane": "own"
+        }
+      ]
+    },
+    "lanes": [
+      "own",
+      "own",
+      "own",
+      "own",
+      "own"
+    ],
+    "matches": [
+      2
+    ],
+    "most": 500,
+    "name": "PB.11d: the playing one starts again in its place"
+  },
+  {
+    "current": 3,
+    "expected": {
+      "at": 4,
+      "order": [
+        {
+          "from": 0,
+          "lane": "own"
+        },
+        {
+          "from": 1,
+          "lane": "own"
+        },
+        {
+          "from": 2,
+          "lane": "own"
+        },
+        {
+          "from": 3,
+          "lane": "own"
+        },
+        {
+          "from": 5,
+          "lane": "own"
+        },
+        {
+          "from": 6,
+          "lane": "own"
+        }
+      ]
+    },
+    "lanes": [
+      "own",
+      "own",
+      "own",
+      "own",
+      "own",
+      "own",
+      "own"
+    ],
+    "matches": [
+      0,
+      6,
+      5
+    ],
+    "most": 500,
+    "name": "PB.11e/f: behind and ahead, the nearest ahead wins"
+  },
+  {
+    "current": 2,
+    "expected": {
+      "at": 3,
+      "order": [
+        {
+          "from": 0,
+          "lane": "own"
+        },
+        {
+          "from": 1,
+          "lane": "own"
+        },
+        {
+          "from": 2,
+          "lane": "own"
+        },
+        {
+          "from": 6,
+          "lane": "own"
+        },
+        {
+          "from": 7,
+          "lane": "autoplay"
+        },
+        {
+          "from": 8,
+          "lane": "autoplay"
+        }
+      ]
+    },
+    "lanes": [
+      "own",
+      "own",
+      "own",
+      "radio",
+      "own",
+      "radio",
+      "own",
+      "autoplay",
+      "autoplay"
+    ],
+    "matches": [
+      6
+    ],
+    "most": 500,
+    "name": "PB.11h: Radio's inserts between go too"
+  },
+  {
+    "current": 2,
+    "expected": {
+      "at": 3,
+      "order": [
+        {
+          "from": 0,
+          "lane": "own"
+        },
+        {
+          "from": 1,
+          "lane": "own"
+        },
+        {
+          "from": 2,
+          "lane": "own"
+        },
+        {
+          "from": 9,
+          "lane": "autoplay"
+        },
+        {
+          "from": 3,
+          "lane": "next"
+        },
+        {
+          "from": 7,
+          "lane": "last"
+        }
+      ]
+    },
+    "lanes": [
+      "own",
+      "own",
+      "own",
+      "next",
+      "own",
+      "own",
+      "own",
+      "last",
+      "autoplay",
+      "autoplay"
+    ],
+    "matches": [
+      9
+    ],
+    "most": 500,
+    "name": "PB.11i: added by hand between, kept where they would go now"
+  },
+  {
+    "current": 4,
+    "expected": {
+      "at": 4,
+      "order": [
+        {
+          "from": 0,
+          "lane": "own"
+        },
+        {
+          "from": 1,
+          "lane": "own"
+        },
+        {
+          "from": 2,
+          "lane": "own"
+        },
+        {
+          "from": 3,
+          "lane": "own"
+        },
+        {
+          "from": 4,
+          "lane": "own"
+        }
+      ]
+    },
+    "lanes": [
+      "own",
+      "own",
+      "own",
+      "own"
+    ],
+    "matches": [
+      1
+    ],
+    "most": 500,
+    "name": "PB.11j: a queue that ended keeps its past, a new entry after it"
+  },
+  {
+    "current": null,
+    "expected": null,
+    "lanes": [
+      "own",
+      "own",
+      "own",
+      "own"
+    ],
+    "matches": [
+      1
+    ],
+    "most": 500,
+    "name": "PB.11k: nothing playing, play_now's"
+  },
+  {
+    "current": 1,
+    "expected": null,
+    "lanes": [
+      "own",
+      "own",
+      "own",
+      "own"
+    ],
+    "matches": [],
+    "most": 500,
+    "name": "not queued, play_now's"
+  }
+]

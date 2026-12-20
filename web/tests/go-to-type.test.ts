@@ -24,7 +24,9 @@ test('GOTO.2: a track row brings its record\'s type to its menu', () => {
 
 test('GOTO.4 (a): a track queued from a row keeps the row\'s type', () => {
   assert.match(src('localPlayer.svelte.ts'), /album_type\?: string \| null;\n  album_secondary\?: string\[\];/, 'LocalTrack carries the pair');
-  assert.ok(src('PlaylistView.svelte').includes('album_type: x.album_type ?? null,\n      album_secondary: x.album_secondary ?? [],'), 'tracksOf');
+  // The view's tracksOf makes its tracks in lib/rowTracks (0.19.9: a row's own source).
+  assert.ok(src('PlaylistView.svelte').includes('rowTracks(list, src, album?.id ?? null)'), 'tracksOf');
+  assert.ok(src('rowTracks.ts').includes('album_type: x.album_type ?? null,\n      album_secondary: x.album_secondary ?? [],'), 'rowTracks');
   assert.ok(src('CrateResults.svelte').includes('album_type: r.album_type ?? null,\n        album_secondary: r.album_secondary ?? [],'), 'localOf');
 });
 

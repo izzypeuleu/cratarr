@@ -43,5 +43,6 @@ export function answerable<A extends Pick<Axis, 'key' | 'known'>>(axes: readonly
   return axes.filter((a) => a.known > 0 || used.includes(a.key));
 }
 
-/** Whether a list is asked with the libraries switched off (`without`): those its page reads with them, as the Library. */
-export const withoutSent = (list: Pick<FilterList, 'kind'>) => list.kind === 'library' || list.kind === 'artist_records';
+/** Whether a list is asked with the libraries switched off (`without`): the Library's. An artist's records are every
+ *  library's: their page ignores the switch (0.19.7, the owner, 2026-12-18). */
+export const withoutSent = (list: Pick<FilterList, 'kind'>) => list.kind === 'library';

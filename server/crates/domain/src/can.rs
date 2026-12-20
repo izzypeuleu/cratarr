@@ -132,6 +132,9 @@ pub struct Record {
     pub holding: Holding,
     /// The accounts with an open request of it, or of its release group (want-path's rule, the requests' to work out).
     pub open_requests: Vec<String>,
+    /// What Cratarr may do in the folders its actions write in, as the one owner keeps it (SCENARIOS-WR WR1): a folder not here
+    /// is not known, and offers (WR3).
+    pub rights: Vec<(FolderId, crate::writability::Rights)>,
 }
 
 /// What a viewer may ask of a record (SCENARIOS-DC1's shapes; the arrival's last four). An action on a copy names it, by its
@@ -290,6 +293,8 @@ pub mod said {
     pub const UPLOAD_REPLACES_NOTHING: &str = "An upload replaces nothing.";
     pub const NOT_WAITING: &str = "It isn't waiting to be added.";
     pub const NOTHING_TO_UNDO: &str = "Nothing to undo.";
+    /// WR2: a folder an action writes in that Cratarr can't write in (the surface names the library: N25).
+    pub const CANT_WRITE: &str = "Cratarr can't write there.";
 }
 
 /// What `viewer` may do: `action` on `record`, now (CN1).
@@ -310,7 +315,10 @@ fn judge(v: &Viewer, a: &Action, r: &Record) -> Result<Decision, Why> {
         return Err(Why::Hidden);
     }
     state(v, a, r).map_err(Why::State)?;
-    right(v, a, r).map_err(Why::Right)
+    let decision = right(v, a, r).map_err(Why::Right)?;
+    // After the right: one who may not hears that, never what a folder allows.
+    writes(a, r).map_err(Why::State)?;
+    Ok(decision)
 }
 
 /// Whose upload a copy is, while it waits in Incoming.
@@ -387,17 +395,15 @@ fn waiting(c: &RecordCopy) -> Result<&RecordCopy, &'static str> {
 fn state(v: &Viewer, a: &Action, r: &Record) -> Result<(), &'static str> {
     match a {
         Action::Share | Action::WebSearch | Action::GeniusSearch | Action::GoTo | Action::View | Action::RemoveFromDevice => Ok(()),
-        Action::Play => {
+        // A preview plays and queues as its card menu does (0.19.7, the owner, 2026-12-17, by question); no radio of it.
+        Action::Play | Action::Shuffle | Action::PlayNext | Action::AddToQueue => {
             if r.plays.is_some() || r.preview {
                 Ok(())
             } else {
                 Err(said::NOTHING_PLAYS)
             }
         }
-        Action::Shuffle
-        | Action::PlayNext
-        | Action::AddToQueue
-        | Action::StartRadio
+        Action::StartRadio
         | Action::Resume
         | Action::AddToPlaylist
         | Action::Download
@@ -459,6 +465,41 @@ fn state(v: &Viewer, a: &Action, r: &Record) -> Result<(), &'static str> {
             Some(Arrival::Waiting | Arrival::Gone) | None => Err(said::NOTHING_TO_UNDO),
         },
     }
+}
+
+/// What an action needs of a folder (SCENARIOS-WR K11): to make files there, to take them away, or both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Needs {
+    Create,
+    Remove,
+    Both,
+}
+
+/// What the action writes, as the folders' rights allow it (WR2, WR17): a no for what it needs hides it; yes or not known offers
+/// (WR3), the POST testing afresh (WR8).
+fn writes(a: &Action, r: &Record) -> Result<(), &'static str> {
+    use crate::writability::Answer;
+    let from = |copy: &usize| r.copies.get(*copy).map(|c| (c.folder, Needs::Remove));
+    let needs: Vec<(FolderId, Needs)> = match a {
+        // A copy: the source keeps its files.
+        Action::SaveTo { to, .. } => vec![(to.folder, Needs::Create)],
+        // The files go from the source to the target (WR17: Keep takes them from Incoming).
+        Action::MoveTo { copy, to } | Action::AddTo { copy, to } => from(copy).into_iter().chain([(to.folder, Needs::Create)]).collect(),
+        // The target's copy goes and another comes.
+        Action::ReplaceIn { into } => vec![(into.folder, Needs::Both)],
+        Action::Replace { copy, into } => from(copy).into_iter().chain([(into.folder, Needs::Both)]).collect(),
+        Action::Delete { copy } | Action::DeleteArrival { copy } => from(copy).into_iter().collect(),
+        _ => Vec::new(),
+    };
+    let no = |a: &Answer| matches!(a, Answer::No(_));
+    let refused = needs.iter().any(|(folder, needs)| {
+        r.rights.iter().find(|(f, _)| f == folder).is_some_and(|(_, rights)| match needs {
+            Needs::Create => no(&rights.create),
+            Needs::Remove => no(&rights.remove),
+            Needs::Both => no(&rights.create) || no(&rights.remove),
+        })
+    });
+    if refused { Err(said::CANT_WRITE) } else { Ok(()) }
 }
 
 /// The key's scope: what changes anything takes a sign-in or a full key.
@@ -663,11 +704,11 @@ mod tests {
         let facts: Vec<CopyFacts> =
             copies.iter().map(|c| CopyFacts { folder: c.folder.number(), library: c.library.clone(), present: 10, paired: 10, went: None }).collect();
         let holding = holding(&facts, Some(10), &v.account, &On::all());
-        Record { copies, plays, preview: false, holding, open_requests: Vec::new() }
+        Record { copies, plays, preview: false, holding, open_requests: Vec::new(), rights: Vec::new() }
     }
 
     fn not_had() -> Record {
-        Record { copies: Vec::new(), plays: None, preview: false, holding: Holding::NotHad, open_requests: Vec::new() }
+        Record { copies: Vec::new(), plays: None, preview: false, holding: Holding::NotHad, open_requests: Vec::new(), rights: Vec::new() }
     }
 
     fn refused_right(d: Decision) -> bool {
@@ -730,6 +771,102 @@ mod tests {
         for copies in [both(), only_a(), with_music()] {
             assert_eq!(edit(&root(), copies), Decision::Allow);
         }
+    }
+
+    /// A record with `rights` as the folders' (SCENARIOS-WR's tests).
+    fn with_rights(mut r: Record, rights: Vec<(FolderId, crate::writability::Rights)>) -> Record {
+        r.rights = rights;
+        r
+    }
+
+    /// A read-only mount's rights (WR12).
+    fn read_only() -> crate::writability::Rights {
+        crate::writability::Rights::both(crate::writability::Answer::No(crate::writability::READ_ONLY_MOUNT.into()))
+    }
+
+    /// The refusal a write the folders can't take gets (WR2).
+    fn cant_write() -> Decision {
+        Decision::Deny(Why::State(said::CANT_WRITE))
+    }
+
+    /// Two Rooms' four writes: Keep and Replace of the arrival in IN (1), its Delete, and the Delete of MUSIC's older copy (0).
+    fn two_rooms_writes() -> [Action; 4] {
+        [
+            Action::AddTo { copy: 1, to: main_lib(MUSIC) },
+            Action::Replace { copy: 1, into: main_lib(MUSIC) },
+            Action::DeleteArrival { copy: 1 },
+            Action::Delete { copy: 0 },
+        ]
+    }
+
+    /// SCENARIOS-WR WR2, WR3, WR17: what an action writes, offered by the folders' rights; never tested, everything offers;
+    /// Incoming on a read-only mount: no Delete of the arrival, and no Keep or Replace, which take the files from it.
+    #[test]
+    fn an_action_is_offered_where_its_folders_can_be_written() {
+        let root = root();
+        let [keep, replace, discard, delete] = two_rooms_writes();
+        for a in [&keep, &replace, &discard, &delete] {
+            assert!(can(&root, a, &two_rooms(&root)), "{a:?}");
+        }
+        let in_ro = with_rights(two_rooms(&root), vec![(IN, read_only())]);
+        assert_eq!(decide(&root, &discard, &in_ro), cant_write());
+        assert_eq!(decide(&root, &keep, &in_ro), cant_write());
+        assert_eq!(decide(&root, &replace, &in_ro), cant_write());
+        assert!(can(&root, &delete, &in_ro), "MUSIC's copy is MUSIC's to remove");
+    }
+
+    /// SCENARIOS-WR WR2, WR6: Incoming writable, MUSIC read-only: the arrival's Delete is offered, Keep into MUSIC is not, nor a
+    /// Delete of MUSIC's copy. MUSIC half right (takes files, none go): a Keep still lands; a Replace, which removes the old
+    /// copy, does not.
+    #[test]
+    fn a_read_only_or_half_right_main_library_hides_what_it_cannot_take() {
+        use crate::writability::{Answer, CANNOT_REMOVE, Rights};
+        let root = root();
+        let [keep, replace, discard, delete] = two_rooms_writes();
+        let music_ro = with_rights(two_rooms(&root), vec![(IN, Rights::both(Answer::Yes)), (MUSIC, read_only())]);
+        assert!(can(&root, &discard, &music_ro));
+        assert_eq!(decide(&root, &keep, &music_ro), cant_write());
+        assert_eq!(decide(&root, &replace, &music_ro), cant_write());
+        assert_eq!(decide(&root, &delete, &music_ro), cant_write());
+        let half = with_rights(two_rooms(&root), vec![(MUSIC, Rights { create: Answer::Yes, remove: Answer::No(CANNOT_REMOVE.into()) })]);
+        assert!(can(&root, &keep, &half));
+        assert_eq!(decide(&root, &replace, &half), cant_write());
+        assert_eq!(decide(&root, &delete, &half), cant_write());
+    }
+
+    /// SCENARIOS-WR WR2: a Move between main libraries needs the source to give its files up and the target to take them; a Save
+    /// copies, so only the target's no counts; what writes nothing is never refused for writing.
+    #[test]
+    fn a_move_needs_both_ends_and_a_save_its_target() {
+        use crate::writability::{Answer, Rights};
+        let root = root();
+        let no = || Answer::No("cannot create a file here: Permission denied (os error 13)".into());
+        let moved = || record(vec![copy(main_lib(MUSIC), 10)], Some(0), &root);
+        let move_to = Action::MoveTo { copy: 0, to: main_lib(MORE) };
+        assert!(can(&root, &move_to, &moved()));
+        assert_eq!(decide(&root, &move_to, &with_rights(moved(), vec![(MORE, Rights { create: no(), remove: no() })])), cant_write());
+        assert_eq!(decide(&root, &move_to, &with_rights(moved(), vec![(MUSIC, Rights { create: Answer::Yes, remove: no() })])), cant_write());
+        let save = Action::SaveTo { copy: 0, to: own_lib(OWN_A, "alice") };
+        assert!(can(&root, &save, &with_rights(moved(), vec![(MUSIC, read_only())])));
+        assert_eq!(decide(&root, &save, &with_rights(moved(), vec![(OWN_A, read_only())])), cant_write());
+        assert!(can(&root, &Action::Play, &with_rights(moved(), vec![(MUSIC, read_only())])));
+    }
+
+    /// SCENARIOS-WR WR23: a record held only in another server's folders has no copy of ours (rules::holding::Library is Main,
+    /// Incoming or Own), so no Move or Delete is offered for it. WR24: each user's own folder is its own fact, so one user's
+    /// read-only folder hides Save for that user only.
+    #[test]
+    fn another_servers_copy_and_each_own_folder_are_their_own() {
+        use crate::writability::{Answer, READ_ONLY_MOUNT, Rights};
+        let root = root();
+        let elsewhere = record(Vec::new(), None, &root);
+        assert!(!can(&root, &Action::MoveTo { copy: 0, to: main_lib(MORE) }, &elsewhere), "WR23: no copy of ours to move");
+        assert!(!can(&root, &Action::Delete { copy: 0 }, &elsewhere), "WR23: none to delete");
+        let mut r = record(vec![copy(main_lib(MUSIC), 10)], Some(0), &root);
+        r.rights = vec![(OWN_A, Rights::both(Answer::No(READ_ONLY_MOUNT.into())))];
+        let cant = Decision::Deny(Why::State(said::CANT_WRITE));
+        assert_eq!(decide(&root, &Action::SaveTo { copy: 0, to: own_lib(OWN_A, "alice") }, &r), cant, "WR24: alice's folder says no");
+        assert!(can(&root, &Action::SaveTo { copy: 0, to: own_lib(OWN_B, "bob") }, &r), "WR24: bob's is its own");
     }
 
     /// The Two Rooms arrival of CN7: `al-9` in IN, asked by alice (her own music on, OWN-A her default); MUSIC holds an
@@ -830,7 +967,12 @@ mod tests {
         let preview = Record { preview: true, ..not_had() };
         assert_eq!(decide(&alice(), &Action::Play, &preview), Decision::Allow);
         assert!(refused_state(decide(&alice(), &Action::Play, &not_had())));
-        assert!(refused_state(decide(&alice(), &Action::Shuffle, &preview)), "the preview's Play row is Play alone");
+        // The preview queues as its card menu does (0.19.7, the owner, 2026-12-17, by question); no radio of it.
+        for action in [Action::Shuffle, Action::PlayNext, Action::AddToQueue] {
+            assert_eq!(decide(&alice(), &action, &preview), Decision::Allow, "{action:?}");
+            assert!(refused_state(decide(&alice(), &action, &not_had())), "{action:?}: nothing to hear");
+        }
+        assert!(refused_state(decide(&alice(), &Action::StartRadio, &preview)), "no radio of a preview");
         // The reading key: Play and Play from (a GET); never what is queued or started on a player (a POST: CHECK-DC1's ruling 1).
         assert_eq!(decide(&key(), &Action::Play, &night_ferry(Some(0))), Decision::Allow);
         assert_eq!(decide(&key(), &Action::PlayFrom { copy: 1 }, &night_ferry(Some(0))), Decision::Allow);

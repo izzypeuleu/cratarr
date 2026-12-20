@@ -11,6 +11,7 @@ import type { Announcing } from './generated/Announcing';
 import type { Timeline } from './generated/Timeline';
 import { BLOCK_MS, RELEASE_MS, STUCK_AFTER_MS, WAKE_MS, duckEnvelope, loudnessOf, riseCurve } from './announceMixer';
 import { announceDuck, announceRoute, duckLevel, musicPlaysHere, pageVolume } from './localPlayer.svelte';
+import { errorDetail } from './said';
 
 /** The announcement this player plays or last played, as its report tells it. */
 export const announcing = $state<{ now: Announcing | null }>({ now: null });
@@ -27,7 +28,7 @@ export async function clipBytes(url: string): Promise<ArrayBuffer> {
   try {
     res = await fetch(url, { mode: 'cors', credentials: 'omit', cache: 'no-store' });
   } catch (e) {
-    throw new Error(`the clip could not be fetched (${e instanceof Error ? e.message : String(e)})`);
+    throw new Error(`the clip could not be fetched (${errorDetail(e)})`);
   }
   if (!res.ok) throw new Error(`the clip could not be fetched (HTTP ${res.status})`);
   return res.arrayBuffer();
@@ -61,7 +62,7 @@ async function next() {
     await speak(a);
   } catch (e) {
     a.line.done_ms = since(a);
-    tell(a, 'failed', e instanceof Error ? e.message : String(e));
+    tell(a, 'failed', errorDetail(e));
   }
   // Its end told before the next one starts (playing would otherwise replace it before a report carried it).
   const key = `${a.id}:${announcing.now?.state}`;

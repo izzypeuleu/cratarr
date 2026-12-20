@@ -6,10 +6,9 @@ import { when } from './settings/when';
 import { wordRows } from './wordRows';
 import { wordKey } from './search';
 
-/** The sources lists are read from, by name: a record's (MusicBrainz, Discogs, Bandcamp: the server's counting order), an
- *  artist's (ListenBrainz, Last.fm) too; another by its id as the server says it. */
+/** The sources lists are read from, by name: a record's (MusicBrainz, Discogs, Bandcamp), an artist's (ListenBrainz, Last.fm)
+ *  too; another by its id as the server says it. */
 const SOURCES: Record<string, string> = { musicbrainz: 'MusicBrainz', discogs: 'Discogs', bandcamp: 'Bandcamp', listenbrainz: 'ListenBrainz', lastfm: 'Last.fm' };
-const COUNTING_ORDER: readonly NoList['source'][] = ['musicbrainz', 'discogs', 'bandcamp'];
 export const sourceName = (id: string) => SOURCES[id] ?? id;
 /** Whether About asks what Discogs keeps of an album (0.18.4): any record of Cratarr's, had or not (its open reads Discogs as its
  *  job); none for a Bandcamp album's page or another server's album, of which Cratarr keeps nothing. */
@@ -58,10 +57,11 @@ function why(list: readonly { source: string; said: string; until?: number }[], 
 
 
 /** An empty album's line (F1): a record not had says why it has no tracks once the server's read of its list has ended, from
- *  its view's `no_list`, each part's sources in counting order. Anything else with no rows: "No tracks yet." as ever. */
+ *  its view's `no_list`, each part's sources in the order they were read (no source gave a list: a failed one is why). Anything
+ *  else with no rows: "No tracks yet." as ever. */
 export function emptyLine(v: { not_had?: boolean; looking?: boolean; no_list?: NoList[] }, said: (t: number) => string = when): string {
   if (!v.not_had) return 'No tracks yet.';
-  const list = [...(v.no_list ?? [])].sort((a, b) => COUNTING_ORDER.indexOf(a.source) - COUNTING_ORDER.indexOf(b.source));
+  const list = v.no_list ?? [];
   if (!list.length) return 'No tracklist: it has no reference to read one from';
   return `No tracklist: ${why(list, said)}`;
 }
@@ -81,13 +81,15 @@ export const keptRows = <T>(answer: T[], shown: T[] | null | undefined, v: { not
 
 /** What a section filled by a background read shows (an artist's Not in your library and recommendations, F8; a label's Not
  *  in your library, F10), from its answer and how many rows it has to show: its rows; while it is read, the section's loader
- *  naming the source it reads now; once read, why it has none in F1's words; nothing where the read ended with none and no
- *  source failed. Never absent while it is read or after it failed. */
+ *  naming the source it reads now; once read, why it has none in F1's words; nothing where the read ended with none and no source
+ *  failed, or once a source answered with rows (`answered`; the owner, 2026-12-20, by question: "if there is a source for a
+ *  label, then another source not answering is no reason to be suspicious about unknown content": a failed one is asked again
+ *  quietly). A source with none quiets nothing. Never absent while it is read. */
 export type SectionPlace = 'rows' | { reading: string } | { line: string } | null;
-export function sectionPlace(v: ListRead, rows: number, said: (t: number) => string = when): SectionPlace {
+export function sectionPlace(v: ListRead & { answered?: boolean }, rows: number, said: (t: number) => string = when): SectionPlace {
   if (rows) return 'rows';
   if (v.looking) return { reading: v.reading ? `Reading ${sourceName(v.reading)}…` : 'Reading…' };
-  return v.no_list?.length ? { line: `No list: ${why(v.no_list, said)}` } : null;
+  return v.no_list?.length && !v.answered ? { line: `No list: ${why(v.no_list, said)}` } : null;
 }
 
 /** The mark of the source a record's tracklist is read from (SB18): About's chip and the References sheet say it alike. */
@@ -106,14 +108,30 @@ export const listCount = (v: { notHad: boolean; shown: number; playable: number 
  *  is cut at the server's own limit, F1.9). */
 export const lookAgainAfter = (n: number): number => (n < 8 ? 4000 : 30000);
 
-/** A row's second line on an album's page: its own artist where it is another than the album's; a file gone, said so, but
- *  never on a record not had, whose rows have no files to lose. */
-export function albumRowSub(r: { missing?: boolean; artist?: string | null }, notHad: boolean, albumArtist: string | null | undefined): string | undefined {
+type Ids = readonly { id: string }[] | null | undefined;
+
+/** A row's second line on an album's page: its own artists where they are others than the record's credited ones; a file
+ *  gone, said so, but never on a record not had, whose rows have no files to lose. Compared by artist (the owner, 2026-12-20:
+ *  "Compare by artist"): the same artists by id, in any order or spelling, show nothing ("Sarathy Korwar & Upaj Collective"
+ *  under a record credited "Sarathy Korwar And Upaj Collective"); a row or a record without ids, its text against the record's. */
+export function albumRowSub(
+  r: { missing?: boolean; artist?: string | null; artists?: Ids },
+  notHad: boolean,
+  record: { artist?: string | null; artists?: Ids } | null | undefined,
+): string | undefined {
   if (r.missing && !notHad) return 'Missing file';
-  return r.artist && r.artist !== albumArtist ? r.artist : undefined;
+  if (!r.artist) return undefined;
+  const [mine, its] = [r.artists?.map((a) => a.id) ?? [], record?.artists?.map((a) => a.id) ?? []];
+  const same = mine.length && its.length ? new Set(mine).size === new Set(its).size && mine.every((id) => its.includes(id)) : r.artist === record?.artist;
+  return same ? undefined : r.artist;
 }
 
 /** A card's mark where it stands for several editions: "2 editions"; none for one. */
 export const editionsMark = (n: number | null | undefined): string | null => (n && n >= 2 ? `${n} editions` : null);
 /** A row's line with the mark after its parts, as they are joined ("Applescal · 2012 · 2 editions"). */
 export const withEditions = (line: string | null | undefined, n: number | null | undefined): string => [line, editionsMark(n)].filter(Boolean).join(' · ');
+
+/** A record not had (C54), by its view's word (`not_had`, said with its rows, 0.19.9) or its head entity's state, whichever
+ *  comes first: its rows never read as files gone while its head is on its way. */
+export const isNotHad = (view: { not_had?: boolean } | null | undefined, head: { state: { is: string } } | null | undefined): boolean =>
+  !!view?.not_had || head?.state.is === 'not_had';

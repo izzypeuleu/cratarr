@@ -22,6 +22,7 @@
   import { toast } from './toast.svelte';
   import { pendingLines } from './pendingReads';
   import { when } from './settings/when';
+  import { errorWords } from './said';
 
   let { album, onchange }: { album: string; onchange?: () => void } = $props();
 
@@ -33,7 +34,7 @@
     let gone = false;
     getReferences(album).then(
       (r) => !gone && ((refs = r), (failed = null)),
-      (e) => !gone && (failed = e instanceof Error ? e.message : String(e)),
+      (e) => !gone && (failed = errorWords(e, "Its references couldn't be read.")),
     );
     return () => (gone = true);
   });

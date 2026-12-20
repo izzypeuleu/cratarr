@@ -7,7 +7,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * The players' rules from the shared Rust crate (server/rules, through UniFFI: server/rules-ffi), in place of this app's own
  * Kotlin, so the app, the page and the server keep one implementation. The library is in every build of the app (Gradle's
- * `rulesLibrary`). Only the brake so far ([Plan]). The Kotlin beside it serves the unit tests, which have no library, and a
+ * `rulesLibrary`). The brake ([Plan]) and the scrobble floor ([ScrobbleFloor]). The Kotlin beside it serves the unit tests, which have no library, and a
  * device where it does not load, which says so once in the link log: the app ships no library for 32-bit ARM.
  */
 object RustRules {
@@ -48,6 +48,11 @@ object RustRules {
                 )
                 calls += 3
             }
+        }
+        for (heard in listOf(null, 0L, 1_000L, 29_999L, 30_000L, 104_500L, 239_000L, 240_000L)) for (length in listOf(null, 25_000L, 30_000L, 30_001L, 209_000L, 900_000L)) {
+            val rust = app.cratarr.rules.scrobbles(heard?.div(1000.0), length?.div(1000.0))
+            check(rust == ScrobbleFloor.kotlinScrobbles(heard, length)) { "scrobbles $heard of $length: Rust $rust" }
+            calls += 1
         }
         LinkLog.add(context, "info", "rules", "rust rules loaded", "calls" to calls, "worst" to worst, "load_ms" to loadMs)
         worst < 1e-9

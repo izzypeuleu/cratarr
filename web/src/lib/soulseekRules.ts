@@ -41,7 +41,7 @@ export type SoulseekItem = {
   held?: SoulseekHeld[];
   refused?: SoulseekRefused[];
 };
-export type SoulseekView = { items: SoulseekItem[]; library?: string | null };
+export type SoulseekView = { items: SoulseekItem[]; library?: string | null; /** Its items not yet placed (0.19.8): what the page says is wanted. */ wanted: number };
 
 /** A folder as a line: what could not be checked (found by titles alone, R33), its format, how soon (a free slot, else its
  * queue), its extra files, whose. */
@@ -201,5 +201,5 @@ export function approvePayload(items: readonly SoulseekItem[], ticked: ReadonlyS
 }
 
 /** Whether the list is asked again soon: a search or a fetch under way. One held has nothing to show until its time. */
-export const underWay = (v: SoulseekView | null, now = Math.floor(Date.now() / 1000)) =>
+export const underWay = (v: Pick<SoulseekView, 'items'> | null, now = Math.floor(Date.now() / 1000)) =>
   !!v?.items.some((i) => (i.state === 'searching' || i.state === 'approved' || i.state === 'fetching' || i.state === 'checking') && !held(i, now));

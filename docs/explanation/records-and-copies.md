@@ -245,9 +245,9 @@ and an old id in a queue plays the one chosen. It has no Undo, as a take has non
   MusicBrainz, the tempo, the files' facts and words. Reading stays one file a track, and writing takes every file, each saying
   for itself what it holds, so one Undo puts each file back as it was. What links two copies' files is the track, never the
   file name. Only "Before adding" writes to one copy. Health's problems on a record's page are every copy's.
-- A cover goes beside and inside every copy too, the picture fetched once. Each copy is one file of the run with its own
-  kept pictures, as copies can hold different ones, so Undo gives each its own back. What it goes inside is the copy's files
-  as the library has them, not what lies in its folder.
+- A cover is the record's, kept in Cratarr's store as its chosen cover, and never goes beside or inside a copy: Change
+  cover's (0.18), and "Before adding"'s since 0.19.6, the picture fetched once and kept as an entry of the sheet's run,
+  whose Undo puts back the cover shown before. Each copy's files keep their own pictures.
 - A length fix stays in its file: copies differ in length, so it goes by the file's place, never by the track.
 - On a sheet, what a track's copies change alike is one row. Where they differ, each row has a `library`, as `copies` names it.
 - Incoming's verdicts are gone (0.17). An Incoming copy stands against the record's kept copy that plays for most

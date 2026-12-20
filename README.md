@@ -71,9 +71,13 @@ give them your server's address. Once releases are published, each will carry a 
 - **Radio** after each track and **Autoplay** when the queue ends, chosen from your own library
   ([0036](docs/decisions/0036-radio.md)).
 - **Discover**: new records from the artists you play, records like what you play, what is missing from your artists,
-  and new artists, from MusicBrainz and Discogs, asked for through Lidarr where you allow it
-  ([0069](docs/decisions/0069-discover.md), [0070](docs/decisions/0070-requests.md)). Your Spotify library, if you
-  bring it, shows what of it you already have ([0073](docs/decisions/0073-spotify-library.md)).
+  and new artists, from MusicBrainz and Discogs ([0069](docs/decisions/0069-discover.md)). A record you don't have
+  plays the previews its Bandcamp page has, track by track, before you ask for it
+  ([0071](docs/decisions/0071-listening-before-want.md)). Your Spotify library, if you bring it, shows what of it you
+  already have ([0073](docs/decisions/0073-spotify-library.md)).
+- **Requests**: a record you ask for is fetched whole through Lidarr or Soulseek (slskd), whichever fetches for its
+  library, and checked as it arrives. Each request says what fetches it; one that arrived short can be accepted as it
+  is ([0070](docs/decisions/0070-requests.md), [0099](docs/decisions/0099-soulseek-in-cratarr.md)).
 - **Search** finds everywhere at once: the library, what Cratarr knows of elsewhere, and MusicBrainz
   ([0076](docs/decisions/0076-search-three-universes.md)).
 - With [AudioMuse-AI](https://github.com/NeptuneHub/AudioMuse-AI)'s analysis (optional, separate software; see
@@ -87,6 +91,9 @@ give them your server's address. Once releases are published, each will carry a 
 - Several accounts, each with their own playlists, favourites and history; sign-in on every request, API keys for
   Home Assistant, and optionally an LDAP directory ([0051](docs/decisions/0051-several-users.md),
   [0043](docs/decisions/0043-sign-in-everywhere.md)). A device you share with the others is theirs to use at home only.
+- Each account can keep its own music in a library of its own beside the shared one; every library counts alike,
+  switched on or off per account ([0084](docs/decisions/0084-each-users-own-music.md),
+  [0096](docs/decisions/0096-libraries-equal.md)).
 - One container: a single static binary with the web app built in, and a small memory budget.
 - Diagnostics: what happened and why, across the server and its players, kept for 14 days
   ([0045](docs/decisions/0045-diagnostics.md)).

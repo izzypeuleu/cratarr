@@ -49,13 +49,16 @@
     type ReplacePreview,
     openLabelByRef,
   } from '../api';
-  import { albumRatings, copiesAdded, copiesGone, copiesMoved, copiesReplaced, library, listedAlbum, loadAlbumRating, playListedAlbum, rateAlbum, readLibrary, sayWantFailed } from '../albums.svelte';
+  import { albumRatings, copiesAdded, copiesGone, copiesMoved, copiesReplaced, library, listedAlbum, loadAlbumRating, playListedAlbum, rateAlbum, readLibrary, sayNotFetching, sayWantFailed } from '../albums.svelte';
   import { moveSentences, moveSheet, moveWords, replacedWords, replaceSheet, replaceShown } from '../copiesRule';
   import { recordOf, records } from '../cache.svelte';
   import { labelOpenLink, labelSubject } from '../labelPage';
   import { downloads, inApp, removeDownloads } from '../app.svelte';
   import { albumOfDownload } from '../albums.svelte';
   import { BANDCAMP, albumIdOf } from '../bandcampPreview';
+  import type { LocalTrack } from '../localPlayer.svelte';
+  import { port } from '../player/port.svelte';
+  import { Said } from '../said';
   import { can, offers } from '../capabilities.svelte';
   import { isFavorite, loadAlbumFavorites, setFavorite } from '../favourites.svelte';
   import { askFor, followingNow } from '../following.svelte';
@@ -101,6 +104,7 @@
   import { askAt, deviceItems, headChips, playRow, Runs, sectionsOf, stateLine, versionLines, type Item, type PlaceWord } from './record';
   import { pendingLines } from '../pendingReads';
   import { when } from '../settings/when';
+  import { errorWords } from '../said';
 
   let {
     id,
@@ -319,25 +323,41 @@
     }
   }
 
+  /** A preview's Bandcamp album, from its action's address (the album view, as the server writes it), else null. */
+  function previewAlbum(a: ActionView): string | null {
+    const [source, raw] = a.href.split('/').slice(3, 5).map(decodeURIComponent);
+    return source === BANDCAMP && /^https?:/.test(raw) ? albumIdOf(raw) : null;
+  }
+  /** A preview's tracks as its card menu hands them on (lib/BandcampAlbumMenu): its album view's. */
+  async function previewTracks(album: string): Promise<LocalTrack[]> {
+    const r = await albumView(BANDCAMP, album);
+    if (!r.rows.length) throw new Said('That album has no tracks.');
+    return r.rows.map((x) => ({ source: r.source, id: x.id!, name: x.name ?? x.file, artist: x.artist, album: x.album, album_id: album, duration_secs: x.duration_secs }));
+  }
   /** Play and Play from: the record's tracks queued here, from the copy named; a preview its Bandcamp album's. */
   function playIt(a: ActionView) {
     const [source, raw] = a.href.split('/').slice(3, 5).map(decodeURIComponent);
-    const album = source === BANDCAMP && /^https?:/.test(raw) ? albumIdOf(raw) : raw;
+    const album = previewAlbum(a) ?? raw;
     onclose();
     navigator.vibrate?.(8);
     void playListedAlbum(source, { id: album, title }, a.fields?.from);
   }
-  /** Shuffle, Play next, Add to queue: the server's pick of the record (`/api/play`); asked of the player followed while following one. */
+  /** Shuffle, Play next, Add to queue: the server's pick of the record (`/api/play`); asked of the player followed while following one.
+   *  A preview's: its Bandcamp album's tracks on the player, as its card menu queues them (0.19.7). */
   async function queueIt(a: ActionView) {
     onclose();
     navigator.vibrate?.(8);
     const how = (a.fields?.how ?? 'play') as 'shuffle' | 'next' | 'last';
     try {
-      if (followingNow() && how !== 'shuffle') {
+      const album = previewAlbum(a);
+      if (album) {
+        await port().playTracks(await previewTracks(album), how, title, BANDCAMP);
+      } else if (followingNow() && how !== 'shuffle') {
         await askFor((tracksRead ?? []).map((t) => ({ source: OWN, id: t.id, name: t.name, artist: t.artist, album: title, album_id: rid })), how);
         return;
+      } else {
+        await playCollection(a.fields?.what as Collection, how, title);
       }
-      await playCollection(a.fields?.what as Collection, how, title);
       if (how === 'next') toast.show({ text: 'Plays next.', tone: 'done' });
       if (how === 'last') toast.show({ text: 'Added to the queue.', tone: 'done' });
     } catch (err) {
@@ -349,7 +369,7 @@
     onclose();
     try {
       const { request } = await wantAlbum(wantOf({ record: a.fields?.record ?? rid, artist: credit, album: title }));
-      if (request.fetched?.startsWith('Not handed over')) toast.show({ text: request.fetched, tone: 'error' });
+      sayNotFetching(request);
       records.after(rid);
     } catch (err) {
       sayWantFailed(err);
@@ -788,7 +808,7 @@
       {#if rec.look === 'gone'}
         <Notice text={rec.shown?.gone ?? ''} />
       {:else if rec.look === 'error'}
-        <Notice text={rec.shown?.error instanceof Error ? rec.shown.error.message : 'Unexpected error'} onretry={() => records.refused(rid)} />
+        <Notice text={errorWords(rec.shown?.error, "The record couldn't be read.")} onretry={() => records.refused(rid)} />
       {:else if rec.look === 'loader'}
         <PageLoading />
       {:else if e && shownAt}
@@ -918,10 +938,6 @@
 
   .ask.lost {
     color: var(--warn-ink);
-  }
-
-  .ask.carried {
-    color: var(--muted);
   }
 
   .diff {

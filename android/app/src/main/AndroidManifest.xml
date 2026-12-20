@@ -10,6 +10,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- Stay ready's service (below), connectedDevice, and what Android asks for that type: both granted at install. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -60,11 +63,13 @@
         </service>
 
         <!-- Stay ready (decision 0031, amended 2026-10-19): the app in the foreground by a service of its own, apart from
-             the player's, and again by itself after an update or a restart. -->
+             the player's, and again by itself after an update or a restart. Its type is its link to Cratarr,
+             connectedDevice (0.19.6; the owner, 2026-12-16): from Android 15 on the boot broadcast may not start a
+             mediaPlayback one. -->
         <service
             android:name=".ReadyService"
             android:exported="false"
-            android:foregroundServiceType="mediaPlayback" />
+            android:foregroundServiceType="connectedDevice" />
         <receiver
             android:name=".ReadyReceiver"
             android:exported="true">

@@ -19,8 +19,9 @@
 //! From 0.18 (RN's DI01, DI05) the queue is kept on rows in the journal's file (`bulk` items, each with its steps: search, fetch,
 //! check), each item's row written as it changes (never the whole queue, never a percent), its next time and its tries in its
 //! step's columns alone (R5). A restart keeps candidates and ticks, follows a fetch under way again by its batch, and sends back
-//! only a search cut off. A passed file's Add and its row's Added are one write with its run (R2). 0.17's `track-intake.json` is
-//! read once, by 0.18's step (`step_018`), never again.
+//! only a search cut off. A passed file's Add and its row's Added are one write, the commit that closes its run (R2); the run is kept
+//! before the file changes, and the item's next Add takes up a run a stop left (DS5). 0.17's `track-intake.json` is read once, by
+//! 0.18's step (`step_018`), never again.
 
 use std::sync::Mutex;
 use std::time::Duration;
@@ -1541,10 +1542,13 @@ pub(crate) mod tests {
         Ok(undo)
     }
 
-    /// DS5 (kind 3): ti-3 passed its gate; its Add is a file run of one file into its record, and ti-3's Added row is written in that
-    /// run's own transaction. (a) Cut inside it (a stop before its commit): no run and ti-3 not Added after the start, and its Add goes
-    /// once at its next turn; (b) kept: one run, and ti-3 Added with that run's Undo, after the start too. Never an Added item whose Undo
-    /// names no run, a run whose item is not Added, nor two runs for one item.
+    /// DS5 (kind 3): ti-3 passed its gate; its Add is a file run of one file into its record, and ti-3's Added row is written in the
+    /// commit that closes that run. (a) Cut inside it (a stop before its commit): ti-3 not Added after the start, and its Add goes once
+    /// more at its next turn. The real Add's run is kept before its file changes, so after such a stop it is listed, cut off, and that
+    /// next Add takes it up rather than making another (the owner, 2026-12-16, by question: "Adopt the run"; the app's `track_add`
+    /// tests); the stand-in run here is all in that commit, so none is left. (b) Kept: one run, and ti-3 Added with that run's Undo,
+    /// after the start too. Never an Added item whose Undo names no run, nor two runs for one item; a run whose item is not Added only
+    /// between a stop and the item's next turn.
     #[tokio::test]
     async fn an_add_and_its_run_are_one_write() {
         let _one = cratarr_store::app::switches::TEST_STATE.write().await;

@@ -69,8 +69,15 @@ test("a record's chips: one per artist of its own credit, with ids, before the l
   assert.deepEqual(albumChips('Glass Harbour & Kite Theory', 'Glass Harbour & Kite Theory', two, two), albumChips('Glass Harbour & Kite Theory', 'Glass Harbour & Kite Theory', two, null));
   // The second of two of one name: their photo, their heart and their page, by their id, never the first's by the name.
   assert.deepEqual(albumChips('Coma', 'Coma', [{ name: 'Coma', id: 'ar-77' }], [{ name: 'Coma', id: 'ar-77' }]), [{ ask: 'ar-77', label: 'Coma' }]);
-  // One credited: the credit's whole line on the chip, as before.
-  assert.deepEqual(albumChips('Glass Harbour feat. Ana', 'Glass Harbour', [{ name: 'Glass Harbour', id: 'ar-4' }], null), [{ ask: 'ar-4', label: 'Glass Harbour feat. Ana' }]);
+  // One credited: their name on the chip, never the credit's line (the owner, 2026-12-20, by question: "Always the artist's name").
+  assert.deepEqual(albumChips('Glass Harbour feat. Ana', 'Glass Harbour', [{ name: 'Glass Harbour', id: 'ar-4' }], null), [{ ask: 'ar-4', label: 'Glass Harbour' }]);
+});
+
+test("one credited artist's chip names that artist, never the files' album artist: a sort form is no name", () => {
+  // The files' album artist in its sort form, the artist it opens by their name (0.19.8: the chip read "hawk and a hacksaw, a").
+  const hawk = [{ name: 'A Hawk and a Hacksaw', id: 'ar-21' }];
+  assert.deepEqual(albumChips('hawk and a hacksaw, a', 'hawk and a hacksaw, a', hawk, null, true), [{ ask: 'ar-21', label: 'A Hawk and a Hacksaw' }]);
+  assert.deepEqual(albumChips('hawk and a hacksaw, a', 'hawk and a hacksaw, a', undefined, hawk, true), [{ ask: 'ar-21', label: 'A Hawk and a Hacksaw' }], 'by the list too');
 });
 
 test("without the view's credit (another server, the device, an answer before it): the list's artists, else the main artist", () => {
@@ -84,8 +91,8 @@ test("without the view's credit (another server, the device, an answer before it
     { ask: 'A', label: 'A' },
     { ask: 'B', label: 'B' },
   ]);
-  assert.deepEqual(albumChips('A feat. B', 'A', undefined, null), [{ ask: 'A', label: 'A feat. B' }]);
-  assert.deepEqual(albumChips('A feat. B', 'A', [], []), [{ ask: 'A', label: 'A feat. B' }]);
+  assert.deepEqual(albumChips('A feat. B', 'A', undefined, null), [{ ask: 'A', label: 'A' }], 'the main artist it opens, by name');
+  assert.deepEqual(albumChips('A feat. B', 'A', [], []), [{ ask: 'A', label: 'A' }]);
   // A credit with no id is asked by its name; an id of another kind is no artist's.
   assert.deepEqual(albumChips('A & B', 'A & B', [{ name: 'A', id: null }, { name: 'B', id: 'al-3' }], null), [
     { ask: 'A', label: 'A' },

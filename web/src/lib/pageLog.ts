@@ -21,6 +21,10 @@ export function shown(words: string, part: string) {
   queue(words, part);
 }
 
+/** An error line a component draws in its own look, said as Notice's are: `{@attach shownLine(words, 'Part')}` on it says it
+ *  once it shows, and again when its words change. */
+export const shownLine = (words: string, part: string) => () => shown(words, part);
+
 /** A play that did not start (SCENARIOS-PF, lib/didNotStart): its line, with its record and why; sent as the others are. */
 export function playShown(words: string, part: string, play: PlayPart) {
   queue(words, part, play);

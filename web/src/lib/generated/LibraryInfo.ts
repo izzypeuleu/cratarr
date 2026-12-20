@@ -42,4 +42,12 @@ seen: boolean, seen_why: string | null,
 /**
  * A main library's naming template (Keep and Move rename by the target's); none: the Music naming.
  */
-naming: string | null, };
+naming: string | null, 
+/**
+ * Why Cratarr can't make files in it, where a folder of it says no (SCENARIOS-WR WR22: no move into it is offered).
+ */
+cant_add?: string, 
+/**
+ * Why Cratarr can't take files from it, where a folder of it says no (WR22: none of its records is moved out).
+ */
+cant_remove?: string, };

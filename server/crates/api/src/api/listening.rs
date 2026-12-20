@@ -26,8 +26,10 @@ pub(crate) fn routes() -> Router<Arc<App>> {
         .route("/api/scrobble", get(scrobble_targets))
         .route("/api/scrobbles", post(scrobbles_handed))
         .route("/api/scrobbles/now", post(scrobbles_now))
-        .route("/api/scrobble/listenbrainz", post(scrobble_listenbrainz))
-        .route("/api/scrobble/lastfm", post(scrobble_lastfm))
+        // Each service's own path takes its switch and its Disconnect too (0.19.6, #1): the route that matches a path answers
+        // every method asked there, so `{target}`'s never sees these two.
+        .route("/api/scrobble/listenbrainz", post(scrobble_listenbrainz).put(listenbrainz_on).delete(listenbrainz_forget))
+        .route("/api/scrobble/lastfm", post(scrobble_lastfm).put(lastfm_on).delete(lastfm_forget))
         .route("/api/scrobble/lastfm/callback/{code}", get(scrobble_lastfm_callback))
         .route("/api/scrobble/{target}", axum::routing::put(scrobble_on).delete(scrobble_forget))
         .route("/api/spotify", get(spotify_state).delete(spotify_disconnect))
@@ -597,8 +599,23 @@ pub(crate) fn urlencoding_lite(s: &str) -> String {
 
 /// A listening service switched on or off, its sign-in kept.
 async fn scrobble_on(ctx: Ctx, Path(target): Path<String>, Json(b): Json<SwitchedOn>) -> Result<StatusCode, ApiError> {
-    let (serve, account) = scrobbler(&ctx)?;
-    let found = cratarr_core::run::spawn_blocking(move || serve.userdata.set_scrobble_on(&account, &target, b.on))
+    switched(&ctx, target, b.on).await
+}
+
+/// ListenBrainz switched, at its own path (0.19.6, #1).
+async fn listenbrainz_on(ctx: Ctx, Json(b): Json<SwitchedOn>) -> Result<StatusCode, ApiError> {
+    switched(&ctx, cratarr_listening::app::scrobble::LISTENBRAINZ.to_string(), b.on).await
+}
+
+/// Last.fm switched, at its own path (0.19.6, #1).
+async fn lastfm_on(ctx: Ctx, Json(b): Json<SwitchedOn>) -> Result<StatusCode, ApiError> {
+    switched(&ctx, cratarr_listening::app::scrobble::LASTFM.to_string(), b.on).await
+}
+
+/// `target` switched on or off for the account signed in: 404 where it has no such service.
+async fn switched(ctx: &Ctx, target: String, on: bool) -> Result<StatusCode, ApiError> {
+    let (serve, account) = scrobbler(ctx)?;
+    let found = cratarr_core::run::spawn_blocking(move || serve.userdata.set_scrobble_on(&account, &target, on))
         .await
         .map_err(scrobble_refused)?
         .map_err(|e| scrobble_refused(format!("{e:#}")))?;
@@ -607,7 +624,22 @@ async fn scrobble_on(ctx: Ctx, Path(target): Path<String>, Json(b): Json<Switche
 
 /// A listening service disconnected, with what waited for it.
 async fn scrobble_forget(ctx: Ctx, Path(target): Path<String>) -> Result<StatusCode, ApiError> {
-    let (serve, account) = scrobbler(&ctx)?;
+    forgotten(&ctx, target).await
+}
+
+/// ListenBrainz disconnected, at its own path (0.19.6, #1).
+async fn listenbrainz_forget(ctx: Ctx) -> Result<StatusCode, ApiError> {
+    forgotten(&ctx, cratarr_listening::app::scrobble::LISTENBRAINZ.to_string()).await
+}
+
+/// Last.fm disconnected, at its own path (0.19.6, #1).
+async fn lastfm_forget(ctx: Ctx) -> Result<StatusCode, ApiError> {
+    forgotten(&ctx, cratarr_listening::app::scrobble::LASTFM.to_string()).await
+}
+
+/// `target` disconnected for the account signed in, with what waited for it.
+async fn forgotten(ctx: &Ctx, target: String) -> Result<StatusCode, ApiError> {
+    let (serve, account) = scrobbler(ctx)?;
     cratarr_core::run::spawn_blocking(move || serve.userdata.forget_scrobble_target(&account, &target)).await.map_err(scrobble_refused)?.map_err(|e| scrobble_refused(format!("{e:#}")))?;
     Ok(StatusCode::NO_CONTENT)
 }

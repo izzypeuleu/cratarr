@@ -124,10 +124,15 @@ pub fn nothing_by(name: &str, own: usize, listed: usize) -> Option<String> {
 /// SCENARIOS-CRED CRED.27, the owner's credit model, 2026-11-21 14:24). It takes the credit's ordered list: each entry's name and the
 /// phrase printed after it ("Rowan Fell feat. Oda Brenn", "Commodo x Alfa Mist"); an entry with none, its own join, ", " within a
 /// run and " & " before the run's last. A phrase has a space on each side, a comma none before it ("Rowan Fell, Oda Brenn",
-/// FINDINGS-SF §3.2). A separator ("/", ";") is never printed. An empty name is no artist.
+/// FINDINGS-SF §3.2). A separator ("/", ";") is never printed; the word "and" prints as "&" (0.19.9). An empty name is no artist.
 pub fn credit_text(entries: &[(&str, Option<&str>)]) -> String {
-    let entries: Vec<(&str, Option<&str>)> =
-        entries.iter().map(|(n, p)| (n.trim(), p.map(str::trim).filter(|p| !is_separator(p)))).filter(|(n, _)| !n.is_empty()).collect();
+    // The word "and" (a comma before it or not) prints as "&" (0.19.9, the owner); every other phrase as given.
+    let and = |p: &str| ["and", ", and", ",and"].iter().any(|w| p.eq_ignore_ascii_case(w));
+    let entries: Vec<(&str, Option<&str>)> = entries
+        .iter()
+        .map(|(n, p)| (n.trim(), p.map(str::trim).filter(|p| !is_separator(p)).map(|p| if and(p) { "&" } else { p })))
+        .filter(|(n, _)| !n.is_empty())
+        .collect();
     let mut out = String::new();
     for (i, (name, phrase)) in entries.iter().enumerate() {
         out.push_str(name);
@@ -335,12 +340,56 @@ pub fn track_line(credit: &str, record: &str) -> String {
 }
 
 /// Two spellings of one name, as one credit's names and Health's "maybe one artist" compare them (the owner, 2026-12-08): the text
-/// compatibility-decomposed, its marks off, case folded (`matcher::fold`), a leading "The" off, "&" read as "and", and only letters
-/// and digits kept. "YĪN YĪN" and "Yin Yin", "Afu-Ra" and "Afu Ra", "The Federation" and "Federation" are alike.
+/// compatibility-decomposed, its marks off, case folded (`matcher::fold`), a name in sort form turned round (`plain_order`, issue
+/// #4), a leading "The" off, "&" read as "and", and only letters and digits kept. "YĪN YĪN" and "Yin Yin", "Afu-Ra" and "Afu Ra",
+/// "The Federation" and "Federation", "Beatles, The" and "The Beatles" are alike.
 pub fn alike_key(s: &str) -> String {
-    let folded = crate::matcher::fold(s.trim());
+    let folded = plain_order(&crate::matcher::fold(s.trim()));
     let bare = folded.strip_prefix("the ").unwrap_or(&folded);
     bare.replace('&', " and ").chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+/// The articles a name in sort form ends in, alone after its last comma (issue #4, the owner: English, French, Spanish, Dutch,
+/// German, Italian and Portuguese), as `matcher::fold` leaves them.
+const SORT_ARTICLES: [&str; 21] =
+    ["a", "an", "the", "le", "la", "les", "el", "los", "las", "de", "het", "die", "der", "das", "il", "lo", "gli", "i", "o", "os", "as"];
+
+/// A folded name's article and the rest, where it is in sort form (SF1): one of `SORT_ARTICLES` alone after its last comma, a name
+/// before it.
+fn sort_form_parts(folded: &str) -> Option<(&str, &str)> {
+    let (rest, article) = folded.rsplit_once(',')?;
+    let (rest, article) = (rest.trim(), article.trim());
+    (!rest.is_empty() && SORT_ARTICLES.contains(&article)).then_some((article, rest))
+}
+
+/// A folded name in plain order: one in sort form turned round ("beatles, the" → "the beatles"), any other as it is.
+fn plain_order(folded: &str) -> String {
+    sort_form_parts(folded).map_or_else(|| folded.to_string(), |(article, rest)| format!("{article} {rest}"))
+}
+
+/// Whether a name is in sort form (issue #4, SF1): a lone article after its last comma ("Beatles, The"). Where two spellings fold
+/// alike, the plain one is shown (SF2).
+pub fn in_sort_form(s: &str) -> bool {
+    sort_form_parts(&crate::matcher::fold(s.trim())).is_some()
+}
+
+/// A name in sort form turned round as the files spell it, its article first ("Beatles, The" → "The Beatles"); none where it is
+/// not in sort form (SF1's test, on the text unfolded).
+fn turned_round(s: &str) -> Option<String> {
+    let (rest, article) = s.trim().rsplit_once(',')?;
+    let (rest, article) = (rest.trim(), article.trim());
+    (!rest.is_empty() && SORT_ARTICLES.contains(&crate::matcher::fold(article).as_str())).then(|| format!("{article} {rest}"))
+}
+
+/// The spelling one artist field shows of its values (issue #4, SF4, the owner: turn it round): where they are all one name's
+/// spellings (`alike_key`), the first plain one, else the first turned round; of different artists the first, as it is.
+pub fn shown_spelling(values: &[&str]) -> Option<String> {
+    let first = values.first()?;
+    let key = alike_key(first);
+    if key.is_empty() || values.iter().any(|v| alike_key(v) != key) {
+        return Some(first.to_string());
+    }
+    Some(values.iter().find(|v| !in_sort_form(v)).map_or_else(|| turned_round(first).unwrap_or_else(|| first.to_string()), |v| v.to_string()))
 }
 
 #[cfg(test)]
@@ -365,6 +414,68 @@ mod tests {
         }
         for (a, b) in [("Theo Parrish", "O Parrish"), ("Curren$y", "Currenty"), ("Bonobo", "Bonobos")] {
             assert_ne!(alike_key(a), alike_key(b), "{a} / {b}");
+        }
+    }
+
+    /// Issue #4 (SF1, the owner: the articles of English, French, Spanish, Dutch, German, Italian and Portuguese): a lone article
+    /// after a name's last comma moves to the front, so a name in sort form folds as the plain one. Nothing else turns round: no
+    /// names of people, no article that is not alone after the last comma, none with nothing before its comma. "Me, I" folds as
+    /// "I Me": accepted, as a fold alike only offers (Health asks a hand; one track's credits name both spellings only of one
+    /// artist), and a lone "I" before a comma or inside a name stays where it is. Red first.
+    /// Issue #4 (SF4, the owner: turn it round): an artist field shows, of values that are one name's spellings, the first plain one;
+    /// one in sort form alone turned round, its article first as the files spell it; of different artists the first, as it is.
+    /// Red first: the skeleton shows the first value as it is.
+    #[test]
+    fn an_artist_field_shows_its_plain_spelling() {
+        for (values, shown) in [
+            (&["hawk and a hacksaw, a", "A Hawk and a Hacksaw"][..], Some("A Hawk and a Hacksaw")),
+            (&["A Hawk and a Hacksaw", "hawk and a hacksaw, a"][..], Some("A Hawk and a Hacksaw")),
+            (&["Beatles, The"][..], Some("The Beatles")),
+            (&["hawk and a hacksaw, a"][..], Some("a hawk and a hacksaw")),
+            (&["Ärzte, Die", "Ärzte, Die"][..], Some("Die Ärzte")),
+            (&["Mutantes, Os"][..], Some("Os Mutantes")),
+            (&["Yin Yin", "YĪN YĪN"][..], Some("Yin Yin")),
+            (&["Earth, Wind & Fire"][..], Some("Earth, Wind & Fire")),
+            (&["Crosby, Stills, Nash & Young"][..], Some("Crosby, Stills, Nash & Young")),
+            (&["Holden & Zimpel", "James Holden"][..], Some("Holden & Zimpel")),
+            (&["Beatles, The", "Wings"][..], Some("Beatles, The")),
+            (&[][..], None),
+        ] {
+            assert_eq!(shown_spelling(values).as_deref(), shown, "{values:?}");
+        }
+    }
+
+    #[test]
+    fn a_name_in_sort_form_folds_as_the_plain_one() {
+        for (a, b) in [
+            ("A Hawk and a Hacksaw", "hawk and a hacksaw, a"),
+            ("The Beatles", "Beatles, The"),
+            ("Beatles", "Beatles, The"),
+            ("De Dijk", "Dijk, De"),
+            ("Los Lobos", "Lobos, Los"),
+            ("Die Ärzte", "Ärzte, Die"),
+            ("I Pooh", "Pooh, I"),
+            ("Os Mutantes", "Mutantes, Os"),
+            ("Il Volo", "Volo, Il"),
+            ("Earth, Wind & Fire", "Earth Wind & Fire"),
+            ("Me, I", "I Me"),
+        ] {
+            assert_eq!(alike_key(a), alike_key(b), "{a} / {b}");
+        }
+        for (a, b) in [
+            ("Bach, Johann Sebastian", "Johann Sebastian Bach"),
+            ("Tyler, The Creator", "The Creator Tyler"),
+            ("Love, The Way", "The Way Love"),
+            ("I, Ludicrous", "Ludicrous I"),
+            ("Crosby, Stills, Nash & Young", "Young Crosby Stills Nash"),
+        ] {
+            assert_ne!(alike_key(a), alike_key(b), "{a} / {b}");
+        }
+        for name in ["Beatles, The", "Hawk and a Hacksaw, A", "Mutantes, Os", "Ärzte, DIE"] {
+            assert!(in_sort_form(name), "{name}");
+        }
+        for name in ["The Beatles", "Earth, Wind & Fire", "Bach, Johann Sebastian", ", The", "The"] {
+            assert!(!in_sort_form(name), "{name}");
         }
     }
 
@@ -450,6 +561,23 @@ mod tests {
         assert_eq!(credit_text(&[("Commodo", Some("  ")), ("Alfa Mist", None)]), "Commodo & Alfa Mist", "an empty phrase is none");
     }
 
+    /// The word "and" between two artists prints as "&" (0.19.9, the owner: "ampersand over the word and, but any other word should
+    /// be as the tags"): "and", "And", "AND", with or without a comma before it ("Sarathy Korwar And Upaj Collective"). Every other
+    /// phrase as given; a name holding the word is a name, never split here.
+    #[test]
+    fn the_word_and_prints_as_an_ampersand() {
+        let two = |phrase: &'static str| credit_text(&[("Sarathy Korwar", Some(phrase)), ("Upaj Collective", None)]);
+        assert_eq!(two("And"), "Sarathy Korwar & Upaj Collective");
+        assert_eq!(two("and"), "Sarathy Korwar & Upaj Collective");
+        assert_eq!(two("AND"), "Sarathy Korwar & Upaj Collective");
+        assert_eq!(two(", and"), "Sarathy Korwar & Upaj Collective");
+        assert_eq!(two("with"), "Sarathy Korwar with Upaj Collective", "another word as the tags write it");
+        assert_eq!(two("x"), "Sarathy Korwar x Upaj Collective");
+        assert_eq!(two("feat."), "Sarathy Korwar feat. Upaj Collective");
+        assert_eq!(two("y"), "Sarathy Korwar y Upaj Collective", "another language's word as written");
+        assert_eq!(credit_text(&plain(&["Simon and Garfunkel"])), "Simon and Garfunkel", "a name holding the word stays the name");
+    }
+
     /// FINDINGS-SF §3.2: a comma joins two names as a comma does, with no space before it. A credit whose source gives ", " between two
     /// of its artists (MusicBrainz's join phrase, kept trimmed as ",") prints "Rowan Fell, Oda Brenn & Tamsin Kell", never
     /// "Rowan Fell , Oda Brenn & Tamsin Kell"; a phrase that begins with a comma (", and") likewise; every other phrase keeps a space on
@@ -459,7 +587,8 @@ mod tests {
         let three = |first: &'static str, second: Option<&'static str>| credit_text(&[("Rowan Fell", Some(first)), ("Oda Brenn", second), ("Tamsin Kell", None)]);
         assert_eq!(three(",", Some("&")), "Rowan Fell, Oda Brenn & Tamsin Kell");
         assert_eq!(credit_text(&[("Rowan Fell", Some(", ")), ("Oda Brenn", None)]), "Rowan Fell, Oda Brenn", "as MusicBrainz gives it");
-        assert_eq!(credit_text(&[("Rowan Fell", Some(", and")), ("Oda Brenn", None)]), "Rowan Fell, and Oda Brenn");
+        // Changed by design (0.19.9, the word "and" prints as "&"): was "Rowan Fell, and Oda Brenn".
+        assert_eq!(credit_text(&[("Rowan Fell", Some(", and")), ("Oda Brenn", None)]), "Rowan Fell & Oda Brenn");
         assert_eq!(three(",", None), "Rowan Fell, Oda Brenn & Tamsin Kell", "its own join after it");
         assert_eq!(three("&", Some("x")), "Rowan Fell & Oda Brenn x Tamsin Kell", "every other phrase keeps its spaces");
     }

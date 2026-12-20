@@ -187,6 +187,8 @@ object ExportSave {
             e.message ?: e.javaClass.simpleName
         }
         delete(app, job.doc)
+        // Shown on the page and in a notification (decision 0104: in the log too), never with the token that fetches it.
+        LinkLog.add(app, "warn", "downloads", "download not saved", "name" to job.name, "why" to (if (job.token.isEmpty()) error else error.replace(job.token, "…")))
         report(message(job.token, "failed").put("error", error))
         notifyDone(app, job, error)
     }

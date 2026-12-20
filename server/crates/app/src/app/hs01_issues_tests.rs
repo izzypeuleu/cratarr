@@ -142,7 +142,7 @@ impl Fx {
                     t.insert_text(key, value.to_string());
                 }
             };
-            cratarr_gate::retag::rewrite(&dir.join(format!("{stem}.flac")), set, |_| Ok(())).unwrap();
+            cratarr_gate::retag::rewrite(&cratarr_gate::turn::Turn::for_tests(), &dir.join(format!("{stem}.flac")), set, |_| Ok(())).unwrap();
         }
     }
 

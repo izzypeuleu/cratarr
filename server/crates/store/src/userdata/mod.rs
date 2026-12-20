@@ -806,6 +806,7 @@ impl UserData {
     /// annotations (plays, hearts, stars, ratings), what imports brought in, its bookmarks, its play history and the playlist lines on
     /// it. `moves` is (persistent key, song id now). A key two songs have moves no row to either: each such row is counted
     /// (T-COU-18). Ids are for life, so what lies on one of `songs`, the ids of tracks alive, listed or away with their library, stays.
+    /// Where the new id has rows of its own, the old id's fold into them by each table's rule (`moved::follow_songs`, 0101).
     pub fn follow_pids(&self, moves: &[(String, String)], songs: &std::collections::HashSet<String>) -> Result<Followed> {
         let mut to: std::collections::HashMap<&str, Option<&str>> = std::collections::HashMap::new();
         for (pid, item) in moves {
@@ -813,27 +814,36 @@ impl UserData {
         }
         self.store.write_blocking(|tx| {
             let mut apart = 0;
-            let mut follow = |table: &str, column: &str, of_songs: &str| -> Result<usize> {
+            // Where each old id goes, by the keys its rows carry: (old id, new id), once per table that names it.
+            let mut found: Vec<(String, String)> = Vec::new();
+            for (table, column, of_songs) in [
+                ("annotation", "item", " AND kind = 'song'"),
+                ("imported", "item", " AND kind = 'song'"),
+                ("bookmark", "item", ""),
+                ("plays", "song", ""),
+                ("playlist_item", "track", ""),
+            ] {
                 // SE2 (Q1): each table's rows as its owner's.
                 let _owner = cratarr_core::db::owned::acting_for(table);
                 let mut rows = tx.prepare_cached(&format!("SELECT DISTINCT pid, {column} FROM {table} WHERE pid IS NOT NULL AND {column} IS NOT NULL{of_songs}"))?;
                 let rows: Vec<(String, String)> = rows.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
-                let mut go = tx.prepare_cached(&format!("UPDATE OR IGNORE {table} SET {column} = ?3 WHERE pid = ?1 AND {column} = ?2{of_songs}"))?;
-                let mut n = 0;
-                for (pid, item) in rows.iter().filter(|(_, item)| !songs.contains(item)) {
+                for (pid, item) in rows.into_iter().filter(|(_, item)| !songs.contains(item)) {
                     match to.get(pid.as_str()) {
-                        Some(Some(now)) if *now != item.as_str() => n += go.execute(params![pid, item, now])?,
+                        Some(Some(now)) if *now != item.as_str() => found.push((item, now.to_string())),
                         Some(None) => apart += 1,
                         _ => {}
                     }
                 }
-                Ok(n)
-            };
-            let moved = follow("annotation", "item", " AND kind = 'song'")?;
-            follow("imported", "item", " AND kind = 'song'")?;
-            follow("bookmark", "item", "")?;
-            follow("plays", "song", "")?;
-            follow("playlist_item", "track", "")?;
+            }
+            // An old id goes to the one new id its rows' keys name; named two ways, it goes to neither and is counted (T-COU-18).
+            let mut to_new: std::collections::HashMap<&str, Option<&str>> = std::collections::HashMap::new();
+            for (old, new) in &found {
+                to_new.entry(old.as_str()).and_modify(|to| *to = to.filter(|t| *t == new.as_str())).or_insert(Some(new.as_str()));
+            }
+            apart += found.iter().filter(|(old, _)| to_new[old.as_str()].is_none()).count();
+            let pairs: std::collections::HashMap<String, String> =
+                to_new.into_iter().filter_map(|(old, new)| Some((old.to_string(), new?.to_string()))).collect();
+            let moved = moved::follow_songs(tx, &pairs)? as usize;
             Ok(Followed { moved, apart })
         })
     }
@@ -1026,6 +1036,22 @@ mod tests {
         assert!(u.heard_since(&AccountId::from_raw("me"), 150).unwrap().len() == 1 && u.heard_since(&AccountId::from_raw("you"), 0).unwrap().is_empty());
     }
 
+    /// The owner, 2026-12-20 ("Count, scrobble past floor"): a play cut short by a tap after a second counts in the history, as
+    /// played for the time it got (2026-11-02), but is not scrobbled; one heard past the services' floor is. Red first: both went.
+    #[test]
+    fn a_play_cut_after_a_second_counts_but_never_scrobbles() {
+        let u = UserData::open(None).unwrap();
+        let me = AccountId::from_raw("me");
+        u.set_scrobble_target(&me, "listenbrainz", "me", "{}").unwrap();
+        let cut = Heard { event: Some("c1".into()), heard_secs: Some(1.0), length_secs: Some(209.0), ended: Ended::Stopped, ..Heard::counted(500) };
+        assert!(u.record(&me, ("tr-1", "pid1"), "al-1", &[], &cut).unwrap());
+        assert_eq!(u.heard_since(&me, 0).unwrap().iter().map(|l| l.counted).collect::<Vec<_>>(), [true], "counted in the history");
+        assert!(u.due_scrobbles(i64::MAX, 10).unwrap().is_empty(), "never scrobbled");
+        let heard = Heard { event: Some("c2".into()), heard_secs: Some(120.0), length_secs: Some(209.0), ended: Ended::Stopped, ..Heard::counted(800) };
+        assert!(u.record(&me, ("tr-1", "pid1"), "al-1", &[], &heard).unwrap());
+        assert_eq!(u.due_scrobbles(i64::MAX, 10).unwrap().len(), 1, "heard past half: scrobbled");
+    }
+
     #[test]
     fn a_play_heard_while_following_is_logged_sent_and_counted_but_not_as_ones_own() {
         let u = UserData::open(None).unwrap();
@@ -1195,6 +1221,26 @@ mod tests {
         assert!(!u.get(&AccountId::from_raw("me"), Kind::Song, &["tr-5".into(), "tr-8".into()]).unwrap().values().any(|a| a.play_count > 0));
     }
 
+    /// COU.9 with 0101's fold: where the new id already has rows of its own, the old id's fold into them by each table's rule,
+    /// and none stays on the old id.
+    #[test]
+    fn rows_following_a_song_to_a_new_id_with_its_own_fold_into_them() {
+        let u = UserData::open(None).unwrap();
+        let me = AccountId::from_raw("me");
+        u.count_play(&me, ("tr-1", "p"), "al-x", &[], 100).unwrap();
+        u.count_play(&me, ("tr-1", "p"), "al-x", &[], 200).unwrap();
+        u.set_starred(&me, Kind::Song, &["tr-1".into()], true).unwrap();
+        u.set_bookmark(&me, "tr-1", Some("p"), 5_000, "", None).unwrap();
+        u.count_play(&me, ("tr-9", "p"), "al-x", &[], 300).unwrap();
+        u.set_bookmark(&me, "tr-9", Some("p"), 9_000, "", None).unwrap();
+        u.follow_pids(&[("p".into(), "tr-9".into())], &std::collections::HashSet::from(["tr-9".to_string()])).unwrap();
+        let a = u.get(&me, Kind::Song, &["tr-1".into(), "tr-9".into()]).unwrap();
+        assert!(!a.contains_key("tr-1"), "no annotation left on the old id: {a:?}");
+        assert_eq!((a["tr-9"].play_count, a["tr-9"].play_date, a["tr-9"].starred_at.is_some()), (3, Some(300), true), "plays added up, the later date, the star kept");
+        let marks: Vec<String> = u.bookmarks(&me).unwrap().into_iter().map(|b| b.item).collect();
+        assert_eq!(marks, ["tr-9"], "one bookmark, on the new id");
+    }
+
     fn key() -> ImportKey<'static> {
         static ME: std::sync::LazyLock<AccountId> = std::sync::LazyLock::new(|| AccountId::from_raw("me"));
         ImportKey { account: &ME, source: "jellyfin", server_user: "u1" }
@@ -1338,6 +1384,48 @@ mod tests {
         u.set_request_fetched(a, "Lidarr is looking for it").unwrap();
         assert_eq!(u.request(a).unwrap().unwrap().fetched.as_deref(), Some("Lidarr is looking for it"));
         assert!(u.request(99).unwrap().is_none());
+    }
+
+    /// Issue #2: the page's totals count every request, past any list's cap; a list reads on from the last request shown (a cursor,
+    /// never an offset): newest first by time then id, so a request at the same second as the cursor is neither skipped nor shown
+    /// twice, and one asked for meanwhile moves nothing. Red first.
+    #[test]
+    fn requests_count_whole_and_read_on_by_cursor() {
+        let u = UserData::open(None).unwrap();
+        let r = |user: &str, album: &str, at: i64, status: &str| Request {
+            record: None,
+            id: 0,
+            user: AccountId::from_raw(user),
+            album_key: cratarr_domain::ids::AlbumKey::from_raw(format!("rg-{album}")),
+            artist_key: "air".into(),
+            release_group: Some(format!("rg-{album}")),
+            album: album.into(),
+            artist: "Air".into(),
+            year: None,
+            cover: None,
+            at,
+            status: status.into(),
+            reason: None,
+            decided_by: None,
+            decided_at: None,
+            fetched: None,
+        };
+        let me = AccountId::from_raw("me");
+        let a = u.add_request(&r("me", "One", 1, "pending")).unwrap();
+        let b = u.add_request(&r("me", "Two", 2, "approved")).unwrap();
+        let c = u.add_request(&r("me", "Three", 2, "pending")).unwrap();
+        let d = u.add_request(&r("me", "Four", 3, "declined")).unwrap();
+        u.add_request(&r("you", "Five", 4, "pending")).unwrap();
+        assert_eq!(u.request_count(Some(&me), None).unwrap(), 4, "all the account's");
+        assert_eq!(u.request_count(Some(&me), Some("pending")).unwrap(), 2, "the account's waiting");
+        assert_eq!(u.request_count(None, Some("pending")).unwrap(), 3, "everyone's waiting");
+        let ids = |rs: Vec<Request>| rs.iter().map(|r| r.id).collect::<Vec<_>>();
+        assert_eq!(ids(u.requests_before(Some(&me), None, 2, None).unwrap()), vec![d, c], "the newest two");
+        // One asked for meanwhile, newer than all: the next page is the same.
+        u.add_request(&r("me", "Six", 5, "pending")).unwrap();
+        assert_eq!(ids(u.requests_before(Some(&me), None, 2, Some(c)).unwrap()), vec![b, a], "older than the last shown: b at c's second");
+        assert_eq!(ids(u.requests_before(Some(&me), None, 2, Some(a)).unwrap()), Vec::<i64>::new(), "the end");
+        assert_eq!(ids(u.requests_before(None, Some("pending"), 10, Some(c)).unwrap()), vec![a], "a status's list reads on as well");
     }
 
     #[test]

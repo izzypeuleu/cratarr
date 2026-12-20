@@ -36,7 +36,7 @@ crates/core/src/memwatch.rs | fs::read_to_string( | 7 | system: /proc (memory)
 crates/core/src/memwatch.rs | fs::write( | 1 | system: /proc (memory)
 crates/core/src/mounts.rs | OpenOptions::new( | 1 | music write: a probe file made and removed at once in a library folder (writable)
 crates/core/src/mounts.rs | fs::read_to_string( | 1 | system: /proc/self/mountinfo
-crates/core/src/mounts.rs | fs::remove_file( | 1 | music write: the probe file removed (writable)
+crates/core/src/mounts.rs | fs::remove_file( | 1 | music write: a probe file removed, its own or one over an hour old a crash left (probe, WR5): only names a probe begins
 crates/core/src/web.rs | fs::read( | 2 | state: the page's files and build.json
 crates/crates/src/app/crates.rs | fs::read( | 1 | state: a crate's picture
 crates/crates/src/app/crates.rs | fs::remove_file( | 1 | state: a crate's picture
@@ -66,15 +66,12 @@ crates/incoming/src/app/beat_this.rs | fs::remove_file( | 1 | state: Beat This's
 crates/incoming/src/app/beat_this.rs | fs::rename( | 1 | state: Beat This's inbox files
 crates/incoming/src/app/beat_this.rs | fs::write( | 1 | state: Beat This's inbox files
 crates/incoming/src/app/covers.rs | fs::copy( | 2 | music write: a cover change, the folder's cover file kept for Undo and put back
-crates/incoming/src/app/covers.rs | fs::read( | 4 | state: a cover change's kept files (kept.json, new, old-inside) for Undo
-crates/incoming/src/app/covers.rs | fs::remove_file( | 2 | state: a cover change's kept files (kept.json, new, old-inside) for Undo
-crates/incoming/src/app/covers.rs | fs::write( | 4 | state: a cover change's kept files (kept.json, new, old-inside) for Undo
-crates/incoming/src/app/file_runs.rs | File::open( | 1 | music read: a file run, the file's tags before writing
+crates/incoming/src/app/covers.rs | fs::read( | 8 | state: a cover change's kept files (kept.json, new, old-inside) for Undo; Before adding's picture and picked.json, kept with its run
+crates/incoming/src/app/covers.rs | fs::remove_file( | 2 | music write: a cover change, the folder's old cover file taken out; its Undo's, where no library holds it (else into the trash)
+crates/incoming/src/app/covers.rs | fs::write( | 7 | state: a cover change's kept files (kept.json, new, old-inside) for Undo; Before adding's picture and picked.json, kept with its run
 crates/incoming/src/app/file_runs.rs | fs::copy( | 2 | music write: a file run, the file kept first and given back
 crates/incoming/src/app/file_runs.rs | fs::remove_file( | 1 | music write: a file run, the file kept first and given back
 crates/incoming/src/app/incoming/queue.rs | fs::read( | 1 | state: Incoming's job queue
-crates/incoming/src/app/incoming/queue.rs | fs::rename( | 1 | state: Incoming's job queue
-crates/incoming/src/app/incoming/queue.rs | fs::write( | 1 | state: Incoming's job queue
 crates/incoming/src/app/incoming/replace.rs | fs::read( | 1 | music read: cover, the old copy's cover file kept as the record's (keep_cover)
 crates/incoming/src/app/incoming/replace.rs | fs::remove_file( | 1 | music write: Replace, a half-placed file taken back
 crates/incoming/src/app/length_fixes.rs | OpenOptions::new( | 2 | music write: a length fix written into the file (its copy kept first)
@@ -82,7 +79,7 @@ crates/incoming/src/app/length_fixes.rs | fs::copy( | 1 | music write: a length 
 crates/incoming/src/app/length_fixes.rs | fs::read( | 1 | music write: a length fix written into the file (its copy kept first)
 crates/incoming/src/app/length_fixes.rs | fs::write( | 1 | music write: a length fix written into the file (its copy kept first)
 crates/incoming/src/app/step_018.rs | fs::read( | 2 | state: 0.18's step, the bulk queue's file kept and set aside
-crates/incoming/src/app/step_018.rs | fs::rename( | 2 | state: 0.18's step, the bulk queue's file kept and set aside
+crates/incoming/src/app/step_018.rs | fs::rename( | 1 | state: 0.18's step, the bulk queue's file kept and set aside
 crates/listening/src/app/plays.rs | fs::read_to_string( | 1 | state: the plays file taken in once
 crates/listening/src/app/plays.rs | fs::remove_file( | 1 | state: the plays file taken in once
 crates/listening/src/app/resume.rs | fs::read( | 1 | state: the resume points
@@ -131,18 +128,18 @@ crates/records/src/app/cover_cache.rs | fs::remove_file( | 1 | state: the cover 
 crates/records/src/app/cover_cache.rs | fs::rename( | 2 | state: the cover cache
 crates/records/src/app/cover_cache.rs | fs::write( | 3 | state: the cover cache
 crates/requests/src/app/soulseek.rs | fs::copy( | 3 | music write: Soulseek, a fetched file copied into its place (and soulseek.json kept for a rollback)
-crates/requests/src/app/soulseek.rs | fs::read( | 2 | state: Soulseek's queue (soulseek.json) and set-aside notes (why.json)
-crates/requests/src/app/soulseek.rs | fs::rename( | 4 | state: Soulseek's queue (soulseek.json) and set-aside notes (why.json)
+crates/requests/src/app/soulseek.rs | fs::read( | 3 | state: Soulseek's queue (soulseek.json) and set-aside notes (why.json)
+crates/requests/src/app/soulseek.rs | fs::rename( | 3 | state: Soulseek's queue (soulseek.json) and set-aside notes (why.json)
 crates/requests/src/app/soulseek.rs | fs::write( | 2 | state: Soulseek's queue (soulseek.json) and set-aside notes (why.json)
 crates/requests/src/app/soulseek/held.rs | fs::copy( | 1 | music write: Soulseek, a passing fetched file held in the data folder (copied where it cannot be moved)
 crates/requests/src/app/soulseek/held.rs | fs::remove_file( | 1 | music write: Soulseek, a passing fetched file held in the data folder (the copy's source removed)
 crates/requests/src/app/soulseek/held.rs | fs::rename( | 1 | music write: Soulseek, a passing fetched file held in the data folder (moved)
 crates/requests/src/app/track_fetch.rs | Probe::open( | 1 | music read: a fetched track's tags checked
 crates/requests/src/app/track_fetch.rs | fs::copy( | 4 | music write: a fetched track placed, set aside with a note (<name>.why.txt), or taken back; its Undo record
-crates/requests/src/app/track_fetch.rs | fs::read( | 1 | state: a placement's Undo record
-crates/requests/src/app/track_fetch.rs | fs::remove_file( | 3 | music write: a fetched track placed, set aside with a note (<name>.why.txt), or taken back; its Undo record
+crates/requests/src/app/track_fetch.rs | fs::read( | 2 | state: a placement's Undo record
+crates/requests/src/app/track_fetch.rs | fs::remove_file( | 4 | music write: a fetched track placed, set aside with a note (<name>.why.txt), or taken back; its Undo record
 crates/requests/src/app/track_fetch.rs | fs::rename( | 3 | music write: a fetched track placed, set aside with a note (<name>.why.txt), or taken back; its Undo record
-crates/requests/src/app/track_fetch.rs | fs::write( | 2 | music write: a fetched track placed, set aside with a note (<name>.why.txt), or taken back; its Undo record
+crates/requests/src/app/track_fetch.rs | fs::write( | 1 | music write: a fetched track placed, set aside with a note (<name>.why.txt), or taken back; its Undo record
 crates/requests/src/fixtures/gate.rs | ::read_from( | 1 | fixtures: the gate's fixture files
 crates/requests/src/fixtures/gate.rs | File::open( | 1 | fixtures: the gate's fixture files
 crates/requests/src/fixtures/gate.rs | fs::remove_file( | 1 | fixtures: the gate's fixture files
@@ -169,6 +166,10 @@ crates/store/src/crates.rs | fs::copy( | 2 | state: the crates file
 crates/store/src/crates.rs | fs::read( | 1 | state: the crates file
 crates/store/src/crates.rs | fs::rename( | 1 | state: the crates file
 crates/store/src/crates.rs | fs::write( | 1 | state: the crates file
+crates/store/src/data_file.rs | File::create( | 1 | state: a data folder file written whole (a temporary file beside it, renamed over it) and one that cannot be read set aside (data_file: Soulseek's queue, the bulk queue, the conversion queue)
+crates/store/src/data_file.rs | fs::remove_file( | 1 | state: a data folder file written whole (a temporary file beside it, renamed over it) and one that cannot be read set aside (data_file: Soulseek's queue, the bulk queue, the conversion queue)
+crates/store/src/data_file.rs | fs::rename( | 2 | state: a data folder file written whole (a temporary file beside it, renamed over it) and one that cannot be read set aside (data_file: Soulseek's queue, the bulk queue, the conversion queue)
+crates/store/src/journal.rs | File::open( | 1 | music read: a file's print (its size, its first and last MiB): a file run's file as planned and as written, a cover file and an added track against what their run wrote
 crates/store/src/moved.rs | File::create( | 1 | state: the data folder's files moved and rewritten (0.16's move)
 crates/store/src/moved.rs | fs::read_to_string( | 1 | state: the data folder's files moved and rewritten (0.16's move)
 crates/store/src/moved.rs | fs::rename( | 2 | state: the data folder's files moved and rewritten (0.16's move)

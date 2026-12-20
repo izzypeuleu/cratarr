@@ -82,17 +82,24 @@ pub async fn due_at(cat: &Arc<Catalogue>, now: i64) -> anyhow::Result<Option<Why
 /// failure (an error or a panic) is kept, at `clock`'s time as it ends, so the next build waits its backoff (SCENARIOS-FB); a
 /// success ends the run of them.
 pub async fn built(cat: &Arc<Catalogue>, job: &cratarr_core::run::job::Job, why: Why, build: &Build, clock: impl Fn() -> i64) -> anyhow::Result<()> {
+    // The whole job's time spaces the next build (issue #12): its waits below are counted with the build's own.
+    let began = tokio::time::Instant::now();
     // Room for it first, as the last build needed (the owner 2026-11-29, "one big build at a time"; speed-7p died with it beside the
-    // library build): asked before the turn, so a wait never holds up the requests behind it. Past its most it goes once it fits
-    // without the reserve (0.18.4, the owner: "just a limit"; 0.18.0 waited 12 h 42 min once).
-    cratarr_core::memwatch::wait_for_room_of_build(cat.facts_need_mb()).await;
+    // library build): asked before the turn, so a wait never holds up the requests behind it. By the one rule for every waiting job
+    // (issue #12): past its most it goes without the reserve, one job at a time; its place held until the build ends.
+    let place = cratarr_core::memwatch::wait_for_room_of(cat.facts_need_mb()).await;
     // The whole-library turn (SCENARIOS-S4 S4.6): never beside the index, Home, insights or crates building.
     let _turn = cratarr_core::run::whole::turn(job).await;
     // What it is tried with, apart from the build: a panic in the build still leaves them kept beside its failure (FB3).
     let c = cat.clone();
     let stamps = cratarr_core::run::spawn_blocking(move || c.facts_stamps()).await.ok().and_then(Result::ok);
+    let waited = i64::try_from(began.elapsed().as_secs()).unwrap_or(i64::MAX);
     let (c, b, job) = (cat.clone(), build.clone(), *job);
-    let done = cratarr_core::run::spawn_blocking(move || b(&c, &job, why)).await.map_err(|e| anyhow::anyhow!("{e}")).and_then(|r| r);
+    // One that never fits is a failure as any other: kept, said, tried again after its backoff.
+    let done = match &place {
+        Ok(_) => cratarr_core::run::spawn_blocking(move || b(&c, &job, why)).await.map_err(|e| anyhow::anyhow!("{e}")).and_then(|r| r),
+        Err(e) => Err(anyhow::anyhow!("{e}")),
+    };
     match &done {
         Err(e) => {
             let c = cat.clone();
@@ -101,7 +108,10 @@ pub async fn built(cat: &Arc<Catalogue>, job: &cratarr_core::run::job::Job, why:
             let next_try_s = cratarr_domain::facts_due::backoff(failed.failures);
             tracing::warn!(target: "library", why = why.word(), failures = failed.failures, next_try_s, "the crate facts not built: {e:#}");
         }
-        Ok(_) => cat.facts_succeeded(),
+        Ok(_) => {
+            cat.facts_waited(waited);
+            cat.facts_succeeded();
+        }
     }
     done.map(|_| ())
 }
@@ -160,6 +170,25 @@ mod tests {
 
     fn now() -> i64 {
         super::now()
+    }
+
+    /// Issue #12: the facts' spacing (`facts_due`: the later of SPACED and SHARE times their took) counts the whole job, its waits
+    /// for room and for the whole-library turn with its build: a job held ten minutes before it builds took ten minutes, so its next
+    /// rebuild for writes or words comes no sooner than four times that. Red first.
+    #[tokio::test(start_paused = true)]
+    #[allow(clippy::await_holding_invalid_type, reason = "the tests of a turn: one at a time by design")]
+    async fn the_facts_spacing_counts_the_whole_job_its_waits_too() {
+        let _one = ONE_JOB.lock().await;
+        let cat = catalogue(1);
+        // The whole-library turn held ten minutes by another (a library build): the job waits for it, then builds.
+        let held = cratarr_core::run::whole::turn(&cratarr_core::run::job::Job::for_tests()).await;
+        let c = cat.clone();
+        let job = tokio::spawn(async move { built(&c, &cratarr_core::run::job::Job::for_tests(), Why::First, &own_build(), now).await });
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        drop(held);
+        job.await.unwrap().unwrap();
+        let took = cat.facts_took_for_tests();
+        assert!(took.is_some_and(|t| t >= 600), "the job's ten minutes' wait counted in its time: {took:?}");
     }
 
     /// S3.1 (red first): the facts gone stale, a request gets the last complete version at once (within 50 ms) while their job, begun

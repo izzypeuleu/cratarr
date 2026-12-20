@@ -69,7 +69,7 @@ fn release_json(id: &str, title: &str, n: u32) -> Value {
 #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
 async fn a_releases_tracks_are_read_by_a_job_not_its_get() {
     // The App's fake MusicBrainz (G4): each release by its id, MusicBrainz held until let go; a release's read counted by its
-    // question (the release with its recordings and credits), whatever else the App asks.
+    // question (the release with its recordings, credits and release group), whatever else the App asks.
     let fake = cratarr_outside::app::fake::Fake::new(Arc::new(|a: &cratarr_outside::app::fake::Asked| {
         Some(if a.path == format!("/ws/2/release/{R1}") {
             (200, release_json(R1, "Night Ferry", 10).to_string())
@@ -81,7 +81,7 @@ async fn a_releases_tracks_are_read_by_a_job_not_its_get() {
     }));
     let asked = {
         let fake = fake.clone();
-        move || fake.asked().iter().filter(|a| a.path.starts_with("/ws/2/release/") && a.query == "inc=recordings+artist-credits&fmt=json").count()
+        move || fake.asked().iter().filter(|a| a.path.starts_with("/ws/2/release/") && a.query == "inc=recordings+artist-credits+release-groups&fmt=json").count()
     };
     fake.hold("musicbrainz");
     let w = Whole::open_faked("lk-b2", &fake).await;

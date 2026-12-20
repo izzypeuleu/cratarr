@@ -52,6 +52,7 @@
   import Item from './Item.svelte';
   import ValueSheet from './ValueSheet.svelte';
   import { when } from './when';
+  import { errorWords } from '../said';
 
   let { thing = null }: { thing?: string | null } = $props();
 
@@ -70,7 +71,7 @@
   const load = () =>
     getUsers().then(
       (u) => ((users = u), (loadError = null)),
-      (e) => (loadError = e instanceof Error ? e.message : "The users couldn't be read."),
+      (e) => (loadError = errorWords(e, "The users couldn't be read.")),
     );
   load();
 
@@ -169,7 +170,9 @@
   });
   const ownSource = $derived(library.view?.sources.find((s) => s.id === OWN) ?? null);
   const musicOf = (u: AccountView) => (u.own_library ? (ownSource?.albums ?? []).filter((a) => librariesOf(a).includes(u.own_library!)) : []);
-  const mains = $derived((ownSource?.library_info ?? []).filter((l) => l.kind === 'main'));
+  // WR22: a move needs the target to take files and the user's music to give them up; neither known offers.
+  const mains = $derived((ownSource?.library_info ?? []).filter((l) => l.kind === 'main' && !l.cant_add));
+  const cantGive = (u: AccountView) => (ownSource?.library_info ?? []).find((l) => l.id === u.own_library)?.cant_remove;
   let deleting = $state<ListedAlbum | null>(null);
   /** Delete all of a removed account's music: asked twice, as a main library's (decision 0101 point 7). */
   let deletingAll = $state<0 | 1 | 2>(0);
@@ -218,7 +221,7 @@
       await load();
       openThing('users', name);
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorWords(e, "The user wasn't added.");
     } finally {
       busy = false;
     }
@@ -285,7 +288,8 @@
     </Group>
     {#if !u.active}
       <Group>
-        {#each mains as m (m.id)}<Item name={`Move its music into ${m.name}`} onclick={() => (moving = m)} />{/each}
+        {#if cantGive(u)}<Item name={`${plural(musicOf(u).length, 'record')} can't be moved from ${u.name}'s music`} line="Cratarr can't write there." />
+        {:else}{#each mains as m (m.id)}<Item name={`Move its music into ${m.name}`} onclick={() => (moving = m)} />{/each}{/if}
         <Item name="Delete its music" kind="danger" onclick={() => (deletingAll = 1)} />
       </Group>
     {/if}

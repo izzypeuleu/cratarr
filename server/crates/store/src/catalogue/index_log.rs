@@ -59,13 +59,19 @@ impl Catalogue {
         *self.facts.lock().unwrap() = None;
     }
 
+    /// Tests elsewhere: how long the facts kept took (seconds, `Kept::took`): what spaces the next build; none kept, none.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn facts_took_for_tests(&self) -> Option<i64> {
+        self.facts.lock().unwrap().as_ref().map(|k| k.kept.took)
+    }
+
     /// Tests elsewhere: the crates' facts as read kept past the library's builds since (`Library::builds`), as a build whose songs'
     /// facts are not read yet leaves them: since 3a-3 a build of the catalogue's own library reads them again at the next asking.
     #[cfg(any(test, feature = "test-utils"))]
     pub fn facts_kept_past_builds_for_tests(&self) {
         let builds = self.library.get().and_then(std::sync::Weak::upgrade).map_or(0, |l| l.builds());
         // Its server's build too, which a build moves (G3: the server attached, as in production, so the facts see it).
-        let built = self.server.get().and_then(std::sync::Weak::upgrade).map(|s| s.built_at());
+        let built = self.server.get().and_then(std::sync::Weak::upgrade).map(|s| s.changed_at());
         if let Some(kept) = self.facts.lock().unwrap().as_mut() {
             kept.kept.stamps.credited = builds;
             if let Some(built) = built {

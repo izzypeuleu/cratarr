@@ -1524,7 +1524,7 @@ const LISTS: usize = 200;
 pub async fn lists_pass(served: &std::sync::Arc<cratarr_served::serve::Serve>, by: cratarr_outside::app::outside::By) -> Result<usize> {
     let served = served.clone();
     let cat = served.catalogue().clone();
-    let files: Arc<dyn Fn(i64) -> Result<Vec<Listed>> + Send + Sync> = Arc::new(move |record| files_of(&served, &ids::record(record)));
+    let files: Arc<dyn Fn(i64) -> Result<Vec<Listed>> + Send + Sync> = Arc::new(move |record| judged_files_of(&served, record));
     let by = &by;
     let read = |release: String| async move {
         let read = match super::track_fetch_records::release_by_id(&release, by.clone()).await {
@@ -1580,7 +1580,17 @@ pub fn keep_discogs(served: &cratarr_served::serve::Serve, album: &str, f: &supe
 /// never "search" standing for a link), "hand" for a hand's pick.
 pub fn keep_discogs_as(served: &cratarr_served::serve::Serve, album: &str, f: &super::discogs::AlbumFacts, how: &str) -> Result<()> {
     let Some(record) = ids::record_number(album) else { return Ok(()) };
-    keep_discogs_in(served.catalogue(), record, album, f, &files_of(served, album)?, how)
+    keep_discogs_in(served.catalogue(), record, album, f, &files_of(served, album)?, how)?;
+    // A search hit's list kept: the rule judges the record's search hits by it (SCENARIOS-RV AC1).
+    served.catalogue().confirm_paired(cratarr_store::catalogue::holding::ConfirmOver::Records(&[record]), &served.library.kinds())?;
+    Ok(())
+}
+
+/// A record's files as a list is held against them (`read_lists`' `files`, called on its blocking thread), the rule having
+/// judged the record's search hits first by the list just kept (SCENARIOS-RV AC2). Blocking.
+fn judged_files_of(served: &cratarr_served::serve::Serve, record: i64) -> Result<Vec<Listed>> {
+    served.catalogue().confirm_paired(cratarr_store::catalogue::holding::ConfirmOver::Records(&[record]), &served.library.kinds())?;
+    files_of(served, &ids::record(record))
 }
 
 /// `keep_discogs_as`, `files` the record's.
@@ -2642,8 +2652,9 @@ pub mod tests {
         cat.set_reference(&pasted_id, &Ref::new("bandcamp", "album", "https://glassharbour.bandcamp.com/album/x"), "hand").unwrap();
         cat.set_reference(&guessed_id, &Ref::new("musicbrainz", "release", "00000000-0000-4000-8000-000000000002"), "search").unwrap();
         cat.set_reference(&guessed_id, &Ref::new("musicbrainz", "release-group", "00000000-0000-4000-8000-000000000102"), "files").unwrap();
-        assert_eq!(cat.confirm_reference(&guessed_id, "musicbrainz").unwrap(), 2);
-        assert!(cat.references_of(&guessed_id).unwrap().iter().all(|(_, row)| row.confirmed));
+        // AC10: That's it makes the source's guess a hand's reference; the files' row is the files' still.
+        assert_eq!(cat.confirm_reference(&guessed_id, "musicbrainz").unwrap(), 1);
+        assert!(cat.references_of(&guessed_id).unwrap().iter().all(|(_, row)| row.how != "search"));
         had(&cat, "Not Had", 0);
         // Each had: a present file of its track (RI.1 lists had records alone).
         cat.db_for_tests().execute("INSERT INTO files (folder, rel, size, mtime, track, duration_ms) SELECT 0, 'r' || record || '/01.flac', 1, 1, id, 180000 FROM tracks", []).unwrap();

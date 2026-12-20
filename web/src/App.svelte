@@ -83,10 +83,12 @@
   import BackgroundAsk from './lib/BackgroundAsk.svelte';
   import IndexAsk from './lib/IndexAsk.svelte';
   import ManyConfirm from './lib/ManyConfirm.svelte';
+  import AddedSheet from './lib/AddedSheet.svelte';
   import { toast } from './lib/toast.svelte';
   import ProgressBar from './lib/ProgressBar.svelte';
   import { tick, untrack } from 'svelte';
-  import { inSidebar, live, panelShowsPlayer, player, screenBack, sidePanel } from './lib/live.svelte';
+  import { inSidebar, live, panelShowsPlayer, player, playerOverPage, screenBack, sidePanel } from './lib/live.svelte';
+  import { desktop } from './lib/desktop';
   import { longpress } from './lib/longpress';
   import { followAddress, panelMoved, setBeside } from './lib/panel.svelte';
   import { PANEL_MS, panelMs, panelSlide, SLIDE_IN } from './lib/panelMotion';
@@ -908,6 +910,9 @@
     return poll();
   });
 
+  // The desktop app started again with --player (the house's "show music"): the player over the page.
+  desktop?.onOpenPlayer?.(playerOverPage);
+
   // Who is signed in (decision 0051): the administrators' parts show for them only. Their own choices (Radio's,
   // Autoplay's) for this page's player while nothing plays (in the app, the app's player keeps its own).
   loadMe();
@@ -976,24 +981,47 @@
   // One section open at a time, and only while one of its links is being chosen (0.18.6; the owner, 2026-12-02: "it is only
   // expanded for the user to make a decision", and the sidebar unfolded "should also keep the library section collapsed and
   // definitely not automatically open it"): a tap on its name opens it (no page change; one of its links goes there), a second
-  // folds it; a pick, a tap or the pointer elsewhere, focus leaving it or another page folds it. Never opened by itself: not the
-  // page's own section, not the sidebar unfolding (decided 2026-10-30 the other way: the page's own stayed open). Folded, the
-  // sidebar unfolds for it (peek). The page's title names the kind shown.
+  // folds it. What folds it besides is decided per trigger (lib/prefs sidebarStaysOpen holds the why of the default): with
+  // the preference off, everything does — a pick, a click elsewhere on the page, the pointer leaving, focus leaving it or
+  // another page. With it on, a pick, the pointer leaving and a page change leave the section open, as the switch promises;
+  // a click elsewhere on the page and focus leaving it still fold it, as a decision made elsewhere on the page counts as one
+  // made about the section too. Never opened by itself: not the page's own section, not the sidebar unfolding (decided
+  // 2026-10-30 the other way: the page's own stayed open). Folded, the sidebar unfolds for it (peek). The page's title names
+  // the kind shown.
   let opened = $state<string | null>(null);
-  const openSection = $derived(opened);
+  /** What shows as open. A section kept by the preference while the sidebar is folded back onto its strip is hidden all
+   *  the same (folded, the styles hide its links), so it does not count as open: its name must not say expanded. */
+  const openSection = $derived(opened && (peek || !navFoldedNow) ? opened : null);
   function sectionTap(e: MouseEvent, id: string) {
     e.preventDefault();
     if (prefs.navFolded && !peek) peek = true;
     opened = opened === id ? null : id;
   }
-  /** Focus left section `id` (a keyboard's Tab out of it): folded, as a tap elsewhere folds it. */
+  /** Focus left section `id` (a keyboard's Tab out of it): folded, as a tap elsewhere folds it — whatever the
+   *  preference says, as a decision made away from the section counts as one made about it too. */
   function sectionLeft(e: FocusEvent, id: string) {
     const to = e.relatedTarget as Node | null;
     if (opened === id && !(to && (e.currentTarget as Element).contains(to))) opened = null;
   }
+  /** The pointer left the sidebar: back onto the strip when folded, which is its own job and stays (peek). The section
+   *  it had open folds unless the person chose that sections stay open — that is what the switch promises; folded, it
+   *  goes all the same, as its links are hidden there (the same rule as a pick's). */
+  function pointerLeft() {
+    peek = false;
+    if (!prefs.sidebarStaysOpen || prefs.navFolded) opened = null;
+  }
+  /** One of a section's links picked: the peeked sidebar goes back onto its strip, and the section folds unless the
+   *  person chose that sections stay open — folded, it goes all the same, as its links are hidden there and its name
+   *  must not say expanded (why off is the default: lib/prefs sidebarStaysOpen). */
+  function subPicked(s: Sub) {
+    peek = false;
+    if (!prefs.sidebarStaysOpen || prefs.navFolded) opened = null;
+    s.pick();
+  }
   // Folded on the tap's click, not its press (the owner, 2026-10-30: a tap below landed elsewhere): folding moves what
   // lies under the finger, and between press and release that sent the click to another link. At the click, what it
-  // hit is already settled.
+  // hit is already settled. This fold stands with the preference on too: a click elsewhere on the page is a decision
+  // made away from the section, not a link of it picked.
   $effect(() => {
     if (opened === null) return;
     const away = (e: MouseEvent) => {
@@ -1018,10 +1046,14 @@
     }, id ? 160 : 0);
     return () => clearTimeout(t);
   });
-  // Gone to (one of its links, or the page changed otherwise): every section folded.
+  // Gone to (one of its links, or the page changed otherwise): every section folded. Kept open when the person chose
+  // that the sections stay open (lib/prefs sidebarStaysOpen), so several of a section's links can be picked in a row;
+  // off, the owner's way (0.18.6, 2026-12-02: a section is only expanded to make a decision), as the default.
   $effect(() => {
     void page;
-    untrack(() => (opened = null));
+    untrack(() => {
+      if (!prefs.sidebarStaysOpen) opened = null;
+    });
   });
   // Apart, at the bottom of the sidebar: Insights beside Health, then Settings.
   // Health is the library's, so its administrators' (decision 0051). In Local mode, Settings only.
@@ -1134,7 +1166,7 @@
     onclickcapture={collapse}
     onclick={stripTap}
     onpointerenter={(e) => prefs.navFolded && navDrag === null && e.pointerType === 'mouse' && (peek = true)}
-    onpointerleave={(e) => e.pointerType === 'mouse' && navDrag === null && ((peek = false), (opened = null))}
+    onpointerleave={(e) => e.pointerType === 'mouse' && navDrag === null && pointerLeft()}
   >
     <aside class="sidebar" class:peek bind:this={sidebarEl}>
       <!-- The mode switcher with a local folder on (decision 0052, mock B); otherwise the mark and the connection line. -->
@@ -1169,7 +1201,7 @@
               {#if openSection === p.id}
                 <div class="subs" role="group" aria-label="{p.label} shows" transition:slide={{ duration: reducedMotion() ? 0 : 150 }}>
                   {#each subs as s (s.id)}
-                    <a class="sub" href={keepViewed(p.id)} aria-current={page === p.id && s.on ? 'true' : undefined} onclick={() => ((peek = false), (opened = null), s.pick())}>{s.label}</a>
+                    <a class="sub" href={keepViewed(p.id)} aria-current={page === p.id && s.on ? 'true' : undefined} onclick={() => subPicked(s)}>{s.label}</a>
                   {/each}
                 </div>
               {/if}
@@ -1382,6 +1414,7 @@
   {/if}
   <Toasts />
   <ManyConfirm />
+  <AddedSheet />
   <BackgroundAsk />
   <IndexAsk />
 <LabelTip />

@@ -690,6 +690,40 @@ pub(super) fn merge_records_in(tx: &Connection, from: i64, into: i64) -> Result<
     Ok(())
 }
 
+/// One edition a placement made joined to the record it was placed for, where `split_joins` says so (P24, K8): its tracks move to
+/// that record (their ids stay, so their files, plays and favourites with them), then it merges in (`merge_records_in`: its
+/// references, lists, credits, covers and placements follow, and its link goes). A search hit the record cannot take is let go of
+/// alone and said in the log (P25); anything else refused leaves it whole. (edition, record) where it joined. In the caller's
+/// transaction.
+fn join_split_in(tx: &Connection, split: i64, of: i64, how: &str) -> Result<Option<(i64, i64)>> {
+    // SE2: the records' tables written here, made as the records.
+    let _records = cratarr_core::db::owned::acting::<cratarr_discography::Mark>();
+    let (Some(split), Some(into)) = (merged_end(tx, split)?, merged_end(tx, of)?) else { return Ok(None) };
+    if split == into {
+        return Ok(None);
+    }
+    let holds: bool = tx
+        .prepare_cached("SELECT EXISTS (SELECT 1 FROM files f JOIN tracks t ON t.id = f.track WHERE t.record = ?1 AND t.retired_at IS NULL AND f.gone_at IS NULL AND f.trashed IS NULL)")?
+        .query_row([into], |r| r.get(0))?;
+    if !cratarr_domain::identity::split_joins(how, holds, !retired(tx, &ids::record(into))?) {
+        return Ok(None);
+    }
+    {
+        // SE2: the catalogue's table written here, made as the catalogue.
+        let _catalogue = cratarr_core::db::owned::acting::<cratarr_catalogue::Mark>();
+        tx.execute("UPDATE tracks SET record = ?2 WHERE record = ?1", params![split, into])?;
+    }
+    tx.execute_batch("SAVEPOINT join_split")?;
+    if let Err(e) = merge_records_in(tx, split, into) {
+        tx.execute_batch("ROLLBACK TO join_split")?;
+        let hits = tx.execute("DELETE FROM \"references\" WHERE subject = ?1 AND how = 'search'", [ids::record(split)])?;
+        tracing::info!(target: "library", split, into, hits, "a download's edition joined without its search hits, which its record cannot take: {e:#}");
+        merge_records_in(tx, split, into)?;
+    }
+    tx.execute_batch("RELEASE join_split")?;
+    Ok(Some((split, into)))
+}
+
 /// SCENARIOS-DC3 MATCH.13 (the owner, 2026-11-22): a record not had and the record had of one MusicBrainz release group are one record,
 /// at once, in the caller's transaction: where `record` is had, every live record not had holding one of its release groups merges
 /// into it (`merge_records_in`: the had record keeps its id, the other's references, lists, credits and placements follow; the user
@@ -2958,6 +2992,49 @@ impl Catalogue {
         })
     }
 
+    /// Of these records, those holding a copy whose every present file lies under a placement made for that record (K7, P45: a
+    /// download placed for a record that had none), merges followed; a record with a copy of its own beside it, or none at all, is
+    /// not one. By the ids asked. Blocking.
+    pub fn only_placed_copies(&self, records: &[i64]) -> Result<std::collections::HashSet<i64>> {
+        // SE2: what was placed and the files are the catalogue's (a record's end the discography's, read by `merged_end`).
+        let _catalogue = cratarr_core::db::owned::acting::<cratarr_catalogue::Mark>();
+        let db = self.reader()?;
+        let placed = placed_in(&db)?;
+        let mut out = std::collections::HashSet::new();
+        for &asked in records {
+            let Some(record) = merged_end(&db, asked)? else { continue };
+            let files: Vec<(i64, String)> = db
+                .prepare_cached(&format!("SELECT f.folder, f.rel FROM files f JOIN tracks t ON t.id = f.track WHERE t.record = ?1 AND t.retired_at IS NULL AND {}", super::PRESENT_F))?
+                .query_map([record], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            if !files.is_empty() && files.iter().all(|f| expected_of(&placed, std::slice::from_ref(f)).is_some_and(|(_, by)| by == record)) {
+                out.insert(asked);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The editions downloads placed for a record with no files were made into, joined to that record (P23-P28, K8): where the
+    /// domain's `split_joins` says so, each in a transaction of its own (`join_split_in`), one that fails left whole and said in the
+    /// log, to be tried at the next start. Run at each start: what joined holds no link any more, so a second run joins nothing.
+    /// (edition, record) each. Blocking.
+    pub fn join_placed_splits(&self) -> Result<Vec<(i64, i64)>> {
+        // SE2: the records' tables read here, made as the records.
+        let _records = cratarr_core::db::owned::acting::<cratarr_discography::Mark>();
+        let links: Vec<(i64, i64, String)> = self.store.write_blocking(|tx| {
+            Ok(tx.prepare("SELECT record, of, how FROM edition_links ORDER BY record")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?)
+        })?;
+        let mut joined = Vec::new();
+        for (split, of, how) in links {
+            match self.store.write_blocking(|tx| join_split_in(tx, split, of, &how)) {
+                Ok(Some(pair)) => joined.push(pair),
+                Ok(None) => {}
+                Err(e) => tracing::warn!(target: "library", split, of, "a download's edition not joined to the record it was placed for: {e:#}"),
+            }
+        }
+        Ok(joined)
+    }
+
     /// What a subject is known by at each source, by source and kind. Blocking.
     pub fn references_of(&self, subject: &str) -> Result<Vec<(Ref, ReferenceRow)>> {
         // SE2: the records' tables read here, made as the records.
@@ -3035,6 +3112,13 @@ impl Catalogue {
     #[cfg(any(test, feature = "test-utils"))]
     pub fn execute_for_tests(&self, sql: &str) {
         self.db().execute_batch(sql).unwrap();
+    }
+
+    /// Tests elsewhere: SE1's fault hook on the catalogue's writer (`Store::fail_write_at_for_tests`): the `n`th write statement
+    /// this thread runs on it from now interrupted, `None` lifting it.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn fail_write_at_for_tests(&self, n: Option<usize>) {
+        self.store.fail_write_at_for_tests(n);
     }
 
     /// Tests elsewhere: a copy of the record in catalogue folder `folder`, a file there behind each of its tracks (`copy-<record>/…`).
@@ -3165,12 +3249,15 @@ impl Catalogue {
         self.tag_for_tests(folder, rel, tags);
     }
 
-    /// A subject's references of `source` found by guessing, confirmed once (0.14's "That's it"): they stay guesses, said to
-    /// be right. How many. Blocking.
+    /// A subject's references of `source` found by guessing, made the hand's (0.14's "That's it", SCENARIOS-RV AC10): sure, as the
+    /// card's Confirm makes one, so the rule that confirms and lets go of search hits never undoes a human's word. `how` alone
+    /// changes: no give-back (RG3) follows. How many. Blocking.
     pub fn confirm_reference(&self, subject: &str, source: &str) -> Result<usize> {
         // SE2: the records' tables written here, made as the records.
         let _discography = cratarr_core::db::owned::acting::<cratarr_discography::Mark>();
-        Ok(self.store.write_blocking(|tx| Ok(tx.execute("UPDATE \"references\" SET confirmed = 1 WHERE subject = ?1 AND source = ?2", params![subject, source])?))?)
+        Ok(self.store.write_blocking(|tx| {
+            Ok(tx.execute("UPDATE \"references\" SET how = 'hand' WHERE subject = ?1 AND source = ?2 AND how = 'search'", params![subject, source])?)
+        })?)
     }
 
     /// 0.14's "Checked by hand": its own facts are the record's reference. Blocking.
@@ -6435,7 +6522,8 @@ mod tests {
         assert!(cat.references_of(&not_had_id).unwrap().is_empty());
         let how = cat.references_of(&had_id).unwrap().into_iter().map(|(r, row)| (r.kind, row.how, row.confirmed)).collect::<Vec<_>>();
         let by = |kind: &str, how: &str, confirmed: bool| (kind.to_string(), how.to_string(), confirmed);
-        assert_eq!(how, [by("album", "search", true), by("release", "files", false), by("release-group", "files", false)], "one group, kept the surer way");
+        // That's it made the page's guess a hand's (AC10): it came along as one.
+        assert_eq!(how, [by("album", "hand", false), by("release", "files", false), by("release-group", "files", false)], "one group, kept the surer way");
         assert_eq!(cat.reference_tracks(had).unwrap(), [("bandcamp".to_string(), list.to_vec())]);
 
         let third = cat.record_for_tests("Tide Tables", 0);

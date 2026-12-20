@@ -271,7 +271,7 @@ fn every_crate_kind_has_its_sheet() {
 fn record_in(folder: FolderId, library: Library, v: &Viewer) -> Record {
     let copy = RecordCopy { folder, library: library.clone(), added: 10, converting: false, arrival: None };
     let facts = [CopyFacts { folder: folder.number(), library, present: 10, paired: 10, went: None }];
-    Record { holding: holding(&facts, Some(10), &v.account, &On::all()), copies: vec![copy], plays: Some(0), preview: false, open_requests: Vec::new() }
+    Record { holding: holding(&facts, Some(10), &v.account, &On::all()), copies: vec![copy], plays: Some(0), preview: false, open_requests: Vec::new(), rights: Vec::new() }
 }
 
 /// CT7's domain half (T-DC1b-5): "Remove from this record" on `genre:Electronic` opened from a record's chip is offered exactly

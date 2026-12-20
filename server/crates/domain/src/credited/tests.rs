@@ -1,6 +1,6 @@
 //! The record's one credit rule's pure rows (DC3a 3a-1), read from `tests/vectors/credit-rule.json` (written from the scenarios):
 //! SCENARIOS-NAMES NAMES.18, NAMES.20, NAMES.22, NAMES.24; SCENARIOS-DC3 F54.1; SCENARIOS-COUPLING COU.10; SCENARIOS-CRED CRED.19,
-//! CRED.25, CRED.27 (q2), (q3).
+//! CRED.25, CRED.27 (q2), (q3); ALIKE.1 (the owner's fold of 2026-12-08).
 
 use serde::Deserialize;
 
@@ -154,6 +154,14 @@ fn check(scenario: &str) {
 fn one_credit_rule_in_order() {
     check("NAMES.20");
     check("COU.10");
+}
+
+/// ALIKE.1 (the owner, 2026-12-08, YIN YIN; reported again 2026-12-20, two chips): an artist every track credits is the album
+/// artist's own where the names fold alike (`alike_key`), never a second artist beside it; the album's spelling kept, with the id
+/// either gives. Red first: compared by `name_key`, which keeps marks, the tracks' "YĪN YĪN" was added after the album's "Yin Yin".
+#[test]
+fn an_artist_every_track_spells_otherwise_is_the_album_artist() {
+    check("ALIKE.1");
 }
 
 /// NAMES.18: a Various Artists record of 2 to 4 artists shows them and is no compilation; 5 or more stays Various Artists, a

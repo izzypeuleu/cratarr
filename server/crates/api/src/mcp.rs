@@ -129,6 +129,14 @@ pub struct CratesArgs {
     pub limit: Option<usize>,
 }
 
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RequestsArgs {
+    /// Only requests in this state, as each one's `state.state` names it (wanted, partly_there, arrived, done, delivered,
+    /// waiting_for_approval…); all where none.
+    #[serde(default)]
+    pub state: Option<String>,
+}
+
 /// A tool's answer: its JSON as text.
 fn answer(v: &impl serde::Serialize) -> Result<CallToolResult, McpError> {
     let text = serde_json::to_string(v).map_err(|e| McpError::internal_error(e.to_string(), None))?;
@@ -288,6 +296,26 @@ impl Cratarr {
         answer(&v)
     }
 
+    #[tool(description = "The account's requests (Wants), newest first, as its Requests page reads them: each one's state, whether \
+        something fetches it now (`fetches`) and the line saying what, or why nothing does (`line`), whether Accept is open for one \
+        that arrived short; and, for an account that answers requests, everyone's waiting for an answer. Optionally one state.")]
+    async fn requests(&self, Parameters(a): Parameters<RequestsArgs>, ctx: RequestContext<RoleServer>) -> Result<CallToolResult, McpError> {
+        // As the key's account (A4): its own requests, and the waiting ones where it may answer them, as the page has it.
+        let acting = cratarr_core::serve::who::Acting::of(&who(&ctx)?);
+        let serve = self.app.served.clone().ok_or_else(|| failed("Cratarr's own library is not open."))?;
+        let account = acting.account().cloned().ok_or_else(|| failed("Requests are an account's own: ask with an account's key."))?;
+        let listing = cratarr_requests::app::requests::list(&self.app, &serve, account.as_str(), &acting).await.map_err(failed)?;
+        let mut v = serde_json::to_value(&listing).map_err(failed)?;
+        if let Some(state) = a.state.as_deref() {
+            for list in ["mine", "waiting"] {
+                if let Some(rows) = v.get_mut(list).and_then(Value::as_array_mut) {
+                    rows.retain(|r| r["state"]["state"].as_str().is_some_and(|s| s.eq_ignore_ascii_case(state)));
+                }
+            }
+        }
+        answer(&v)
+    }
+
     #[tool(description = "The account's crates (saved and built-in), or one crate's tracks by its id.")]
     async fn crates(&self, Parameters(a): Parameters<CratesArgs>, ctx: RequestContext<RoleServer>) -> Result<CallToolResult, McpError> {
         let who = who(&ctx)?;
@@ -318,7 +346,7 @@ impl ServerHandler for Cratarr {
                 "Cratarr's music library, read only. `albums` lists records with their release type and why (type_from: who said \
                  it; type_why: the rule that decided it), what is set by hand, and whether each is classical and why; `album` gives \
                  one with its tracks; `search` finds by words; `classical` reads composers and works; `health` lists problems such \
-                 as missing tracks; `crates` reads the account's crates."
+                 as missing tracks; `crates` reads the account's crates; `requests` reads the account's requests and what fetches them."
                     .to_string(),
             )
     }
@@ -350,7 +378,7 @@ mod tests {
         let tools = Cratarr::tool_router().list_all();
         let mut names: Vec<&str> = tools.iter().map(|t| t.name.as_ref()).collect();
         names.sort_unstable();
-        assert_eq!(names, ["album", "albums", "classical", "crates", "health", "search"]);
+        assert_eq!(names, ["album", "albums", "classical", "crates", "health", "requests", "search"]);
         let albums = tools.iter().find(|t| t.name == "albums").unwrap();
         let schema = serde_json::to_value(&*albums.input_schema).unwrap();
         assert!(schema["properties"]["type"].is_object() && schema["properties"]["classical"].is_object(), "{schema}");

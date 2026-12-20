@@ -5,6 +5,7 @@
 import { getWordsCatalogue, mergeWord, setWordAliases, setWordsKind, type CatalogueKind, type WordAliases, type WordKind, type WordSource, type WordsCatalogue, type WordsOfKind } from './api';
 import { loadFileFacts } from './fileFacts.svelte';
 import { toast } from './toast.svelte';
+import { errorWords } from './said';
 
 export const KIND_NAMES: Record<CatalogueKind, string> = { type: 'Type', year: 'Year', genre: 'Genre', style: 'Style', mood: 'Mood', tag: 'Tags' };
 /** The kinds with sources and spellings of their own (type and year have neither). */
@@ -31,7 +32,7 @@ export const words = $state({ value: null as WordsCatalogue | null, error: null 
 export function readWords() {
   getWordsCatalogue().then(
     (c) => ((words.value = c), (words.error = null)),
-    (e) => (words.error = e instanceof Error ? e.message : 'Unexpected error'),
+    (e) => (words.error = errorWords(e, "The words couldn't be read.")),
   );
 }
 

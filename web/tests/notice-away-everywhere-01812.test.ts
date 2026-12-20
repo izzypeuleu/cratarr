@@ -16,6 +16,7 @@ const KEEPS: [file: string, piece: string, why: string][] = [
   ['lib/sheet/Record.svelte', 'rec.shown?.error', "a record's sheet: keeps its Notice (noticeAway)"],
   ['lib/RecordReferences.svelte', 'text={failed}', "a part of the record's sheet, which keeps its Notice"],
   ['lib/TrackMenu.svelte', 'versionsError', 'a menu: keeps its Notice'],
+  ['lib/TrackMenu.svelte', 'detailsFailed', 'a menu: keeps its Notice'],
   ['lib/QueuesSheet.svelte', 'queues.error', 'a sheet: keeps its Notice'],
   ['lib/PlaylistView.svelte', 'artistShown.gone', 'a tombstone, not a failure'],
   ['lib/PlaylistView.svelte', 'labelShown.shown.gone', 'a tombstone, not a failure'],

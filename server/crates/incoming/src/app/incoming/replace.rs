@@ -14,6 +14,7 @@ use anyhow::Result;
 use serde::Serialize;
 
 use super::{EventId, IncomingService, KeepResult, Located, PLAYDATA_PLAN, PlayData, files_under, queue};
+use cratarr_gate::turn::Turn;
 use cratarr_store::app::error::ToggleError;
 use cratarr_base::app::library::epoch_now;
 use cratarr_store::{incoming::AlbumFile, incoming::ReplacePlan, incoming::ReplaceRefusal};
@@ -663,21 +664,19 @@ impl IncomingService {
     /// with their rows (`finish_from_copy`), its progress a task of its account's (the light rule for 0.17: `app::tasks`); then
     /// applied. Nothing is written into or beside either copy (OQ-A), nothing converted (OQ-B), Lidarr not told. A failure while
     /// copying leaves Music's old files back and forgets the intent; one after the copies stand keeps it, for the pass to finish (T4).
-    #[allow(clippy::await_holding_invalid_type, reason = "the file runs' turn: one file run at a time (0092's one way to change files)")]
+    #[allow(clippy::await_holding_invalid_type, reason = "0092's one turn over the libraries' files: one change at a time by design")]
     pub(super) async fn replacing_from_copy(&self, at: &Located, main: (i64, String), year: Option<&str>, sheet: Option<&ReplaceSheet>, acting: &cratarr_core::serve::who::Acting) -> Result<KeepResult, ToggleError> {
         self.refuse_if_queued(&at.album.id, FolderKey::of_row(main.0))?;
         let _alone = self.alone(&at.album.id, FolderKey::of_row(main.0), &at.album.title, "being replaced")?;
-        // The one lock over the library's files (0092), taken after the one-at-a-time guard, so a second tap at once is told at once
-        // (RY01.13) and none writes beside a file run.
-        let _turn = crate::app::file_runs::turn(&self.journal).await;
+        // The one turn over the libraries' files (0092), taken after the one-at-a-time guard, so a second tap at once is told at
+        // once (RY01.13) and none writes beside a run.
+        let turn = self.turn().await;
         let now = epoch_now();
         let (event, planned, music) = self.event_from_copy(at, main, year, now).await?;
         if sheet.is_some_and(|s| *s != planned) {
             return Err(ToggleError::Refused(format!("Changed since you looked. {} would not be written as its sheet showed: look again.", at.album.title)));
         }
-        if !self.can_write(&music).await {
-            return Err(ToggleError::Refused("Cratarr cannot write in that library".into()));
-        }
+        self.writes_in(&music).await?;
         let c = self.lib.catalogue();
         let Event::AlbumReplacedFromCopy { copies, replaced, to_dir, .. } = &event else { unreachable!() };
         let play = self.play_data_of_copy(to_dir.0, replaced, copies).await;
@@ -698,7 +697,7 @@ impl IncomingService {
             t.step(&doing, 0, Some(files));
         }
         let told = task.as_ref().map(|t| (t.stepper(), doing.clone(), files));
-        let done = self.finish_from_copy(id, &event, playing.is_some(), Some(underway.clone()), told).await;
+        let done = self.finish_from_copy(&turn, id, &event, playing.is_some(), Some(underway.clone()), told).await;
         if let Some(t) = task {
             if done.is_ok() {
                 t.step(&doing, files, Some(files));
@@ -810,13 +809,13 @@ impl IncomingService {
     /// stands written (false). Where the old files cannot be put back, an error is logged and it says written (true), so the intent
     /// stays for the next pass: never Music's album in its trash with no entry. A failure once the copies stand says so too (true).
     /// `held`: the action's mark as under way, kept through its files. The servers hear of the main library's folders alone.
-    pub(super) async fn finish_from_copy(&self, id: EventId, event: &Event, hold_gone: bool, held: Option<super::Underway>, told: Option<(cratarr_runner::Stepper, String, u64)>) -> Result<(), (bool, anyhow::Error)> {
+    pub(super) async fn finish_from_copy(&self, turn: &Turn, id: EventId, event: &Event, hold_gone: bool, held: Option<super::Underway>, told: Option<(cratarr_runner::Stepper, String, u64)>) -> Result<(), (bool, anyhow::Error)> {
         let Event::AlbumReplacedFromCopy { replaced, title, stamps, .. } = event else { return Ok(()) };
         let (before, after) = (|e: anyhow::Error| (false, e), |e: anyhow::Error| (true, e));
         // A library out of use moves nothing: the intent stays for the pass, which forgets it where nothing went.
         let mut out = self.steps(event).ok_or_else(|| after(anyhow::anyhow!("the folders are not in use any more")))?;
         let ins = out.split_off(replaced.len().min(out.len()));
-        let (files, stamps) = (self.files.clone(), stamps.clone());
+        let (files, stamps, t) = (self.files.clone(), stamps.clone(), turn.clone());
         let copied = cratarr_core::run::spawn_blocking(move || -> Result<(Vec<bool>, Vec<Option<(u64, i64)>>), (bool, anyhow::Error)> {
             let _held = held;
             // An old file in the trash under this token already went (a try cut short): a copy may lie at its name by now.
@@ -827,7 +826,7 @@ impl IncomingService {
                     s.step(doing, n as u64, Some(*of));
                 }
             };
-            match files.move_all(&left).and_then(|()| files.copy_all_told(&ins, &count)) {
+            match files.move_all(&t, &left).and_then(|()| files.copy_all_told(&t, &ins, &count)) {
                 Ok(shared) => Ok((shared, ins.iter().map(|s| super::stamp_of(&s.to.0.join(&s.to.1))).collect())),
                 Err(e) => {
                     for (s, was) in ins.iter().zip(&stamps) {
@@ -836,8 +835,8 @@ impl IncomingService {
                             std::fs::remove_file(&to).ok();
                         }
                     }
-                    files.clear_parts(&ins);
-                    match files.move_back(&out) {
+                    files.clear_parts(&t, &ins);
+                    match files.move_back(&t, &out) {
                         Ok(()) => Err(before(e)),
                         Err(back) => Err(after(anyhow::anyhow!("{e:#}; the old files could not be put back: {back:#}"))),
                     }
@@ -869,16 +868,14 @@ impl IncomingService {
     /// copies is there as copied (a later album at its place), or where an old file cannot come back (gone from the trash, or its name
     /// taken since). Files with new names added since stay. Its files move as one plan, all or none (RF9): an Undo cut short is finished
     /// by the next tap or by the pass, what is in the trash under its second counting as done; one that cannot go on puts back what it
-    /// took (`put_back_undo`), so Music never holds neither copy. One Undo of an entry at a time (`undoing`). The own copy is never
-    /// touched. Once.
-    pub(super) async fn undo_from_copy(&self, entry: &Entry, acting: &cratarr_core::serve::who::Acting) -> Result<String, ToggleError> {
+    /// took (`put_back_undo`), so Music never holds neither copy. Held to itself by its caller (`UndoAlone`): one Undo of an entry at
+    /// a time. The own copy is never touched. Once.
+    pub(super) async fn undo_from_copy(&self, turn: &Turn, entry: &Entry, _: &super::UndoAlone, acting: &cratarr_core::serve::who::Acting) -> Result<String, ToggleError> {
         let gone = || ToggleError::Refused("that can no longer be undone".into());
-        let Event::AlbumReplacedFromCopy { source, album_id, title, to_dir, copies, replaced, .. } = &entry.event else { return Err(gone()) };
+        let Event::AlbumReplacedFromCopy { source, title, to_dir, copies, replaced, .. } = &entry.event else { return Err(gone()) };
         if entry.undone {
             return Err(ToggleError::Refused(format!("{title} is already back as it was")));
         }
-        let _undoing = self.undoing(entry.id, title)?;
-        let _alone = self.alone(album_id, FolderKey::of_row(to_dir.0), title, "being undone")?;
         let catalogue = self.lib.catalogue();
         // The copies held on their records while its files move, to its end (RF15, as Replace's Undo holds them).
         let moving = catalogue.copies_moving();
@@ -935,7 +932,7 @@ impl IncomingService {
             // An Undo cut short that cannot go on puts back what it took (RF9).
             Err(why) => {
                 if let Some(stamp) = begun {
-                    self.put_back_undo(entry, stamp).await;
+                    self.put_back_undo(turn, entry, stamp).await;
                 }
                 return Err(ToggleError::Refused(why));
             }
@@ -968,10 +965,10 @@ impl IncomingService {
             .filter(|(_, l)| matches!(l, super::Lies::Done | super::Lies::AsCopied))
             .map(|((rel, _), _)| (rel.clone(), cratarr_gate::trash::token(stamp, rel)))
             .collect();
-        let (r, files, rels, held) = (root.clone(), self.files.clone(), plan.iter().map(|(rel, _)| rel.clone()).collect::<Vec<_>>(), moving.clone());
+        let (r, files, rels, held, t) = (root.clone(), self.files.clone(), plan.iter().map(|(rel, _)| rel.clone()).collect::<Vec<_>>(), moving.clone(), turn.clone());
         let moved = cratarr_core::run::spawn_blocking(move || -> Result<()> {
             let _held = held;
-            files.move_all(&steps)?;
+            files.move_all(&t, &steps)?;
             super::prune_up_to(&r, &rels);
             Ok(())
         })
@@ -979,7 +976,7 @@ impl IncomingService {
         .map_err(|e| anyhow::anyhow!("{e}"))
         .and_then(|done| done);
         if let Err(e) = moved {
-            self.put_back_undo(entry, stamp).await;
+            self.put_back_undo(turn, entry, stamp).await;
             return Err(ToggleError::Refused(format!("{e:#}")));
         }
         let (c, event, kept) = (catalogue.clone(), entry.event.clone(), taken.clone());
@@ -1027,9 +1024,8 @@ impl IncomingService {
             self.lib.save_layout(FolderKey::of_row(main), &t);
         }
         let music = planned.root.clone();
-        if !self.can_write(&at.root).await || !self.can_write(&music).await {
-            return Err(ToggleError::Refused("Cratarr cannot write in both libraries".into()));
-        }
+        self.writes_in(&at.root).await?;
+        self.writes_in(&music).await?;
         // The old copy's cover kept (0.9.5, the owner's choice in the ask; COU.12 (b)): the record's chosen cover in Cratarr's store
         // where no hand picked one, before the old files go to the trash; nothing written into the new copy.
         if keep && let Some(record) = cratarr_library::ids::record_number(album_id) {
@@ -1050,9 +1046,9 @@ impl IncomingService {
 
     /// Replace, its files ready (`converted`: what conversion did just before), of the copy in catalogue folder `into`, the
     /// one that was previewed. `job`: the queued job doing it, told the event's id as soon as it is intended.
-    /// Replace, told on Health's list of changes to files as it goes, as Keep is (`keep_now`): moving, then adding until
-    /// the server has read the album, then done.
-    #[allow(clippy::await_holding_invalid_type, reason = "the file runs' turn: one file run at a time (0092's one way to change files)")]
+    /// In the one turn over the libraries' files (0092): a Replace never moves a file beside a run (`replace_in_turn`, once it
+    /// has it).
+    #[allow(clippy::await_holding_invalid_type, reason = "0092's one turn over the libraries' files: one change at a time by design")]
     pub(super) async fn replace_now(
         &self,
         at: &Located,
@@ -1063,11 +1059,26 @@ impl IncomingService {
         by: Option<&cratarr_domain::ids::AccountId>,
         acting: &cratarr_core::serve::who::Acting,
     ) -> Result<KeepResult, ToggleError> {
+        let turn = self.turn().await;
+        self.replace_in_turn(&turn, at, into, year, converted, job, by, acting).await
+    }
+
+    /// Replace in the turn (`turn`: a conversion's swap hands its own), told on Health's list of changes to files as it goes, as
+    /// Keep is (`keep_in_turn`): moving, then adding until the server has read the album, then done.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn replace_in_turn(
+        &self,
+        turn: &Turn,
+        at: &Located,
+        into: i64,
+        year: Option<&str>,
+        converted: Vec<cratarr_store::journal::Converted>,
+        job: Option<u64>,
+        by: Option<&cratarr_domain::ids::AccountId>,
+        acting: &cratarr_core::serve::who::Acting,
+    ) -> Result<KeepResult, ToggleError> {
         let run = crate::app::file_runs::track(&self.journal, "replace", format!("Replaced: {}", at.album.title));
-        // The one lock over the library's files (0092): a Replace never writes beside a file run.
-        let turn = crate::app::file_runs::turn(&self.journal).await;
-        let done = self.replacing(at, into, year, converted, job, by, acting).await;
-        drop(turn);
+        let done = self.replacing(turn, at, into, year, converted, job, by, acting).await;
         match &done {
             Ok(k) => run.moved(k.undo.clone(), self.read_in(at, into)),
             Err(e) => run.failed(&at.album.id, e.to_string()),
@@ -1076,8 +1087,10 @@ impl IncomingService {
     }
 
     /// Replace's moving.
+    #[allow(clippy::too_many_arguments)]
     async fn replacing(
         &self,
+        turn: &Turn,
         at: &Located,
         into: i64,
         year: Option<&str>,
@@ -1088,9 +1101,8 @@ impl IncomingService {
     ) -> Result<KeepResult, ToggleError> {
         // Nothing put inside or beside the new copy (COU.12, GEN.58): its files go as they arrived.
         let Planned { main, root: music, old_dir, old_files, plan } = self.plan_replace(at, Some(into), year).await?.map_err(refused)?;
-        if !self.can_write(&at.root).await || !self.can_write(&music).await {
-            return Err(ToggleError::Refused("Cratarr cannot write in both libraries".into()));
-        }
+        self.writes_in(&at.root).await?;
+        self.writes_in(&music).await?;
         let c = self.lib.catalogue();
         let now = epoch_now();
         let token = cratarr_gate::trash::token(now, &old_dir);
@@ -1196,10 +1208,10 @@ impl IncomingService {
         let steps = self.steps(&event).ok_or_else(|| ToggleError::Refused("the folders are not in use any more".into()))?;
         // The new copy told to the catalogue as its record's before its files appear (COU.17 (d), COU.7, T-COU-16).
         self.place(at, main, &plan.folder).await;
-        let (files, held) = (self.files.clone(), underway.clone());
+        let (files, held, t) = (self.files.clone(), underway.clone(), turn.clone());
         let moved = cratarr_core::run::spawn_blocking(move || {
             let _held = held;
-            files.move_all(&steps)
+            files.move_all(&t, &steps)
         })
         .await
         .map_err(|e| anyhow::anyhow!("{e}"));
@@ -1240,17 +1252,17 @@ impl IncomingService {
 
     /// Undo a Replace: the new files back into Incoming with their own ids, the old ones back from the trash with
     /// theirs, Lidarr fetching as before.
-    pub(super) async fn undo_replace(&self, entry: &Entry, acting: &cratarr_core::serve::who::Acting) -> Result<String, ToggleError> {
+    pub(super) async fn undo_replace(&self, turn: &Turn, entry: &Entry, acting: &cratarr_core::serve::who::Acting) -> Result<String, ToggleError> {
         let Event::AlbumReplaced { source, album_id, title, from_dir, .. } = &entry.event else { unreachable!() };
         if entry.undone {
             return Err(ToggleError::Refused(format!("{title} is already back in Incoming")));
         }
         let steps = self.undo_steps(&entry.event).ok_or_else(|| ToggleError::Refused("the folders are not in use any more".into()))?;
         let moving = self.lib.catalogue().copies_moving();
-        let (files, held) = (self.files.clone(), moving.clone());
+        let (files, held, t) = (self.files.clone(), moving.clone(), turn.clone());
         cratarr_core::run::spawn_blocking(move || {
             let _held = held;
-            files.move_all(&steps)
+            files.move_all(&t, &steps)
         })
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?
@@ -1337,30 +1349,30 @@ mod tests {
     struct VanishesAfter(usize);
 
     impl cratarr_gate::ports::Files for VanishesAfter {
-        fn trash(&self, folder: &std::path::Path, rel: &str, now_epoch: i64) -> anyhow::Result<String> {
-            cratarr_gate::trash::trash(folder, rel, now_epoch)
+        fn trash(&self, turn: &cratarr_gate::turn::Turn, folder: &std::path::Path, rel: &str, now_epoch: i64) -> anyhow::Result<String> {
+            cratarr_gate::trash::trash(turn, folder, rel, now_epoch)
         }
-        fn restore(&self, folder: &std::path::Path, token: &str) -> anyhow::Result<String> {
-            cratarr_gate::trash::restore(folder, token)
+        fn restore(&self, turn: &cratarr_gate::turn::Turn, folder: &std::path::Path, token: &str) -> anyhow::Result<String> {
+            cratarr_gate::trash::restore(turn, folder, token)
         }
-        fn purge(&self, folder: &std::path::Path, now_epoch: i64, keep_days: u32) -> anyhow::Result<usize> {
-            cratarr_gate::trash::purge(folder, now_epoch, keep_days)
+        fn purge(&self, turn: &cratarr_gate::turn::Turn, folder: &std::path::Path, now_epoch: i64, keep_days: u32) -> anyhow::Result<usize> {
+            cratarr_gate::trash::purge(turn, folder, now_epoch, keep_days)
         }
         fn can_write(&self, _folder: &std::path::Path) -> bool {
             true
         }
-        fn move_all(&self, plan: &[Step]) -> anyhow::Result<()> {
-            cratarr_gate::moves::apply(plan)
+        fn move_all(&self, turn: &cratarr_gate::turn::Turn, plan: &[Step]) -> anyhow::Result<()> {
+            cratarr_gate::moves::apply(turn, plan)
         }
-        fn move_back(&self, plan: &[Step]) -> anyhow::Result<()> {
-            cratarr_gate::moves::revert(plan)
+        fn move_back(&self, turn: &cratarr_gate::turn::Turn, plan: &[Step]) -> anyhow::Result<()> {
+            cratarr_gate::moves::revert(turn, plan)
         }
-        fn clear_parts(&self, plan: &[Step]) {
-            cratarr_gate::moves::clear_parts(plan)
+        fn clear_parts(&self, turn: &cratarr_gate::turn::Turn, plan: &[Step]) {
+            cratarr_gate::moves::clear_parts(turn, plan)
         }
-        fn copy_all(&self, plan: &[Step]) -> anyhow::Result<Vec<bool>> {
+        fn copy_all(&self, turn: &cratarr_gate::turn::Turn, plan: &[Step]) -> anyhow::Result<Vec<bool>> {
             for s in plan.iter().take(self.0) {
-                cratarr_gate::moves::clone_file(&s.from.0.join(&s.from.1), &s.to.0.join(&s.to.1))?;
+                cratarr_gate::moves::clone_file(turn, &s.from.0.join(&s.from.1), &s.to.0.join(&s.to.1))?;
             }
             anyhow::bail!("{} is not there", plan[self.0].from.1)
         }
@@ -1621,7 +1633,7 @@ mod tests {
             .map(|m| Step { from: (roots[m.from.0 as usize].clone(), m.from.1.clone()), to: (roots[m.to.0 as usize].clone(), m.to.1.clone()) })
             .collect();
 
-        cratarr_gate::moves::apply(&steps).unwrap();
+        cratarr_gate::moves::apply(&cratarr_gate::turn::Turn::for_tests(), &steps).unwrap();
         rows_follow(&c, &moves, &replaced, token, false).unwrap();
         rows_follow(&c, &moves, &replaced, token, false).unwrap();
         assert_eq!(c.file_of(cratarr_domain::ids::TrackId::from_raw(old1)), Some((0, "X/01.flac".into())));
@@ -1632,7 +1644,7 @@ mod tests {
         c.walk_all();
         assert_eq!(c.identify().unwrap(), (0, 0), "the rows match the disk: nothing new, nothing moved");
 
-        cratarr_gate::moves::revert(&steps).unwrap();
+        cratarr_gate::moves::revert(&cratarr_gate::turn::Turn::for_tests(), &steps).unwrap();
         rows_follow(&c, &moves, &replaced, token, true).unwrap();
         rows_follow(&c, &moves, &replaced, token, true).unwrap();
         assert_eq!(c.file_of(cratarr_domain::ids::TrackId::from_raw(old1)), Some((0, "X/01.mp3".into())));

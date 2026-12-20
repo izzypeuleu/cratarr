@@ -19,6 +19,14 @@ pub struct Proposal {
     pub failed: Vec<RunFailed>,
 }
 
+/// A change a writer makes itself (a track added to its record), planned before anything changes: its proposal, its files as they
+/// will be written, kept as a run before the first of them changes (decision 0092: "in before its first file"); then `write`, the
+/// change itself, under the same turn.
+pub struct Planned {
+    pub proposal: Proposal,
+    pub write: Box<dyn FnOnce(&cratarr_gate::turn::Turn) -> anyhow::Result<()> + Send>,
+}
+
 /// A field's values as compared: each item split where several are kept in one (ID3v2's NUL, a "; "), trimmed, a
 /// byte-order mark left off, in lower case, in order; a number as its number ("03" is 3, "3/12" is 3).
 pub fn flat(values: &[String]) -> Vec<String> {

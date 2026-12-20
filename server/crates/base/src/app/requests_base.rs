@@ -73,6 +73,18 @@ pub struct View {
     pub state: RequestState,
     pub album_state: Album,
     pub hand_over_again: bool,
+    /// Whether something fetches its record now (0.19.9, SCENARIOS DW2): Lidarr took it, or Soulseek searches for it, each while on.
+    /// Where nothing does, the page shows what went wrong (the red mark, Retry); never while something fetches (N28).
+    pub fetches: bool,
+    /// The line a user sees of its hand-over (DW3): what fetches, or why nothing does; the page shows it as given, never reads it.
+    pub line: String,
+    /// Whether "Ask Lidarr again" is open for it (DW13'' (b)): wanted, Lidarr on, and Lidarr didn't take it (didn't know it, was
+    /// away, refused it); quiet, Soulseek searching on.
+    pub ask_lidarr_again: bool,
+    /// Whether Accept is open for it (0.19.9, K7, the owner 12-20: in its asker's Requests view too): it arrived short (its copies
+    /// all placed for it, some of its tracks there, not all: its state's `has` of `of`). Its asker or an administrator reads it;
+    /// the POST decides again (`may_accept`).
+    pub accept: bool,
 }
 
 /// A request's state, the one every view reads (W5, G1): its status as kept first (waiting for approval, declined, cancelled,

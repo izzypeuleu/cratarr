@@ -181,6 +181,9 @@ order_keys! {
         Quality = "quality",
         Tracks = "tracks",
         Length = "length",
+        // The Library's while words are typed (`Place::searched`): the one rank search scores records by. A plain comment: the
+        // macro takes no attributes, and a doc comment is one.
+        BestMatch = "bestMatch",
     }
 }
 
@@ -366,6 +369,10 @@ pub struct Place {
     pub own: Option<Order>,
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     pub offers: &'static [OrderKey],
+    /// The order offered, and opened on, while words are typed (the owner: Best match, the Library's records only); none where
+    /// the place has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub searched: Option<Order>,
 }
 
 /// The device's own switch: what it holds (lib/listFilter's `here`).
@@ -528,16 +535,16 @@ pub const KINDS: [Kind; 7] = [
 ];
 
 const fn at(place: &'static str, kind: &'static str) -> Place {
-    Place { place, kind, own: None, offers: &[] }
+    Place { place, kind, own: None, offers: &[], searched: None }
 }
 
 const fn own(place: &'static str, kind: &'static str, own: Order) -> Place {
-    Place { place, kind, own: Some(own), offers: &[] }
+    Place { place, kind, own: Some(own), offers: &[], searched: None }
 }
 
 /// The places a list is seen in (UG1's, T-DC1b-32: a filter is kept per place), each with its kind and the order of its own.
 pub const PLACES: [Place; 15] = [
-    at("library", "record"),
+    Place { searched: Some(up(OrderKey::Record(RecordOrderKey::BestMatch), "Best match")), ..at("library", "record") },
     at("artist_records", "record"),
     at("label", "record"),
     at("downloads", "record"),

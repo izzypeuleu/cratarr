@@ -973,6 +973,23 @@ mod tests {
         std::fs::remove_dir_all(&d).ok();
     }
 
+    /// Decision 0101: a catalogue's track ids are its own for life, its generation saying which. One whose readers fail at its
+    /// open (a page locked past their wait, a WAL being recovered) is the same catalogue, never taken for one made afresh: a new
+    /// generation would be every id it gave lost.
+    #[test]
+    fn a_read_refused_at_the_open_keeps_the_generation() {
+        let d = std::env::temp_dir().join(format!("cratarr-generation-read-{}", std::process::id()));
+        std::fs::remove_dir_all(&d).ok();
+        std::fs::create_dir_all(&d).unwrap();
+        let file = d.join("catalogue.sqlite");
+        let first = Catalogue::open_as_is(Some(&file)).unwrap().generation();
+        cratarr_core::db::store::refuse_reads_for_tests(true);
+        let again = Catalogue::open_as_is(Some(&file));
+        cratarr_core::db::store::refuse_reads_for_tests(false);
+        assert_eq!(again.unwrap().generation(), first, "the same catalogue, its readers refused at the open");
+        std::fs::remove_dir_all(&d).ok();
+    }
+
     #[test]
     fn analyses_kept_whole_move_their_shape_apart_once_and_read_the_same() {
         let d = music();
@@ -1291,7 +1308,7 @@ mod tests {
         let cat = Catalogue::open(Some(&file), vec![d.clone()]).unwrap();
         let due: Vec<String> = cat.db().prepare("SELECT rel FROM tags_due ORDER BY rel").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
         assert_eq!(due, ["a.mp3", "d.mp3"]);
-        assert_eq!(cat.meta("reader").as_deref(), Some("12"));
+        assert_eq!(cat.meta("reader").as_deref(), Some(cratarr_catalogue::tags::READER_VERSION.to_string().as_str()));
         drop(cat);
         std::fs::remove_dir_all(&d).ok();
     }
@@ -1320,6 +1337,36 @@ mod tests {
                 cat.db().execute("INSERT INTO tags (folder, rel, n, raw, name, value) VALUES (0, ?1, ?2, ?3, ?4, ?5)", params![rel, n as i64, raw, name, value]).unwrap();
             }
             cat.set_meta("reader", "11");
+        }
+        let cat = Catalogue::open(Some(&file), vec![d.clone()]).unwrap();
+        let due: Vec<String> = cat.db().prepare("SELECT rel FROM tags_due ORDER BY rel").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        assert_eq!(due, ["a.flac"]);
+        drop(cat);
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// Issue #4 (SF3): reader 13 reads again the files whose kept tags give an artist field a name in sort form beside the plain
+    /// one ("Beatles, The" and "The Beatles"), so their credit is worked out again as one artist; two artists under one field owe
+    /// nothing. Red first.
+    #[test]
+    fn reader_13_rereads_the_files_one_artist_field_names_in_sort_form() {
+        let d = music();
+        let file = d.join("catalogue.sqlite");
+        {
+            let cat = Catalogue::open(Some(&file), vec![d.clone()]).unwrap();
+            for rel in ["a.flac", "b.flac"] {
+                cat.db().execute("INSERT INTO files (folder, rel, size, mtime, state, format) VALUES (0, ?1, 1, 1, ?2, 'FLAC')", params![rel, READ]).unwrap();
+            }
+            let tags = [
+                ("a.flac", "ARTIST", "artist", "Beatles, The"),
+                ("a.flac", "ARTIST", "artist", "The Beatles"),
+                ("b.flac", "ARTIST", "artist", "Bach, Johann Sebastian"),
+                ("b.flac", "ARTIST", "artist", "Glenn Gould"),
+            ];
+            for (n, (rel, raw, name, value)) in tags.into_iter().enumerate() {
+                cat.db().execute("INSERT INTO tags (folder, rel, n, raw, name, value) VALUES (0, ?1, ?2, ?3, ?4, ?5)", params![rel, n as i64, raw, name, value]).unwrap();
+            }
+            cat.set_meta("reader", "12");
         }
         let cat = Catalogue::open(Some(&file), vec![d.clone()]).unwrap();
         let due: Vec<String> = cat.db().prepare("SELECT rel FROM tags_due ORDER BY rel").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
@@ -2395,6 +2442,39 @@ mod tests {
         let born = |t: i64| cat.db().query_row("SELECT born FROM tracks WHERE id = ?1", [t], |r| r.get::<_, i64>(0)).unwrap();
         assert_eq!(born(ids[0]), born(1), "as old as the file: it is no new music");
         assert_eq!(cat.assign_records(&[left, grown]).unwrap(), 0, "settled");
+    }
+
+    /// MTC-8: a record two untagged folders were glued into parts once each folder is an album of its own: the folder with more
+    /// tracks keeps the record and its id, the other is a record with the next number never used, and every track keeps its
+    /// id, so what names a track (plays, hearts, playlist lines) follows it. Red first: as one record's two copies.
+    #[test]
+    fn a_record_glued_from_two_folders_parts_and_the_larger_keeps_it() {
+        let cat = tracks(5);
+        let files = |a: &mut AlbumCopy, rels: &[&str]| {
+            a.files = rels.iter().map(|r| (0, r.to_string())).collect();
+        };
+        let all = [(1, "Intro", 69_000), (2, "Scene", 200_000), (3, "Danseuses", 218_000), (4, "Voiles", 240_000), (5, "Brouillards", 180_000)];
+        let mut glued = copy(None, "[Unknown Artist]", "[Unknown Album]", &all);
+        let rels = ["Lagero/01.mp3", "Lagero/02.mp3", "Debussy/CD 1/01.flac", "Debussy/CD 1/02.flac", "Debussy/CD 2/01.flac"];
+        files(&mut glued, &rels);
+        for (rel, t) in rels.iter().zip(1..) {
+            file_of_track(&cat, rel, t);
+        }
+        cat.assign_records(std::slice::from_ref(&glued)).unwrap();
+        let record = record_of(&cat, 1).unwrap();
+        assert!((1..=5).all(|t| record_of(&cat, t) == Some(record)), "glued: one record");
+        let moved = cat.moved_tracks().unwrap();
+        let mut lagero = copy(None, "[Unknown Artist]", "[Unknown Album]", &all[..2]);
+        files(&mut lagero, &rels[..2]);
+        let mut debussy = copy(None, "[Unknown Artist]", "[Unknown Album]", &all[2..]);
+        files(&mut debussy, &rels[2..]);
+        cat.assign_records(&[lagero.clone(), debussy.clone()]).unwrap();
+        assert!((3..=5).all(|t| record_of(&cat, t) == Some(record)), "the folder with more tracks keeps the record");
+        let other = record_of(&cat, 1).unwrap();
+        assert!(other > record && record_of(&cat, 2) == Some(other), "the other a record of its own, a number never used");
+        assert!((1..=5).all(|t| cat.files_of(cratarr_domain::ids::TrackId::from_raw(t)).len() == 1), "every track on its own file");
+        assert_eq!(cat.moved_tracks().unwrap(), moved, "no track moved: each keeps its id");
+        assert_eq!(cat.assign_records(&[lagero, debussy]).unwrap(), 0, "settled");
     }
 
     /// On an equal count the first album keeps it, as built, and only what the other shares with it lets go.

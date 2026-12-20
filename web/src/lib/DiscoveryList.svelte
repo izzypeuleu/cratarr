@@ -19,6 +19,8 @@
   import { missingKey, missingLine, missingOpenable } from './missingRows';
   import { openNotHad } from './albums.svelte';
   import { withUndo } from './undo.svelte';
+  import { errorWords } from './said';
+  import { shownLine } from './pageLog';
 
   let { kind }: { kind: 'missing' | 'excluded' } = $props();
 
@@ -27,7 +29,7 @@
   let error = $state<string | null>(null);
   function load() {
     error = null;
-    const fail = (e: unknown) => (error = e instanceof Error ? e.message : 'It could not be read');
+    const fail = (e: unknown) => (error = errorWords(e, 'It could not be read'));
     if (kind === 'missing') getDiscoverMissing().then((r) => (missing = r), fail);
     else getDiscoverExcluded().then((r) => (excluded = r), fail);
   }
@@ -67,7 +69,7 @@
 </script>
 
 {#if error}
-  <p class="note" role="alert">{error}</p>
+  <p class="note" role="alert" {@attach shownLine(error, 'DiscoveryList')}>{error}</p>
 {:else if kind === 'missing'}
   {#if !missing}
     <PageLoading />

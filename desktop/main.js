@@ -3,8 +3,8 @@
 // does in a browser. What the shell adds to an installed page:
 // - it carries its own copy of the page (decision 0085, step 1; page.js), answered on the server's address in place of
 //   the server's, so it opens at once and with the server out of reach, a blank window never;
-// - it can start at login and keeps running when its window is closed (in the tray), so the computer stays one of
-//   Cratarr's players;
+// - it can start at login and keeps running when its window is closed (in the tray, where the desktop shows one:
+//   tray.js), so the computer stays one of Cratarr's players;
 // - it plays without a first click, and a hidden window keeps its timers (its reports, the next track);
 // - it works with any server, the local http address too: that origin is treated as secure, so the page's service
 //   worker, and with it Downloads, work there as on https.
@@ -15,13 +15,18 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { Readable, Writable } = require('node:stream');
+const { guard, isSetup, sameOrigin: onOrigin } = require('./guard');
 const { buildOf, healthOf, ownPage } = require('./page');
+const { openPlayer, wantsPlayer } = require('./player');
+const { closeTo } = require('./tray');
 const { WEB_PREFERENCES } = require('./window');
 
 /** The shell's own settings: the server, the window's place. */
 const SETTINGS = path.join(app.getPath('userData'), 'settings.json');
 const ICON = path.join(__dirname, 'icons', 'icon-512.png');
 const BACKGROUND = '#0f1115';
+/** A popup of Cratarr's own (a link opened with target=_blank): a window as the app's. */
+const POPUP = { autoHideMenuBar: true, backgroundColor: BACKGROUND, icon: ICON };
 /** Started at login: no window shown, but the page loads, so the computer is a player at once. */
 const HIDDEN = process.argv.includes('--hidden');
 /** Linux has no login items in Electron: an XDG autostart entry starts it. */
@@ -100,13 +105,7 @@ function quitNow() {
   app.quit();
 }
 
-const sameOrigin = (url) => {
-  try {
-    return !!origin && new URL(url).origin === origin;
-  } catch {
-    return false;
-  }
-};
+const sameOrigin = (url) => onOrigin(url, origin);
 
 /** A request of the page's, sent on as it came (its body as it comes; the session's cookies to Cratarr alone, none to
  *  another site), the answer streamed back. A redirect is handed back as one, so the page follows it itself and its
@@ -182,11 +181,6 @@ async function hearPage() {
   } catch {
     /* out of reach: the last told stands */
   }
-}
-
-/** Another site's link opens in the computer's browser, never in Cratarr's window. */
-function openOutside(url) {
-  if (/^(https?|mailto):/i.test(url)) shell.openExternal(url);
 }
 
 function show() {
@@ -286,28 +280,16 @@ function createWindow() {
   win.once('ready-to-show', () => {
     if (!HIDDEN) win.show();
   });
-  win.on('close', (event) => {
-    // Closed, it keeps playing and stays a player, in the tray; Quit (there, in the menu, a signal) ends it.
-    if (!quitting && tray) {
-      event.preventDefault();
-      try {
-        writeSettings({ bounds: win.getNormalBounds() });
-      } catch {
-        /* kept the next time */
-      }
-      win.hide();
-    }
-  });
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (sameOrigin(url)) return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, backgroundColor: BACKGROUND, icon: ICON } };
-    openOutside(url);
-    return { action: 'deny' };
-  });
-  win.webContents.on('will-navigate', (event, url) => {
-    if (sameOrigin(url) || url.startsWith('file:')) return;
-    event.preventDefault();
-    openOutside(url);
-  });
+  // Closed, it keeps playing and stays a player, in the tray where the desktop shows one; where none does, it ends
+  // (tray.js). Quit (in the tray, in the menu, a signal) ends it.
+  win.on('close', (event) =>
+    closeTo(event, {
+      quitting: () => quitting,
+      keep: () => writeSettings({ bounds: win.getNormalBounds() }),
+      hide: () => win && !win.isDestroyed() && win.hide(),
+      quit: quitNow,
+    }),
+  );
   // The server out of reach (the NAS restarting, the network down): tried again, sooner at first.
   let retry = 5_000;
   win.webContents.on('did-fail-load', (_event, code, _description, url, mainFrame) => {
@@ -329,7 +311,7 @@ function createWindow() {
 }
 
 // The setup page's two questions; only it may ask them.
-const fromSetup = (event) => event.senderFrame?.url.startsWith('file:') ?? false;
+const fromSetup = (event) => isSetup(event.senderFrame?.url);
 ipcMain.handle('server', (event) => (fromSetup(event) ? (origin ?? settings.server ?? null) : null));
 ipcMain.handle('connect', async (event, address) => {
   if (!fromSetup(event)) return false;
@@ -353,7 +335,14 @@ ipcMain.handle('connect', async (event, address) => {
 });
 
 if (first) {
-  app.on('second-instance', show);
+  // Every page the app shows keeps to guard.js's rule, a popup of Cratarr's own too (its preload, with the computer's
+  // name, would go wherever its links went): another site's link opens in the computer's browser, never in the app.
+  app.on('web-contents-created', (_event, contents) => guard(contents, { origin, outside: (url) => shell.openExternal(url), popup: POPUP }));
+  // Started again: the window shown; with --player (the house's "show music"), the full player over the page too.
+  app.on('second-instance', (_event, argv) => {
+    show();
+    if (wantsPlayer(argv)) openPlayer(win?.webContents);
+  });
   // Every quit, the system's too (a log-out, an updater), with the same bound on how long it may take.
   app.on('before-quit', beginQuit);
   // A signal (the package's after-install, a log-out, `kill`): a quit like the tray's, never a close that goes to the
@@ -379,7 +368,9 @@ if (first) {
     tray.on('click', show);
     menus();
     createWindow();
+    // A first start with --player: the full player once the page has loaded.
+    if (wantsPlayer(process.argv)) openPlayer(win.webContents);
   });
-  // Without a tray (a desktop that has none), closing the window ends it.
+  // Every window gone (a close is let through only while the app quits: tray.js), nothing is left to keep it: it ends.
   app.on('window-all-closed', () => app.quit());
 }

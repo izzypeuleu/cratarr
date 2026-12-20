@@ -110,11 +110,20 @@ pub extern "C" fn queue_most() -> u32 {
     crate::QUEUE_MOST as u32
 }
 
-/// Where a track tapped in the queue plays ([`crate::jump_place`]): `current` the playing track's place, below 0 when none.
+/// Whether a counted play scrobbles ([`crate::scrobble::scrobbles`]): heard and length in milliseconds, below 0 where not known; 1 or 0.
 #[cfg(feature = "wasm-brake")]
 #[unsafe(no_mangle)]
-pub extern "C" fn jump_place(current: i32, target: u32, len: u32) -> u32 {
-    crate::jump_place(usize::try_from(current).ok(), target as usize, len as usize) as u32
+pub extern "C" fn scrobbles(heard_ms: i64, length_ms: i64) -> u32 {
+    let secs = |ms: i64| (ms >= 0).then(|| ms as f64 / 1000.0);
+    u32::from(crate::scrobble::scrobbles(secs(heard_ms), secs(length_ms)))
+}
+
+/// Where a track tapped in the queue plays ([`crate::jump_place`]): `current` the playing track's place, below 0 when none.
+/// Below 0 for a played one, or any in a queue that ended: it plays again as a new entry (SCENARIOS-PB PB.14).
+#[cfg(feature = "wasm-brake")]
+#[unsafe(no_mangle)]
+pub extern "C" fn jump_place(current: i32, target: u32, len: u32) -> i32 {
+    crate::jump_place(usize::try_from(current).ok(), target as usize, len as usize).map_or(-1, |to| to as i32)
 }
 
 /// The lanes the page wrote at `ptr`, one byte each.
@@ -129,6 +138,7 @@ fn lanes_of(ptr: *const u8, len: usize) -> Vec<crate::Lane> {
             1 => Lane::Next,
             2 => Lane::Radio,
             3 => Lane::Autoplay,
+            5 => Lane::Last,
             _ => Lane::Other,
         })
         .collect()
@@ -142,14 +152,56 @@ fn lanes_of(ptr: *const u8, len: usize) -> Vec<crate::Lane> {
 #[cfg(feature = "wasm-brake")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn play_now(ptr: *const u8, len: usize, current: i32, added: u32, start: u32, most: u32) -> *mut u8 {
+    answer_of(&crate::play_now(&lanes_of(ptr, len), usize::try_from(current).ok(), added as usize, start as usize, most as usize))
+}
+
+/// The queue a row's tap makes of a track already in it ([`crate::play_queued`], SCENARIOS-PB PB.11): `matches` its places,
+/// little-endian u32s at `at` (`count` of them, in room from `queue_alloc`). Its answer as `play_now`'s; null when the rule
+/// leaves it to `play_now` (nothing playing, not queued).
+///
+/// # Safety
+/// `ptr` and `len` room from `queue_alloc`, its bytes written (or `len` 0); `at` room for `count` u32s, written (or `count` 0).
+#[cfg(feature = "wasm-brake")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn play_queued(ptr: *const u8, len: usize, current: i32, at: *const u8, count: usize, most: u32) -> *mut u8 {
+    let bytes = if at.is_null() || count == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(at, 4 * count) } };
+    let matches: Vec<usize> = bytes.chunks_exact(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize).collect();
+    crate::play_queued(&lanes_of(ptr, len), usize::try_from(current).ok(), &matches, most as usize).map_or(core::ptr::null_mut(), |made| answer_of(&made))
+}
+
+/// The queue a Play makes in place of the one playing ([`crate::play_replace`], SCENARIOS-PB): `keep` 1 keeps the tracks
+/// added by hand still to come, 0 clears them. Its answer as `play_now`'s.
+///
+/// # Safety
+/// `ptr` and `len` room from `queue_alloc`, its bytes written (or `len` 0).
+#[cfg(feature = "wasm-brake")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn play_replace(ptr: *const u8, len: usize, current: i32, added: u32, start: u32, keep: u32, most: u32) -> *mut u8 {
+    let lanes = lanes_of(ptr, len);
+    answer_of(&crate::play_replace(&lanes, usize::try_from(current).ok(), added as usize, start as usize, keep != 0, most as usize))
+}
+
+/// How many tracks added by hand a Play's sheet asks about ([`crate::added_waiting`]): `current` below 0 when none plays.
+///
+/// # Safety
+/// `ptr` and `len` room from `queue_alloc`, its bytes written (or `len` 0).
+#[cfg(feature = "wasm-brake")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn added_waiting(ptr: *const u8, len: usize, current: i32) -> u32 {
+    crate::added_waiting(&lanes_of(ptr, len), usize::try_from(current).ok()) as u32
+}
+
+/// A queue made, as room the page frees: the count, the place that starts, each track's place before and its lane's byte.
+#[cfg(feature = "wasm-brake")]
+fn answer_of(made: &crate::PlayNow) -> *mut u8 {
     use crate::Lane;
-    let made = crate::play_now(&lanes_of(ptr, len), usize::try_from(current).ok(), added as usize, start as usize, most as usize);
     let byte = |l: Lane| match l {
         Lane::Own => 0u32,
         Lane::Next => 1,
         Lane::Radio => 2,
         Lane::Autoplay => 3,
         Lane::Other => 4,
+        Lane::Last => 5,
     };
     let words = [made.order.len() as u32, made.at as u32].into_iter().chain(made.order.iter().flat_map(|p| [p.from as u32, byte(p.lane)]));
     let bytes: Vec<u8> = words.flat_map(u32::to_le_bytes).collect();
@@ -255,6 +307,16 @@ mod matcher_exports {
         out.extend_from_slice(&(body.len() as u32).to_le_bytes());
         out.extend_from_slice(body.as_bytes());
         Box::into_raw(out.into_boxed_slice()) as *mut u8
+    }
+
+    /// A record's score for the page's Best match (`json::rank_of`: the one rank search scores library records by), `{text, words}`
+    /// as UTF-8 JSON in; -1 for JSON not of that shape (every rank is 0 or more).
+    ///
+    /// # Safety
+    /// `ptr` holds `len` bytes.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn matcher_rank(ptr: *const u8, len: usize) -> f32 {
+        json::rank_of(unsafe { input(ptr, len) }).unwrap_or(-1.0)
     }
 
     /// Lets an index go.

@@ -259,6 +259,10 @@ pub struct AlbumMore {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(any(test, feature = "test-utils"), ts(optional))]
     pub release_group: Option<String>,
+    /// A record not had (C54): said with its rows, so its page never takes them for files gone before its head comes (0.19.9).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(any(test, feature = "test-utils"), ts(as = "Option<bool>", optional))]
+    pub not_had: bool,
     /// Its list is being read (C54): none kept yet, so its rows come when the page asks again.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(any(test, feature = "test-utils"), ts(as = "Option<bool>", optional))]
@@ -440,23 +444,34 @@ fn record_page(cat: &cratarr_store::catalogue::Catalogue, record: i64, at: i64) 
     let kept = cat.reference_tracks(q.row.id)?;
     // The list and its source (F7: About marks it as giving the tracks).
     let list = shown_list(q.row.counting.as_deref(), &kept);
+    // Its Bandcamp page, where it is shown (CN4, G1), and the row each of its tracks plays (0.19.9, the owner: the tracklist queues the
+    // Bandcamp tracks whichever source lists them): a row the page has plays the page's track, as its album view's does.
+    let page = cratarr_outside::bandcamp::shown(cat, q.bandcamp.clone());
+    let bandcamp_list = kept.iter().find(|(s, l)| s == cratarr_store::bandcamp_ids::SOURCE && !l.is_empty()).map(|(_, l)| l.as_slice()).unwrap_or_default();
+    let places = match (&page, list) {
+        (Some(_), Some((source, l))) => cratarr_domain::preview::bandcamp_places(source == cratarr_store::bandcamp_ids::SOURCE, l, bandcamp_list),
+        _ => Vec::new(),
+    };
     let rows: Vec<cratarr_served::serve::playlists_row::PlaylistRow> = list
         .map(|(_, l)| l)
         .into_iter()
         .flatten()
-        .map(|t| cratarr_served::serve::playlists_row::PlaylistRow {
+        .enumerate()
+        .map(|(i, t)| (t, places.get(i).copied().flatten().zip(page.as_deref()).map(|(n, page)| cratarr_outside::bandcamp::track_id(page, n))))
+        .map(|(t, plays)| cratarr_served::serve::playlists_row::PlaylistRow {
             picture: None,
             artists: Vec::new(),
             entry: format!("{album}/{}.{}", t.disc, t.position),
             file: t.title.clone(),
-            id: None,
+            source: plays.as_ref().map(|_| cratarr_store::bandcamp_ids::SOURCE.to_string()),
+            id: plays.clone(),
             name: Some(t.title.clone()),
             album: Some(q.row.title.clone()),
             duration_secs: t.length_ms.map(|ms| ms as f64 / 1000.0),
             disc: Some(t.disc),
             track: Some(t.position),
             album_id: Some(album.clone()),
-            missing: true,
+            missing: plays.is_none(),
             // Its kept kind (GOTO.S2: the kind its card and label row show).
             album_type: q.row.kind.clone(),
             ..Default::default()
@@ -488,12 +503,13 @@ fn record_page(cat: &cratarr_store::catalogue::Catalogue, record: i64, at: i64) 
             released: row.released,
             record: Some(album),
             release_group: q.groups.into_iter().next(),
+            not_had: true,
             looking,
             no_list,
             labels,
             artists,
             cover,
-            bandcamp: cratarr_outside::bandcamp::shown(cat, q.bandcamp),
+            bandcamp: page,
             ..AlbumMore::default()
         },
     }))))
@@ -1573,7 +1589,7 @@ mod tests {
         let journal = Arc::new(cratarr_store::journal::Journal::open(None).unwrap());
         let state = cratarr_store::sync_state::SyncState::open(None).unwrap();
         let sync = Arc::new(cratarr_base::app::sync::SyncService::new(lib.clone(), state, journal.clone()));
-        let playing = PlayingService::new(lib.clone(), Arc::new(PlaylistService::new(lib, sync, journal, None)));
+        let playing = PlayingService::new(lib.clone(), Arc::new(PlaylistService::for_tests(lib, sync, journal, None)));
         assert!(playing.hear(&play(cratarr_store::bandcamp_ids::SOURCE, &cratarr_outside::bandcamp::track_id("https://a.bandcamp.com/album/b", 1)), &cratarr_core::serve::who::Acting::Cratarr).await.is_ok(), "a preview");
         assert!(playing.hear(&play("old", "3d5336410f0c2dbfca17dd0dbc334d23"), &cratarr_core::serve::who::Acting::Cratarr).await.is_ok(), "a server switched off");
         assert!(playing.hear(&play("gone", "3d5336410f0c2dbfca17dd0dbc334d23"), &cratarr_core::serve::who::Acting::Cratarr).await.is_ok(), "a server removed");
@@ -1622,6 +1638,18 @@ mod tests {
         RefTrack { side: None, disc: 1, position, title: title.into(), length_ms: Some(200_000), recording: None }
     }
 
+    /// A record not had says so in its own answer (0.19.9, the owner: "Missing file" showed on each row until its head came): the
+    /// rows and the fact arrive together. Any other album's view leaves it out.
+    #[test]
+    fn a_record_not_had_says_so_with_its_rows() {
+        let cat = Catalogue::open(None, Vec::new()).unwrap();
+        let record = cat.record_for_tests("Night Walks", 0);
+        cat.set_reference_tracks(record, "discogs", &[track(1, "Lamplight")]).unwrap();
+        let v = serde_json::to_value(page(&cat, record)).unwrap();
+        assert_eq!(v["not_had"], serde_json::json!(true), "with its rows");
+        assert_eq!(serde_json::to_value(AlbumMore::default()).unwrap().get("not_had"), None, "a view of an album had leaves it out");
+    }
+
     /// C54: a record not had is a page from the catalogue: its names, year and date; its rows its counting list's (Bandcamp's here,
     /// though Discogs' comes first in the order), none of them playable; its labels; its cover's address. With no list kept it has
     /// no rows yet, and asks for one where a reference may give it; its cover is then its Bandcamp page's, and its page is kept for
@@ -1663,6 +1691,33 @@ mod tests {
         cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::BANDCAMP, was);
         assert_eq!((v.more.bandcamp.as_deref(), v.more.labels.len()), (Some(at), 0));
         assert_eq!(hidden, None, "G1: Bandcamp switched off, no preview offered");
+    }
+
+    /// 0.19.9 (the owner, 2026-12-20: "When Discogs is the tracklist provider, the tracklist cannot be used to queue the Bandcamp
+    /// tracks"): a record not had whose Bandcamp page has a row's track plays it from the page, whichever list it shows; a row the page
+    /// has not stays unplayable. With Bandcamp switched off, no row plays.
+    #[test]
+    fn a_record_not_had_plays_the_rows_its_bandcamp_page_has() {
+        let _one = cratarr_store::app::switches::TEST_STATE.blocking_write();
+        let was = cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::BANDCAMP, true);
+        let cat = Catalogue::open(None, Vec::new()).unwrap();
+        let record = cat.record_for_tests("Vapour Lanes", 0);
+        let at = "https://kitetheory.bandcamp.com/album/vapour-lanes";
+        assert!(cat.set_reference(&ids::record(record), &Ref::new("bandcamp", "album", at), "link").unwrap());
+        cat.set_reference_tracks(record, "discogs", &[track(1, "Lamplight"), track(2, "Morning"), track(3, "Coda")]).unwrap();
+        cat.set_reference_tracks(record, "bandcamp", &[track(1, "Morning"), track(2, "Lamplight")]).unwrap();
+        let v = page(&cat, record);
+        let rows: Vec<(Option<&str>, Option<String>, Option<&str>, bool)> = v.rows.iter().map(|r| (r.name.as_deref(), r.id.clone(), r.source.as_deref(), r.missing)).collect();
+        let bc = |n| Some(cratarr_outside::bandcamp::track_id(at, n));
+        assert_eq!(
+            rows,
+            [(Some("Lamplight"), bc(2), Some("bandcamp"), false), (Some("Morning"), bc(1), Some("bandcamp"), false), (Some("Coda"), None, None, true)],
+            "Discogs' list, its rows played from the page"
+        );
+        cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::BANDCAMP, false);
+        let off = page(&cat, record);
+        cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::BANDCAMP, was);
+        assert!(off.rows.iter().all(|r| r.id.is_none() && r.missing && r.source.is_none()), "G1: Bandcamp off, none plays");
     }
 
     /// C54 (G3): a record merged into another answers as that one: its page moves to the record it is now; merged into a record
@@ -1772,14 +1827,15 @@ mod tests {
         assert!(had.contains(&ArtistOf { name: "Coma".into(), id: ids::artist(coma) }), "{had:?}");
     }
 
-    /// RV9: a record's view carries its rows and words, never its state: not had, who has it, until when it was in Music, its
-    /// sources and its editions are its entity's (`GET /api/records/{id}`). `request` stays for Discover's Bandcamp albums (RV7).
+    /// RV9: a record's view carries its rows and words, never its state: who has it, until when it was in Music, its sources and its
+    /// editions are its entity's (`GET /api/records/{id}`). `request` stays for Discover's Bandcamp albums (RV7). Changed by design
+    /// (0.19.9, 88d48ea0b): not had arrives with its rows (`a_record_not_had_says_so_with_its_rows`).
     #[test]
     fn album_view_carries_no_record_state() {
         let cat = Catalogue::open(None, Vec::new()).unwrap();
         let (_, wanted) = (cat.record_for_tests("Tide Tables", 2), cat.record_for_tests("Tide Tables", 0));
         let v = serde_json::to_value(page(&cat, wanted)).unwrap();
-        for f in ["not_had", "have", "was_until", "sources", "editions"] {
+        for f in ["have", "was_until", "sources", "editions"] {
             assert!(v.get(f).is_none(), "{f} in the view: {v}");
         }
     }

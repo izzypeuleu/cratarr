@@ -4,6 +4,7 @@
   // when, how often, how slow, and who asked or what.
   import { getLog, type LogRow } from './api';
   import Notice from './Notice.svelte';
+  import { errorWords } from './said';
 
   /** The log's area and event, the field the item is grouped by (`by`) and its value (the item). */
   let { area, what, by, value }: { area: string; what: string; by: string; value: string } = $props();
@@ -21,7 +22,7 @@
     error = null;
     getLog({ area: ar, limit: 500 }).then(
       (r) => !gone && (rows = r.rows.filter((x) => x.what === wh && String(x.fields[b] ?? '') === v).slice(0, 50)),
-      (e) => !gone && (error = e instanceof Error ? e.message : "The log couldn't be read."),
+      (e) => !gone && (error = errorWords(e, "The log couldn't be read.")),
     );
     return () => (gone = true);
   });

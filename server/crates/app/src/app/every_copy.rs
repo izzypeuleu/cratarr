@@ -60,8 +60,8 @@ fn tagged(path: &Path, title: &str, number: &str) {
             t.insert_text(key, value.to_string());
         }
     };
-    cratarr_gate::retag::rewrite(path, set, |_| Ok(())).unwrap();
-    cratarr_gate::retag::set_bpm(path, Some(120)).unwrap();
+    cratarr_gate::retag::rewrite(&cratarr_gate::turn::Turn::for_tests(), path, set, |_| Ok(())).unwrap();
+    cratarr_gate::retag::set_bpm(&cratarr_gate::turn::Turn::for_tests(), path, Some(120)).unwrap();
 }
 
 fn made(root: &Path, library: &str, names: &[(&str, &str)], ext: &str) -> Vec<PathBuf> {
@@ -126,7 +126,11 @@ pub(super) async fn app(tag: &str) -> Arc<App> {
 
 /// A proposal run to its end: its token. What it set aside is refused here, as every file should be written.
 pub(super) async fn written(app: &Arc<App>, p: Proposal, acting: &cratarr_core::serve::who::Acting) -> String {
-    let first = file_runs::start(app, p, acting);
+    ended(app, file_runs::start(app, p, acting)).await
+}
+
+/// A run begun (its first status), to its end: its token. What it set aside is refused here, as every file should be written.
+pub(super) async fn ended(app: &Arc<App>, first: cratarr_base::app::file_runs_base::Status) -> String {
     for _ in 0..600 {
         // The list of runs holds every test's live runs: this one's own are in its journal.
         if !file_runs::runs(app, 0).unwrap().iter().any(|r| r.id == first.id) {
@@ -346,7 +350,7 @@ fn kept_of(f: &cratarr_store::journal::FileWrite) -> &Path {
 fn the_kept_copy_has_a_cover(c: &Copies) -> Vec<u8> {
     let old = picture(10);
     std::fs::write(c.flacs[0].parent().unwrap().join("cover.jpg"), &old).unwrap();
-    assert!(cratarr_gate::covers_inside::replace(&c.flacs, Some((&old, "image/jpeg"))).is_empty());
+    assert!(cratarr_gate::covers_inside::replace(&cratarr_gate::turn::Turn::for_tests(), &c.flacs, Some((&old, "image/jpeg"))).is_empty());
     old
 }
 
@@ -361,7 +365,7 @@ fn a_cover_reaches_every_copy() {
     assert_eq!(p.files.iter().map(|f| f.before[0].1[0].as_str()).collect::<Vec<_>>(), ["its cover", "none"], "each as it stands");
     assert_ne!(kept_of(&p.files[0]), kept_of(&p.files[1]), "each copy's old pictures kept apart, however fast they are made");
     for f in &p.files {
-        cratarr_incoming::app::covers::write_kept(None, kept_of(f), || ()).unwrap();
+        cratarr_incoming::app::covers::write_kept(&cratarr_gate::turn::Turn::for_tests(), None, kept_of(f), || ()).unwrap();
     }
     for dir in dirs {
         assert_eq!(std::fs::read(dir.join("cover.jpg")).unwrap(), new, "{}", dir.display());
@@ -378,10 +382,10 @@ fn undo_takes_a_cover_out_of_every_copy() {
     let old = the_kept_copy_has_a_cover(&c);
     let p = cratarr_incoming::app::covers::proposal(&c.serve, &c.album, &picture(200), "uploaded").unwrap();
     for f in &p.files {
-        cratarr_incoming::app::covers::write_kept(None, kept_of(f), || ()).unwrap();
+        cratarr_incoming::app::covers::write_kept(&cratarr_gate::turn::Turn::for_tests(), None, kept_of(f), || ()).unwrap();
     }
     for f in &p.files {
-        cratarr_incoming::app::covers::undo_kept(None, kept_of(f)).unwrap();
+        cratarr_incoming::app::covers::undo_kept(&cratarr_gate::turn::Turn::for_tests(), None, kept_of(f), &f.path).unwrap();
     }
     assert_eq!(std::fs::read(c.flacs[0].parent().unwrap().join("cover.jpg")).unwrap(), old);
     assert!(c.flacs.iter().all(|t| inside(t) == [old.clone()]), "the kept copy's own back");
@@ -399,14 +403,79 @@ fn a_cover_goes_into_its_copys_own_files_alone() {
     let other = std::fs::read(dir.join("three.mp3")).unwrap();
     let p = cratarr_incoming::app::covers::proposal(&c.serve, &c.album, &picture(200), "uploaded").unwrap();
     for f in &p.files {
-        cratarr_incoming::app::covers::write_kept(None, kept_of(f), || ()).unwrap();
+        cratarr_incoming::app::covers::write_kept(&cratarr_gate::turn::Turn::for_tests(), None, kept_of(f), || ()).unwrap();
     }
     assert_eq!(std::fs::read(dir.join("three.mp3")).unwrap(), other);
 }
 
-/// Health's cover fix: a file of the run a copy, and "Before adding"'s the copy named.
+/// Every file of a record's libraries, each with its bytes: what a run that changes no file leaves as it was.
+fn every_file(c: &Copies) -> Vec<(PathBuf, Vec<u8>)> {
+    fn under(dir: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let path = e.unwrap().path();
+            if path.is_dir() {
+                under(&path, out);
+            } else {
+                out.push((path.clone(), std::fs::read(&path).unwrap()));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for library in ["music", "incoming"] {
+        under(&c.root.join(library), &mut out);
+    }
+    out.sort();
+    out
+}
+
+/// "Before adding"'s cover (the owner, 2026-12-16, by question: "Keep it in the store", then "One run, one Undo"): ticked, its
+/// picture is kept in Cratarr's store as the record's chosen cover, an entry of the sheet's own run; no file of either copy changes
+/// and none is written beside them. The run's Undo puts back the cover shown before: here none, so the files' own shows again.
+/// Red first: the plan wrote the picture into the waiting copy's tracks and beside them as its cover file (the 12-10 audit).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_cover_before_adding_is_kept_in_the_store_by_its_run() {
+    let c = two_copies("intake-cover", false);
+    let (url, new) = ("https://coverartarchive.org/release/2c9d-intake/front.jpg", picture(200));
+    let fake = cratarr_outside::app::fake::Fake::new(Arc::new(|_: &cratarr_outside::app::fake::Asked| Some((404, String::new()))));
+    fake.answer_file(url, "image/jpeg", new.clone());
+    assert!(c.serve.attach_outside(cratarr_outside::app::outside::Outside::faked(fake)), "the fake attached before their first use");
+    let d = cratarr_catalogue::tags::fixtures::dir("every-copy-intake-cover-app");
+    std::fs::create_dir_all(d.join(cratarr_store::playlists::PLAYLIST_DIR)).unwrap();
+    let cfg = cratarr_core::config::Config::from_lookup(|_| None).unwrap();
+    let saved = cratarr_store::settings::Saved { music_folder: Some(d.to_string_lossy().into_owned()), ..Default::default() };
+    let app = App::new(cfg, saved, cratarr_store::settings::Origin::Env, Some(c.serve.clone())).await.unwrap();
+    let record = cratarr_library::ids::record_number(&c.album).expect("a record of the catalogue");
+    let before = every_file(&c);
+    let fix = cratarr_base::app::fixes_base::Fix {
+        id: format!("cover:{}", c.album),
+        album: c.album.clone(),
+        field: "cover",
+        from: None,
+        to: url.into(),
+        source: "Cover Art Archive".into(),
+        certainty: cratarr_domain::release_match::Certainty::Certain,
+        why: String::new(),
+        writes: Vec::new(),
+        candidates: Vec::new(),
+    };
+    let acting = cratarr_core::serve::who::Acting::Cratarr;
+    let by = cratarr_outside::app::outside::By::job(&c.serve.outside(), &cratarr_core::run::job::Job::for_tests());
+    let (kind, at) = (format!("intake:{}", c.album), Some((1, "Waiting".to_string())));
+    let first = cratarr_incoming::app::fix_plans::apply_found(&app, &kind, at, vec![fix], vec![c.album.clone()], None, Default::default(), &acting, by).await.unwrap();
+    let token = ended(&app, first).await;
+    assert_eq!(every_file(&c), before, "no file of either copy changes, and none is written beside them");
+    let kept = c.serve.catalogue().kept_cover(record).unwrap().expect("kept in Cratarr's store");
+    let run: i64 = token[1..].parse().unwrap();
+    assert_eq!((kept.bytes == new, kept.chosen(), kept.run), (true, true, Some(run)), "the record's chosen cover, its run's");
+    undone(&app, &token, &acting).await;
+    assert_eq!(c.serve.catalogue().kept_cover(record).unwrap().filter(cratarr_store::catalogue::covers::Cover::chosen), None, "Undo: the cover shown before");
+    assert_eq!(every_file(&c), before, "its Undo changes no file either");
+}
+
+/// A cover fix: one entry of its run for the record, kept in Cratarr's store (`covers::PICK`), never a file of each copy; at
+/// the copy that plays first, and "Before adding"'s at the copy named.
 #[test]
-fn a_cover_fix_is_a_write_a_copy() {
+fn a_cover_fix_is_one_entry_of_its_record() {
     let c = two_copies("cover-fix", true);
     let fix = cratarr_base::app::fixes_base::Fix {
         id: format!("cover:{}", c.album),
@@ -422,7 +491,8 @@ fn a_cover_fix_is_a_write_a_copy() {
     };
     let dir_of = |t: &PathBuf| t.parent().unwrap().to_path_buf();
     let every = cratarr_incoming::app::fix_plans::proposal(&c.serve, "fix:library:cover", std::slice::from_ref(&fix), None).unwrap().0;
-    assert_eq!(every.files.iter().map(|f| f.path.clone()).collect::<Vec<_>>(), [dir_of(&c.flacs[0]), dir_of(&c.mp3s[0])]);
+    let entries = every.files.iter().map(|f| (f.path.clone(), f.whole.as_ref().map(|w| w.op.clone()))).collect::<Vec<_>>();
+    assert_eq!(entries, [(dir_of(&c.flacs[0]), Some(cratarr_incoming::app::covers::PICK.to_string()))], "one entry, the store's");
     assert_eq!(every.records.len(), 1, "one record");
     let one = cratarr_incoming::app::fix_plans::proposal(&c.serve, "intake:al-1", &[fix], Some(&(1, "Waiting".to_string()))).unwrap().0;
     assert_eq!(one.files.iter().map(|f| f.path.clone()).collect::<Vec<_>>(), [dir_of(&c.mp3s[0])]);
@@ -438,7 +508,7 @@ fn a_length_fix_stays_in_its_file() {
         let w = cratarr_incoming::app::length_fixes::file_write(&c.serve, &fix).unwrap().unwrap();
         assert_eq!((&w.path, w.album.as_str()), (mp3, c.album.as_str()), "the file found wrong, not the row copy's");
         let (was, other) = (std::fs::read(mp3).unwrap(), std::fs::read(flac).unwrap());
-        cratarr_incoming::app::length_fixes::write("length", &w.path, None, |_| Ok(())).unwrap();
+        cratarr_incoming::app::length_fixes::write(&cratarr_gate::turn::Turn::for_tests(), "length", &w.path, None, |_| Ok(())).unwrap();
         assert_ne!(std::fs::read(mp3).unwrap(), was, "written");
         assert_eq!(std::fs::read(flac).unwrap(), other, "the other copy left alone");
     }

@@ -203,7 +203,11 @@ pub fn read_again(tx: &Connection, was: Option<u32>) -> Result<()> {
              WHERE f.state = ?1 AND f.format = 'MP3' AND t.name IS NOT NULL GROUP BY t.folder, t.rel, t.name HAVING COUNT(DISTINCT t.raw) > 1",
             [READ],
         )?;
-        // And the files whose kept tags give an artist field two values that fold alike (The Age of Aquarius: a FLAC's ALBUMARTIST
+    }
+    // Reader 13 (issue #4: a name in sort form folds as the plain one), as reader 12 did: the files whose kept tags give an artist
+    // field two values that fold alike are read again.
+    if was.is_some_and(|v| v < 13) {
+        // The files whose kept tags give an artist field two values that fold alike (The Age of Aquarius: a FLAC's ALBUMARTIST
         // "Yin Yin" and "YĪN YĪN"), whatever their format: read again, their credit is worked out again as one artist. Two artists
         // under one field (a joint credit's) owe nothing.
         let mut st = tx.prepare(

@@ -30,7 +30,7 @@
   import { albumSubject, backOne, REQUESTS, upToPage, viewOver, viewPlaylist, viewSibling } from './panel.svelte';
   import { keepsPlace } from './keepsPlace';
   import Crumbs from './Crumbs.svelte';
-  import { answersRequests, listsShown, loadRequests, lookAtLidarr, REQUESTS_LISTS, requests, takeBack, type RequestsList } from './requests.svelte';
+  import { acceptArrived, answersRequests, askLidarr as askLidarrAgain, listsShown, loadRequests, lookAtLidarr, readOlderMine, REQUESTS_LISTS, requests, takeBack, type RequestsList } from './requests.svelte';
   import ChoiceList from './ChoiceList.svelte';
   import { dropSoulseek, fetchFound, letGoSoulseekTrack, loadSoulseek, searchSoulseekNow, soulseek, takeSoulseekTrack } from './soulseek.svelte';
   import { approvePayload, folderLine, grouped, itemLine, itemTone, recordOf, searchable, tickable, trackLines, underWay, type SoulseekItem } from './soulseekRules';
@@ -42,6 +42,7 @@
   import Group from './settings/Group.svelte';
   import Item from './settings/Item.svelte';
   import { when } from './settings/when';
+  import { errorWords } from './said';
 
   let { list, beside = false }: { list: RequestsList; beside?: boolean } = $props();
 
@@ -143,7 +144,7 @@
         storyNow = Math.floor(Date.now() / 1000);
         storyTimer = setTimeout(() => readStory(id, gen), storyAgainIn(s, storyNow));
       },
-      (e) => gen === storyGen && (storyError = e instanceof Error ? e.message : String(e)),
+      (e) => gen === storyGen && (storyError = errorWords(e, "Its story couldn't be read.")),
     );
   }
   $effect(() => {
@@ -170,6 +171,16 @@
     const tick = s.soulseek && tickOf(s.soulseek, storyPick);
     if (tick) void onSoulseek(s, () => approveSoulseek([tick]), "It wasn't fetched");
   }
+  /** Lidarr asked again (0.19.9 fix 15), its sheet read again after. */
+  async function askLidarr(s: RequestStory) {
+    await askLidarrAgain(s.id);
+    if (opened?.id === s.id) readStory(s.id, storyGen);
+  }
+  /** Accepted as delivered where it arrived short (K7), its sheet read again after. */
+  async function accept(s: RequestStory) {
+    await acceptArrived(s.id);
+    if (opened?.id === s.id) readStory(s.id, storyGen);
+  }
   /** Its record searched for now, whatever its wait. */
   function searchStory(s: RequestStory) {
     const id = s.soulseek?.id;
@@ -181,10 +192,16 @@
   // The pill's search (the owner, 2026-10-25): a request whose album, artist or asker holds every word.
   const found = (r: AlbumRequest) => matchesSearch(r.album, r.artist, r.user);
   const mine = $derived((view?.mine ?? []).filter(found));
+  /** Near the list's end (400 px before it shows, as lib/LabelBody's): its next page. */
+  function nearEnd(el: Element) {
+    const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && void readOlderMine(), { rootMargin: '400px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }
   const seen = (a: { album: string; artist: string | null }) => matchesSearch(a.album, a.artist);
   // The page's words leaving none of the list (decision 0095): said from the magnifier, not the list's "None waiting".
   searchNone(() => {
-    if (list === 'mine') return !mine.length && { n: view?.mine.length ?? 0, one: 'request' };
+    if (list === 'mine') return !mine.length && { n: view?.totals.mine ?? 0, one: 'request' };
     const w = requests.watching;
     return !!w && !w.fetching.some(seen) && !w.looking.some(seen) && { n: w.fetching.length + w.looking.length, one: 'record' };
   }, 'panel');
@@ -326,6 +343,8 @@
           {#if !view.mine.length}<Item name="None yet" line="Want an album in Discover to ask for it." onclick={() => (location.hash = hrefOf('discover'))} />{/if}
         {/each}
       </Group>
+      <!-- The rest as it scrolls (0.19.8: the newest 200 come first), the next page asked before its end shows. -->
+      {#if !requests.mineEnd && view.mine.length}{#key view.mine.length}<div class="more" {@attach nearEnd}></div>{/key}{/if}
     {:else if !requests.watching}
       {#if requests.watchError}<Notice text={requests.watchError} onretry={lookAtLidarr} away="Lidarr needs Cratarr." />{:else if view.fetchers.includes('lidarr')}<PageLoading />{:else}<p class="note">Lidarr is not connected: {#if me.admin}<a href={viewOn('settings', 'settings:connections/lidarr')}>connect it</a>{:else}an administrator can connect it{/if}.</p>{/if}
     {:else}
@@ -392,6 +411,10 @@
             <MenuEntry icon="download" label="Fetch" onclick={() => fetchStory(s)} />
           {:else if a === 'searchNow'}
             <MenuEntry icon="search" label="Search now" onclick={() => searchStory(s)} />
+          {:else if a === 'askLidarr'}
+            <MenuEntry icon="refresh" label="Ask Lidarr again" onclick={() => askLidarr(s)} />
+          {:else if a === 'accept'}
+            <MenuEntry icon="check" label="Accept" onclick={() => accept(s)} />
           {:else if a === 'handOverAgain'}
             <!-- No route acts on it since `/api/requests/decide` went (SD3): DC2 run 8's, with the Soulseek item's actions. -->
           {:else if a === 'view'}

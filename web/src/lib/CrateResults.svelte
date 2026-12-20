@@ -33,6 +33,8 @@
   import { readAtFoot } from './loader';
   import { albumSubject, viewOver } from './panel.svelte';
   import type { LocalTrack } from './localPlayer.svelte';
+  import { errorWords } from './said';
+  import { shownLine } from './pageLog';
 
   let {
     conditions,
@@ -66,7 +68,10 @@
   const PAGE = 50;
   let preview = $state<{ source: string; total: number; rows: PlaylistRow[] } | null>(null);
   let previewError = $state<string | null>(null);
-  const key = $derived(JSON.stringify([conditions, off]));
+  // What it is asked by: its conditions, the rows left out, the library mode's source and the libraries switched off, read
+  // here, so a switch asks again from the first page, and its next pages by the same (the repository audit of 2026-12-10,
+  // item 5: the count and the first page kept a library switched off while the next pages left it out).
+  const key = $derived(JSON.stringify([conditions, off, prefs.source || null, hiddenLibraries() ?? null]));
   $effect(() => {
     const k = key;
     if (!untrack(() => conditions.length)) {
@@ -77,8 +82,8 @@
     }
     let gone = false;
     const t = setTimeout(() => {
-      const [c, rows] = JSON.parse(k);
-      previewCrate(c, PAGE, prefs.source || undefined, { without: hiddenLibraries(), off: rows }).then(
+      const [c, rows, source, without] = JSON.parse(k);
+      previewCrate(c, PAGE, source || undefined, { without: without || undefined, off: rows }).then(
         (p) => {
           if (gone) return;
           preview = p;
@@ -88,7 +93,7 @@
         },
         (e) => {
           if (gone) return;
-          previewError = e instanceof Error ? e.message : 'Unexpected error';
+          previewError = errorWords(e, "The crate's tracks couldn't be read.");
           total = null;
         },
       );
@@ -113,12 +118,12 @@
         if (!p || p.rows.length >= p.total) return false;
         const k = key;
         try {
-          const [c, rows] = JSON.parse(k);
-          const next = await previewCrate(c, PAGE, prefs.source || undefined, { without: hiddenLibraries(), off: rows }, p.rows.length);
+          const [c, rows, source, without] = JSON.parse(k);
+          const next = await previewCrate(c, PAGE, source || undefined, { without: without || undefined, off: rows }, p.rows.length);
           if (key === k && preview === p) preview = { ...p, total: next.total, rows: [...p.rows, ...next.rows] };
           return next.rows.length > 0;
         } catch (err) {
-          if (key === k) previewError = err instanceof Error ? err.message : 'Unexpected error';
+          if (key === k) previewError = errorWords(err, "More tracks couldn't be read.");
           return false;
         }
       },
@@ -207,7 +212,7 @@
   {/if}
 </div>
 {#if previewError}
-  <p class="error" role="alert">{previewError}</p>
+  <p class="error" role="alert" {@attach shownLine(previewError, 'CrateResults')}>{previewError}</p>
 {:else if preview}
   {@const src = preview.source}
   <div class="views"><Seg label="Show the crate as" options={VIEWS} bind:value={() => view, setView} /></div>

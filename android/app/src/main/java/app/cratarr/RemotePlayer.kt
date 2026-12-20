@@ -2,6 +2,7 @@ package app.cratarr
 
 import android.net.Uri
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.C
@@ -24,7 +25,8 @@ import java.util.concurrent.Executors
  * "This phone" and a paused track while its screen drove the Salon tablet). While the page plays on another player, the
  * app's media session shows this one instead of its own player: Android's notification, lock screen and output chip
  * show what plays there, and their play, pause, next, previous, seek and the volume keys go there as Play On commands.
- * Its playback is remote (`DeviceInfo.PLAYBACK_TYPE_REMOTE`, volume 0 to 100), so Android shows it as played elsewhere.
+ * Its playback is remote (`DeviceInfo.PLAYBACK_TYPE_REMOTE`, its volume in the keys' steps: [RemoteVolume]), so Android
+ * shows it as played elsewhere.
  *
  * What plays there comes from Cratarr's live channel of its players (`/api/events/players`), read while it is driven;
  * the position is counted on from the report's moment on Cratarr's clock ([Clock]).
@@ -47,6 +49,8 @@ class RemotePlayer(private val service: PlayerService, private val prefs: Prefs)
         private set
     /** Its last view (`/api/players`' entry); null until heard. */
     private var view: JSONObject? = null
+    /** The volume last asked of it, while no view has reported it yet ([RemoteVolume.standing]). */
+    private var asked: RemoteVolume.Asked? = null
     /** Whether a view of it was heard since it was pointed at, and when its music last moved as that said (epoch ms). */
     private var heardOnce = false
     private var movedAt: Long? = null
@@ -59,6 +63,7 @@ class RemotePlayer(private val service: PlayerService, private val prefs: Prefs)
         if (player == name) return
         name = player
         view = null
+        asked = null
         heardOnce = false
         movedAt = null
         val run = ++reading
@@ -129,6 +134,7 @@ class RemotePlayer(private val service: PlayerService, private val prefs: Prefs)
             null
         } ?: return
         view = (0 until players.length()).map(players::getJSONObject).firstOrNull { it.optString("name") == name }
+        asked = RemoteVolume.standing(asked, volume(), SystemClock.elapsedRealtime())
         // Its music handed over to another player (the owner, 2026-10-30: "every screen showing that player"): the
         // controls go there, as if it was picked. Not for a move its first view already says (pointed here since).
         val moved = MovedTo.ofView(view)
@@ -143,8 +149,8 @@ class RemotePlayer(private val service: PlayerService, private val prefs: Prefs)
         val v = view
         val track = v?.optJSONObject("track")
         val base = State.Builder()
-            .setDeviceInfo(DeviceInfo.Builder(DeviceInfo.PLAYBACK_TYPE_REMOTE).setMinVolume(0).setMaxVolume(100).build())
-            .setDeviceVolume(v?.optInt("volume", 100) ?: 100)
+            .setDeviceInfo(DeviceInfo.Builder(DeviceInfo.PLAYBACK_TYPE_REMOTE).setMinVolume(0).setMaxVolume(RemoteVolume.UNITS).build())
+            .setDeviceVolume(RemoteVolume.shown(asked, volume(), SystemClock.elapsedRealtime()))
         if (v == null || track == null || !v.optBoolean("online")) {
             return base.setAvailableCommands(Player.Commands.Builder().add(Player.COMMAND_GET_DEVICE_VOLUME).build())
                 .setPlaybackState(Player.STATE_IDLE)
@@ -235,16 +241,26 @@ class RemotePlayer(private val service: PlayerService, private val prefs: Prefs)
     }
 
     override fun handleSetDeviceVolume(deviceVolume: Int, flags: Int): ListenableFuture<*> =
-        command(JSONObject().put("command", "volume").put("level", deviceVolume.coerceIn(0, 100)))
+        ask(RemoteVolume.Asked(RemoteVolume.level(deviceVolume), SystemClock.elapsedRealtime()))
 
-    override fun handleIncreaseDeviceVolume(flags: Int): ListenableFuture<*> = stepVolume(VOLUME_STEP)
+    override fun handleIncreaseDeviceVolume(flags: Int): ListenableFuture<*> = stepVolume(1)
 
-    override fun handleDecreaseDeviceVolume(flags: Int): ListenableFuture<*> = stepVolume(-VOLUME_STEP)
+    override fun handleDecreaseDeviceVolume(flags: Int): ListenableFuture<*> = stepVolume(-1)
 
-    private fun stepVolume(by: Int): ListenableFuture<*> {
-        val now = view?.optInt("volume", 100) ?: 100
-        return handleSetDeviceVolume((now + by).coerceIn(0, 100), 0)
+    /** A volume key's press, [by] 1 up or -1 down: a step on from the level last asked for while it stands ([RemoteVolume]). */
+    private fun stepVolume(by: Int): ListenableFuture<*> =
+        ask(RemoteVolume.press(asked, volume(), by, SystemClock.elapsedRealtime()))
+
+    /** Asks the player for the volume [wanted], shown until a view reports it; after the hold, the view's is shown again. */
+    private fun ask(wanted: RemoteVolume.Asked): ListenableFuture<*> {
+        asked = wanted
+        val run = reading
+        main.postDelayed({ if (run == reading) invalidateState() }, RemoteVolume.HOLD_MS)
+        return command(JSONObject().put("command", "volume").put("level", wanted.level))
     }
+
+    /** The volume its last view reports (of 100); 100 until heard. */
+    private fun volume(): Int = view?.optInt("volume", 100) ?: 100
 
     override fun handleRelease(): ListenableFuture<*> {
         follow(null)
@@ -262,7 +278,5 @@ class RemotePlayer(private val service: PlayerService, private val prefs: Prefs)
 
     companion object {
         private const val TAG = "CratarrRemote"
-        /** A volume key's step on the player driven (of 100). */
-        private const val VOLUME_STEP = 5
     }
 }

@@ -6,11 +6,11 @@ import { accountKey, whenAccount } from './account';
 import { getChanges } from './api';
 import { can } from './capabilities.svelte';
 import { readChanges, type Refresh } from './changeLog';
-import { indexStands, indexSync } from './deviceSync.svelte';
+import { indexShown, indexStands, indexSync } from './deviceSync.svelte';
 import { emit } from './events.svelte';
 import { keep, readKept } from './keptStore';
 import { whenSent } from './later.svelte';
-import { reach, whenReached } from './reach.svelte';
+import { reach, whenAway, whenReached } from './reach.svelte';
 
 /** The log's kinds the page shows, and the `changed` area each is told as; records and artists as the live channel tells them,
  *  `{ rev, ids }` (SCENARIOS-DC1 LV9, SCENARIOS-DC3 LVA.2: the one page cache reads them by kind, lib/cache.svelte). */
@@ -38,14 +38,21 @@ const known =
         else if (v && typeof v === 'object') revs = { ...(v as Record<string, number>) };
       });
 let reading = false;
+/** Whether the log is owed a read (decision 0087's reconnect): from the page's start until a read of it is done, again
+ *  once Cratarr was out of reach, and after a read that failed. lib/reach's whenReached runs at every answer, and reads the
+ *  log only where it is owed (the repository audit of 2026-12-10, item 6: every answer read it again). */
+let owed = true;
 
 /** Reads the log from the last change seen and tells what changed. The first time (no change seen yet) it only takes
  *  where the log stands: the page has just read everything. */
 export async function readChangesNow() {
   await known;
+  // The account's index read first: a read at its sign-in tells the log where that index stands, not that there is none.
+  await indexShown();
   const account = accountKey();
   if (reading || account === null || reach.away || can('changes') !== true) return;
   reading = true;
+  owed = false;
   try {
     if (before !== null) {
       revs[account] ??= before;
@@ -69,14 +76,18 @@ export async function readChangesNow() {
       else emit('changed', { area: AREAS[kind], ids: ids === 'all' ? null : [...ids] });
     }
   } catch {
-    /* next time */
+    // Next time: Cratarr's next answer reads it.
+    owed = true;
   } finally {
     reading = false;
   }
 }
 
 if (typeof window !== 'undefined') {
-  whenReached.add(() => void readChangesNow());
+  whenAway.add(() => (owed = true));
+  whenReached.add(() => {
+    if (owed) void readChangesNow();
+  });
   whenSent.add(() => void readChangesNow());
   whenAccount.add(() => void readChangesNow());
   setInterval(() => !document.hidden && void readChangesNow(), EVERY_MS);

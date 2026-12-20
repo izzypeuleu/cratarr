@@ -27,11 +27,12 @@ use std::sync::{Arc, Mutex, OnceLock};
 use anyhow::{Context, Result, bail};
 
 use super::incoming_host::IncomingHost;
+use cratarr_gate::turn::Turn;
 use cratarr_store::{
-    journal::EventId, journal::FileRun, journal::FileWrite, journal::Journal, journal::RunFailed, journal::RunRecord,
+    journal::EventId, journal::FileRun, journal::FileWrite, journal::Journal, journal::RunFailed, journal::RunRecord, journal::print,
 };
 
-use cratarr_base::{app::file_runs_base::FieldView, app::file_runs_base::flat, app::file_runs_base::PlanView, app::file_runs_base::Proposal, app::file_runs_base::RecordView, app::file_runs_base::Status, app::file_runs_base::view};
+use cratarr_base::{app::file_runs_base::FieldView, app::file_runs_base::flat, app::file_runs_base::Planned, app::file_runs_base::PlanView, app::file_runs_base::Proposal, app::file_runs_base::RecordView, app::file_runs_base::Status, app::file_runs_base::view};
 use cratarr_store::source::FilesState;
 
 /// What a run's id and undo token start with (a kept run: its journal id).
@@ -65,8 +66,6 @@ pub(super) const CUT: &str = "Cratarr stopped before this was done";
 /// with its square; and a stop misses only which records were reached, as every file's before is in from the start.
 const SAVE_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// The one lock over every change to the library's files: a second run waits. Taken by `turn`.
-static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// Runs waiting or writing, by their journal (`Journal::key`) and id: a kept run's id is its journal's number for it, and two
 /// journals number theirs alike (in one process, tests open many). An Undo going in one is no run of another's.
 static LIVE_RUNS: Mutex<Option<HashMap<(u64, String), Status>>> = Mutex::new(None);
@@ -163,7 +162,7 @@ fn key_of(name: &str) -> Option<lofty::tag::ItemKey> {
 
 /// Writes `fields` into a file (each field's values as items; none: the field cleared), read back before it takes
 /// the file's place.
-fn write(path: &Path, fields: &[(String, Vec<String>)]) -> Result<()> {
+fn write(turn: &Turn, path: &Path, fields: &[(String, Vec<String>)]) -> Result<()> {
     use lofty::tag::{ItemKey, ItemValue, TagItem};
     let named: Vec<(String, Vec<String>)> = fields.iter().filter(|(n, _)| NAMED.contains(&n.as_str())).cloned().collect();
     let keys: Vec<(lofty::tag::ItemKey, &Vec<String>)> = fields
@@ -173,6 +172,7 @@ fn write(path: &Path, fields: &[(String, Vec<String>)]) -> Result<()> {
         .collect::<Result<_>>()?;
     let names: Vec<&str> = fields.iter().map(|(n, _)| n.as_str()).collect();
     cratarr_gate::retag::rewrite_named(
+        turn,
         path,
         |tag| {
             for (k, values) in &keys {
@@ -201,42 +201,33 @@ fn write(path: &Path, fields: &[(String, Vec<String>)]) -> Result<()> {
 
 step! {
 /// One file: read again first; set aside where it no longer holds `from`; else `to` written.
-pub(super) fn apply_one(path: &Path, from: &[(String, Vec<String>)], to: &[(String, Vec<String>)], moved: &str) -> Result<()> {
+pub(super) fn apply_one(turn: &Turn, path: &Path, from: &[(String, Vec<String>)], to: &[(String, Vec<String>)], moved: &str) -> Result<()> {
     let names: Vec<&str> = from.iter().chain(to).map(|(n, _)| n.as_str()).collect();
     if !holds(&fields_of(path, &names)?, from) {
         bail!("{moved}");
     }
-    write(path, to)
+    write(turn, path, to)
 }
-}
-
-/// A file's print: its size and its first and last MiB (a whole file's change touches its header or its end), to tell
-/// whether it is still as planned or as written.
-pub fn print(path: &Path) -> Result<String> {
-    use std::io::{Read, Seek, SeekFrom};
-    const PART: u64 = 1 << 20;
-    let mut f = std::fs::File::open(path)?;
-    let len = f.metadata()?.len();
-    let mut buf = Vec::new();
-    (&mut f).take(PART).read_to_end(&mut buf)?;
-    if len > PART {
-        f.seek(SeekFrom::Start(len.saturating_sub(PART).max(PART)))?;
-        f.read_to_end(&mut buf)?;
-    }
-    let text: String = buf.iter().map(|b| char::from(*b)).collect();
-    Ok(format!("{len}:{:016x}", cratarr_store::journal::fingerprint(&text)))
 }
 
 step! {
 /// A file written whole (a length's fix): set aside where it is no longer as planned; else its original copied into
 /// `keep` first and the change made, beside the file: where that fails the file is as it was, and its copy not needed. Its
 /// copy and its print as written kept. `noted` has it with all its Undo needs, before the file changes: what stops this
-/// after that finds it in the run's entry.
-pub(super) fn apply_whole(served: Option<&cratarr_served::serve::Serve>, f: &mut FileWrite, keep: &Path, n: usize, noted: impl FnOnce(&FileWrite)) -> Result<()> {
+/// after that finds it in the run's entry. A record's chosen cover (`covers::PICK`) is kept in the store as the run's (`run`:
+/// its id, who wrote it), its print noted first; no file changes.
+pub(super) fn apply_whole(turn: &Turn, served: Option<&cratarr_served::serve::Serve>, f: &mut FileWrite, keep: &Path, n: usize, run: (Option<i64>, Option<&str>), noted: impl FnOnce(&FileWrite)) -> Result<()> {
     let Some(w) = f.whole.clone() else { bail!("not a whole file's change") };
+    if w.op == super::covers::PICK {
+        let picked = w.kept.clone().context("the picture is no longer kept")?;
+        return super::covers::keep_picked(served.context("Cratarr's own library is not open")?, &picked, run, |print| {
+            f.whole = Some(cratarr_store::journal::Whole { wrote: Some(print.to_string()), ..w });
+            noted(f);
+        });
+    }
     // A cover: its folder's picture and its tracks', from what `covers` kept.
     if w.op == "cover" {
-        return super::covers::write_kept(served, w.kept.as_ref().context("the picture is no longer kept")?, || noted(f));
+        return super::covers::write_kept(turn, served, w.kept.as_ref().context("the picture is no longer kept")?, || noted(f));
     }
     if print(&f.path)? != w.planned {
         bail!("changed since it was planned");
@@ -249,7 +240,7 @@ pub(super) fn apply_whole(served: Option<&cratarr_served::serve::Serve>, f: &mut
     let kept = keep.join(format!("{n}-{}", f.path.file_name().and_then(|x| x.to_str()).unwrap_or("track")));
     std::fs::copy(&f.path, &kept).with_context(|| format!("keeping {} first", f.path.display()))?;
     let path = f.path.clone();
-    let changed = super::length_fixes::write(&w.op, &path, w.ms, |made| {
+    let changed = super::length_fixes::write(turn, &w.op, &path, w.ms, |made| {
         f.whole = Some(cratarr_store::journal::Whole { kept: Some(kept.clone()), wrote: Some(print(made)?), ..w.clone() });
         noted(f);
         Ok(())
@@ -263,14 +254,19 @@ pub(super) fn apply_whole(served: Option<&cratarr_served::serve::Serve>, f: &mut
 
 step! {
 /// A file written whole put back: as planned already, nothing (false); as written, its copy back (true); else set aside.
-pub(super) fn restore_whole(served: Option<&cratarr_served::serve::Serve>, path: &Path, w: &cratarr_store::journal::Whole) -> Result<bool> {
+pub(super) fn restore_whole(turn: &Turn, served: Option<&cratarr_served::serve::Serve>, path: &Path, w: &cratarr_store::journal::Whole) -> Result<bool> {
+    // A record's chosen cover kept by the run: the cover shown before back, where the store still holds the run's.
+    if w.op == super::covers::PICK {
+        super::covers::undo_picked(served.context("Cratarr's own library is not open")?, w.kept.as_ref().context("its cover before is no longer kept")?, w.wrote.as_deref())?;
+        return Ok(true);
+    }
     if w.op == "cover" {
-        super::covers::undo_kept(served, w.kept.as_ref().context("its old cover is no longer kept")?)?;
+        super::covers::undo_kept(turn, served, w.kept.as_ref().context("its old cover is no longer kept")?, path)?;
         return Ok(true);
     }
     // A track added: to the trash, the one it replaced back.
     if w.op == "track" {
-        cratarr_requests::app::track_fetch::undo_at(served, w.kept.as_ref().context("that can no longer be undone")?)?;
+        cratarr_requests::app::track_fetch::undo_at(turn, served, w.kept.as_ref().context("that can no longer be undone")?, path)?;
         return Ok(true);
     }
     let now = print(path)?;
@@ -282,7 +278,7 @@ pub(super) fn restore_whole(served: Option<&cratarr_served::serve::Serve>, path:
     }
     let kept = w.kept.as_ref().context("its original is no longer kept")?;
     // Through a copy beside it: an Undo cut short must not leave half a track, which no Undo would take back.
-    cratarr_gate::moves::replace_through_part(path, |part| {
+    cratarr_gate::moves::replace_through_part(turn, path, |part| {
         std::fs::copy(kept, part).with_context(|| format!("{} not given back", path.display()))?;
         Ok(())
     })?;
@@ -301,7 +297,7 @@ fn kept_dir(served: Option<&cratarr_served::serve::Serve>, run: &str) -> Result<
 /// One file put back: already as it was before (an Undo cut short, a person's own undo): nothing to write, undone all
 /// the same (false); holding what the run wrote: `before` written (true); else set aside ("changed since it was
 /// written").
-fn restore_one(path: &Path, after: &[(String, Vec<String>)], before: &[(String, Vec<String>)]) -> Result<bool> {
+fn restore_one(turn: &Turn, path: &Path, after: &[(String, Vec<String>)], before: &[(String, Vec<String>)]) -> Result<bool> {
     let names: Vec<&str> = after.iter().chain(before).map(|(n, _)| n.as_str()).collect();
     let now = fields_of(path, &names)?;
     if holds(&now, before) {
@@ -310,7 +306,7 @@ fn restore_one(path: &Path, after: &[(String, Vec<String>)], before: &[(String, 
     if !holds(&now, after) {
         bail!("changed since it was written");
     }
-    write(path, before).map(|()| true)
+    write(turn, path, before).map(|()| true)
 }
 
 step! {
@@ -339,13 +335,7 @@ impl RunEntry {
     step! {
     /// `keep`: as `Journal::record_run`. Nothing to write and nothing set aside: no entry.
     pub(super) fn begin(journal: Arc<Journal>, p: &Proposal, at: i64, account: Option<&str>, keep: i64) -> Self {
-        let cut: Vec<RunFailed> = albums_of(&p.files)
-            .into_iter()
-            .map(|(album, _)| {
-                let r = p.records.iter().find(|r| r.album == album);
-                RunFailed { title: r.map(|r| r.title.clone()), artist: r.map(|r| r.artist.clone()), album, file: None, why: CUT.into() }
-            })
-            .collect();
+        let cut = cut_of(p);
         let files = p.files.iter().filter(|f| f.whole.is_none()).cloned().collect();
         let failed = p.failed.iter().chain(&cut).cloned().collect();
         let planned = cut.iter().map(|c| c.album.clone()).collect();
@@ -408,23 +398,21 @@ impl RunEntry {
     }
 }
 
-step! {
-/// The one lock, and under it, before anything writes, every run a stop cut off held to what it wrote.
-#[allow(clippy::await_holding_invalid_type, reason = "the file runs' turn: one file run at a time (0092's one way to change files)")]
-pub(super) async fn turn(journal: &Arc<Journal>) -> tokio::sync::MutexGuard<'static, ()> {
-    let turn = LOCK.lock().await;
-    let journal = journal.clone();
-    if let Err(e) = cratarr_core::run::spawn_blocking(move || settle(&journal)).await.map_err(anyhow::Error::from).and_then(|r| r) {
-        tracing::warn!(target: "library", reason = %format!("{e:#}"), "a run cut off not read");
-    }
-    turn
-}
+/// The one turn over the libraries' files (0092's one lock): one per Cratarr, made where it is put together and handed to
+/// every writer of them. Before each turn is handed out, in the lock, every run a stop cut off is held to what it wrote
+/// (`settle`).
+pub fn turns(journal: Arc<Journal>) -> cratarr_gate::turn::Turns {
+    cratarr_gate::turn::Turns::new(move || {
+        if let Err(e) = settle(&journal) {
+            tracing::warn!(target: "library", reason = %format!("{e:#}"), "a run cut off not read");
+        }
+    })
 }
 
-/// The runs a stop cut off, at start: `turn` alone would leave them for the next run, and what writes outside the one lock
-/// (a person's tagger, a fix) could write the same meanwhile.
-pub async fn settle_cut_off(journal: Arc<Journal>) {
-    drop(turn(&journal).await);
+/// The runs a stop cut off, at start: a turn alone would leave them for the next, and what writes outside the one turn (a
+/// person's tagger, a fix) could write the same meanwhile.
+pub async fn settle_cut_off(incoming: Arc<super::incoming::IncomingService>) {
+    drop(incoming.turn().await);
 }
 
 /// Each run a stop cut off held to the files it reached. Its entry names every file it planned, and once anything else has
@@ -462,7 +450,7 @@ pub fn start<H: IncomingHost>(app: &Arc<H>, p: Proposal, acting: &cratarr_core::
 }
 
 /// `start`, on its host.
-#[allow(clippy::await_holding_invalid_type, reason = "the file runs' turn: one file run at a time (0092's one way to change files)")]
+#[allow(clippy::await_holding_invalid_type, reason = "0092's one turn over the libraries' files: one change at a time by design")]
 pub fn start_on(app: Arc<dyn IncomingHost>, p: Proposal, acting: &cratarr_core::serve::who::Acting) -> Status {
     let id =format!("{LIVE}{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
     let albums = albums_of(&p.files);
@@ -486,7 +474,7 @@ pub fn start_on(app: Arc<dyn IncomingHost>, p: Proposal, acting: &cratarr_core::
     let first = status.clone();
     let account = (acting).account().map(ToString::to_string);
     cratarr_core::run::spawn(async move {
-        let _turn = turn(app.journal()).await;
+        let turn = app.incoming().turn().await;
         status.state = cratarr_base::app::file_runs_base::RunState::Writing;
         tell(app.journal().key(), &status);
         let at = cratarr_store::app::moment::now_secs();
@@ -495,15 +483,16 @@ pub fn start_on(app: Arc<dyn IncomingHost>, p: Proposal, acting: &cratarr_core::
         for (album, files) in albums {
             let of = files.len();
             set_state(&album, FilesState { facts: None, state: "writing".into(), done: Some(0), of: Some(of), run: Some(id.clone()), at: None });
-            let (keep, noted, served) = (kept_dir(app.served().as_deref(), &id), entry.clone(), app.served().clone());
+            let (keep, noted, served, t) = (kept_dir(app.served().as_deref(), &id), entry.clone(), app.served().clone(), turn.clone());
+            let (run, who) = (entry.lock().unwrap_or_else(|e| e.into_inner()).id, account.clone());
             let done = cratarr_core::run::spawn_blocking(move || {
                 let mut ok = Vec::new();
                 let mut failed = Vec::new();
                 let mut seen = Vec::new();
                 for (n, mut f) in files.into_iter().enumerate() {
                     let wrote = match (&f.whole, &keep) {
-                        (None, _) => apply_one(&f.path, &f.before, &f.after, "changed since it was planned"),
-                        (Some(_), Ok(keep)) => apply_whole(served.as_deref(), &mut f, keep, n, |f| noted.lock().unwrap_or_else(|e| e.into_inner()).whole_file(f)),
+                        (None, _) => apply_one(&t, &f.path, &f.before, &f.after, "changed since it was planned"),
+                        (Some(_), Ok(keep)) => apply_whole(&t, served.as_deref(), &mut f, keep, n, (run, who.as_deref()), |f| noted.lock().unwrap_or_else(|e| e.into_inner()).whole_file(f)),
                         (Some(_), Err(e)) => Err(anyhow::anyhow!("{e:#}")),
                     };
                     match wrote {
@@ -567,43 +556,134 @@ pub fn start_on(app: Arc<dyn IncomingHost>, p: Proposal, acting: &cratarr_core::
     first
 }
 
-/// A change a writer makes itself (a track added to its record: its fetch's own steps), made under the one lock and
-/// kept as a run done (decision 0092's writers' map, 0.14): in Changes to files, its Undo the run's. `work` gives the
-/// proposal of what it wrote (its files as written). Returns the run's status, its Undo the kept run's.
-pub async fn made<H: IncomingHost>(app: &Arc<H>, work: impl FnOnce() -> Result<Proposal> + Send + 'static, acting: &cratarr_core::serve::who::Acting) -> Result<Status> {
-    made_on(&**app, work, None, acting).await
+/// A change a writer makes itself (a track added to its record: its fetch's own steps), made under the one lock and kept as a run
+/// (decision 0092's writers' map, 0.14): in Changes to files, its Undo the run's. `plan` says what it will write, reading only;
+/// the run is kept with that before anything changes ("in before its first file"), then the plan's `write` makes the change, and
+/// the run is closed with what was written. A stop between leaves the run cut off, held at the next turn to what its files say
+/// (`settle`). `kept`: where the change keeps what its Undo needs; a run that names it, its file in place, is this change made
+/// before, a stop having come before its run was closed: taken up, nothing written again (DS5). Returns the run's status, its
+/// Undo the kept run's.
+pub async fn made<H: IncomingHost>(app: &Arc<H>, kept: PathBuf, plan: impl FnOnce(&Turn) -> Result<Planned> + Send + 'static, acting: &cratarr_core::serve::who::Acting) -> Result<Status> {
+    made_on(&**app, kept, plan, None, acting).await
 }
 
-/// `made`, `also` written in the run's own transaction, given its Undo (RN's R2: a step that journals commits its row with its
+/// `made`, `also` written in the commit that closes the run, given its Undo (RN's R2: a step that journals commits its row with its
 /// entry, or neither).
-pub async fn made_with<H: IncomingHost>(app: &Arc<H>, work: impl FnOnce() -> Result<Proposal> + Send + 'static, also: Option<cratarr_store::intake::Also>, acting: &cratarr_core::serve::who::Acting) -> Result<Status> {
-    made_on(&**app, work, also, acting).await
+pub async fn made_with<H: IncomingHost>(app: &Arc<H>, kept: PathBuf, plan: impl FnOnce(&Turn) -> Result<Planned> + Send + 'static, also: Option<cratarr_store::intake::Also>, acting: &cratarr_core::serve::who::Acting) -> Result<Status> {
+    made_on(&**app, kept, plan, also, acting).await
 }
 
 /// `made`, on its host.
-#[allow(clippy::await_holding_invalid_type, reason = "the file runs' turn: one file run at a time (0092's one way to change files)")]
-async fn made_on(app: &dyn IncomingHost, work: impl FnOnce() -> Result<Proposal> + Send + 'static, also: Option<cratarr_store::intake::Also>, acting: &cratarr_core::serve::who::Acting) -> Result<Status> {
-    let _turn = turn(app.journal()).await;
-    let p = cratarr_core::run::spawn_blocking(work).await??;
+#[allow(clippy::await_holding_invalid_type, reason = "0092's one turn over the libraries' files: one change at a time by design")]
+async fn made_on(app: &dyn IncomingHost, kept: PathBuf, plan: impl FnOnce(&Turn) -> Result<Planned> + Send + 'static, also: Option<cratarr_store::intake::Also>, acting: &cratarr_core::serve::who::Acting) -> Result<Status> {
+    let turn = app.incoming().turn().await;
+    if let Some((id, at, run)) = made_before(app.journal(), &kept)? {
+        return taken_up(app.journal(), id, at, run, also);
+    }
     let at = cratarr_store::app::moment::now_secs();
     let account = (acting).account().map(ToString::to_string);
     let keep = i64::from(app.incoming().trash_days()) * 86_400;
-    let run = FileRun { what: p.kind.clone(), title: p.title.clone(), records: p.records.clone(), files: p.files.clone(), failed: p.failed.clone(), planned: Vec::new() };
-    let j = app.journal().write(|tx| {
-        let j = tx.record_run(at, &run, account.as_deref().map(AccountId::from_raw).as_ref() /* I2: incoming next */, keep)?;
-        if let Some(also) = also {
-            also(tx, &format!("{RUN}{j}"))?;
-        }
-        Ok(j)
-    })?;
-    let id = format!("{RUN}{j}");
-    for (album, files) in albums_of(&p.files) {
-        set_state(&album, FilesState { facts: None, state: "written".into(), done: Some(files.len()), of: Some(files.len()), run: Some(id.clone()), at: Some(at) });
+    let (journal, t) = (app.journal().clone(), turn.clone());
+    let (Planned { proposal: p, write }, id) = cratarr_core::run::spawn_blocking(move || kept_planned(&journal, &t, plan, at, account.as_deref(), keep)).await??;
+    let t = turn.clone();
+    let wrote = cratarr_core::run::spawn_blocking(move || write(&t)).await.map_err(anyhow::Error::from).and_then(|w| w);
+    if let Err(e) = wrote {
+        failed_change(app.journal(), id, &p, &e);
+        return Err(e);
     }
-    let status = kept_status(j, at, &run, false);
+    closed(app.journal(), id, at, &p, also)
+}
+
+/// A change planned (`plan`) and its run kept, and writing, before anything changes: cut off until it is closed, so a stop finds
+/// it. Blocking.
+fn kept_planned(journal: &Journal, t: &Turn, plan: impl FnOnce(&Turn) -> Result<Planned>, at: i64, account: Option<&str>, keep: i64) -> Result<(Planned, EventId)> {
+    let planned = plan(t)?;
+    let id = journal.record_run_writing(at, &begun(&planned.proposal), account.map(AccountId::from_raw).as_ref() /* I2: incoming next */, keep).context("Nothing was changed: the change could not be kept for its Undo")?;
+    Ok((planned, id))
+}
+
+/// A change made (`p`, kept as run `id` at `at`): its run closed in one commit, `also` given its Undo; its records said written.
+fn closed(journal: &Journal, id: EventId, at: i64, p: &Proposal, also: Option<cratarr_store::intake::Also>) -> Result<Status> {
+    let token = format!("{RUN}{id}");
+    let run = FileRun { failed: p.failed.clone(), planned: Vec::new(), ..begun(p) };
+    close_run(journal, id, &run, &token, also)?;
+    for (album, files) in albums_of(&p.files) {
+        set_state(&album, FilesState { facts: None, state: "written".into(), done: Some(files.len()), of: Some(files.len()), run: Some(token.clone()), at: Some(at) });
+    }
+    let status = kept_status(id, at, &run, false);
     tracing::info!(target: "library", what = %status.what, albums = status.of, "files changed");
     let _ = channel().send(status.clone());
     Ok(status)
+}
+
+/// A kept run (`run`, its token `token`) closed in one commit, `also` given its Undo, and no longer writing. Not closed, its files
+/// changed and its run kept cut off: the next turn holds it to them, as after a stop.
+fn close_run(journal: &Journal, id: EventId, run: &FileRun, token: &str, also: Option<cratarr_store::intake::Also>) -> Result<()> {
+    let closed = journal.write(|tx| {
+        tx.update_run(id, run)?;
+        if let Some(also) = also {
+            also(tx, token)?;
+        }
+        Ok(())
+    });
+    journal.run_ended(id);
+    closed.inspect_err(|e| tracing::error!(target: "library", run = %token, reason = %format!("{e:#}"), "a change made and its run not closed"))
+}
+
+/// A planned change kept as a run before it writes: its files as they will be, each of its records cut off until it is closed.
+fn begun(p: &Proposal) -> FileRun {
+    FileRun {
+        what: p.kind.clone(),
+        title: p.title.clone(),
+        records: p.records.clone(),
+        files: p.files.clone(),
+        failed: p.failed.iter().cloned().chain(cut_of(p)).collect(),
+        planned: albums_of(&p.files).into_iter().map(|(album, _)| album).collect(),
+    }
+}
+
+/// Each album of a proposal said cut off: what its run's entry holds until the album is done.
+fn cut_of(p: &Proposal) -> Vec<RunFailed> {
+    albums_of(&p.files)
+        .into_iter()
+        .map(|(album, _)| {
+            let r = p.records.iter().find(|r| r.album == album);
+            RunFailed { title: r.map(|r| r.title.clone()), artist: r.map(|r| r.artist.clone()), album, file: None, why: CUT.into() }
+        })
+        .collect()
+}
+
+/// A planned change whose writing failed: what it reached kept with its Undo and why it failed; where it reached nothing, the run
+/// forgotten, as no change was made.
+fn failed_change(journal: &Journal, id: EventId, p: &Proposal, e: &anyhow::Error) {
+    let reached: Vec<FileWrite> = p.files.iter().filter(|f| reached(f).unwrap_or(true)).cloned().collect();
+    let settled = if reached.is_empty() {
+        journal.forget_run(id)
+    } else {
+        let why = cratarr_store::app::error::plain(format!("{e:#}"));
+        let failed = cut_of(p).into_iter().map(|f| RunFailed { why: why.clone(), ..f });
+        journal.update_run(id, &FileRun { files: reached, failed: p.failed.iter().cloned().chain(failed).collect(), planned: Vec::new(), ..begun(p) }, None)
+    };
+    journal.run_ended(id);
+    if let Err(k) = settled {
+        tracing::warn!(target: "library", run = %format!("{RUN}{id}"), reason = %format!("{k:#}"), "a change that failed not settled: read at the next turn");
+    }
+}
+
+/// The run a change that keeps what its Undo needs at `kept` was made by already: one not undone that names it, its file in place.
+/// A stop came before that run was closed; the next turn has held it to its files (`settle`).
+fn made_before(journal: &Journal, kept: &Path) -> Result<Option<(EventId, i64, FileRun)>> {
+    let names = |f: &FileWrite| !f.undone && f.path.exists() && f.whole.as_ref().and_then(|w| w.kept.as_deref()) == Some(kept);
+    Ok(journal.file_runs_since(0)?.into_iter().find(|(_, _, run, undone)| !undone && run.files.iter().any(names)).map(|(id, at, run, _)| (id, at, run)))
+}
+
+/// A change made before taken up (DS5): its run closed now, no longer cut off, with `also` given its Undo; nothing written again.
+fn taken_up(journal: &Journal, id: EventId, at: i64, mut run: FileRun, also: Option<cratarr_store::intake::Also>) -> Result<Status> {
+    let token = format!("{RUN}{id}");
+    run.failed.retain(|f| f.why != CUT);
+    close_run(journal, id, &run, &token, also)?;
+    tracing::info!(target: "library", run = %token, "a change made before a stop taken up");
+    Ok(kept_status(id, at, &run, false))
 }
 
 /// A kept run's status, from the journal.
@@ -735,6 +815,10 @@ step! {
 /// planned; a cover is in it from before its first change, and its Undo is right however far it got. An error says neither.
 pub(super) fn reached(f: &FileWrite) -> Result<bool> {
     if let Some(w) = &f.whole {
+        // A track added: by what its Undo keeps, written before its album changed.
+        if w.op == "track" {
+            return cratarr_requests::app::track_fetch::reached(w.kept.as_ref().context("its Undo is no longer kept")?);
+        }
         return Ok(w.op == "cover" || print(&f.path)? != w.planned);
     }
     let names: Vec<&str> = f.after.iter().chain(&f.before).map(|(n, _)| n.as_str()).collect();
@@ -798,7 +882,7 @@ pub async fn undo<H: IncomingHost>(app: &Arc<H>, token: &str, albums: Option<Vec
 }
 
 /// `undo`, on its host.
-#[allow(clippy::await_holding_invalid_type, reason = "the file runs' turn: one file run at a time (0092's one way to change files)")]
+#[allow(clippy::await_holding_invalid_type, reason = "0092's one turn over the libraries' files: one change at a time by design")]
 async fn undo_on(app: Arc<dyn IncomingHost>, token: &str, albums: Option<Vec<String>>, acting: &cratarr_core::serve::who::Acting) -> Result<Status> {
     // An album action: its own Undo (Incoming's), then its status as the list has it.
     if let Some(key) = token.strip_prefix(MOVE) {
@@ -833,8 +917,8 @@ async fn undo_on(app: Arc<dyn IncomingHost>, token: &str, albums: Option<Vec<Str
     tell(app.journal().key(), &status);
     let (token, first) = (token.to_string(), status.clone());
     cratarr_core::run::spawn(async move {
-        let _turn = turn(app.journal()).await;
-        // Read again under the lock: another Undo may have taken some of it meanwhile, a run cut off been held to what it
+        let turn = app.incoming().turn().await;
+        // Read again in the turn: another Undo may have taken some of it meanwhile, a run cut off been held to what it
         // wrote. Its files by their place in this reading, so an album's are found here and not before.
         let Ok(Some((mut run, at, _))) = app.journal().file_run(id) else { return };
         status.state = cratarr_base::app::file_runs_base::RunState::Writing;
@@ -843,7 +927,7 @@ async fn undo_on(app: Arc<dyn IncomingHost>, token: &str, albums: Option<Vec<Str
             let files: Vec<(usize, FileWrite)> = run.files.iter().enumerate().filter(|(_, f)| f.album == album && !f.undone).map(|(i, f)| (i, f.clone())).collect();
             let of = files.len();
             set_state(&album, FilesState { facts: None, state: "writing".into(), done: Some(0), of: Some(of), run: Some(token.clone()), at: None });
-            let (cat, served) = (app.library().catalogue(), app.served().clone());
+            let (cat, served, t) = (app.library().catalogue(), app.served().clone(), turn.clone());
             let results = cratarr_core::run::spawn_blocking(move || {
                 files
                     .into_iter()
@@ -861,8 +945,8 @@ async fn undo_on(app: Arc<dyn IncomingHost>, token: &str, albums: Option<Vec<Str
                             }
                         };
                         let back = match &f.whole {
-                            Some(w) => restore_whole(served.as_deref(), &path, w),
-                            None => restore_one(&path, &f.after, &f.before),
+                            Some(w) => restore_whole(&t, served.as_deref(), &path, w),
+                            None => restore_one(&t, &path, &f.after, &f.before),
                         };
                         (i, path, back)
                     })
@@ -1004,7 +1088,7 @@ pub mod testing {
     pub fn cut_after_the_first(j: &Arc<Journal>, p: &Proposal) -> i64 {
         let mut e = RunEntry::begin(j.clone(), p, cratarr_store::app::moment::now_secs(), None, 1000);
         let first = p.files[0].clone();
-        apply_one(&first.path, &first.before, &first.after, "moved").unwrap();
+        apply_one(&cratarr_gate::turn::Turn::for_tests(), &first.path, &first.before, &first.after, "moved").unwrap();
         e.album_done("a", vec![first], &[]);
         let id = e.id.unwrap();
         j.run_ended(id);
@@ -1037,16 +1121,16 @@ mod tests {
         for t in [&f, &m] {
             let none = vec![("releasetype".to_string(), Vec::new()), ("date".to_string(), Vec::new())];
             let to = vec![("releasetype".to_string(), s(&["album", "compilation"])), ("date".to_string(), s(&["2010"]))];
-            apply_one(t, &none, &to, "moved").unwrap();
+            apply_one(&cratarr_gate::turn::Turn::for_tests(), t, &none, &to, "moved").unwrap();
             let now = fields_of(t, &["releasetype", "date"]).unwrap();
             assert!(holds(&now, &to), "{}: {now:?}", t.display());
-            assert_eq!(apply_one(t, &none, &to, "changed since").unwrap_err().to_string(), "changed since");            // Undo: back to none; again, nothing to write (already as it was).
-            assert!(restore_one(t, &to, &none).unwrap());
+            assert_eq!(apply_one(&cratarr_gate::turn::Turn::for_tests(), t, &none, &to, "changed since").unwrap_err().to_string(), "changed since");            // Undo: back to none; again, nothing to write (already as it was).
+            assert!(restore_one(&cratarr_gate::turn::Turn::for_tests(), t, &to, &none).unwrap());
             assert!(holds(&fields_of(t, &["releasetype", "date"]).unwrap(), &none));
-            assert!(!restore_one(t, &to, &none).unwrap(), "already as it was: undone, not set aside");
+            assert!(!restore_one(&cratarr_gate::turn::Turn::for_tests(), t, &to, &none).unwrap(), "already as it was: undone, not set aside");
         }
         // A FLAC's second release type field follows (lofty has no key for it: read as the file keeps it).
-        apply_one(&f, &[("releasetype".to_string(), Vec::new())], &[("releasetype".to_string(), s(&["ep"]))], "moved").unwrap();
+        apply_one(&cratarr_gate::turn::Turn::for_tests(), &f, &[("releasetype".to_string(), Vec::new())], &[("releasetype".to_string(), s(&["ep"]))], "moved").unwrap();
         use lofty::prelude::*;
         let vc = lofty::flac::FlacFile::read_from(&mut std::fs::File::open(&f).unwrap(), lofty::config::ParseOptions::new()).unwrap().remove_vorbis_comments().unwrap();
         assert_eq!(vc.get_all("MUSICBRAINZ_ALBUMTYPE").collect::<Vec<_>>(), ["ep"]);
@@ -1088,7 +1172,7 @@ mod tests {
         std::fs::hard_link(&track, &seen).unwrap();
         let mut f = whole(&track, "length");
 
-        apply_whole(None, &mut f, &keep, 0, |_| ()).unwrap();
+        apply_whole(&cratarr_gate::turn::Turn::for_tests(), None, &mut f, &keep, 0, (None, None), |_| ()).unwrap();
         let after = std::fs::read(&track).unwrap();
         assert!(after.len() > before.len(), "its info frame went in");
         assert_eq!(std::fs::read(&seen).unwrap(), before, "the old file left whole, not written over");
@@ -1098,7 +1182,7 @@ mod tests {
 
         std::fs::remove_file(&seen).unwrap();
         std::fs::hard_link(&track, &seen).unwrap();
-        assert!(restore_whole(None, &track, w).unwrap());
+        assert!(restore_whole(&cratarr_gate::turn::Turn::for_tests(), None, &track, w).unwrap());
         assert_eq!(std::fs::read(&track).unwrap(), before);
         assert_eq!(std::fs::read(&seen).unwrap(), after, "an Undo does not write over the file either");
         assert_eq!(names_in(&d), ["keep", "seen", "track.mp3"], "no copy left beside it");
@@ -1115,9 +1199,9 @@ mod tests {
         std::fs::set_permissions(&track, std::fs::Permissions::from_mode(0o640)).unwrap();
         let mode = || std::fs::metadata(&track).unwrap().permissions().mode() & 0o7777;
         let mut f = whole(&track, "length");
-        apply_whole(None, &mut f, &d.join("keep"), 0, |_| ()).unwrap();
+        apply_whole(&cratarr_gate::turn::Turn::for_tests(), None, &mut f, &d.join("keep"), 0, (None, None), |_| ()).unwrap();
         assert_eq!(mode(), 0o640);
-        assert!(restore_whole(None, &track, f.whole.as_ref().unwrap()).unwrap());
+        assert!(restore_whole(&cratarr_gate::turn::Turn::for_tests(), None, &track, f.whole.as_ref().unwrap()).unwrap());
         assert_eq!(mode(), 0o640);
         std::fs::remove_dir_all(&d).ok();
     }
@@ -1128,7 +1212,7 @@ mod tests {
         let (track, keep) = (d.join("track.mp3"), d.join("keep"));
         std::fs::write(&track, b"no frames here at all").unwrap();
         let mut f = whole(&track, "length");
-        apply_whole(None, &mut f, &keep, 0, |_| panic!("nothing was made to tell of")).unwrap_err();
+        apply_whole(&cratarr_gate::turn::Turn::for_tests(), None, &mut f, &keep, 0, (None, None), |_| panic!("nothing was made to tell of")).unwrap_err();
         assert_eq!(std::fs::read(&track).unwrap(), b"no frames here at all");
         assert_eq!(names_in(&d), ["keep", "track.mp3"]);
         assert!(names_in(&keep).is_empty(), "its copy kept for nothing goes");
@@ -1161,7 +1245,7 @@ mod tests {
         let p = proposal(vec![tag_write("a", &one, &["ep"]), tag_write("b", &two, &["ep"])]);
         let (j, mut e) = entry(&p);
         let first = p.files[0].clone();
-        apply_one(&first.path, &first.before, &first.after, "moved").unwrap();
+        apply_one(&cratarr_gate::turn::Turn::for_tests(), &first.path, &first.before, &first.after, "moved").unwrap();
         e.saved -= SAVE_EVERY;
         e.album_done("a", vec![first], &[]);
 
@@ -1170,8 +1254,8 @@ mod tests {
         assert_eq!(run.files.len(), 2, "the one not reached is in it all the same");
         let of = |path: &Path| run.files.iter().find(|f| f.path == path).unwrap();
         assert!(reached(of(&one)).unwrap() && !reached(of(&two)).unwrap(), "its page says what is so");
-        assert!(restore_one(&one, &of(&one).after, &of(&one).before).unwrap(), "the file it wrote is put back");
-        assert!(!restore_one(&two, &of(&two).after, &of(&two).before).unwrap(), "the one it did not reach is passed");
+        assert!(restore_one(&cratarr_gate::turn::Turn::for_tests(), &one, &of(&one).after, &of(&one).before).unwrap(), "the file it wrote is put back");
+        assert!(!restore_one(&cratarr_gate::turn::Turn::for_tests(), &two, &of(&two).after, &of(&two).before).unwrap(), "the one it did not reach is passed");
         assert!(holds(&fields_of(&one, &["releasetype"]).unwrap(), &of(&one).before));
         std::fs::remove_dir_all(&d).ok();
     }
@@ -1184,12 +1268,12 @@ mod tests {
         let p = proposal(vec![tag_write("a", &one, &["ep"])]);
         let (j, mut e) = entry(&p);
         let first = p.files[0].clone();
-        apply_one(&first.path, &first.before, &first.after, "moved").unwrap();
+        apply_one(&cratarr_gate::turn::Turn::for_tests(), &first.path, &first.before, &first.after, "moved").unwrap();
         e.album_done("a", vec![first], &[]);
 
         let (run, ..) = j.file_run(e.id.unwrap()).unwrap().unwrap();
         assert_eq!(cut_albums(&run), ["a"], "not saved within the second");
-        assert!(restore_one(&one, &run.files[0].after, &run.files[0].before).unwrap());
+        assert!(restore_one(&cratarr_gate::turn::Turn::for_tests(), &one, &run.files[0].after, &run.files[0].before).unwrap());
         std::fs::remove_dir_all(&d).ok();
     }
 
@@ -1204,7 +1288,7 @@ mod tests {
         let (j, mut e) = entry(&p);
         let id = e.id.unwrap();
         assert!(j.file_run(id).unwrap().unwrap().0.files.is_empty(), "not reached: nothing of it to undo");
-        apply_whole(None, &mut f, &d.join("keep"), 0, |noted| {
+        apply_whole(&cratarr_gate::turn::Turn::for_tests(), None, &mut f, &d.join("keep"), 0, (None, None), |noted| {
             e.whole_file(noted);
             assert_eq!(std::fs::read(&track).unwrap(), before, "the entry first, the file after");
         })
@@ -1223,7 +1307,7 @@ mod tests {
         let (j, mut e) = entry(&proposal(files.clone()));
         let id = e.id.unwrap();
         for (n, mut f) in files.into_iter().take(2).enumerate() {
-            apply_whole(None, &mut f, &d.join("keep"), n, |noted| e.whole_file(noted)).unwrap();
+            apply_whole(&cratarr_gate::turn::Turn::for_tests(), None, &mut f, &d.join("keep"), n, (None, None), |noted| e.whole_file(noted)).unwrap();
         }
 
         let (run, ..) = j.file_run(id).unwrap().unwrap();
@@ -1231,7 +1315,7 @@ mod tests {
         assert_eq!(run.files.iter().map(|f| f.path.clone()).collect::<Vec<_>>(), tracks[..2], "the two it wrote, and not the one it did not reach");
         assert!(run.files.iter().all(|f| reached(f).unwrap()), "its page says so");
         for f in &run.files {
-            assert!(restore_whole(None, &f.path, f.whole.as_ref().unwrap()).unwrap());
+            assert!(restore_whole(&cratarr_gate::turn::Turn::for_tests(), None, &f.path, f.whole.as_ref().unwrap()).unwrap());
         }
         assert_eq!(tracks.iter().map(|t| std::fs::read(t).unwrap()).collect::<Vec<_>>(), originals, "each as it was");
         std::fs::remove_dir_all(&d).ok();
@@ -1247,7 +1331,7 @@ mod tests {
         let w = f.whole.as_mut().unwrap();
         (w.kept, w.wrote) = (Some(d.join("kept")), Some("what it would have been".into()));
         assert!(!reached(&f).unwrap());
-        assert!(!restore_whole(None, &track, f.whole.as_ref().unwrap()).unwrap(), "as planned: nothing to put back");
+        assert!(!restore_whole(&cratarr_gate::turn::Turn::for_tests(), None, &track, f.whole.as_ref().unwrap()).unwrap(), "as planned: nothing to put back");
         std::fs::remove_dir_all(&d).ok();
     }
 
@@ -1339,7 +1423,7 @@ mod tests {
         assert_eq!(cut_albums(&run), ["a", "b"], "it still says it was cut off");
 
         // Read once: whatever comes to hold what it was to write from now on is not its doing.
-        apply_one(&two, &p.files[1].before, &p.files[1].after, "moved").unwrap();
+        apply_one(&cratarr_gate::turn::Turn::for_tests(), &two, &p.files[1].before, &p.files[1].after, "moved").unwrap();
         settle(&j).unwrap();
         assert_eq!(j.file_run(id).unwrap().unwrap().0.files, [p.files[0].clone()]);
         std::fs::remove_dir_all(&d).ok();
@@ -1394,7 +1478,7 @@ mod tests {
         let (mut run, ..) = j.file_run(id).unwrap().unwrap();
         run.files[0].undone = true;
         j.update_run(id, &run, None).unwrap();
-        assert!(restore_one(&one, &p.files[0].after, &p.files[0].before).unwrap());
+        assert!(restore_one(&cratarr_gate::turn::Turn::for_tests(), &one, &p.files[0].after, &p.files[0].before).unwrap());
         settle(&j).unwrap();
         let (run, ..) = j.file_run(id).unwrap().unwrap();
         assert_eq!(run.files.iter().map(|f| (f.path.clone(), f.undone)).collect::<Vec<_>>(), [(one.clone(), true)]);
@@ -1411,7 +1495,7 @@ mod tests {
         let f = FileWrite { album: "a".into(), ..whole(&ahead, "length") };
         let cover = FileWrite { album: "b".into(), ..whole(&done, "cover") };
         let (j, mut e) = entry(&proposal(vec![changed.clone(), f.clone(), cover.clone()]));
-        apply_whole(None, &mut changed, &d.join("keep"), 0, |noted| e.whole_file(noted)).unwrap();
+        apply_whole(&cratarr_gate::turn::Turn::for_tests(), None, &mut changed, &d.join("keep"), 0, (None, None), |noted| e.whole_file(noted)).unwrap();
         e.whole_file(&f);
         e.whole_file(&cover);
         let id = e.id.unwrap();

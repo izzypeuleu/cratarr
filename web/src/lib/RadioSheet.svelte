@@ -8,7 +8,8 @@
   import MenuSheet from './MenuSheet.svelte';
   import Switch from './Switch.svelte';
   import { AUTOPLAY_NAMES } from './MoreMusicSheet.svelte';
-  import { startRadio, type AutoplayMode } from './localPlayer.svelte';
+  import { type AutoplayMode } from './localPlayer.svelte';
+  import { playRadio } from './player/port.svelte';
   import { prefs } from './prefs.svelte';
   import { radioSheet, type RadioAsk } from './radioAsk.svelte';
   import { toast } from './toast.svelte';
@@ -37,7 +38,7 @@
     starting = true;
     try {
       const within = where === 'within' ? ask.within : null;
-      await startRadio(await ask.seed(), ask.name, within, { mode, albums });
+      await playRadio(await ask.seed(), ask.name, within, { mode, albums });
       close();
     } catch (e) {
       toast.fail(e, "The radio didn't start");

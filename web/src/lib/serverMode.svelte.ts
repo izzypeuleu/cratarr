@@ -11,6 +11,7 @@ import { localMode } from './deviceMusic.svelte';
 import type { LocalTrack } from './localPlayer.svelte';
 import { servers, serverOf } from './servers.svelte';
 import type { AlbumOrder, HomeList, MusicServer, ServerAlbum, ServerArtist, ServerSignIn, ServerTrack } from './servers/server';
+import { Said } from './said';
 
 export const SERVER_PREFIX = 'server:';
 /** A server's tracks' and albums' source, and its mode's name in the app. */
@@ -133,7 +134,7 @@ export async function serverArtistView(source: string, name: string): Promise<Ar
   let id = artistIds.get(`${source}/${name}`);
   if (!id) {
     const found = (await r.search(name, 10)).artists.find((a: ServerArtist) => a.name.toLowerCase() === name.toLowerCase());
-    if (!found) throw new Error(`${name} is not on this server`);
+    if (!found) throw new Said(`${name} is not on this server`);
     id = found.id;
   }
   const { albums } = await r.artist(id);

@@ -581,11 +581,8 @@ fn disc_batch_id(batch: &str, n: usize) -> String {
     format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..])
 }
 
-/// Whether a folder's name is one disc's of a release (X3): "CD1", "CD 2", "Disc 1", "Disk 2 - …".
-pub fn is_disc_folder(name: &str) -> bool {
-    let n = name.trim().to_ascii_lowercase();
-    ["cd", "disc", "disk"].iter().any(|p| n.strip_prefix(p).is_some_and(|rest| rest.trim_start().starts_with(|c: char| c.is_ascii_digit())))
-}
+/// Whether a folder's name is one disc's of a release (X3): the domain's one rule, which the library reads too (MTC-8).
+pub use cratarr_domain::track_place::is_disc_folder;
 
 /// The disc folder a file lies in (`CD2`), where it lies in one.
 pub fn disc_of(path: &str) -> Option<&str> {

@@ -4,6 +4,7 @@ import { hiddenLibraries } from './listFilter.svelte';
 import { search, type SearchKind } from './api';
 import { pageView } from './pageView.svelte';
 import { matchLine, type Matched } from './search';
+import { errorWords } from './said';
 
 /** One's why line (lib/search matchLine), or nothing; `answeredFor()`: the words the server last answered for, and
  *  `failedFor()` the words it last failed for, for lib/search listShows; `error()`: why it failed, `again()` asks again
@@ -46,7 +47,7 @@ export function deepMatches(kind: SearchKind, prefix: string): Deep {
         (e) => {
           if (gone) return;
           found.failed = q;
-          found.error = e instanceof Error ? e.message : 'Unexpected error';
+          found.error = errorWords(e, 'The search through tracks could not be asked');
         },
       );
     }, 250);

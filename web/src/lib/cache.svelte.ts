@@ -13,12 +13,13 @@ import { loadMe } from './me.svelte';
 import { hiddenLibraries } from './listFilter.svelte';
 import { artistJoined, labelJoined } from './panel.svelte';
 import { RecordCache, type Shown } from './recordCache';
+import { errorWords } from './said';
 
 export type { Place, RecordEntity, Shown } from './recordCache';
 export type { ArtistEntity } from './artistCache';
 export type { LabelEntity } from './labelCache';
 
-const goneOf = (e: unknown) => (e instanceof ApiError && e.status === 404 ? e.message : null);
+const goneOf = (e: unknown) => (e instanceof ApiError && e.status === 404 ? errorWords(e, "It isn't in the library any more.") : null);
 
 /** The page's one record cache. */
 export const records = new RecordCache(getRecord, goneOf);
@@ -27,6 +28,9 @@ export const artists = new ArtistCache((id, place) => getArtistEntity(id, place)
 /** Where an artist is asked from now: the libraries' switch in it (0.18.12), so its counts and its relations' `had` leave the ones
  *  switched off out, under that place's own epoch. */
 export const artistPlace = (): Place => ({ ...ARTIST_PLACE, without: hiddenLibraries() ?? [] });
+/** Where the artist page (and a chip) asks: every library, the switch ignored there (0.19.7, the owner, 2026-12-18:
+ *  "When viewing an artist the switch should not control that"); a list's rows of artists keep [`artistPlace`]. */
+export const artistPagePlace = (): Place => ARTIST_PLACE;
 
 /** The page's one label cache (D1): its page, its sheet and a search's row of it read one entry. */
 export const labels = new LabelCache(getLabel, goneOf);
@@ -106,7 +110,7 @@ export function artistsOf(get: () => readonly string[]): { of(id: string): Shown
 export function artistOf(get: () => string | null): { readonly shown: ShownOf<ArtistEntity> | null; readonly look: ReturnType<typeof look> } {
   return entityOf(artists, () => {
     const id = get();
-    return id ? { id, place: artistPlace() } : null;
+    return id ? { id, place: artistPagePlace() } : null;
   });
 }
 

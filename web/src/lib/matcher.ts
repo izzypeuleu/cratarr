@@ -25,6 +25,8 @@ type Exports = {
   matcher_drop(handle: number): void;
   /** Absent from a module built before 0.19 (one fetched and kept from before): no aliases then. */
   matcher_genre_aliases?(ptr: number, len: number): number;
+  /** Absent from a module built before 0.19.8: every name ranks alike then (-1), the list's own order kept. */
+  matcher_rank?(ptr: number, len: number): number;
   spread_alloc(n: number): number;
   spread_free(ptr: number, n: number): void;
   spread_order(keys: number, n: number, gap: number): number;
@@ -92,6 +94,18 @@ export class Matcher {
 
   drop(handle: number) {
     this.x.matcher_drop(handle);
+  }
+
+  /** How well `text` matches `words` (0.19.8, Best match), both folded: the rules crate's `matcher::rank`, as the server's
+   *  search ranks the Library's records; the higher the better, -1 for input the module refused. */
+  rank(text: string, words: readonly string[]): number {
+    if (!this.x.matcher_rank) return -1;
+    const at = this.write(JSON.stringify({ text: fold(text), words: words.map(fold) }));
+    try {
+      return this.x.matcher_rank(at.ptr, at.len);
+    } finally {
+      this.x.matcher_free(at.ptr, at.len);
+    }
   }
 
   /** A genre's other names, the built-in groups the server's search reads too (the rules crate's `aliases::genre`): one way to

@@ -1,6 +1,8 @@
 package app.cratarr
 
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import app.cratarr.rules.playQueued
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -57,9 +59,7 @@ class PlayerCommands(
             // `now` (the owner, 2026-11-02: one track plays now): the first added plays at once, the queue kept.
             "add" -> if (from == From.PAGE) {
                 val items = mediaItems(playable(m.optJSONArray("tracks"), prefs.mode).first).map(service::located)
-                val at = m.optInt("at", p.mediaItemCount).coerceIn(0, p.mediaItemCount)
-                p.addMediaItems(at, items)
-                if (m.optBoolean("now") && items.isNotEmpty()) playNow(at, from)
+                if (!(m.optBoolean("now") && moveToQueued(items, from))) addAt(items, m, from)
             } else {
                 val items = mediaItems(m.optJSONArray("tracks") ?: JSONArray()).map(service::located)
                 val after = m.optString("after", null)?.let { if (it.isEmpty()) 0 else placeOf(p, it).takeIf { a -> a >= 0 }?.plus(1) }
@@ -118,7 +118,7 @@ class PlayerCommands(
                 // The page's as the session shows the player (a ramp's way, not the track's); Cratarr's as the player is.
                 val q = if (from == From.PAGE) shown else p
                 // `plain`: a page switching devices (SCENARIOS-PLAIN): at once, as a stop (the owner, 2026-10-27).
-                when (toggled(from, q.playWhenReady && q.playbackState != Player.STATE_ENDED, m.optBoolean("plain"))) {
+                when (toggled(from, Suppressed.playing(q), m.optBoolean("plain"))) {
                     Toggled.PAUSE -> if (from == From.PAGE) shown.pause() else startStop.pause { p.pause() }
                     Toggled.PAUSE_AT_ONCE -> {
                         startStop.reset()
@@ -210,9 +210,9 @@ class PlayerCommands(
         if (from == From.PLAY_ON) link()?.asked(again)
         if (plain) {
             startStop.reset()
-            p.play()
+            Suppressed.play(p, pause = p::pause, play = p::play)
         } else {
-            startStop.play { p.play() }
+            startStop.play { Suppressed.play(p, pause = p::pause, play = p::play) }
         }
     }
 
@@ -222,16 +222,44 @@ class PlayerCommands(
      * queue goes on after the new one. Reached as a tap in the queue is: the page's through the session's player,
      * Cratarr's the knob's way.
      */
-    private fun playNow(at: Int, from: From) {
+    private fun playNow(at: Int, from: From, placed: Boolean = false) {
         val p = player
         if (p.mediaItemCount > 0 && p.playbackState != Player.STATE_IDLE && p.playbackState != Player.STATE_ENDED) service.cutForNow()
-        if (from == From.PAGE) {
+        // Placed by the rules already (play_queued): played where it is, not asked of them again as a jump.
+        if (from == From.PAGE && !placed) {
             shown.seekTo(at, 0)
             resume(From.PAGE)
         } else {
             startStop.jump { p.seekTo(at, 0) }
-            resume(From.PLAY_ON)
+            resume(from)
         }
+    }
+
+    /** The page's tracks added where it asks (its `at`, else the end); its `now`: the first of them plays at once. */
+    private fun addAt(items: List<MediaItem>, m: JSONObject, from: From) {
+        val p = player
+        val at = m.optInt("at", p.mediaItemCount).coerceIn(0, p.mediaItemCount)
+        p.addMediaItems(at, items)
+        if (m.optBoolean("now") && items.isNotEmpty()) playNow(at, from)
+    }
+
+    /**
+     * A row's Play now from the page of one track already in the queue (SCENARIOS-PB PB.11, `rules::play_queued`): the queue
+     * moves to it rather than taking a copy. One still to come, the nearest, starts where it is and what lay between goes, but
+     * tracks added by hand; the playing one starts again; a played one plays again as a new entry right after the playing
+     * one (the queue's past only grows). Matched by source and id together, its media id (PB.11g). False when it is not
+     * queued or nothing plays: then it goes in as ever. Cratarr's own are decided there, by entry, and arrive as edits.
+     */
+    private fun moveToQueued(items: List<MediaItem>, from: From): Boolean {
+        val p = player
+        val item = items.singleOrNull() ?: return false
+        val matches = (0 until p.mediaItemCount).filter { p.getMediaItemAt(it).mediaId == item.mediaId }
+        if (matches.isEmpty()) return false
+        val lanes = (0 until p.mediaItemCount).map { laneOf(trackOf(p.getMediaItemAt(it))) }
+        val made = playQueued(lanes, playingPlace(p), matches.map { it.toUInt() }) ?: return false
+        arrange(p, made.order.map { it.toInt() }, listOf(againAsNew(item)))
+        playNow(made.at.toInt(), from, placed = true)
+        return true
     }
 
     /** A play from Cratarr (a move's carry-on, a queue taken up): its queue named as Cratarr names it, started at once. */
@@ -267,7 +295,7 @@ class PlayerCommands(
         if (m.optBoolean("paused")) p.pause() else {
             link()?.asked()
             startStop.reset()
-            p.play()
+            Suppressed.play(p, pause = p::pause, play = p::play)
         }
     }
 
@@ -297,7 +325,9 @@ class PlayerCommands(
         // A new queue starts forwards, the knob at R, any backwards play dropped (0.12.4: pure directions, the owner
         // 2026-10-31: the one moment the setting changes but by the user's turn; the page's the same).
         startStop.forwards()
-        p.setMediaItems(mediaItems(tracks).map(service::located), m.optInt("index", 0), m.optLong("position_ms", 0))
+        // The tapped track's place in what plays of the page's list, not its place there (the 12-10 audit's Android 11).
+        val (start, position) = pageStart(m.optJSONArray("tracks"), m.optInt("index", 0), m.optLong("position_ms", 0), mode)
+        p.setMediaItems(mediaItems(tracks).map(service::located), start, position)
         p.prepare()
         shown.playWhenReady = !m.optBoolean("paused")
     }

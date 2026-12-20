@@ -32,6 +32,7 @@ import kotlin.random.Random
 /** A queue's lanes as the rules crate names them. */
 internal fun laneOf(track: JSONObject?): QueueLane = when (track?.optString("lane")) {
     "next" -> QueueLane.NEXT
+    "last" -> QueueLane.LAST
     "radio" -> QueueLane.RADIO
     "autoplay" -> QueueLane.AUTOPLAY
     else -> QueueLane.OWN

@@ -1,9 +1,10 @@
 // The insights data and what is derived from it (decision 0023): fetched once, read by the Insights page (statistics,
 // the graph) and by the playlist view's Related section (a playlist's genres, focus and closest playlists).
-import { ApiError, getInsights, type Insights, type Proximity } from './api';
+import { getInsights, type Insights, type Proximity } from './api';
 import { hiddenLibraries } from './listFilter.svelte';
 import { prefs } from './prefs.svelte';
 import { focusRanks, key, rankers, weigh } from './proximity';
+import { errorWords } from './said';
 
 class InsightsStore {
   data = $state<Insights | null>(null);
@@ -45,7 +46,7 @@ class InsightsStore {
       (e) => {
         if (this.#asked !== asked) return;
         this.#asked = null;
-        this.error = e instanceof ApiError ? e.message : 'Unexpected error';
+        this.error = errorWords(e, "Insights couldn't be read.");
       },
     );
   }

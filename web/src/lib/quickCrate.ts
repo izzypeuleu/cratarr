@@ -4,12 +4,13 @@
 // where it stops being close (the closeness curve's handle loosens it). A word that reads several ways takes its best
 // reading, its kind shown, the others a tap away. Pure: terms in, chips and a crate's conditions out.
 import type { Condition, CrateName } from './api';
+import type { CrateTextHow } from './generated/CrateTextHow';
 import type { SearchAnswer } from './generated/SearchAnswer';
 import type { SearchGroup } from './generated/SearchGroup';
 import type { SearchKind } from './generated/SearchKind';
 import { byRelevance, relevance, words, type SearchResult } from './search';
 
-export type ChipKind = 'artist' | 'album' | 'track' | 'label' | 'genre' | 'style' | 'mood' | 'tag' | 'year' | 'bpm' | 'four' | 'meter';
+export type ChipKind = 'artist' | 'album' | 'track' | 'label' | 'genre' | 'style' | 'mood' | 'tag' | 'year' | 'bpm' | 'four' | 'meter' | 'title' | 'track_title';
 /** One way a term reads: its kind, what a condition matches (a name, an album's id, a year's or a tempo's span
  *  `min-max`), and how it shows. An artist's `id` (the library's `ar-…`) seeds "sounds like". */
 export type Reading = { kind: ChipKind; value: string; label: string; id?: string };
@@ -179,8 +180,10 @@ export function fits(phrase: string, found: Found): boolean {
  *  ("and", "or", "the", "from"…) dropped where no name holds it; a kind word ("sounds like", "by", "on", "tagged",
  *  "feels", "from the album", "style") making what follows that kind where it reads so, until the next; so whatever
  *  sentenceOf writes, typed back, reads to the same terms. Each phrase asked once; the shorter ones at a place
- *  together, after the longest did not fit. In the order typed. */
+ *  together, after the longest did not fit. In the order typed. A title condition in a piece (0.19.8, `titleIn`) is read
+ *  apart, after the rest: the words before it as any, then it, its text as written to the piece's end. */
 export async function readLine(text: string, ask: Ask, now?: number): Promise<Read[]> {
+  const { pieces, titles } = titlesApart(text);
   const asked = new Map<string, Promise<Found>>();
   const once = (phrase: string) => {
     const key = words(phrase).join(' ');
@@ -305,7 +308,7 @@ export async function readLine(text: string, ask: Ask, now?: number): Promise<Re
 
   const reads: Read[] = [];
   let carried: Want | null = null;
-  for (const piece of splitTerms(text)) {
+  for (const piece of pieces) {
     const tokens = piece
       // "120-130 bpm", "over 140 bpm", "about 128 bpm": one tempo (tempoOf), read as one term; out of a tempo's
       // bounds, its words as they were.
@@ -342,10 +345,89 @@ export async function readLine(text: string, ask: Ask, now?: number): Promise<Re
     carried = wanted ? want : null;
   }
   const seen = new Set<string>();
-  return reads.filter((r) => {
+  const kept = reads.filter((r) => {
     const key = r.term.toLowerCase();
     return !seen.has(key) && (seen.add(key), true);
   });
+  return [...kept, ...titles];
+}
+
+/** How a title is asked (0.19.8, the server's `CrateTextHow`), as typed and as said. */
+const HOW_WORDS: [RegExp, CrateTextHow][] = [
+  [/^(?:starts?|starting|begins?|beginning)\s+with$/i, 'starts'],
+  [/^(?:contains?|containing|with)$/i, 'contains'],
+  [/^(?:ends?|ending)\s+with$/i, 'ends'],
+  [/^(?:is|are)(?:\s+exactly)?$/i, 'is'],
+  [/^(?:named|called)$/i, 'is'],
+];
+const HOW = String.raw`(starts?\s+with|starting\s+with|begins?\s+with|beginning\s+with|contains?|containing|ends?\s+with|ending\s+with|is(?:\s+exactly)?|are(?:\s+exactly)?|named|called)`;
+/** What a title condition is about, before its verb (the owner, 2026-12-20): a record's title, or a track's by track or song. */
+const TITLE_OF = String.raw`((?:(?:record|album|track|song)s?\s+)?titles?|records?|albums?|tracks?|songs?)`;
+/** A title condition found by its verb (0.19.9): "record titles starting with Music For", "records whose title starts with
+ *  Live", "albums with titles ending with Mix", "songs called Intro"; what it is about joined by that, whose, with or which. */
+const TITLE_SAID = new RegExp(String.raw`(?:^|\s)${TITLE_OF}\s+(?:(?:that|which|whose|with)\s+)?(?:titles?\s+)?${HOW}\s+(\S.*)$`, 'i');
+/** A bare verb opening the piece ("starts with Music For"): a record's title. */
+const TITLED_SAID = new RegExp(String.raw`^()${HOW}\s+(\S.*)$`, 'i');
+/** The text as written, quotes around it aside ("Music For", “Music For”). */
+const unquoted = (s: string) => s.replace(/^(["“”'‘’])(.*)["“”'‘’]$/, '$2').trim();
+/** Said back: "starts with", "contains", "ends with", "is". */
+export const titleHowSaid = (how: CrateTextHow) => ({ starts: 'starts with', contains: 'contains', ends: 'ends with', is: 'is' })[how];
+/** A title row in a few words: "starts with Music For"; any while its text is empty. */
+export const titleSaid = (v: { how: CrateTextHow; text: string }) => (v.text.trim() ? `${titleHowSaid(v.how)} ${v.text}` : 'any');
+
+/** A title chip (0.19.8): its reading `how:text`. */
+const isTitle = (c: Chip) => c.reading.kind === 'title' || c.reading.kind === 'track_title';
+const howOf = (c: Chip) => c.reading.value.slice(0, c.reading.value.indexOf(':')) as CrateTextHow;
+const textOf = (c: Chip) => c.reading.value.slice(c.reading.value.indexOf(':') + 1);
+/** A title chip as its row, as typed ("starts:Music For"). */
+const titleRow = (c: Chip): Condition => ({ axis: c.reading.kind, not: !!c.not, value: { kind: 'text', how: howOf(c), text: textOf(c) } });
+
+/** A title row as its chip ("but not from a record whose title ends with Live" left out too); none for any other row, one
+ *  switched off or with a quantifier, or one asking nothing yet. */
+function titleChip(c: Condition): Chip | null {
+  const v = c.value;
+  if ((c.axis !== 'title' && c.axis !== 'track_title') || v.kind !== 'text' || !v.text.trim() || c.enabled === false || c.quantifier) return null;
+  return { term: v.text, reading: { kind: c.axis, value: `${v.how}:${v.text}`, label: v.text }, others: [], ...(c.not ? { not: true } : {}) };
+}
+const TRACK_TITLED = 'whose title';
+const RECORD_TITLED = 'from a record whose title';
+/** Titles said in a crate's sentence (0.19.8): "whose title contains love and whose title ends with Mix"; each left out
+ *  after `leaving` ("but not from a record whose title ends with Live"). */
+function sayTitles(items: readonly { c: Chip; i: number }[], lead: string, say: { word: (text: string) => void; term: (i: number) => void }, leaving?: () => void) {
+  items.forEach(({ c, i }, k) => {
+    if (leaving) leaving();
+    else if (k) say.word('and');
+    say.word(lead);
+    say.word(titleHowSaid(howOf(c)));
+    say.term(i);
+  });
+}
+
+/** A line's pieces (`splitTerms`), each title condition taken out (`titleIn`): the words before it left as the piece. */
+function titlesApart(text: string): { pieces: string[]; titles: Read[] } {
+  const titles: Read[] = [];
+  const pieces = splitTerms(text).map((piece) => {
+    const t = titleIn(piece);
+    if (t) titles.push({ term: t.reading.label, readings: [t.reading], ...(t.not ? { not: true } : {}) });
+    return t ? t.before : piece;
+  });
+  return { pieces: pieces.filter(Boolean), titles };
+}
+
+/** A title condition in a piece of a crate's sentence (0.19.8: the owner's "Records that start with Music For"): a record's
+ *  or a track's, how, and its text as written to the piece's end; the words before it, and a "not" or "but not" just
+ *  before it, left out. None where the piece says none. */
+export function titleIn(piece: string): { before: string; reading: Reading; not: boolean } | null {
+  const m = TITLE_SAID.exec(piece) ?? TITLED_SAID.exec(piece);
+  if (!m) return null;
+  const how = HOW_WORDS.find(([re]) => re.test(m[2].replace(/\s+/g, ' ')))?.[1];
+  const text = unquoted(m[3].trim());
+  if (!how || !text) return null;
+  const kind: ChipKind = /^(?:track|song)/i.test(m[1] ?? '') ? 'track_title' : 'title';
+  const lead = piece.slice(0, m.index).trim();
+  const not = /(?:^|\s)not$/i.test(lead);
+  const before = not ? lead.replace(/\s*(?:but\s+)?not$/i, '').trim() : lead;
+  return { before, reading: { kind, value: `${how}:${text}`, label: text }, not };
 }
 
 /** The words that open a span on one side, with the year or decade after them ("before the 70s"): readLine makes them
@@ -642,7 +724,8 @@ export function conditionsOf(chips: readonly Chip[], min = CLOSE, modes: Modes =
   const notSpans: [Spanned, number, number][] = [];
   // Four on the floor: one row, yes (or left out, not).
   let four: boolean | null = null;
-  for (const c of chips) {
+  // A title (0.19.8): each its own row, after the rest (`titleRow`).
+  for (const c of chips.filter((x) => !isTitle(x))) {
     const r = c.reading;
     if (r.kind === 'four') {
       four = four === false ? false : !c.not;
@@ -700,6 +783,7 @@ export function conditionsOf(chips: readonly Chip[], min = CLOSE, modes: Modes =
       },
     });
   }
+  rows.push(...chips.filter(isTitle).map(titleRow));
   return rows;
 }
 
@@ -736,6 +820,9 @@ export function sentenceOf(chips: readonly Chip[], modes: Modes = {}, brief: str
   if (head.length) list(head, genres.length ? 'genre' : 'style');
   else word('Tracks');
   if (genres.length && styles.length) (word(',', true), word('style'), list(styles, 'style'));
+  // A track's title (0.19.8): "Tracks whose title contains love"; a record's with where it is from, below.
+  const say = { word, term };
+  sayTitles(of('track_title'), TRACK_TITLED, say);
   const tags = of('tag');
   if (tags.length) (word('tagged'), list(tags, 'tag'));
   const by = of('artist');
@@ -744,6 +831,7 @@ export function sentenceOf(chips: readonly Chip[], modes: Modes = {}, brief: str
   if (labels.length) (word('on'), list(labels));
   const albums = of('album');
   if (albums.length) (word('from the album'), list(albums));
+  sayTitles(of('title'), RECORD_TITLED, say);
 
   // The years: one span, from the earliest chip's start to the latest's end; a decade "the 1970s", a span "1970 to 1985".
   const yearAt = ({ c, i }: { c: Chip; i: number }) => ({ i, span: c.reading.value.split('-').map(Number) as [number, number], decade: /^\d{3}0s$/.test(c.reading.label) });
@@ -820,6 +908,9 @@ export function sentenceOf(chips: readonly Chip[], modes: Modes = {}, brief: str
     if (lead) word(lead);
     list(items);
   }
+  // Titles left out, each as itself: "but not from a record whose title ends with Live".
+  sayTitles(left('track_title'), TRACK_TITLED, say, leaving);
+  sayTitles(left('title'), RECORD_TITLED, say, leaving);
   // Years left out, each as itself: "but not from the 2000s or 1975".
   const leftYears = left('year').map(yearAt);
   if (leftYears.length) {
@@ -894,7 +985,8 @@ export function chipsOf(
   let count = LIKE_MOST;
   const kindOfId = (id: string): CrateName['kind'] => names[id]?.kind ?? (id.startsWith('al-') ? 'album' : id.startsWith('tr-') ? 'track' : 'artist');
   const gone = (k: CrateName['kind']) => `${k === 'album' ? 'an album' : k === 'track' ? 'a track' : 'an artist'} no longer in the library`;
-  for (const c of conditions) {
+  // A title (0.19.8), each row its own chip, after the rest (`titleChip`); one the sentence cannot say stays the rest's.
+  for (const c of conditions.filter((x) => !titleChip(x))) {
     const v = c.value;
     const at = `${c.axis}${c.not ? '!' : ''}`;
     const plain = c.enabled !== false && !c.quantifier && !done.has(at);
@@ -950,6 +1042,7 @@ export function chipsOf(
     }
     done.add(at);
   }
+  chips.push(...conditions.map(titleChip).filter((t): t is Chip => !!t));
   return { chips, modes, min, count, rest, brief };
 }
 

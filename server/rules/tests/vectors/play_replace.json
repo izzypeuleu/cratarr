@@ -1,0 +1,403 @@
+[
+  {
+    "added": 3,
+    "current": 1,
+    "expected": {
+      "at": 0,
+      "order": [
+        {
+          "from": 6,
+          "lane": "own"
+        },
+        {
+          "from": 7,
+          "lane": "own"
+        },
+        {
+          "from": 8,
+          "lane": "own"
+        }
+      ]
+    },
+    "keep": true,
+    "lanes": [
+      "own",
+      "own",
+      "own",
+      "own",
+      "autoplay",
+      "autoplay"
+    ],
+    "most": 500,
+    "name": "PB.1: a Play replaces: the new list alone, what was played and to come goes",
+    "start": 0
+  },
+  {
+    "added": 4,
+    "current": 0,
+    "expected": {
+      "at": 0,
+      "order": [
+        {
+          "from": 3,
+          "lane": "own"
+        },
+        {
+          "from": 4,
+          "lane": "own"
+        },
+        {
+          "from": 5,
+          "lane": "own"
+        }
+      ]
+    },
+    "keep": true,
+    "lanes": [
+      "own",
+      "own"
+    ],
+    "most": 500,
+    "name": "PB.7: played from its track 2: the tracks before it left out, it starts",
+    "start": 1
+  },
+  {
+    "added": 3,
+    "current": 0,
+    "expected": {
+      "at": 0,
+      "order": [
+        {
+          "from": 7,
+          "lane": "own"
+        },
+        {
+          "from": 1,
+          "lane": "next"
+        },
+        {
+          "from": 2,
+          "lane": "next"
+        },
+        {
+          "from": 8,
+          "lane": "own"
+        },
+        {
+          "from": 9,
+          "lane": "own"
+        },
+        {
+          "from": 5,
+          "lane": "last"
+        }
+      ]
+    },
+    "keep": true,
+    "lanes": [
+      "own",
+      "next",
+      "next",
+      "own",
+      "own",
+      "last",
+      "autoplay"
+    ],
+    "most": 500,
+    "name": "PB.8 Keep: Play next's right after the new first track, Add to queue's after the new list",
+    "start": 0
+  },
+  {
+    "added": 3,
+    "current": 0,
+    "expected": {
+      "at": 0,
+      "order": [
+        {
+          "from": 3,
+          "lane": "own"
+        },
+        {
+          "from": 1,
+          "lane": "next"
+        },
+        {
+          "from": 4,
+          "lane": "own"
+        },
+        {
+          "from": 5,
+          "lane": "own"
+        },
+        {
+          "from": 2,
+          "lane": "last"
+        }
+      ]
+    },
+    "keep": true,
+    "lanes": [
+      "own",
+      "next",
+      "last"
+    ],
+    "most": 500,
+    "name": "PB.8 Keep at an album's last track: Play next's X after the new first, Add to queue's Y after the new list",
+    "start": 0
+  },
+  {
+    "added": 3,
+    "current": 0,
+    "expected": {
+      "at": 0,
+      "order": [
+        {
+          "from": 7,
+          "lane": "own"
+        },
+        {
+          "from": 8,
+          "lane": "own"
+        },
+        {
+          "from": 9,
+          "lane": "own"
+        }
+      ]
+    },
+    "keep": false,
+    "lanes": [
+      "own",
+      "next",
+      "next",
+      "own",
+      "own",
+      "last",
+      "autoplay"
+    ],
+    "most": 500,
+    "name": "PB.8 Clear: the new list alone",
+    "start": 0
+  },
+  {
+    "added": 1,
+    "current": 1,
+    "expected": {
+      "at": 0,
+      "order": [
+        {
+          "from": 3,
+          "lane": "own"
+        },
+        {
+          "from": 2,
+          "lane": "next"
+        }
+      ]
+    },
+    "keep": true,
+    "lanes": [
+      "next",
+      "own",
+      "next"
+    ],
+    "most": 500,
+    "name": "PB.8: a track added by hand that played is not waiting",
+    "start": 0
+  },
+  {
+    "added": 2,
+    "current": 0,
+    "expected": {
+      "at": 0,
+      "order": [
+        {
+          "from": 3,
+          "lane": "own"
+        },
+        {
+          "from": 2,
+          "lane": "next"
+        },
+        {
+          "from": 4,
+          "lane": "own"
+        }
+      ]
+    },
+    "keep": true,
+    "lanes": [
+      "own",
+      "own",
+      "next"
+    ],
+    "most": 500,
+    "name": "PB.8: a Play next track moved further on is still Play next's",
+    "start": 0
+  },
+  {
+    "added": 2,
+    "current": 0,
+    "expected": {
+      "at": 0,
+      "order": [
+        {
+          "from": 5,
+          "lane": "own"
+        },
+        {
+          "from": 1,
+          "lane": "next"
+        },
+        {
+          "from": 6,
+          "lane": "own"
+        },
+        {
+          "from": 3,
+          "lane": "last"
+        }
+      ]
+    },
+    "keep": true,
+    "lanes": [
+      "own",
+      "next",
+      "own",
+      "last",
+      "autoplay"
+    ],
+    "most": 500,
+    "name": "PB.10: where no sheet can show, kept as Keep keeps them",
+    "start": 0
+  },
+  {
+    "added": 1,
+    "current": 0,
+    "expected": {
+      "at": 0,
+      "order": [
+        {
+          "from": 4,
+          "lane": "own"
+        }
+      ]
+    },
+    "keep": true,
+    "lanes": [
+      "own",
+      "radio",
+      "radio",
+      "autoplay"
+    ],
+    "most": 500,
+    "name": "PB.1: Radio's inserts and Autoplay's tail go with the old list",
+    "start": 0
+  },
+  {
+    "added": 2,
+    "current": null,
+    "expected": {
+      "at": 0,
+      "order": [
+        {
+          "from": 3,
+          "lane": "own"
+        },
+        {
+          "from": 4,
+          "lane": "own"
+        }
+      ]
+    },
+    "keep": true,
+    "lanes": [
+      "next",
+      "last",
+      "own"
+    ],
+    "most": 500,
+    "name": "nothing plays: the new list alone",
+    "start": 0
+  },
+  {
+    "added": 2,
+    "current": 2,
+    "expected": {
+      "at": 0,
+      "order": [
+        {
+          "from": 2,
+          "lane": "own"
+        },
+        {
+          "from": 3,
+          "lane": "own"
+        }
+      ]
+    },
+    "keep": true,
+    "lanes": [
+      "own",
+      "last"
+    ],
+    "most": 500,
+    "name": "the queue ended: nothing waits, the new list alone",
+    "start": 0
+  },
+  {
+    "added": 3,
+    "current": 0,
+    "expected": {
+      "at": 0,
+      "order": [
+        {
+          "from": 3,
+          "lane": "own"
+        },
+        {
+          "from": 1,
+          "lane": "next"
+        },
+        {
+          "from": 4,
+          "lane": "own"
+        }
+      ]
+    },
+    "keep": true,
+    "lanes": [
+      "own",
+      "next",
+      "last"
+    ],
+    "most": 3,
+    "name": "over the cap: the end of the queue goes",
+    "start": 0
+  },
+  {
+    "added": 3,
+    "current": 0,
+    "expected": {
+      "at": 0,
+      "order": [
+        {
+          "from": 4,
+          "lane": "own"
+        },
+        {
+          "from": 1,
+          "lane": "next"
+        }
+      ]
+    },
+    "keep": true,
+    "lanes": [
+      "own",
+      "next"
+    ],
+    "most": 500,
+    "name": "from its last track, Play next's kept: they follow it",
+    "start": 2
+  }
+]

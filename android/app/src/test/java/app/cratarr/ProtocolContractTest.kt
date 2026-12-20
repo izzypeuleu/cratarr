@@ -27,7 +27,7 @@ class ProtocolContractTest {
     @Test
     fun theGeneratedTypeIsRead() {
         assertTrue("commands read: ${wire.keys}", wire.size >= 30)
-        assertEquals(setOf("tracks", "index", "position_ms", "shuffle", "paused", "queue_id", "queue_name", "playlist", "album", "favourites", "library", "limit", "name", "radio"), wire.getValue("play"))
+        assertEquals(setOf("tracks", "index", "position_ms", "shuffle", "paused", "queue_id", "queue_name", "playlist", "album", "favourites", "library", "limit", "name", "radio", "clear"), wire.getValue("play"))
     }
 
     @Test

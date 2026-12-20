@@ -51,7 +51,12 @@ name?: string | null,
  * Start radio (decision 0036, amended; as the page's "Start radio"): Autoplay seeded from the playlist, album,
  * favourites or tracks given, else from what plays now, and its first tracks played, as a queue of their own.
  */
-radio?: boolean, } | { "command": "add", tracks: Array<QueueTrack>, at?: number, after?: string, how?: string | null, 
+radio?: boolean, 
+/**
+ * A Play over a queue that plays leaves out the tracks added by hand still to come (the sheet's Clear, SCENARIOS-PB
+ * PB.8). Without it they are kept, each in its place: where no sheet can show too (PB.10).
+ */
+clear?: boolean, } | { "command": "add", tracks: Array<QueueTrack>, at?: number, after?: string, how?: string | null, 
 /**
  * Played at once (the owner, 2026-11-02: one track plays now): the first added plays now, the queue kept. The
  * one it cuts counts as played (it ended, not skipped) and the queue goes on after the added ones; Radio and
@@ -86,7 +91,12 @@ name?: string | null,
  * Start radio (decision 0036, amended; as the page's "Start radio"): Autoplay seeded from the playlist, album,
  * favourites or tracks given, else from what plays now, and its first tracks played, as a queue of their own.
  */
-radio?: boolean, } | { "command": "move", from?: number, to?: number, entry?: string, after?: string, } | { "command": "upcoming", tracks: Array<QueueTrack>, 
+radio?: boolean, 
+/**
+ * A Play over a queue that plays leaves out the tracks added by hand still to come (the sheet's Clear, SCENARIOS-PB
+ * PB.8). Without it they are kept, each in its place: where no sheet can show too (PB.10).
+ */
+clear?: boolean, } | { "command": "move", from?: number, to?: number, entry?: string, after?: string, } | { "command": "upcoming", tracks: Array<QueueTrack>, 
 /**
  * Whether they come shuffled now, when that changed (the shuffle switch).
  */

@@ -4,8 +4,10 @@
 // through localPlayer's sleep command (decision 0031). What every page shows comes from that player's reports.
 import { inApp } from './app.svelte';
 import { port } from './player/port.svelte';
+import { endOfTrack, type Playing } from './player/sleepTimer';
 import { handSleep, local, togglePlay, type Sleep } from './localPlayer.svelte';
 import { drivenName } from './playOn.svelte';
+import { rewindNow } from './ramping.svelte';
 
 /** Whether the music plays in another player (the app's, a Cratarr player), which then keeps the timer. */
 const handed = () => inApp || drivenName() !== null;
@@ -79,16 +81,23 @@ function fire() {
 // A page brought back from the background checks at once: its timer may have been held up there.
 if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => !document.hidden && check());
 
-// The end of the track: the stream pauses when it moves on to the next one (or is within a quarter second of the end),
-// and the next track stays where it began, to be played from its start.
+/** This page's own stream as the end of the track watches it (lib/player/sleepTimer). */
+const playing = (): Playing => ({
+  index: local.index,
+  ends: local.ends,
+  left: local.duration === null ? null : local.duration - local.position,
+  winding: rewindNow.on || rewindNow.asked,
+});
+
+// The end of the track: the stream pauses as its track ends by itself (it went on to the next one, repeat one began it
+// again, the queue's last ended) or is in its last quarter second at its own pace, and the next track stays where it began,
+// to be played from its start. A move by hand is no end: the timer stays for the end of the track then playing (the owner,
+// 2026-12-16, by question; lib/player/sleepTimer's endOfTrack).
 $effect.root(() => {
-  let index = local.index;
+  let was = playing();
   $effect(() => {
-    const now = local.index;
-    if (own.sleep?.end_of_track && !handed()) {
-      const nearEnd = local.duration !== null && local.duration - local.position < 0.25;
-      if (now !== index || nearEnd) fire();
-    }
-    index = now;
+    const now = playing();
+    if (own.sleep?.end_of_track && !handed() && endOfTrack(was, now)) fire();
+    was = now;
   });
 });

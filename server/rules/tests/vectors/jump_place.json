@@ -29,9 +29,9 @@
   },
   {
     "current": 3,
-    "expected": 1,
+    "expected": null,
     "len": 5,
-    "name": "a played one (Back): where it is",
+    "name": "a played one: none, a new entry (the past only grows)",
     "target": 1
   },
   {
@@ -43,9 +43,9 @@
   },
   {
     "current": 5,
-    "expected": 2,
+    "expected": null,
     "len": 5,
-    "name": "the queue ended: every track played, where it is",
+    "name": "the queue ended: none, a new entry",
     "target": 2
   }
 ]

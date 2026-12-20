@@ -11,7 +11,7 @@
 pub struct Stamps {
     pub folders: u64,
     pub rules: u64,
-    /// The library's last build (epoch s).
+    /// The library's last build that built something (epoch s): a build of no folder leaves it (issue #12).
     pub built: i64,
     /// The classical marks' stamp.
     pub marks: i64,

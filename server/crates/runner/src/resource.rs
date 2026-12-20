@@ -309,10 +309,14 @@ pub static MEMORY: Memory = Memory::new();
 /// A job's place in memory, given back when dropped.
 pub struct Fits {
     mem: &'static Memory,
+    /// Its place by the one rule (issue #12); none for a kind that decodes nothing.
+    place: Option<cratarr_core::memwatch::Place>,
 }
 
 impl Drop for Fits {
     fn drop(&mut self) {
+        // Its place given back before the waiters look again (past the reserve, the one place there).
+        drop(self.place.take());
         self.mem.freed.notify_waiters();
     }
 }
@@ -322,23 +326,21 @@ impl Memory {
         Memory { freed: tokio::sync::Notify::const_new() }
     }
 
-    /// Whether `kind` may start now: one that decodes nothing always; one that does with room for its work's own peak, for an hour of
-    /// sound (its file unknown here), in the container's own count.
-    fn fit(&self, kind: &crate::kinds::Kind) -> bool {
-        kind.work.is_none_or(|w| cratarr_core::memwatch::room_for(cratarr_domain::pace::need_mb(w, 3_600, 44_100).unwrap_or(0)))
-    }
-
-    /// Waits until `kind` fits, `job` saying "Waits for memory" meanwhile, and takes its place.
-    pub async fn fits(&'static self, kind: &str, job: Option<&Handle>) -> Fits {
+    /// Waits until `kind` fits, `job` saying "Waits for memory" meanwhile, and takes its place: one that decodes nothing at once; one
+    /// that does by the one rule for every waiting job (issue #12), for its work's own peak for an hour of sound (its file unknown
+    /// here), in the container's own count. `NeverFits`: its need alone is above the fill, and nothing waits for it.
+    pub async fn fits(&'static self, kind: &str, job: Option<&Handle>) -> Result<Fits, cratarr_core::memwatch::NeverFits> {
         let k = crate::kinds::of(kind);
+        let Some(work) = k.work else { return Ok(Fits { mem: self, place: None }) };
+        let mut waiting = cratarr_core::memwatch::Waiting::begun(cratarr_domain::pace::need_mb(work, 3_600, 44_100).unwrap_or(0));
         let mut said = false;
         loop {
             let freed = self.freed.notified();
-            if self.fit(&k) {
+            if let Some(place) = waiting.look()? {
                 if said && let Some(j) = job {
                     j.go();
                 }
-                return Fits { mem: self };
+                return Ok(Fits { mem: self, place: Some(place) });
             }
             if !said {
                 if let Some(j) = job {

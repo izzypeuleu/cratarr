@@ -3,4 +3,4 @@
 /**
  * The record's orders (the Library's, an artist's records, a label's, Downloads').
  */
-export type RecordOrderKey = "artist" | "title" | "year" | "added" | "plays" | "played" | "rating" | "quality" | "tracks" | "length";
+export type RecordOrderKey = "artist" | "title" | "year" | "added" | "plays" | "played" | "rating" | "quality" | "tracks" | "length" | "bestMatch";

@@ -15,6 +15,7 @@
   import SnippetMark from './SnippetMark.svelte';
   import SnippetStrip from './SnippetStrip.svelte';
   import { heardShare, snippetAtOn, toggleSnippetAt } from './snippetPlayer.svelte';
+  import { errorWords } from './said';
 
   let { source, album }: { source: string; album: string } = $props();
 
@@ -33,7 +34,7 @@
         // Its tracks still being heard (one record at a time, in the background): asked again for the rest.
         if (c.checks.some((x) => x.state === 'waiting')) wait = setTimeout(() => again++, 3000);
       },
-      (e) => !gone && (failed = e instanceof Error ? e.message : String(e)),
+      (e) => !gone && (failed = errorWords(e, "Its checks couldn't be read.")),
     );
     return () => {
       gone = true;

@@ -9,7 +9,7 @@ repository.workspace = true
 
 [features]
 # Test helpers and hooks, for the tests of the crates above: only dev-dependencies turn it on (SPLIT-PLAN 5.4).
-test-utils = ["cratarr-requests/test-utils", "cratarr-playing/test-utils"]
+test-utils = ["cratarr-requests/test-utils", "cratarr-playing/test-utils", "cratarr-gate/test-utils"]
 
 [dependencies]
 cratarr-fetchers.workspace = true
@@ -44,6 +44,8 @@ cratarr-catalogue.workspace = true
 cratarr-library.workspace = true
 
 [dev-dependencies]
+# A turn of the tests' own over the files they change (`Turn::for_tests`).
+cratarr-gate = { workspace = true, features = ["test-utils"] }
 cratarr-test-utils.workspace = true
 # The page's types: a record's sheet's answers (ts-rs, test only).
 ts-rs.workspace = true
@@ -55,6 +57,8 @@ cratarr-playing = { workspace = true, features = ["test-utils"] }
 axum.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber.workspace = true
+# The conversion queue's frozen case opens it as another account (`setresuid`, that thread alone).
+libc.workspace = true
 
 [lints]
 workspace = true

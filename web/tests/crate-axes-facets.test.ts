@@ -25,7 +25,7 @@ test('the axes are asked with them, again when they change, the axes shown kept 
   assert.match(api, /if \(conditions\.length\) q\.set\('filter', JSON\.stringify\(conditions\)\);/);
   const editor = source('lib/CrateEditor.svelte');
   assert.match(editor, /const counted = \$derived\(JSON\.stringify\(axesAsked\(conditions\)\)\);/);
-  assert.match(editor, /const \[key, without, rowsOff, n\] = \[counted, hiddenLibraries\(\), off, \+\+asked\];[\s\S]*getCrateAxes\(prefs\.source \|\| undefined, without, rowsOff, JSON\.parse\(key\)\)\.then\(\s*\(a\) => n === asked && \(axes = a\)/);
+  assert.match(editor, /const \[key, without, rowsOff, source, n\] = \[counted, hiddenLibraries\(\), off, prefs\.source \|\| undefined, \+\+asked\];[\s\S]*getCrateAxes\(source, without, rowsOff, JSON\.parse\(key\)\)\.then\(\s*\(a\) => n === asked && \(axes = a\)/);
   assert.doesNotMatch(editor, /axes = null/, 'the axes shown stay while recounted');
 });
 

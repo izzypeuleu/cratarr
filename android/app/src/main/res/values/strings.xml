@@ -14,6 +14,7 @@
     <string name="downloads">Downloads</string>
     <string name="sign_in">Sign in to Cratarr</string>
     <string name="tap_to_play">Tap to play</string>
+    <string name="tap_to_stay_ready">Tap to stay ready</string>
     <string name="requests">Requests</string>
     <string name="export_progress">%1$s of %2$s</string>
     <string name="export_expired">That export has expired. Start it again.</string>

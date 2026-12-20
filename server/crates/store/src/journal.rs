@@ -314,6 +314,23 @@ pub fn fingerprint(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
 }
 
+/// A file's print: its size and its first and last MiB (a whole file's change touches its header or its end), to tell
+/// whether it is still as planned or as written: a file written whole (`Whole`), an added track (its Undo's).
+pub fn print(path: &Path) -> Result<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    const PART: u64 = 1 << 20;
+    let mut f = std::fs::File::open(path)?;
+    let len = f.metadata()?.len();
+    let mut buf = Vec::new();
+    (&mut f).take(PART).read_to_end(&mut buf)?;
+    if len > PART {
+        f.seek(SeekFrom::Start(len.saturating_sub(PART).max(PART)))?;
+        f.read_to_end(&mut buf)?;
+    }
+    let text: String = buf.iter().map(|b| char::from(*b)).collect();
+    Ok(format!("{len}:{:016x}", fingerprint(&text)))
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
     pub id: EventId,
@@ -877,6 +894,14 @@ impl Journal {
         db.execute("DELETE FROM file_runs WHERE at < ?1", [at - keep])?;
         db.execute("INSERT INTO file_runs (at, run, account) VALUES (?1, ?2, ?3)", params![at, serde_json::to_string(run)?, account.map(AccountId::as_str)])?;
         Ok(db.last_insert_rowid())
+    }
+
+    /// A run kept again, in `db`'s transaction, its Undo as it was.
+    pub(crate) fn keep_run_again(db: &Connection, id: EventId, run: &FileRun) -> Result<()> {
+        // SE2: the incoming's file_runs written here, made as the incoming.
+        let _incoming = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Incoming>();
+        db.execute("UPDATE file_runs SET run = ?2 WHERE id = ?1", params![id, serde_json::to_string(run)?])?;
+        Ok(())
     }
 
     /// A run, when it ran, and whether it was undone; `None` when it is not (or no longer) kept.

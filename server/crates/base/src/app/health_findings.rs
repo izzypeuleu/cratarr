@@ -138,6 +138,10 @@ pub struct Item {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(any(test, feature = "test-utils"), ts(as = "Option<Vec<(String, String)>>", optional))]
     pub artists: Vec<(String, String)>,
+    /// A Want whose copy arrived short (K7, `requests:short`): its request's id, for Accept as delivered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(any(test, feature = "test-utils"), ts(optional))]
+    pub accept: Option<String>,
 }
 
 /// A source asked about a record's words, as kept: whether it answered (`words_asked.ok`).
@@ -258,6 +262,8 @@ pub fn label_of(key: &str) -> Option<(&'static str, &'static str)> {
         "incoming:duplicates" => ("Duplicates", "found"),
         "incoming:failed" => ("Conversions", "failed"),
         "incoming:arrived" => ("Records", "arrived"),
+        "incoming:conversions-set-aside" => ("Conversion queue", "set aside"),
+        "incoming:conversions-frozen" => ("Conversion queue", "not kept"),
         "requests:fetcher-down" => ("Fetchers", "down"),
         "playlists:missing" => ("Playlist tracks", "missing"),
         "analysis:audiomuse" => ("AudioMuse", "to do"),
@@ -268,6 +274,8 @@ pub fn label_of(key: &str) -> Option<(&'static str, &'static str)> {
         "server:settings-file" => ("Settings file", "unreadable"),
         "server:short-of-space" => ("Disk space", "short"),
         "servers:lidarr" => ("Lidarr", "unreachable"),
+        "servers:lidarr-refused" => ("Lidarr", "refusing"),
+        "requests:nothing-fetches" => ("Wants", "nothing fetches"),
         "library:ids-lost" => ("Track ids", "lost"),
         "library:artist-ids" => ("Artist ids", "to settle"),
         "library:artists-alike" => ("Artists", "perhaps one"),

@@ -14,6 +14,7 @@
   import Group from './Group.svelte';
   import Item from './Item.svelte';
   import ValueSheet from './ValueSheet.svelte';
+  import { errorWords } from '../said';
 
   /** `own`: the part alone, naming its pages itself; `part`: the Settings part it is in (Tracking, since 0.9.5). */
   let { thing = null, own = false, part = 'tracking' }: { thing?: string | null; own?: boolean; part?: SettingsSection } = $props();
@@ -47,7 +48,6 @@
     return { lead: 'on', line: `Sending as ${t.name}${waiting}`, bad: false };
   }
 
-  const said = (e: unknown) => (e instanceof Error ? e.message : String(e));
   // ListenBrainz: its token, taken (and checked) when given.
   async function giveToken(token: string) {
     error = null;
@@ -55,7 +55,7 @@
       await scrobbleListenBrainz(token.trim());
       load();
     } catch (e) {
-      error = said(e);
+      error = errorWords(e, "ListenBrainz wasn't connected.");
       throw e;
     }
   }
@@ -72,7 +72,7 @@
       const { url } = await scrobbleLastFm(apiKey.trim(), apiSecret.trim(), `${location.origin}/api/scrobble/lastfm/callback`, inApp);
       location.assign(url);
     } catch (e) {
-      error = said(e);
+      error = errorWords(e, "Last.fm couldn't be connected.");
       signingIn = false;
     }
   }
@@ -84,7 +84,7 @@
     try {
       await setScrobbleOn(s, on);
     } catch (e) {
-      error = said(e);
+      error = errorWords(e, "The switch couldn't be changed.");
     }
     load();
   }
@@ -97,7 +97,7 @@
       await load();
       backFromThing(part);
     } catch (e) {
-      error = said(e);
+      error = errorWords(e, "It wasn't forgotten.");
     }
   }
 </script>

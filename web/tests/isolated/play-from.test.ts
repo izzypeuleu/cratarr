@@ -10,6 +10,7 @@ const { enqueue, keptHere, local, playOnCommand, playQueue, seek, setRepeat, swi
 const { accountForgotten, accountLearnt, perAccount } = await import('../../src/lib/account.ts');
 const { library, playListedAlbum } = await import('../../src/lib/albums.svelte.ts');
 const { heardAs } = await import('../../src/lib/copiesRule.ts');
+const { prefs } = await import('../../src/lib/prefs.svelte.ts');
 const { endPreview, startPreview } = await import('../../src/lib/preview.svelte.ts');
 
 /** A library's id is its folder, so it holds slashes, and here a space. */
@@ -120,15 +121,16 @@ test('a track added to the queue afterwards names no copy, and comes after the r
   assert.deepEqual(asked(), [['r1', 0, COPY], ['r2', 0, COPY], ['x', 0, null]]);
 });
 
-test('what Play does to the queue before it, Play from does: in right after the playing track, the queue going on', async () => {
+test('what Play does to the queue before it, Play from does: it replaces it, what was added by hand kept (SCENARIOS-PB)', async () => {
   record(track('r1', 40), track('r2', 40));
-  playQueue([track('a', 40)]);
+  playQueue([track('a', 40), track('b', 40)]);
   await settle();
   const kept = keptHere.list.length;
+  prefs.addedOnPlay = 'keep';
   enqueue([track('x', 40)], 'last');
   await play(COPY);
-  assert.deepEqual(queue(), [['a', undefined], ['r1', COPY], ['r2', COPY], ['x', undefined]]);
-  assert.equal(keptHere.list.length, kept, 'nothing left behind');
+  assert.deepEqual(queue(), [['r1', COPY], ['r2', COPY], ['x', undefined]]);
+  assert.equal(keptHere.list.length, kept + 1, 'the queue it replaced left behind');
 });
 
 test('a queue left behind keeps its copy as kept for a reload, and taken up again plays it', async () => {

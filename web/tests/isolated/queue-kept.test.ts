@@ -4,7 +4,7 @@ import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { audio, fromRest, player, runFor, server, settle, track } from '../harness/fakeStream.ts';
 
-const { emptyHere, enqueue, jump, keptHere, local, next, playOnCommand, playQueue, queueTold, stop, togglePlay } = player;
+const { emptyHere, enqueue, jump, keptHere, local, next, playOnCommand, playQueue, queueTold, stop, tapQueue, togglePlay } = player;
 const { accountForgotten, accountLearnt, perAccount } = await import('../../src/lib/account.ts');
 const { reach, unreached } = await import('../../src/lib/reach.svelte.ts');
 
@@ -49,7 +49,7 @@ test('a change of queue or of track is kept at the clock\'s next moment, with no
   await runFor(0.25);
   assert.deepEqual(ids(kept().tracks), ['a', 'c', 'b']);
   // b, past the next, moved to right after a and played there (SCENARIOS-HP HP2): kept so at once.
-  jump(2);
+  tapQueue(2);
   await settle();
   await runFor(0.25);
   assert.deepEqual(ids(kept().tracks), ['a', 'b', 'c']);

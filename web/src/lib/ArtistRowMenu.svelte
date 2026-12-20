@@ -3,7 +3,6 @@
   // the artist panel's own menu (lib/ArtistMenu), its tracks and heart read when it opens. Cratarr's own artist by their id
   // where the row has it (W10, SCENARIOS-DC3 LVA.2's row): read, hearted, played and shared by it, so a namesake is never
   // taken for them, their heart as last heard on any device of the account.
-  import { hiddenLibraries } from './listFilter.svelte';
   import { artistView, type ArtistView } from './api';
   import { artistHeartOf, keepArtistHeart, setArtistHeart } from './favourites.svelte';
   import ArtistMenu from './ArtistMenu.svelte';
@@ -30,7 +29,7 @@
   /** Their heart as their view read it, or as set here; undefined where the server keeps no favourite artists. */
   let read = $state<boolean | undefined>(undefined);
   $effect(() => {
-    artistView(source, id ?? name, hiddenLibraries()).then(
+    artistView(source, id ?? name).then(
       (v) => {
         view = v;
         read = v.favorite ?? undefined;

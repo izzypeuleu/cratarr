@@ -284,14 +284,18 @@ pub struct PlayFrom {
     /// A queue taken up whole (one switched back to): nothing of the queue it leaves comes along. Cratarr's own.
     #[serde(skip)]
     pub whole: bool,
-    /// Into the queue that plays (decision 0033, amended: Play is play now): the tracks go in right after its playing track,
-    /// the same queue going on. Cratarr's own.
+    /// Over the queue that plays (decision 0033, amended 2026-12-14; SCENARIOS-PB): the tracks are a new queue in its place,
+    /// with the tracks added by hand still to come unless `clear`. Cratarr's own.
     #[serde(skip)]
-    pub into: bool,
+    pub replaces: bool,
     /// Start radio (decision 0036, amended; as the page's "Start radio"): Autoplay seeded from the playlist, album,
     /// favourites or tracks given, else from what plays now, and its first tracks played, as a queue of their own.
     #[serde(default, skip_serializing)]
     pub radio: bool,
+    /// A Play over a queue that plays leaves out the tracks added by hand still to come (the sheet's Clear, SCENARIOS-PB
+    /// PB.8). Without it they are kept, each in its place: where no sheet can show too (PB.10).
+    #[serde(default, skip_serializing)]
+    pub clear: bool,
 }
 
 fn yes() -> bool {

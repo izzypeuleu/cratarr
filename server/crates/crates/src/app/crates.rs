@@ -112,7 +112,11 @@ async fn like_crate(served: Option<Arc<cratarr_served::serve::Serve>>, id: &Crat
         return Ok(cratarr_rules::crates::week_crate(id.as_str(), week, count));
     }
     if item == cratarr_rules::crates::NOW {
-        let m = cratarr_store::app::moment::now();
+        // The asking account's time of day, by its own page's clock; a guest's as Home Assistant's or the last page's gave it.
+        let m = match asking_user(Some(&*served), acting) {
+            Some(me) => cratarr_store::app::moment::now_for(&me),
+            None => cratarr_store::app::moment::now(),
+        };
         return Ok(cratarr_rules::crates::moment_crate(id.as_str(), &m.name, m.target, count));
     }
     let item = item.to_string();
@@ -1900,13 +1904,11 @@ impl CrateService {
         let undo = if cratarr_rules::crates::is_fixed(id.as_str()) {
             self.crate_def(id, acting).await?;
             let (store, kept) = (self.own_crates(acting)?, CrateId::from_raw(cratarr_rules::crates::kept_id(id.as_str())));
-            let before = store.added(&kept).await?;
-            match cratarr_rules::crates::with_not_artist(&before, name) {
-                Some(after) => {
-                    store.set_added(&kept, after.clone()).await?;
-                    self.playlists.keep(Change::Added { crate_id: kept, before, after }, acting)
-                }
-                None => None,
+            let (before, after) = store.edit_added(&kept, |added| cratarr_rules::crates::with_not_artist(added, name).unwrap_or_else(|| added.to_vec())).await?;
+            if after == before {
+                None
+            } else {
+                self.playlists.keep(Change::Added { crate_id: kept, before, after }, acting)
             }
         } else {
             let def = self.own_crate(id, acting).await?.ok_or_else(gone)?;
@@ -1924,13 +1926,11 @@ impl CrateService {
         let key = cratarr_rules::excluded_artists::entry_key(key);
         let undo = if cratarr_rules::crates::is_fixed(id.as_str()) {
             let (store, kept) = (self.own_crates(acting)?, CrateId::from_raw(cratarr_rules::crates::kept_id(id.as_str())));
-            let before = store.added(&kept).await?;
-            match cratarr_rules::crates::without_not_artist(&before, &key) {
-                Some(after) => {
-                    store.set_added(&kept, after.clone()).await?;
-                    self.playlists.keep(Change::Added { crate_id: kept, before, after }, acting)
-                }
-                None => None,
+            let (before, after) = store.edit_added(&kept, |added| cratarr_rules::crates::without_not_artist(added, &key).unwrap_or_else(|| added.to_vec())).await?;
+            if after == before {
+                None
+            } else {
+                self.playlists.keep(Change::Added { crate_id: kept, before, after }, acting)
             }
         } else {
             let def = self.own_crate(id, acting).await?.ok_or_else(gone)?;
@@ -2048,13 +2048,12 @@ impl CrateService {
         let tracks = self.playlists.tracks_of(want, ids, out).await?;
         // Only albums the library has go in; any comes back out.
         let albums: Vec<String> = if out { library_albums(self.playlists.served(), albums.to_vec()).await?.into_iter().map(|a| a.id).collect() } else { albums.to_vec() };
+        // Worked out from what the crate leaves out as it changes, in one hold of the store: a change made meanwhile stays.
         let store = self.own_crates(acting)?;
-        let before = store.left_out(id).await?;
-        let after = cratarr_rules::crates::LeftOut { tracks: edited(&before.tracks, tracks, out), albums: edited(&before.albums, albums, out) };
+        let (before, after) = store.edit_left_out(id, |left| cratarr_rules::crates::LeftOut { tracks: edited(&left.tracks, tracks, out), albums: edited(&left.albums, albums, out) }).await?;
         if after == before {
             return Ok((after.len(), None));
         }
-        store.set_left_out(id, after.clone()).await?;
         let undo = self.playlists.keep(Change::LeftOut { crate_id: id.clone(), before, after: after.clone() }, acting);
         Ok((after.len(), undo))
     }
@@ -2084,12 +2083,10 @@ impl CrateService {
     pub async fn exclude(&self, want: Option<&str>, ids: &[String], out: bool, acting: &cratarr_core::serve::who::Acting) -> Result<(usize, Option<String>), ToggleError> {
         let tracks = self.playlists.tracks_of(want, ids, out).await?;
         let store = self.own_crates(acting)?;
-        let before = store.excluded().await?;
-        let after = edited(&before, tracks, out);
+        let (before, after) = store.edit_excluded(|excluded| edited(excluded, tracks, out)).await?;
         if after == before {
             return Ok((after.len(), None));
         }
-        store.set_excluded(after.clone()).await?;
         self.playlists.excluded_tracks_changed(acting);
         let undo = self.playlists.keep(Change::Excluded { before, after: after.clone() }, acting);
         Ok((after.len(), undo))
@@ -2843,9 +2840,9 @@ impl CrateService {
         let user = asking_user(self.playlists.served().as_deref(), acting).ok_or_else(|| ToggleError::Refused("Home's moment is an account's own: sign in.".into()))?;
         let serve = self.playlists.served().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
         if let Some(tz) = tz {
-            cratarr_store::app::moment::page_tz(tz);
+            cratarr_store::app::moment::page_tz(&user, tz);
         }
-        let m = cratarr_store::app::moment::now();
+        let m = cratarr_store::app::moment::now_for(&user);
         let lib = self.crate_library(want, false, false, without, acting).await?;
         let artists_out = self.artists_out(acting).await?;
         cratarr_core::run::spawn_blocking(move || -> Result<MomentView, ToggleError> {
@@ -3159,7 +3156,7 @@ mod undo_tests {
         let journal = Arc::new(Journal::open(None).unwrap());
         let sync = Arc::new(cratarr_base::app::sync::SyncService::new(lib.clone(), cratarr_store::sync_state::SyncState::open(None).unwrap(), journal.clone()));
         let moved = cratarr_store::moved::Moved { ids: [("tr-5".to_string(), "tr-1".to_string())].into(), ..Default::default() };
-        (d, CrateService::new(Arc::new(PlaylistService::new(lib, sync, journal, None))), moved)
+        (d, CrateService::new(Arc::new(PlaylistService::for_tests(lib, sync, journal, None))), moved)
     }
 
     /// A take names no account, so one store's trouble is no reason to leave the others: each is followed, and the answer says one

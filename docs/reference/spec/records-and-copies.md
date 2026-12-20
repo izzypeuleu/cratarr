@@ -331,6 +331,37 @@ From: [decision 0101](../../decisions/0101-own-music-one-track-id-library-on-the
 
 Also: ID.3.
 
+### MTC-8 A file that names no album or no artist is gathered by its folder
+
+A file Cratarr did not place, naming no album (no ALBUM, or a site's stamp alone, WM.16) or no artist (no ARTIST, ALBUMARTIST
+or MusicBrainz artist id), and no MusicBrainz album id, is gathered by its own folder in its library, never by its tags: two
+such folders are never one record by what they leave out. A folder named for a disc ("CD 1", "Disc 2", "Disk 3", as Soulseek's
+search reads them) is gathered with its sibling disc folders by their parent; once Cratarr writes the record's tags, its tags
+gather it. Such a file has no vote where its folder's other files name an album: it joins theirs, and never wins a tie. A
+record two such folders were glued into parts: the folder with more tracks keeps the record, its id and what points at it (the
+first by path on an equal count, as MTC-4), and the other becomes a record with the next number never used. Every track keeps
+its id, and its plays, hearts and playlist lines with it. A file naming an album and an artist, or a MusicBrainz album id, is
+gathered as before, so one album over disc folders stays one record; a copy Cratarr placed, by its placing folder (COU.17).
+Nothing is written.
+
+Why: on 2026-12-18 "[Unknown Album]" held 29 tracks of two records in Soulseek's library, Burgundy Grapes' "Lagero" and a
+recording of Debussy's Préludes on two discs, neither with a tag: every untagged file of a library was one group.
+
+Planned: 0.19.7.
+
+- **Given:** "Band A/Record A/" and "Band B/Record B/CD 1/" and ".../CD 2/", no tags, nothing placed.
+- **Then:** two records: Record A, and Record B's two discs.
+- **Given:** two folders whose files say ALBUM "Greatest Hits" and name no artist.
+- **Then:** two records.
+- **Given:** one file with no tags among a folder's files naming "Record C" by "Band C".
+- **Then:** one record, "Record C", with every file of the folder.
+- **Given:** a record glued from a folder of 24 tracks and one of 5.
+- **Then:** the 24 keep it, and its id; the 5 are a new record, their tracks on their ids.
+- **Never:** a file, tag or name written; a record whose files name an album and an artist gathered otherwise; a record or
+  track id reused.
+
+From: the owner, 2026-12-18 (by question: disc folders by their parent; a file naming no artist by its folder too).
+
 ## Incoming
 
 ### INC-1 Incoming is a library's setting, one per fetcher

@@ -225,7 +225,7 @@ fn tagged(dir: &Path, album: &str, genre: &str) -> PathBuf {
             t.insert_text(key, value.to_string());
         }
     };
-    cratarr_gate::retag::rewrite(&path, set, |_| Ok(())).unwrap();
+    cratarr_gate::retag::rewrite(&cratarr_gate::turn::Turn::for_tests(), &path, set, |_| Ok(())).unwrap();
     path
 }
 

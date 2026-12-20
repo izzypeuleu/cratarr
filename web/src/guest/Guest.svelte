@@ -7,6 +7,7 @@
   import Icon from '../lib/Icon.svelte';
   import { ask, GuestError, hello, mine, now, search, type GuestAsked, type GuestNow, type GuestTrack } from './api';
   import { nowCover } from './now';
+  import { errorWords } from '../lib/said';
 
   const NAME = 'cratarr.guestName';
   const kept = () => {
@@ -28,7 +29,7 @@
 
   const failed = (e: unknown) => {
     if (e instanceof GuestError && e.status === 404) closed = true;
-    else error = e instanceof Error ? e.message : 'Something went wrong.';
+    else error = errorWords(e, 'Something went wrong.');
   };
 
   async function begin() {
@@ -57,12 +58,28 @@
     }
   }
 
-  // Found as the words settle.
+  // Found as the words settle. A search asked for words since changed or cleared is gone: its answer and its failure are
+  // dropped, as the page's own search drops them (lib/globalSearch).
   $effect(() => {
     const q = query.trim();
     if (!named || q.length < 2) return void (found = []);
-    const t = setTimeout(() => search(q).then((r) => (found = r.tracks), failed), 300);
-    return () => clearTimeout(t);
+    let gone = false;
+    const t = setTimeout(() => {
+      search(q).then(
+        (r) => {
+          if (gone) return;
+          found = r.tracks;
+        },
+        (e) => {
+          if (gone) return;
+          failed(e);
+        },
+      );
+    }, 300);
+    return () => {
+      gone = true;
+      clearTimeout(t);
+    };
   });
 
   async function askFor(t: GuestTrack, how: 'next' | 'last') {

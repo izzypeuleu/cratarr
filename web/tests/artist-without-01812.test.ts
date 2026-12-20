@@ -17,6 +17,7 @@ test('the one cache asks under the place, the switch in it', () => {
   const cache = source('cache.svelte.ts');
   assert.match(cache, /new ArtistCache\(\(id, place\) => getArtistEntity\(id, place\), goneOf\)/);
   assert.match(cache, /export const artistPlace = \(\): Place => \(\{ \.\.\.ARTIST_PLACE, without: hiddenLibraries\(\) \?\? \[\] \}\);/);
-  assert.match(cache, /return id \? \{ id, place: artistPlace\(\) \} : null;/);
+  // The artist page and a chip ignore it (0.19.7, tests/artist-page-every-library): a row of artists keeps it.
+  assert.match(cache, /const place = artistPlace\(\);/);
   assert.doesNotMatch(cache, /artists\.watch\(id, ARTIST_PLACE/, "a row's artist under the switch too");
 });

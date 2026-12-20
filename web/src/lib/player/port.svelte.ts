@@ -24,7 +24,8 @@ import {
   audioTap,
   canPlayHere,
   enqueue,
-  jump as localJump,
+  tapQueue,
+  keptHere,
   local,
   next as localNext,
   playQueue,
@@ -38,6 +39,7 @@ import {
   windRelease,
   type LocalTrack,
   playNow,
+  startRadio,
 } from '../localPlayer.svelte';
 import { rewindNow } from '../ramping.svelte';
 import { drivenName, outputName, outputNow } from '../playOn.svelte';
@@ -46,6 +48,10 @@ import { toast } from '../toast.svelte';
 import { withUndo } from '../undo.svelte';
 import { tickWords } from '../playlistUndo';
 import { holdsQueue } from './commands';
+import { askAdded } from '../addedAsk.svelte';
+import { loadQueues, queues, queuesPlayer, switchQueue } from '../queueHistory.svelte';
+import { addedWaiting, queueRulesReady, queueRulesStarted } from '../wasm/queuePlace';
+import { Said } from '../said';
 
 type Dir = 'back' | 'forward';
 /** What plays, to move it elsewhere: the queue, the place in it and the position (s). */
@@ -227,23 +233,49 @@ export function tookLocal(source: string, id: string, view: TrackStateView) {
   if (localState.key === `${source}/${id}`) localState.view = view;
 }
 
-/** A Play that replaces the queue (a list played, a row of another list tapped): a short Undo bringing the queue back
- *  as it stood, its place, "Playing from", Autoplay and repeat with it (the owner, 2026-11-02). Nothing playing: none. */
-function replacing(play: () => void) {
-  const was = local.index >= 0 && local.queue.length ? { tracks: [...local.queue], index: local.index, position: local.position, from: local.from, autoplay: local.autoplay, repeat: local.repeat } : null;
-  play();
-  if (!was) return;
-  toast.show({
-    text: 'New queue',
-    act: {
-      label: 'Undo',
-      run: () => {
-        playQueue(was.tracks, was.index, was.from, was.position, false, true);
-        local.autoplay = was.autoplay;
-        local.repeat = was.repeat;
-      },
-    },
+/** A Play that replaces the queue (a list played, a row of another list played from; decision 0033, amended 2026-12-14,
+ *  SCENARIOS-PB): the tracks added by hand still to come are kept or cleared as the account says, else as a sheet asks,
+ *  nothing played until it is answered (PB.8, PB.9). Then a short "New queue" whose Undo takes the queue left behind up
+ *  again as it stood, its place, "Playing from", Autoplay and repeat with it (PB.3). Nothing playing: none. As the page
+ *  starts, it waits for the rule that counts them (none dropped unasked); ready, it plays at once. */
+async function replacing(play: (clear: boolean) => void) {
+  if (!queueRulesStarted()) await queueRulesReady;
+  const playing = local.index >= 0 && local.index < local.queue.length;
+  const go = (clear: boolean) => {
+    play(clear);
+    newQueue(playing);
+  };
+  const waiting = playing ? addedWaiting(local.queue.map((t) => t.lane ?? 'own'), local.index) : 0;
+  if (!waiting || prefs.addedOnPlay !== 'ask') return go(prefs.addedOnPlay === 'clear');
+  askAdded(waiting, (keep, always) => {
+    if (always) prefs.addedOnPlay = keep ? 'keep' : 'clear';
+    go(!keep);
   });
+}
+
+/** The short notice of a new queue made over one that played (PB.3): its Undo takes the one left behind up again. */
+function newQueue(playing: boolean) {
+  if (!playing) return;
+  // This browser's own list has the one left first; a player elsewhere keeps it in its own, read at the Undo.
+  const left = queuesPlayer() === null ? (keptHere.list[0]?.id ?? null) : null;
+  toast.show({ text: 'New queue', act: { label: 'Undo', run: () => void takeBack(left) } });
+}
+
+/** "Start radio" (#7, the owner 2026-12-14: every radio replaces the queue): a new queue of the radio's tracks, never the sheet,
+ *  then a Play's short "New queue" notice. */
+export async function playRadio(...ask: Parameters<typeof startRadio>) {
+  const playing = local.index >= 0 && local.index < local.queue.length;
+  await startRadio(...ask);
+  newQueue(playing);
+}
+
+/** The queue a Play left behind taken up again: `left` this browser's, else the newest the player keeps. */
+async function takeBack(left: string | null) {
+  if (left === null) {
+    await loadQueues();
+    left = queues.list.find((q) => !q.playing)?.id ?? null;
+  }
+  if (left !== null) await switchQueue(left);
 }
 
 const here: PlayerPort = {
@@ -269,7 +301,7 @@ const here: PlayerPort = {
   wind: (dir, phase) => void (phase === 'start' ? windHold(dir) : windRelease(dir)),
   windTouch: (dir, on) => (on ? windArm(dir) : windDisarm()),
   hasNext: () => local.index < local.queue.length - 1 || !!local.autoplay || local.radio || local.repeat !== 'off',
-  playUpcoming: (i) => localJump(local.index + 1 + i),
+  playUpcoming: (i) => tapQueue(local.index + 1 + i),
   seekTo: (secs) => localSeek(secs),
   seekBy(secs, at, end) {
     const length = end();
@@ -286,7 +318,7 @@ const here: PlayerPort = {
   playlistsKnown: () => !!live.view || !!localState.view,
   async setMember(playlistId, member) {
     const t = local.queue[local.index];
-    if (!t) throw new Error('Nothing is playing.');
+    if (!t) throw new Said('Nothing is playing.');
     const view = await setTrackMember(t.source, t.id, playlistId, member);
     // Its Undo (TK5).
     withUndo(tickWords(view.playlists.find((p) => p.id === playlistId)?.name ?? 'the playlist', member), [view.undo]);
@@ -298,7 +330,7 @@ const here: PlayerPort = {
     const named: LocalTrack[] = rows
       .filter((r) => r.id && !r.missing)
       .map((r) => ({ source, id: r.id!, name: r.name ?? '', artist: r.artist, album: r.album, album_id: null }));
-    if (!named.length) throw new Error('None of its tracks can be found.');
+    if (!named.length) throw new Said('None of its tracks can be found.');
     // The queue named by the playlist's name (its id is its own, decision 0101).
     const name = (localState.view?.playlists ?? live.view?.playlists ?? []).find((p) => p.id === id)?.name ?? id;
     here.playTracks(named, mode, name, source);
@@ -306,11 +338,11 @@ const here: PlayerPort = {
   playTracks(tracks, how, name, _source, index = 0) {
     if (how === 'next' || how === 'last') enqueue(tracks, how);
     else if (how === 'now') playNow(tracks, name);
-    else replacing(() => playQueue(tracks, index, name, 0, how === 'shuffle'));
+    else return replacing((clear) => playQueue(tracks, index, name, 0, how === 'shuffle', false, clear));
   },
   enqueue: (tracks, how) => enqueue(tracks, how),
   enqueueOne: (track, how) => enqueue([track], how),
-  playFrom: (name, _source, tracks, index, position) => replacing(() => playQueue(tracks, index, name, position)),
+  playFrom: (name, _source, tracks, index, position) => replacing((clear) => playQueue(tracks, index, name, position, false, false, clear)),
   current: () => (local.index < 0 ? null : { tracks: [...local.queue], index: local.index, position: local.position }),
   leave() {
     stop();

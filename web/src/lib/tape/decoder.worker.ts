@@ -4,6 +4,7 @@
 import decodeUrl from '../wasm/decode.wasm?url';
 import { CHUNK } from './head';
 import { openDecoder, type TapeDecoder } from './decoder';
+import { errorDetail } from '../said';
 
 /** decode.wasm compiled once for this worker; none where it cannot be (a WAV still opens). */
 const module: Promise<WebAssembly.Module | null> = fetch(decodeUrl)
@@ -27,7 +28,7 @@ self.onmessage = async (e: MessageEvent) => {
     decoder = await openDecoder(m.bytes as ArrayBuffer, await module);
     post({ type: 'opened', id: m.id, rate: decoder.rate, frames: decoder.frames, by: decoder.by });
   } catch (err) {
-    post({ type: 'failed', id: m.id, error: err instanceof Error ? err.message : String(err) });
+    post({ type: 'failed', id: m.id, error: errorDetail(err) });
     return;
   }
   port.onmessage = (q: MessageEvent) => {

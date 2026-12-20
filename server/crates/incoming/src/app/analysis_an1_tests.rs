@@ -166,27 +166,35 @@ async fn the_pass_keeps_its_pace_with_a_stand_in_decoder() {
 }
 
 /// AN1.4: while a request has waited past `slow`, the pass starts no next item; it goes on once that request is answered, within a
-/// look. Activity says what it waits for meanwhile.
+/// look. Activity says what it waits for meanwhile. The first file decodes slowly (300 ms on its thread after it is read), so the
+/// request's paused minute begins while that item is still under way, as on a loaded machine.
 #[tokio::test(start_paused = true)]
 #[allow(clippy::await_holding_invalid_type, reason = "the tests of a turn: one at a time by design")]
 async fn the_pass_holds_its_next_item_while_a_request_waits() {
     let _one = ONE.lock().await;
-    let (d, cat) = library("requests", &["r1.flac", "r2.flac"], 1_000);
+    let (d, cat) = library("requests", &["slow-r1.flac", "r2.flac"], 1_000);
     let gate = Gate::leaked(cratarr_domain::pace::BACKGROUND);
     let r: &'static cratarr_runner::Runner = Box::leak(Box::new(cratarr_runner::Runner::new()));
     let job = Arc::new(r.begin_keyed(KIND, KIND, None).unwrap());
     let kept: Arc<tokio::sync::Mutex<Kept>> = Arc::default();
     let first = next(&cat, &mut *kept.lock().await, &all()).await.expect("two files due");
+    let began = tokio::time::Instant::now();
     let (c, k, j) = (cat.clone(), kept.clone(), job.clone());
     let pass = tokio::spawn(async move { drain(&c, &k, first, &j, stand_ins(gate)).await });
     let opened = || analysed_in(&d).len();
     assert!(until(|| opened() > 0).await, "the first file decoded");
-    // A request comes as the first item ends, and is not answered for a minute.
+    // The first item over (its bytes counted as it ends), its time measured. Its last reads run on threads of their own, in real
+    // time, while `until` moves the paused clock on: the item's time is what the paused clock moved meanwhile, and the rest after it
+    // three times that (AN1.3). A paused sleep begun inside the item once made its time that sleep's, its rest past what the wait
+    // below looks for, on a loaded machine.
+    assert!(until(|| gate.bytes().len() == 1).await, "the first item over");
+    // A request comes as the first item ends, and is not answered for a minute past the most that rest can be: the pass's look after
+    // its rest comes before this sleep ends, on the paused clock alone, and finds the request waiting.
     let asked = cratarr_core::memwatch::request("/api/test/an1-held");
-    tokio::time::sleep(Duration::from_secs(60)).await;
+    tokio::time::sleep(began.elapsed() * 3 + Duration::from_secs(60)).await;
+    let row = || r.rows().into_iter().find(|x| x.kind == KIND).map(|x| x.words(&|_| "14:05".into()));
+    assert!(until(|| row().as_deref() == Some("Analysis · Waits for requests")).await, "it says so: {:?}", row());
     assert_eq!(opened(), 1, "no next item while a request waits past slow");
-    let row = r.rows().into_iter().find(|x| x.kind == KIND).map(|x| x.words(&|_| "14:05".into()));
-    assert_eq!(row.as_deref(), Some("Analysis · Waits for requests"), "it says so");
     drop(asked);
     tokio::time::sleep(Duration::from_millis(5_100)).await;
     assert!(until(|| opened() == 2).await, "answered: it goes on within a look: {:?}", analysed_in(&d));

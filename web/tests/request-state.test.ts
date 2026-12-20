@@ -19,7 +19,7 @@ test("each state in its words, from the server's state", () => {
   assert.equal(standing(r({ state: 'wanted', lidarr: { state: 'looking' } }), said), 'Lidarr is looking for it');
   assert.equal(standing(r({ state: 'wanted', soulseek: { state: 'searching' } }), said), 'Soulseek is looking for it');
   assert.equal(standing(r({ state: 'wanted', soulseek: { state: 'waiting', why: "Bandcamp didn't answer" } }), said), "Bandcamp didn't answer");
-  assert.equal(standing(r({ state: 'wanted' }, { fetched: 'Handed to Lidarr' }), said), 'Handed to Lidarr');
+  assert.equal(standing(r({ state: 'wanted' }, { line: 'Handed to Lidarr' }), said), 'Handed to Lidarr');
   // SD3: never an approval word; the server's own words for a Want under way.
   assert.equal(standing(r({ state: 'wanted' }), said), 'On its way');
 });
@@ -29,9 +29,9 @@ test('a fetch fills from Lidarr or Soulseek, the further; a card never says the 
   assert.equal(fillOf(fetching.state), 0.4);
   assert.equal(standing(fetching, said), 'Being fetched · 40%');
   assert.equal(fillOf(r({ state: 'arrived' }).state), null);
-  assert.equal(cardStanding(r({ state: 'wanted' }, { fetched: 'Handed to Lidarr' }), said), 'On its way');
+  assert.equal(cardStanding(r({ state: 'wanted' }, { line: 'Handed to Lidarr' }), said), 'On its way');
   assert.equal(cardStanding(r({ state: 'waiting_for_approval' }, { status: 'pending' }), said), 'Requested');
-  assert.equal(cardStanding(r({ state: 'wanted' }, { fetched: 'Not handed over: Lidarr is down' }), said), '');
+  assert.equal(cardStanding(r({ state: 'wanted' }, { hand_over_again: true, line: 'Not handed over: Lidarr is down' }), said), '');
 });
 
 test('open while waiting, wanted, partly there or arrived; a request just made by its status', () => {

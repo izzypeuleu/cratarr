@@ -53,6 +53,15 @@ test("a section's why is F1's words, one way: off, held, unanswered; each part's
   assert.equal(tail(place.line), tail(emptyLine({ not_had: true, no_list: list }, at)), "a record not had's words");
 });
 
+test("a section once a source answered with rows: nothing, whatever another didn't (the owner, 2026-12-20, by question)", () => {
+  // A source that answered with rows quiets one that failed beside it, asked again quietly (`answered`); one with none does not:
+  // where no source gave a list, the failed one is why there is none.
+  assert.equal(sectionPlace({ answered: true, no_list: [{ source: 'musicbrainz', said: 'unanswered' }] }, 0, when), null);
+  assert.deepEqual(sectionPlace({ no_list: [{ source: 'listenbrainz', said: 'none' }, { source: 'musicbrainz', said: 'unanswered' }] }, 0, when), {
+    line: "No list: MusicBrainz didn't answer; ListenBrainz has none",
+  });
+});
+
 test('a read that ended with nothing to show and nothing failed leaves no section; one that failed always says so', () => {
   assert.equal(sectionPlace({ looking: false }, 0, when), null);
   assert.equal(sectionPlace({ no_list: [] }, 0, when), null);

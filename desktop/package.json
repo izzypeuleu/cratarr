@@ -1,7 +1,7 @@
 {
   "name": "cratarr-desktop",
   "productName": "Cratarr",
-  "version": "0.19.5",
+  "version": "0.19.9",
   "description": "Cratarr's pages in a window of their own: a player that starts at login and keeps playing.",
   "homepage": "https://github.com/ozdeboz/cratarr",
   "license": "AGPL-3.0-or-later",
@@ -20,7 +20,7 @@
     "page": "node copy-page.js",
     "start": "npm run icons && npm run page && electron .",
     "check": "node check-no-house.js",
-    "test": "node --test page.test.js after-install.test.js hidden.test.js",
+    "test": "node --test page.test.js files.test.js guard.test.js tray.test.js player.test.js after-install.test.js hidden.test.js",
     "dist": "umask 022 && npm run icons && npm run page && npm run check && electron-builder --linux deb --publish never",
     "dist:win": "npm run icons && npm run page && npm run check && electron-builder --win nsis --publish never"
   },
@@ -31,8 +31,11 @@
     "afterAllArtifactBuild": "./check-deb.js",
     "files": [
       "main.js",
+      "guard.js",
       "page.js",
+      "player.js",
       "preload.js",
+      "tray.js",
       "window.js",
       "setup.html",
       "icons/**"

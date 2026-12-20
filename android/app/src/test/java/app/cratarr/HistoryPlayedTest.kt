@@ -26,7 +26,7 @@ class HistoryPlayedTest {
         val service = source("PlayerService.kt")
         val set = service.substringAfter("override fun onSetMediaItems(", "")
         assertTrue("the session's play with a start is the app's", set.isNotEmpty())
-        assertTrue("from the start on", set.substringBefore("\n    }").contains("subList(start"))
+        assertTrue("from the start on, by the rules (SCENARIOS-PB)", set.substringBefore("\n    }").contains("start.toUInt()"))
         assertFalse("never the items before it", set.substringBefore("\n    }").contains("startIndex, startPositionMs)"))
     }
 }

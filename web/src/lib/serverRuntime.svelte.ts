@@ -4,6 +4,7 @@
 // saved; `from_env` says which the environment still sets. One read for the three parts; each change saved at once.
 // (GET/PUT /api/settings/server-runtime, administrators'.)
 import { can } from './capabilities.svelte';
+import { errorWords } from './said';
 
 export type ServerRuntime = {
   proxies: string[];
@@ -51,7 +52,7 @@ export function loadRuntime() {
     (v) => ((runtime.value = v), (runtime.known = true)),
     (e: Error & { status?: number }) => {
       runtime.known = e.status !== 404 && e.status !== 405;
-      runtime.error = runtime.known ? e.message : null;
+      runtime.error = runtime.known ? errorWords(e, "The server's settings couldn't be read.") : null;
     },
   );
 }
@@ -63,7 +64,7 @@ export async function saveRuntime(change: Partial<Omit<ServerRuntime, 'from_env'
     runtime.value = await call({ method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(change) });
     return true;
   } catch (e) {
-    runtime.error = e instanceof Error ? e.message : String(e);
+    runtime.error = errorWords(e, "The change wasn't saved.");
     return false;
   }
 }

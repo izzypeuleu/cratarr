@@ -15,6 +15,7 @@ import { whenReadsMove } from './deviceIndex.svelte';
 import { desktop } from './desktop';
 import { losslessAs, playsSmaller } from './localPlayer.svelte';
 import { prefs } from './prefs.svelte';
+import { errorWords, Said } from './said';
 
 /** The cache the service worker reads kept streams from (everyone's); the covers' and data's are each account's. Their
  *  names are public/sw.js's: raised there, here too, and the list of what is held with them, or it would list what the
@@ -176,7 +177,7 @@ type OfflineKept = Extract<OfflineAnswer, { offline: true }>;
 
 const post = async <T>(path: string, body: unknown): Promise<T> => {
   const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  if (!r.ok) throw new Error(r.status === 404 ? 'Cratarr cannot keep tracks for this browser yet.' : `Cratarr said ${r.status}.`);
+  if (!r.ok) throw r.status === 404 ? new Said('Cratarr cannot keep tracks for this browser yet.') : new Error(`Cratarr said ${r.status}.`);
   return r.json();
 };
 /** The form asked of Cratarr: the smaller copy this browser plays (Opus, else AAC) when Sync's Quality says so, else
@@ -215,7 +216,7 @@ export async function keepOffline(tracks: Wanted[]) {
       await fetchOne(t, f, forList);
     }
   } catch (e) {
-    for (const t of want) if (offline.fetching[keyOf(t)]?.state !== 'failed' && !isKept(t)) offline.fetching[keyOf(t)] = { state: 'failed', why: e instanceof Error ? e.message : String(e) };
+    for (const t of want) if (offline.fetching[keyOf(t)]?.state !== 'failed' && !isKept(t)) offline.fetching[keyOf(t)] = { state: 'failed', why: errorWords(e, "It couldn't be kept.") };
   }
 }
 
@@ -262,7 +263,7 @@ async function fetchOne(t: Wanted, f: OfflineKept, forList: string) {
     save();
     delete offline.fetching[key];
   } catch (e) {
-    offline.fetching[key] = { state: 'failed', why: e instanceof Error ? e.message : String(e) };
+    offline.fetching[key] = { state: 'failed', why: errorWords(e, "It couldn't be kept.") };
   }
 }
 

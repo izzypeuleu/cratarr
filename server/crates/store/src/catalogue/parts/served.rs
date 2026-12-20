@@ -1168,10 +1168,12 @@ impl Catalogue {
     /// The track id of a file, once it has one. Blocking.
     #[allow(dead_code)] // used by the playlist module, decision 0011
     pub fn track_of(&self, folder: FolderKey, rel: &str) -> Option<i64> {
-        // On a reader (S4.5); one that cannot open says so and answers none, as a failed ask here always has.
+        // On a reader (S4.5); one that cannot open, or a read that fails, says so and answers none, as a failed ask here always
+        // has: a playlist line read as missing then shows why in the log.
         self.plain_reader()?
             .query_row(&format!("SELECT track FROM files WHERE folder = ?1 AND rel = ?2 AND {PRESENT}"), params![folder.number(), rel], |r| r.get(0))
             .optional()
+            .inspect_err(|e| tracing::warn!(target: "store", "the catalogue's track of a file: {e:#}"))
             .ok()
             .flatten()
             .flatten()

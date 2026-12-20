@@ -3,6 +3,7 @@
 // device's own sign-ins, never sent to Cratarr's server. A browser's page does it here; the apps do the same in their
 // own code (they play with the page closed). Pure but for the `fetch` it is given.
 import SparkMD5 from 'spark-md5';
+import { Said } from './said';
 
 /** A play as it is scrobbled: its id (decision 0087: one play is sent once, whichever way), when (epoch s). */
 export type ScrobblePlay = {
@@ -26,8 +27,9 @@ export const BATCH = { lastfm: 50, listenbrainz: 1000 } as const;
 const LB = 'https://api.listenbrainz.org/1';
 const LFM = 'https://ws.audioscrobbler.com/2.0/';
 
-/** A service's refusal: `signedOut` when it no longer takes the sign-in (its keys are asked for again). */
-export class ScrobbleError extends Error {
+/** A service's refusal, in words for the user (lib/said): `signedOut` when it no longer takes the sign-in (its keys are
+ *  asked for again). */
+export class ScrobbleError extends Said {
   readonly signedOut: boolean;
   constructor(message: string, signedOut = false) {
     super(message);

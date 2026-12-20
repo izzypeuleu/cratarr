@@ -25,6 +25,19 @@
     },
     {
       "state": "not had, Bandcamp page P7",
+      "action": "Shuffle, Play next, Add to queue",
+      "answers": [
+        "yes",
+        "no: right",
+        "yes",
+        "yes",
+        "yes",
+        "yes",
+        "yes"
+      ]
+    },
+    {
+      "state": "not had, Bandcamp page P7",
       "action": "Want",
       "answers": [
         "yes",

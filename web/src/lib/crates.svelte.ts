@@ -2,6 +2,7 @@
 // when looked at, and again when the playlists change (sorting a track into one shrinks Unlisted).
 import { untrack } from 'svelte';
 import { albumCoverUrl, createCrate, crateImageUrl, deleteCrate, updateCrate, getCrate, getCrates, leaveOutOfCrate, type Excluding, removeCrateImage, setCrateFavouriteAlbums, setCrateFavourites, setCrateImage, type Condition, type Crate, type CrateFavourites } from './api';
+import { whenChanged } from './dataChanged';
 import { whenReadsMove } from './deviceIndex.svelte';
 import { noteChange } from './lastChange.svelte';
 import { port } from './player/port.svelte';
@@ -14,11 +15,15 @@ import { crateDeleted, viewOver } from './panel.svelte';
 import { toast } from './toast.svelte';
 import { openRadio } from './radioAsk.svelte';
 import { withUndo } from './undo.svelte';
+import { errorWords } from './said';
 
 export const crates = $state<{ list: Crate[] | null; error: string | null }>({ list: null, error: null });
 
 // What a page showed came from the other place.
 whenReadsMove.add(() => void (crates.list && loadCrates()));
+// What a crate's covers and counts need came back (0.19.9 fix 10: a crate that leaves favourites out, made before they were read,
+// showed bare until opened again): read again, once the list was read at all.
+whenChanged(['crates'], () => void (crates.list && loadCrates()));
 
 // The list reads its own writes, and the newest answer wins (0.18.12; on 12-06 a list answered in 5.3 s landed after a save's own,
 // and the new crate showed its id with no Edit). `ours`: each crate this page saved (its entry) or deleted (null), put in every
@@ -60,7 +65,7 @@ export async function loadCrates() {
     crates.error = null;
   } catch (e) {
     if (n < shown) return;
-    crates.error = e instanceof Error ? e.message : 'Unexpected error';
+    crates.error = errorWords(e, "The crates couldn't be read.");
   }
 }
 
@@ -193,6 +198,22 @@ export const draftOf = (c: { name: string; conditions: Condition[]; off?: string
 /** A kept draft the editor goes on with (SCENARIOS-CS CS3): any of a new crate; one of an existing crate only with the rev its
  *  editor read, else the crate is opened as it stands. */
 export const resumable = (id: string | null, kept: CrateDraft | null): CrateDraft | null => (id && kept?.rev === undefined ? null : kept);
+/** What defines a crate: a draft's, or a save's on its way (read only). */
+type Definition = { name: string; conditions: readonly Condition[]; off?: readonly string[] };
+/** Two drafts that define one crate (0.19.9 fix 13): its name, its conditions, its rows left out in any order; never its rev. */
+export const sameDefinition = (a: Definition, b: Definition) =>
+  a.name.trim() === b.name.trim() &&
+  JSON.stringify(a.conditions) === JSON.stringify(b.conditions) &&
+  JSON.stringify([...(a.off ?? [])].sort()) === JSON.stringify([...(b.off ?? [])].sort());
+/** A kept draft the crate has gone past (0.19.9 fix 13): read at a rev other than the crate's own now. Its save would be refused
+ *  at every try, so it is never resumed. A new crate's has none to go past. */
+export const staleKept = (kept: CrateDraft, rev: number) => kept.rev !== undefined && kept.rev !== rev;
+/** A crate's save refused as changed meanwhile (0.19.9 fix 13): the crate read again. `saved` where it already is what the
+ *  draft says (two saves of it at once, the other one passed); `fresh`, the crate as it now is, at its rev, for the editor. */
+export async function afterRefused(id: string, draft: CrateDraft): Promise<{ saved: boolean; fresh: CrateDraft }> {
+  const fresh = draftOf(await getCrate(id));
+  return { saved: sameDefinition(fresh, draft), fresh };
+}
 const draftKey = (id: string | null) => id ?? 'new';
 // Each account's own, as the rest of its preferences here (lib/prefs' PERSONAL, decision 0101), hidden while another is
 // signed in. The builder reads and keeps its draft inside its effects: untracked, as a draft kept, here or from the
@@ -313,8 +334,30 @@ export function crateRadio(id: string, name: string) {
   });
 }
 /** One's own crate saved (a new one: `id` null), with its rows (SCENARIOS-DC1b CU20.1) and the rev its editor read (SCENARIOS-CS
- *  CS1): in the list at once, the list read after. */
-export async function saveOwnCrate(id: string | null, name: string, conditions: Condition[], off: readonly string[], rev?: number) {
+ *  CS1): in the list at once, the list read after. One save of a crate at a time (0.19.9 fix 13): asked again with the same
+ *  definition while one is on its way, that one's answer (two at once, the second was refused as changed meanwhile by the
+ *  first); with another, it goes after that one, on the crate it saved at the rev it made (this page's own change, never
+ *  another's), so the later edit is never dropped (CS10). */
+export function saveOwnCrate(id: string | null, name: string, conditions: Condition[], off: readonly string[], rev?: number) {
+  const key = id ?? `new\0${name}`;
+  const going = cratesSaving.get(key);
+  const def = { name, conditions, off };
+  if (going && sameDefinition(going.def, def)) return going.save;
+  const save: Saving['save'] = (async () => {
+    const prev = going && (await going.save.catch(() => null));
+    if (!prev) return saveOnce(id, name, conditions, off, rev);
+    // An edit's answer (the generated CrateSaved) says the rev it made; a new crate's says none: the one it made read back.
+    const at = 'rev' in prev && typeof prev.rev === 'number' ? prev.rev : (await getCrate(prev.id)).rev;
+    return saveOnce(prev.id, name, conditions, off, at);
+  })().finally(() => {
+    if (cratesSaving.get(key)?.save === save) cratesSaving.delete(key);
+  });
+  cratesSaving.set(key, { def, save });
+  return save;
+}
+type Saving = { def: Definition; save: ReturnType<typeof saveOnce> };
+const cratesSaving = new Map<string, Saving>();
+async function saveOnce(id: string | null, name: string, conditions: Condition[], off: readonly string[], rev?: number) {
   const saved = id ? await updateCrate(id, name, conditions, off, rev) : await createCrate(name, conditions, off);
   const was = crates.list?.find((c) => c.id === saved.id);
   wrote(saved.id, was ? { ...was, name } : { id: saved.id, name, favourites: 'all', favourite_albums: 'all', left_out: 0, counts: { all: null, only: null, none: null }, permanent: false, image: false });

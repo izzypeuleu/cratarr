@@ -48,7 +48,7 @@ export async function excludeGlobally(source: string, list: string[]) {
   const { undo, excluded: n } = await excludeTracks(source, list);
   excluded.n = n;
   ids = withExcluded(ids, source, list, true);
-  dropFromQueue((t) => t.lane !== 'next' && t.source === source && list.includes(t.id));
+  dropFromQueue((t) => t.lane !== 'next' && t.lane !== 'last' && t.source === source && list.includes(t.id));
   withUndo('Excluded globally.', [undo], {
     after: () => {
       loadExcluded();

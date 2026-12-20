@@ -13,7 +13,7 @@ export type ListKind = {
   views: string[];
   columns?: { saved_as: string; list: ListColumnRow[] };
 };
-export type ListPlace = { place: string; kind: string; own?: ListOrderRow; offers?: string[] };
+export type ListPlace = { place: string; kind: string; own?: ListOrderRow; offers?: string[]; searched?: ListOrderRow };
 
 export const LISTS: { kinds: ListKind[]; places: ListPlace[] } = {
   "kinds": [
@@ -555,7 +555,12 @@ export const LISTS: { kinds: ListKind[]; places: ListPlace[] } = {
   "places": [
     {
       "place": "library",
-      "kind": "record"
+      "kind": "record",
+      "searched": {
+        "key": "bestMatch",
+        "word": "Best match",
+        "down": false
+      }
     },
     {
       "place": "artist_records",
@@ -709,6 +714,13 @@ export const placeOrdersOf = <K extends string>(place: string): OrderField<K>[] 
 
 /** A place's order keys, as its type names them (generated from the table's): what a saved order is checked against. */
 export const placeKeysOf = <K extends string>(place: string): readonly K[] => placeOrdersOf<K>(place).map((o) => o.value);
+
+/** A place's order while words are typed (0.19.8, `searched`; the owner: the Library's records, Best match), none where
+ *  it has none: offered then, chosen at once, the order chosen again once the words are cleared. */
+export const placeSearchedOrder = <K extends string>(place: string): OrderField<K> | null => {
+  const row = LISTS.places.find((p) => p.place === place)?.searched;
+  return row ? fieldOf<K>(row) : null;
+};
 
 /** A place's own order, first where it has one. */
 export const placeOwnOrder = (place: string): ListOrderRow | null => LISTS.places.find((p) => p.place === place)?.own ?? null;

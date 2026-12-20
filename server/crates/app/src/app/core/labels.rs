@@ -582,7 +582,7 @@ mod tests {
             ),
             ("LabelList", &["name: \"had\" | \"not_had\", title: string, place: string, kind: string, rows: Array<LabelEntry>, }"]),
             ("LabelEntry", &["title: string, credit: string, year?: number,", "catno?: string,", "type?: string,", "cover?: string,", "release_group?: string,", "discogs_master?: number,", "discogs_release?: number,", "id?: string,", "had: boolean,", "request?: RequestMark,", "editions?: number,"]),
-            ("LabelListRead", &["source: \"musicbrainz\" | \"discogs\",", "at?: number,", "said?: \"off\" | \"unanswered\",", "reading: boolean,", "more: boolean,"]),
+            ("LabelListRead", &["source: \"musicbrainz\" | \"discogs\",", "at?: number,", "said?: \"off\" | \"unanswered\" | \"none\",", "reading: boolean,", "more: boolean,"]),
             ("RequestMark", &["state: \"wanted\" | \"downloading\", done?: number, }"]),
         ]);
     }

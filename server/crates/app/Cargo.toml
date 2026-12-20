@@ -53,6 +53,8 @@ cratarr-library.workspace = true
 ts-rs = { workspace = true, optional = true }
 
 [dev-dependencies]
+# A turn of the tests' own over the files they change (`Turn::for_tests`).
+cratarr-gate = { workspace = true, features = ["test-utils"] }
 cratarr-test-utils.workspace = true
 # Radio's modes are among the page's types the tests write, and live in the rules.
 cratarr-rules = { workspace = true, features = ["ts", "made-up", "device"] }
@@ -63,6 +65,8 @@ cratarr-store = { workspace = true, features = ["test-utils"] }
 # The App's fake outside (G4): `Fake`, `Outside::faked`, `Serve::attach_outside`.
 cratarr-outside = { workspace = true, features = ["test-utils"] }
 cratarr-served = { workspace = true, features = ["test-utils"] }
+# A fetch that passed its check, for the track's Add (`passed_for_tests`).
+cratarr-requests = { workspace = true, features = ["test-utils"] }
 cratarr-domain = { workspace = true, features = ["ts"] }
 ts-rs.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

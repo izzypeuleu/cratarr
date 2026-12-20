@@ -11,7 +11,6 @@
 package app.cratarr
 
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
@@ -45,6 +44,8 @@ import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import app.cratarr.rules.jumpPlace
+import app.cratarr.rules.playQueued
+import app.cratarr.rules.playReplace
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import org.json.JSONException
@@ -213,7 +214,7 @@ class PlayerService : MediaSessionService() {
             }
 
             // The lock screen's, the notification's, a headset's and the page's play, pause and stop, ramped (0.9.6).
-            override fun play() = startStop.play { super.play() }
+            override fun play() = startStop.play { Suppressed.play(this, pause = { super.pause() }, play = { super.play() }) }
 
             override fun pause() = startStop.pause { super.pause() }
 
@@ -230,11 +231,14 @@ class PlayerService : MediaSessionService() {
             // Within the playing track (as a controller may send a seek), winding as the other; another track jumps,
             // from its start the way the knob is set (at L backwards from its end; 0.12.4: pure directions). A track past
             // the next is moved to right after the playing one first, where the rules play it, so the tracks it passes stay
-            // to come (SCENARIOS-HP HP2): a car's, a controller's and the page's jumps all come through here.
+            // to come (SCENARIOS-HP HP2): a car's, a controller's and the page's jumps all come through here. A played one,
+            // or any in a queue that ended, has no place: it plays again as a new entry (the queue's past only grows,
+            // SCENARIOS-PB PB.14).
             override fun seekTo(mediaItemIndex: Int, positionMs: Long) {
                 val count = super.getMediaItemCount()
                 val index = if (mediaItemIndex in 0 until count) {
-                    jumpPlace(super.getCurrentMediaItemIndex(), mediaItemIndex.toUInt(), count.toUInt()).toInt()
+                    val place = jumpPlace(playingPlace(player), mediaItemIndex.toUInt(), count.toUInt())
+                    place?.toInt() ?: return again(mediaItemIndex, positionMs)
                 } else {
                     mediaItemIndex
                 }
@@ -383,14 +387,13 @@ class PlayerService : MediaSessionService() {
     }
 
     private fun showGroup() {
-        notifications.createNotificationChannel(NotificationChannel(READY_CHANNEL, getString(R.string.ready), NotificationManager.IMPORTANCE_MIN))
         val open = PendingIntent.getActivity(
             this,
             0,
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val grouped = Notification.Builder(this, READY_CHANNEL)
+        val grouped = Notification.Builder(this, Ready.channel(this))
             .setSmallIcon(R.drawable.media3_notification_small_icon)
             .setContentTitle(getString(R.string.grouped, sync.leader ?: ""))
             .setContentText(prefs.playerName)
@@ -611,6 +614,21 @@ class PlayerService : MediaSessionService() {
         keeper?.cut = true
     }
 
+    /**
+     * A played track tapped in the queue (a car's, the lock screen's, a controller's, the page's) plays again as a new entry
+     * right after the playing one, as the rules arrange it (`rules::play_queued`; SCENARIOS-PB PB.14, the queue's past only
+     * grows): the track it cuts counts as played (PB.12), and the queue goes on with what was to come.
+     */
+    private fun again(index: Int, positionMs: Long) {
+        val p = player
+        val lanes = (0 until p.mediaItemCount).map { laneOf(trackOf(p.getMediaItemAt(it))) }
+        val made = playQueued(lanes, playingPlace(p), listOf(index.toUInt())) ?: return
+        if (p.playbackState != Player.STATE_IDLE && p.playbackState != Player.STATE_ENDED) cutForNow()
+        arrange(p, made.order.map { it.toInt() }, listOf(againAsNew(p.getMediaItemAt(index))))
+        val at = made.at.toInt()
+        if (positionMs == 0L) startStop.jump { p.seekTo(at, 0) } else startStop.seek { p.seekTo(at, positionMs) }
+    }
+
     private inner class Keeper(private val player: ExoPlayer) : Player.Listener {
         /** The next track left was cut for one played now ([cutForNow]). */
         var cut = false
@@ -697,6 +715,8 @@ class PlayerService : MediaSessionService() {
                 // Changes close together (a queue being built) as one.
                 main.removeCallbacks(keep)
                 main.postDelayed(keep, 1_000)
+                // At most PLAYED_MOST played tracks behind the playing one: Repeat all and Autoplay only ever add.
+                dropPlayed(player)
                 // Repeat all: the last track plays, the next round goes after it.
                 Repeat.extend(this@PlayerService, player, ::located)
                 // Radio: the playing own track's inserts; Autoplay: fewer than three ahead, the next ones (decision 0036).
@@ -899,8 +919,10 @@ class PlayerService : MediaSessionService() {
             mediaItems: MutableList<MediaItem>,
         ): ListenableFuture<MutableList<MediaItem>> = Futures.immediateFuture(mediaItems.map(::located).toMutableList())
 
-        // A play from Android with a start (a car's or the lock screen's play from a track): from that track on, the ones
-        // before it left out, as they did not play (SCENARIOS-HP HP1). With no start, as Android gives it.
+        // A play from Android with a start (a car's or the lock screen's play from a track): a new queue as every Play makes
+        // (SCENARIOS-PB PB.6), from that track on, the ones before it left out, as they did not play (SCENARIOS-HP HP1). No
+        // sheet shows here, so the tracks added by hand still to come are kept, each in its place (PB.10), as the rules
+        // arrange it; without their library, the tracks alone. With no start, as Android gives it.
         override fun onSetMediaItems(
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
@@ -912,8 +934,15 @@ class PlayerService : MediaSessionService() {
                 return Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(mediaItems.map(::located), C.INDEX_UNSET, startPositionMs))
             }
             val start = startIndex.coerceIn(0, mediaItems.size - 1)
-            val from = mediaItems.subList(start, mediaItems.size).map(::located)
-            return Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(from, 0, startPositionMs))
+            val now = (0 until player.mediaItemCount).map(player::getMediaItemAt)
+            val playing = if (now.isEmpty()) -1 else player.currentMediaItemIndex
+            val all = now + mediaItems
+            val order = try {
+                playReplace(now.map { laneOf(trackOf(it)) }, playing, mediaItems.size.toUInt(), start.toUInt(), keep = true).map { it.toInt() }
+            } catch (e: LinkageError) {
+                (now.size + start until all.size).toList()
+            }
+            return Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(order.map { located(all[it]) }, 0, startPositionMs))
         }
     }
 
@@ -1018,7 +1047,6 @@ class PlayerService : MediaSessionService() {
         /** The most tracks a hold winds on into past its own: the server's (0.9.14-2; 8 before, a hold back stopped at
          *  the eighth track's start). */
         private const val WIND_THROUGH = 64
-        private const val READY_CHANNEL = "ready"
         private const val GROUP_NOTIFICATION = 8
         private const val ACTION_READY = "cratarr.READY"
         /** The page's mode switch (decision 0052): `mode`, cratarr or device. */

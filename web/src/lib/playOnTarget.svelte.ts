@@ -25,6 +25,7 @@ import { setOwnSleep, sleep } from './sleep.svelte';
 import { oneInFlight } from './oneInFlight';
 import { reportEntry } from './reportQueue';
 import { announce, announceTold, announcing } from './announcer.svelte';
+import { errorDetail } from './said';
 
 /** Every so often a report, even with nothing changed: the position, and that the page is still there. */
 const HEARTBEAT_MS = 5_000;
@@ -273,7 +274,7 @@ async function sendReport(withQueue = false) {
     reported(res.ok, `HTTP ${res.status}`);
   } catch (e) {
     /* the next report tries again */
-    reported(false, e instanceof Error ? e.message : String(e));
+    reported(false, errorDetail(e));
   }
 }
 
@@ -281,6 +282,9 @@ async function sendReport(withQueue = false) {
  *  from it); asked meanwhile, one more after it with what plays then, with the queue if any of the asks wanted it. */
 const reporting = oneInFlight(sendReport, (was: boolean, now: boolean) => was || now);
 const report = (withQueue = false) => reporting(withQueue);
+/** The page's last report before it reloads for a new build at a track change (lib/update, 0.19.9): where it goes on, the
+ *  next track from its start, playing, sent at once and waited for, never queued behind another. */
+export const reportLeaving = () => sendReport(false);
 
 /** Whether reports get through: written down as it changes, not every report. */
 function reported(ok: boolean, error: string) {

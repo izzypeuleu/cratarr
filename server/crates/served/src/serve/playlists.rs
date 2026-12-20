@@ -119,9 +119,9 @@ impl Held {
         if map.get(name).is_some_and(|e| e.ticket == ticket) { map.remove(name) } else { None }
     }
 
-    /// A playlist's lines as a client sees them: emptied while its emptying is held.
-    pub fn shown(&self, name: &str, lines: Vec<String>) -> Vec<String> {
-        self.map().get(name).filter(|e| e.before == lines).map(|e| e.after.clone()).unwrap_or(lines)
+    /// A playlist's lines as a client sees them: emptied while its emptying is held (on the lines as kept), else as they play now.
+    pub fn shown(&self, name: &str, lines: cratarr_store::playlists::Lines) -> Vec<String> {
+        self.map().get(name).filter(|e| e.before == lines.kept).map(|e| e.after.clone()).unwrap_or(lines.now)
     }
 }
 
@@ -176,8 +176,9 @@ mod tests {
     fn a_held_emptying_is_taken_once_by_its_ticket() {
         let held = Held::default();
         let first = held.hold("Chill", s(&["a"]), vec![]);
-        assert_eq!(held.shown("Chill", s(&["a"])), Vec::<String>::new(), "shown emptied while held");
-        assert_eq!(held.shown("Chill", s(&["x"])), s(&["x"]), "unless the file changed since");
+        let lines = |kept: &[&str], now: &[&str]| cratarr_store::playlists::Lines { kept: s(kept), now: s(now) };
+        assert_eq!(held.shown("Chill", lines(&["a"], &["a2"])), Vec::<String>::new(), "shown emptied while held");
+        assert_eq!(held.shown("Chill", lines(&["x"], &["x2"])), s(&["x2"]), "unless the file changed since: as it plays now");
         let second = held.hold("Chill", s(&["a"]), vec![]);
         assert!(held.take_ticket("Chill", first).is_none(), "replaced by a later emptying");
         assert_eq!(held.take_ticket("Chill", second).unwrap().before, s(&["a"]));

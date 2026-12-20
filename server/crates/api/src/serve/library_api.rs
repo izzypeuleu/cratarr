@@ -249,6 +249,8 @@ async fn set_favourite(serve: Arc<Serve>, track: String, on: bool, acting: &crat
                 if let Err(e) = serve.userdata.blocking({ let owner = owner.to_owned(); let item = item.to_owned(); let op = op.to_owned(); let now = now.to_owned(); move |ud| ud.mark_changed(&owner, cratarr_library::change_log::ChangeKind::Favourite, &item, op, now) }).await {
                     tracing::warn!("the change of {item} not kept: {e:#}");
                 }
+                // The crates' kept favourites take it at once (decision 0024), as after the page's heart.
+                cratarr_store::crates::favourite_changed(cratarr_base::source::cratarr::KIND.id, &track, on);
                 StatusCode::NO_CONTENT.into_response()
             }
             Err(e) => failed(e),

@@ -583,6 +583,8 @@ fn label_item(row: &cratarr_records::app::labels::LabelEntry, label: &str, name:
         label_ids: word_list([label]),
         artists: word_list(credit()),
         credit_names: word_list(credit()),
+        // Its record's title (issue #5: Record title judges a record not had by it too).
+        record_title: Some(row.title.as_str().into()),
         ..Facts::default()
     };
     LabelItem { key: label_row_key(row), own, record: row.record.clone(), kinds }
@@ -650,6 +652,8 @@ fn missing_item(m: &cratarr_records::app::discover::Missing) -> LabelItem {
         release_types: word_list(&kinds),
         artists: word_list(credit()),
         credit_names: word_list(credit()),
+        // Its record's title (issue #5).
+        record_title: Some(m.title.as_str().into()),
         ..Facts::default()
     };
     LabelItem { key: missing_key(m), own, record: m.record.clone(), kinds }

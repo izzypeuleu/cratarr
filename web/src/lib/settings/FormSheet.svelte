@@ -4,6 +4,7 @@
   // selects and a choice of a few (lib/Seg), each named by a label.
   import type { Snippet } from 'svelte';
   import MenuSheet from '../MenuSheet.svelte';
+  import { shownLine } from '../pageLog';
 
   let {
     title,
@@ -29,7 +30,7 @@
 <MenuSheet label={title} {title} {onclose}>
   <form class="form" onsubmit={(e) => (e.preventDefault(), canSubmit && !busy && onsubmit())}>
     {@render children()}
-    {#if error}<p class="error" role="alert">{error}</p>{/if}
+    {#if error}<p class="error" role="alert" {@attach shownLine(error, 'FormSheet')}>{error}</p>{/if}
     <div class="actions">
       <button type="button" disabled={busy} onclick={onclose}>Cancel</button>
       <button type="submit" class="primary" disabled={busy || !canSubmit} aria-busy={busy}>{submitLabel}</button>

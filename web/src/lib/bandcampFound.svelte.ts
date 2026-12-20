@@ -7,6 +7,7 @@ import { playQueue } from './localPlayer.svelte';
 import { port } from './player/port.svelte';
 import { can } from './capabilities.svelte';
 import { toast } from './toast.svelte';
+import { errorWords, Said } from './said';
 
 
 /** What plays (its key) while its tracks are asked for: its cover's button is busy. */
@@ -27,7 +28,7 @@ export async function playOnBandcamp(key: string, page: string, title: string) {
     );
     delete bandcampFailed[key];
   } catch (e) {
-    bandcampFailed[key] = e instanceof Error && e.message ? e.message : 'It could not be played.';
+    bandcampFailed[key] = errorWords(e, 'It could not be played.');
   } finally {
     bandcampPlay.key = null;
   }
@@ -49,7 +50,7 @@ export async function playArtistOnBandcamp(key: string, artist: string, own: str
         if (!(e instanceof ApiError && e.status === 404) || !page) throw e;
       }
     if (!tracks.length && page) tracks = (await previewBandcamp(page)).tracks;
-    if (!tracks.length) throw new Error('Nothing of theirs on Bandcamp.');
+    if (!tracks.length) throw new Said('Nothing of theirs on Bandcamp.');
     playQueue(
       tracks.map((t) => ({ ...t, addable: false })),
       0,
@@ -57,7 +58,7 @@ export async function playArtistOnBandcamp(key: string, artist: string, own: str
     );
     delete bandcampFailed[key];
   } catch (e) {
-    bandcampFailed[key] = e instanceof Error && e.message ? e.message : 'It could not be played.';
+    bandcampFailed[key] = errorWords(e, 'It could not be played.');
   } finally {
     bandcampPlay.key = null;
   }

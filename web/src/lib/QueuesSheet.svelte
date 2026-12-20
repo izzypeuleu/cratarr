@@ -20,6 +20,7 @@
   import { deleteQueue, loadQueues, queues, queuesPlayer, queuesVersion, renameQueue, switchQueue } from './queueHistory.svelte';
   import Row from './Row.svelte';
   import { when } from './settings/when';
+  import { shownLine } from './pageLog';
 
   let { onclose }: { onclose: () => void } = $props();
 
@@ -140,7 +141,7 @@
       <input type="text" aria-label="Name of the queue" maxlength="100" autofocus bind:value={name} />
       <button type="submit" class="primary" disabled={busy || !name.trim()} aria-busy={busy}>Rename</button>
     </form>
-    {#if queues.error}<p class="error" role="alert">{queues.error}</p>{/if}
+    {#if queues.error}<p class="error" role="alert" {@attach shownLine(queues.error, 'QueuesSheet')}>{queues.error}</p>{/if}
   </MenuSheet>
 {/if}
 

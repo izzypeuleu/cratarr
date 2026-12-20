@@ -161,6 +161,13 @@ pub fn confirms(list: &[RefTrack], files: &[Present]) -> bool {
     pairs.len() == list.len() && pairs.iter().all(|&(t, f)| by_title(&list[t], &files[f]) && matches!(fit(list[t].length_ms, files[f].ms), Fit::Within(_)))
 }
 
+/// Whether one source's search hits are confirmed (SCENARIOS-RV AC1, AC4, AC6): `hits` each hit's kept list, `sure` each sure copy's
+/// files (a main library's or own music's). They concur where every one confirms the same copy (`confirms`, both ways); one that
+/// doesn't, or two confirming different copies, and none is. Nothing listed or no sure copy: none. Pure.
+pub fn search_hits_confirmed(hits: &[&[RefTrack]], sure: &[&[Present]]) -> bool {
+    !hits.is_empty() && sure.iter().any(|files| hits.iter().all(|list| confirms(list, files)))
+}
+
 /// Whether a list gives lengths (a timed list, VR21).
 pub fn timed(list: &[RefTrack]) -> bool {
     list.iter().any(|t| t.length_ms.is_some())
@@ -716,6 +723,29 @@ mod tests {
         assert!(!confirms(&ten, &extra), "a standard edition never confirms a deluxe release: both ways");
         assert!(!confirms(&untimed(10), &copy_of(&ten)), "a list without lengths confirms by no pairing");
         assert!(!confirms(&[], &[]), "no list read: nothing to confirm");
+    }
+
+    /// AC1, AC4, AC6 (the owner: "if all the information concurs … only if there are differences, inconsistencies, should we not
+    /// confirm"): one source's search hits confirm where every one of them pairs one for one (`confirms`) with the same sure copy;
+    /// one off, or two that pair with different copies, and none of them does. Nothing listed or no sure copy: none. Red first:
+    /// the skeleton confirms nothing.
+    #[test]
+    fn a_sources_search_hits_confirm_where_all_concur() {
+        let ten = salt(10);
+        let copy = copy_of(&ten);
+        // Another pressing's ten: every track a minute longer, so it pairs with its own copy alone.
+        let longer: Vec<RefTrack> = ten.iter().map(|x| RefTrack { length_ms: x.length_ms.map(|ms| ms + 60_000), ..x.clone() }).collect();
+        let other = copy_of(&longer);
+        let nine = salt(9);
+        assert!(search_hits_confirmed(&[ten.as_slice()], &[copy.as_slice()]), "AC1: one hit pairing with a sure copy");
+        assert!(search_hits_confirmed(&[ten.as_slice()], &[other.as_slice(), copy.as_slice()]), "AC1: with any one of the sure copies");
+        assert!(search_hits_confirmed(&[ten.as_slice(), ten.as_slice()], &[copy.as_slice()]), "AC6: two alike, both pairing with one copy");
+        assert!(!search_hits_confirmed(&[ten.as_slice(), nine.as_slice()], &[copy.as_slice()]), "AC6: one of two off by a count: none");
+        assert!(!search_hits_confirmed(&[ten.as_slice(), longer.as_slice()], &[copy.as_slice(), other.as_slice()]), "AC6: each pairing with another copy: they don't concur");
+        assert!(!search_hits_confirmed(&[nine.as_slice()], &[copy.as_slice()]), "AC4: a count differs");
+        assert!(!search_hits_confirmed(&[untimed(10).as_slice()], &[copy.as_slice()]), "AC4: a list without lengths");
+        assert!(!search_hits_confirmed(&[], &[copy.as_slice()]), "AC5: nothing listed");
+        assert!(!search_hits_confirmed(&[ten.as_slice()], &[]), "no sure copy: no confirmation (the store leaves the flag, AC9)");
     }
 
     /// VR12 rule 1, VR14, VR21's rule (RV-21): the pick alone judges; else every list no guess, the timed alone while one is.

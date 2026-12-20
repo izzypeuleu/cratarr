@@ -1,4 +1,5 @@
-// A crate deleted, in the panel (0.18.12): the real lib/panel on tests/harness/pageGlobals, with panel-back.test.ts' history.
+// A crate deleted, in the panel (0.18.12), and a playlist by the same rule (the repository audit of 2026-12-10, item 8): the
+// real lib/panel on tests/harness/pageGlobals, with panel-back.test.ts' history.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
@@ -35,7 +36,7 @@ g.history = {
 };
 g.addEventListener = (type: string, f: () => void) => void (heard[type] ??= []).push(f);
 
-const { closePlaylist, crateDeleted, panel, viewOver, viewPlaylist } = await import('../../src/lib/panel.svelte.ts');
+const { closePlaylist, crateDeleted, panel, playlistDeleted, viewOver, viewPlaylist, viewSelection } = await import('../../src/lib/panel.svelte.ts');
 const history = g.history as { back(): void };
 
 // 0.18.12 (the owner's crate item, part 3): a crate deleted closes every view of it, as a playlist deleted does: its view and its
@@ -86,4 +87,44 @@ test('a crate saved from a builder opened alone, then deleted, closes the panel'
   viewPlaylist('crate:c-8');
   crateDeleted('c-8');
   assert.equal(panel.viewed, null);
+});
+
+// The repository audit of 2026-12-10 (item 8): a playlist deleted leaves every level of the panel's trail, by the crate's
+// rule, one rule for one fact. Only the level shown let it go, so Back from an album opened from it reopened it, gone.
+test("a playlist deleted closes every view of it in the panel's trail, the rest kept", () => {
+  closePlaylist();
+  viewPlaylist('pl-1');
+  viewOver('pl-2');
+  viewOver('album:cratarr/al-2');
+  playlistDeleted('pl-2');
+  assert.equal(panel.viewed, 'album:cratarr/al-2', 'the album opened from it kept');
+  history.back();
+  assert.equal(panel.viewed, 'pl-1', 'and the level under it, the playlist taken out between');
+});
+
+test('a playlist deleted out of several viewed together leaves the others, at any level', () => {
+  closePlaylist();
+  viewSelection(['pl-3', 'pl-4'], 'tracks', 'step');
+  viewOver('album:cratarr/al-3');
+  playlistDeleted('pl-3');
+  assert.equal(panel.viewed, 'album:cratarr/al-3');
+  history.back();
+  assert.deepEqual(panel.selection, ['pl-4'], 'the others kept, without it');
+});
+
+test('a playlist deleted where it shows goes back to the level under it, and closes the panel at the last', () => {
+  closePlaylist();
+  viewPlaylist('pl-5');
+  viewOver('pl-6');
+  playlistDeleted('pl-6');
+  assert.equal(panel.viewed, 'pl-5');
+  playlistDeleted('pl-5');
+  assert.equal(panel.viewed, null);
+});
+
+test("another playlist's views stay", () => {
+  closePlaylist();
+  viewPlaylist('pl-7');
+  playlistDeleted('pl-8');
+  assert.equal(panel.viewed, 'pl-7');
 });

@@ -10,6 +10,8 @@
   import { me } from './me.svelte';
   import PageLoading from './PageLoading.svelte';
   import { progressOf, tasks } from './tasks.svelte';
+  import { errorWords } from './said';
+  import { shownLine } from './pageLog';
 
   let { album, title, ongone }: { album: string; title: string; ongone: () => void } = $props();
 
@@ -29,7 +31,7 @@
         tasks.begun(task);
         taskId = task.id;
       },
-      (e) => (error = missingCall(e) ? "This server can't renumber yet." : e instanceof Error ? e.message : 'The numbers could not be looked up.'),
+      (e) => (error = missingCall(e) ? "This server can't renumber yet." : errorWords(e, 'The numbers could not be looked up.')),
     );
   });
   $effect(() => {
@@ -50,7 +52,7 @@
 </script>
 
 {#if error}
-  <p class="muted">{error}</p>
+  <p class="muted" role="alert" {@attach shownLine(error, 'HealthRenumber')}>{error}</p>
 {:else if !preview}
   <PageLoading>
     {#if progress}{#if progress.value !== null}<Meter label={progress.line} value={progress.value} />{:else}<p class="muted">{progress.line}</p>{/if}{/if}

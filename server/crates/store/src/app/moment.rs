@@ -4,7 +4,10 @@
 //! the sun, sad and relaxed in the rain; rain and great heat ("a lot more mellowness") calm it down. Home shows a few albums near it and a radio inside it
 //! (`like:now`, `crates::Value::Moment`).
 
+use std::collections::BTreeMap;
 use std::sync::Mutex;
+
+use cratarr_domain::ids::AccountId;
 
 use serde::{Deserialize, Serialize};
 
@@ -36,10 +39,12 @@ pub struct Weather {
     pub at: i64,
 }
 
-/// The weather last told, and the last clock offset a page gave (what `like:now` names its time of day by when Home
-/// Assistant gave none).
+/// The weather last told, and the last clock offset any page gave: the time of day of what asks for no account, and of an
+/// account whose own page gave none, when Home Assistant gave none.
 static TOLD: Mutex<Option<Weather>> = Mutex::new(None);
 static PAGE_TZ: Mutex<Option<i64>> = Mutex::new(None);
+/// Each account's own page's last clock offset, by account id: its `like:now` and Home's moment go by it.
+static ACCOUNT_TZ: Mutex<BTreeMap<String, i64>> = Mutex::new(BTreeMap::new());
 
 /// How long what Home Assistant told holds when it tells nothing new (it tells each change, and every half hour).
 const STALE: i64 = 3 * 3600;
@@ -59,14 +64,23 @@ pub fn told(now: i64) -> Option<Weather> {
     TOLD.lock().unwrap_or_else(|e| e.into_inner()).clone().filter(|w| now - w.at < STALE)
 }
 
-/// A page's clock offset (seconds east of UTC), kept for `like:now`.
-pub fn page_tz(tz: i64) {
-    *PAGE_TZ.lock().unwrap_or_else(|e| e.into_inner()) = Some(tz.clamp(-14 * 3600, 14 * 3600));
+/// A page's clock offset (seconds east of UTC), kept for `like:now`: as its account's own, and as the last any page gave.
+pub fn page_tz(account: &AccountId, tz: i64) {
+    let tz = tz.clamp(-14 * 3600, 14 * 3600);
+    ACCOUNT_TZ.lock().unwrap_or_else(|e| e.into_inner()).insert(account.as_str().to_string(), tz);
+    *PAGE_TZ.lock().unwrap_or_else(|e| e.into_inner()) = Some(tz);
 }
 
 /// Where it is: Home Assistant's offset, else a page's, else UTC.
 pub fn tz(w: Option<&Weather>) -> i64 {
     w.and_then(|w| w.tz).or_else(|| *PAGE_TZ.lock().unwrap_or_else(|e| e.into_inner())).unwrap_or(0)
+}
+
+/// Where it is for `account`: Home Assistant's offset, else its own page's, so another account's page sets no one's time of day
+/// but its own; one whose page gave none goes by [`tz`].
+pub fn tz_for(w: Option<&Weather>, account: &AccountId) -> i64 {
+    let own = ACCOUNT_TZ.lock().unwrap_or_else(|e| e.into_inner()).get(account.as_str()).copied();
+    w.and_then(|w| w.tz).or(own).unwrap_or_else(|| tz(w))
 }
 
 /// The time a proof runs at (`radio::proof`), when not 0: two runs compared must not differ for when they ran.
@@ -86,6 +100,13 @@ pub fn now() -> Moment {
     let at = now_secs();
     let w = told(at);
     moment(w.as_ref(), at, tz(w.as_ref()))
+}
+
+/// The moment now for `account`: its time of day by its own page's clock where Home Assistant gave none ([`tz_for`]).
+pub fn now_for(account: &AccountId) -> Moment {
+    let at = now_secs();
+    let w = told(at);
+    moment(w.as_ref(), at, tz_for(w.as_ref(), account))
 }
 
 /// A moment: its name ("Music for a Rainy Evening") and what it asks of the music.
@@ -264,5 +285,14 @@ mod tests {
         tell(weather("rainy", None, 11.0, -27.0), 1000);
         assert!(told(1000 + STALE - 1).is_some());
         assert!(told(1000 + STALE).is_none());
+    }
+
+    /// Each account's time of day goes by its own page's clock, not by whichever page spoke last.
+    #[test]
+    fn an_accounts_time_of_day_goes_by_its_own_pages_clock() {
+        let (east, west) = (AccountId::from_raw("tz-east"), AccountId::from_raw("tz-west"));
+        page_tz(&east, 9 * 3600);
+        page_tz(&west, -5 * 3600);
+        assert_eq!((tz_for(None, &east), tz_for(None, &west)), (9 * 3600, -5 * 3600), "each by its own page");
     }
 }

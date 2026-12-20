@@ -12,6 +12,8 @@
   import { plural } from './insights.svelte';
   import { INSIGHTS, openStep } from './panel.svelte';
   import { prefs } from './prefs.svelte';
+  import { errorWords } from './said';
+  import { shownLine } from './pageLog';
 
   let { data }: { data: Insights } = $props();
 
@@ -101,7 +103,7 @@
     if (prefs.insightsCollection !== 'discover') return;
     getDiscover().then(
       (v) => (disc = v),
-      (e) => (discError = e instanceof Error ? e.message : 'Discover could not be read'),
+      (e) => (discError = errorWords(e, 'Discover could not be read')),
     );
   });
   /** Each name's count, the most first. */
@@ -281,7 +283,7 @@
 
   {:else if prefs.insightsCollection === 'discover'}
   {#if discError}
-    <p class="formats" role="alert">{discError}</p>
+    <p class="formats" role="alert" {@attach shownLine(discError, 'InsightsCollection')}>{discError}</p>
   {:else if !disc}
     <PageLoading />
   {:else if !found.length}

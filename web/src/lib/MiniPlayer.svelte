@@ -12,6 +12,8 @@
   // while the bar is there (lib/ContentControls). Left of it, where the bar has room, the queue (the owner, 2026-10-24): it opens
   // the queue's sheet, and answers tracks put in from elsewhere (lib/queueCue): list-start a moment for Play next,
   // list-end for Add to queue.
+  // At its right end, after the heart, Previous and Next where Layout has them on (the owner, 2026-12-14: for tablets and
+  // desktops; off until turned on): they send what the swipe sends, and the swipe stays.
   import { tick } from 'svelte';
   import { BANDCAMP } from './bandcampPreview';
   import { portal } from './portal';
@@ -245,6 +247,12 @@
           use:longpress={() => (heartMenu = true)}><Icon name="heart" size={28} /></button
         >
       {/if}
+      {#if prefs.miniPrevious}
+        <button class="own skip" aria-label="Previous" title="Previous" onclick={() => send('previous')}><Icon name="previous" size={24} /></button>
+      {/if}
+      {#if prefs.miniNext}
+        <button class="own skip" aria-label="Next" title="Next" onclick={() => send('next')}><Icon name="next" size={24} /></button>
+      {/if}
       {/if}
     </div>
   </div>
@@ -423,7 +431,8 @@
 
   .fav,
   .queue,
-  .device {
+  .device,
+  .skip {
     position: relative;
     display: grid;
     flex: none;
@@ -438,7 +447,8 @@
   }
 
   .queue,
-  .device {
+  .device,
+  .skip {
     width: 40px;
   }
 

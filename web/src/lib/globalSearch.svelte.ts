@@ -16,6 +16,7 @@ import { keep } from './searchKept';
 import { beyondFound, beyondKey, beyondSubject, knownOf } from './beyondRows';
 import { untrack } from 'svelte';
 import { TERM_KINDS, answerOfTerms, conditionsOf, crateOfLine, modesFrom, readLine, type Chip, type Found as Finds, type Modes } from './quickCrate';
+import { errorWords } from './said';
 
 /** A result: a track's own id in `track`; an artist's id for life in `id` (W10: their page), their number where the server gives it. */
 export type Found = SearchResult & { track?: string; id?: string; number?: number };
@@ -109,6 +110,9 @@ const BEYOND_PAGE = 20;
  *  a search, everywhere's results came back only after a while): back shows them at once, asked again behind them. */
 const foundKept = new Map<string, SearchAnswer>();
 const allKept = new Map<string, NonNullable<typeof globalSearch.allFound>>();
+/** What an answer is kept under: its words (Show all's, with its kind) and the libraries switched off it was asked without,
+ *  so a library switched shows none asked with it (the repository audit of 2026-12-10, item 5). */
+const keptKey = (without: string[] | undefined, ...parts: string[]) => JSON.stringify([...parts, without ?? []]);
 
 // What was found came from the other place, or failed on the way: asked of this one. Show all's is its kind's, kept under its words.
 whenReadsMove.add(() => {
@@ -127,13 +131,15 @@ $effect.root(() => {
       globalSearch.scope = 'page';
       return;
     }
-    const kept = foundKept.get(q);
+    // The libraries switched off read here: a switch asks again (lib/listFilter).
+    const without = hiddenLibraries();
+    const kept = foundKept.get(keptKey(without, q));
     if (kept) globalSearch.found = { q, r: kept };
     let gone = false;
     const t = setTimeout(() => {
-      search(q, KINDS, EACH, 0, hiddenLibraries()).then(
+      search(q, KINDS, EACH, 0, without).then(
         (r) => {
-          keep(foundKept, q, r);
+          keep(foundKept, keptKey(without, q), r);
           if (gone) return;
           globalSearch.found = { q, r };
           globalSearch.failed = null;
@@ -142,7 +148,7 @@ $effect.root(() => {
         (e) => {
           if (gone) return;
           globalSearch.readFor = q;
-          globalSearch.failed = { q, error: e instanceof Error ? e.message : 'Unexpected error' };
+          globalSearch.failed = { q, error: errorWords(e, 'The search could not be asked') };
         },
       );
     }, 300);
@@ -213,13 +219,12 @@ $effect.root(() => {
       clearTimeout(t);
     };
   });
-  // Show all: the kind's first page, again for new words.
+  // Show all: the kind's first page, again for new words or a library switched.
   $effect(() => {
     const kind = globalSearch.all;
     const q = pageView.query.trim();
     if (!kind || !q) return void (globalSearch.allFound = null);
-    const kept = allKept.get(`${q}
-${kind}`);
+    const kept = allKept.get(keptKey(hiddenLibraries(), q, kind));
     if (kept) return void (globalSearch.allFound = kept);
     void loadAll(q, kind, true);
   });
@@ -232,27 +237,27 @@ export async function loadAll(q: string, kind: string, fresh = false) {
   const was = globalSearch.allFound;
   if (!fresh && (!was || was.q !== q || was.kind !== kind || was.done)) return;
   const have = fresh ? [] : was!.items;
+  const without = hiddenLibraries();
   const provider = provided().find((p) => p.kind === kind);
   if (provider) {
     const items = provider.find(words(q)).sort((a, b) => b.score - a.score) as Found[];
     globalSearch.allFound = { q, kind, items, total: items.length, done: true };
-    keep(allKept, `${q}
-${kind}`, globalSearch.allFound);
+    keep(allKept, keptKey(without, q, kind), globalSearch.allFound);
     return;
   }
   try {
-    const r = await search(q, [kind as SearchKind], PAGE, have.length, hiddenLibraries());
+    const r = await search(q, [kind as SearchKind], PAGE, have.length, without);
     const g = r.groups[kind as SearchKind];
     const page = (g?.items ?? []) as Found[];
     const now = globalSearch.allFound;
-    if (!fresh && (now?.q !== q || now.kind !== kind)) return;
+    // A next page onto the list it was asked for only: one asked again since (other words, a library switched) is another.
+    if (!fresh && now !== was) return;
     // A server that pages not (before 0.9.13) answers the first page again: nothing more then.
     const repeat = !!have.length && !!page.length && have.some((x) => x.subject === page[0].subject && x.track === page[0].track);
     const items = repeat ? have : [...have, ...page];
     const total = g?.total ?? items.length;
     globalSearch.allFound = { q, kind, items, total, done: repeat || !page.length || items.length >= total };
-    keep(allKept, `${q}
-${kind}`, globalSearch.allFound);
+    keep(allKept, keptKey(without, q, kind), globalSearch.allFound);
   } catch {
     if (globalSearch.allFound) globalSearch.allFound.done = true;
   }
@@ -277,7 +282,7 @@ export async function moreBeyond() {
     beyondKept.set(q.toLowerCase(), found);
     globalSearch.beyond = found;
   } catch (e) {
-    if (globalSearch.beyond?.q === q) globalSearch.beyondFailed = e instanceof Error ? e.message : 'The search could not be asked';
+    if (globalSearch.beyond?.q === q) globalSearch.beyondFailed = errorWords(e, 'The search could not be asked');
   } finally {
     beyondAsking = false;
   }

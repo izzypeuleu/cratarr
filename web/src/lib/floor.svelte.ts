@@ -4,15 +4,14 @@
 // administrators'.)
 import { getFloor, setFloor } from './api';
 import type { Floor } from './room';
+import { errorWords } from './said';
 
 export const floor = $state({ value: null as Floor | null, error: null as string | null });
-
-const words = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export const loadFloor = () =>
   getFloor().then(
     (v) => ((floor.value = v), (floor.error = null)),
-    (e) => (floor.error = words(e)),
+    (e) => (floor.error = errorWords(e, "The disk floor couldn't be read.")),
   );
 
 export async function saveFloor(gb: number) {
@@ -20,7 +19,7 @@ export async function saveFloor(gb: number) {
     floor.value = await setFloor(gb);
     floor.error = null;
   } catch (e) {
-    floor.error = words(e);
+    floor.error = errorWords(e, "The disk floor wasn't set.");
     throw e;
   }
 }

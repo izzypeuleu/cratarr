@@ -5,6 +5,7 @@
 // presented as a now-playing view like the server's. Switching moves the music: the queue and the position go to the
 // other side, which plays from there, and the side that played stops.
 import { playedHere, playingHere } from './scrobbles.svelte';
+import { scrobblesOnce } from './wasm/scrobbleRule';
 import { away, pickHere } from './away.svelte';
 import { DEVICE, deviceAlbumView } from './deviceMusic.svelte';
 import { isServerSource, serverAlbumView } from './serverMode.svelte';
@@ -23,6 +24,7 @@ import { accountKey, pageGoing, whenAccount, whenLeaving } from './account';
 import { heldHere } from './deviceAnswers.svelte';
 import { playsToTell } from './playsToTell';
 import { reach, whenReached } from './reach.svelte';
+import { Said } from './said';
 
 // Which player the page drives, and what this device's queue shows of what plays: the port's (lib/player/port).
 export { isLocal, localNowPlaying, localState, tookLocal } from './player/port.svelte';
@@ -108,8 +110,9 @@ const asScrobble = (h: Hearing, id: string) => ({
 function tell(h: Hearing, ended: HeardEvent['ended'], counts: boolean) {
   const account = accountKey();
   const id = reportId();
-  // From each device (decision 0091): the play counted is scrobbled from here too, by the same id.
-  if (counts && h.track.artist) playedHere(asScrobble(h, id));
+  // From each device (decision 0091): the play counted is scrobbled from here too, by the same id, past the services' floor
+  // (0.19.9: a play a tap cut short counts here, but scrobbles only as Last.fm and ListenBrainz would have it).
+  if (counts && h.track.artist) void scrobblesOnce(h.heard, h.length).then((ok) => ok && playedHere(asScrobble(h, id)));
   plays.add({
     id,
     source: h.track.source,
@@ -214,7 +217,7 @@ export async function startPlaylists(ids: string[], mode: PlayMode) {
     source = r.source;
     for (const t of r.ids) if (!seen.has(t)) seen.add(t) && all.push(t);
   }
-  if (!all.length) throw new Error('None of their tracks can be found.');
+  if (!all.length) throw new Said('None of their tracks can be found.');
   await playCollection({ kind: 'tracks', source, ids: all }, mode, ids.map(nameOf).join(', '));
 }
 
@@ -235,7 +238,7 @@ export async function playAlbumHere(source: string, album: string, title?: strin
   }
   // The device's own (local mode, decision 0052): its album as the app lists it; a server's, as that server gives it.
   const r = source === DEVICE ? deviceAlbumView(album) : isServerSource(source) ? await serverAlbumView(source, album) : await albumView(source, album);
-  if (!r.rows.length) throw new Error('That album has no tracks.');
+  if (!r.rows.length) throw new Said('That album has no tracks.');
   playQueue(
     r.rows.map((x) => ({ source: r.source, id: x.id!, name: x.name ?? x.file, artist: x.artist, album: x.album, album_id: album, duration_secs: x.duration_secs, ...(copy ? { from: copy } : {}) })),
     0,

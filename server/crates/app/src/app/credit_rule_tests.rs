@@ -19,7 +19,7 @@ fn tagged(dir: &Path, name: &str, tags: &[(lofty::tag::ItemKey, &str)]) -> PathB
             t.insert_text(key.clone(), value.to_string());
         }
     };
-    cratarr_gate::retag::rewrite(&path, set, |_| Ok(())).unwrap();
+    cratarr_gate::retag::rewrite(&cratarr_gate::turn::Turn::for_tests(), &path, set, |_| Ok(())).unwrap();
     path
 }
 

@@ -63,8 +63,8 @@ test("an artist's lists offer records' conditions and switches, not the device's
   }
 });
 
-test("an artist's records are asked with the libraries switched off, as their page reads them; the rest as before", () => {
+test("only the Library is asked with the libraries switched off; an artist's records (0.19.7) and the rest are not", () => {
   assert.equal(withoutSent({ kind: 'library' }), true);
-  assert.equal(withoutSent({ kind: 'artist_records' }), true, "their page's cards are of the libraries switched on");
-  for (const kind of ['artist_missing', 'label', 'playlist', 'album', 'crate'] as const) assert.equal(withoutSent({ kind }), false, kind);
+  // The artist page ignores the switch (0.19.7): their cards are every library's.
+  for (const kind of ['artist_records', 'artist_missing', 'label', 'playlist', 'album', 'crate'] as const) assert.equal(withoutSent({ kind }), false, kind);
 });

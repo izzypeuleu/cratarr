@@ -137,6 +137,15 @@ pub fn line_exists(cat: &Catalogue, line: &str) -> bool {
 /// Where an entry leads when its own file went, or no longer holds its track, as a copy that left its record takes tracks of
 /// its own: its track's line now (decision 0101 point 11: an entry is its track). None while its file is there holding it, or
 /// where its track has none. Blocking.
+/// A playlist's lines in one reading, line for line: as kept (`kept`: what an edit names, and the playlist it expects), and as
+/// they play now (`now`, an entry whose file went at where its track's file is, `led_to`). What every client shows is `now`: the
+/// page, the player and a Subsonic app alike (truth principle).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Lines {
+    pub kept: Vec<String>,
+    pub now: Vec<String>,
+}
+
 fn led_to(cat: &Catalogue, line: &str, track: &str) -> Option<String> {
     if line_exists(cat, line) && cat.track_of_line(line).is_none_or(|held| held == track) {
         return None;
@@ -657,21 +666,27 @@ impl Store {
         self.ask(move |db, owner| Ok(db.playlist(&AccountId::from_raw(owner) /* I2: store next */, &owned)?.map(|(_, lines)| lines))).await?.ok_or(StoreError::Unknown)
     }
 
-    /// A playlist's lines as they play now: an entry whose file went reads where its track's file is, as the next
-    /// `follow_tracks` will write it (decision 0101 point 11). A copy deleted leaves its lines on the other copy with no gap
-    /// for that minute to fall into. Read-only.
-    pub async fn led_entries(&self, name: &str) -> Result<Vec<String>, StoreError> {
+    /// A playlist's lines as kept and as they play now, in one reading (`Lines`). Read-only.
+    pub async fn lines(&self, name: &str) -> Result<Lines, StoreError> {
         if !valid_name(name) {
             return Err(StoreError::Unknown);
         }
         let (owned, cat) = (name.to_string(), self.cat.clone());
-        let led = self.ask(move |db, owner| {
-            let Some((_, lines)) = db.playlist(&AccountId::from_raw(owner) /* I2: store next */, &owned)? else { return Ok(None) };
+        let read = self.ask(move |db, owner| {
+            let Some((_, kept)) = db.playlist(&AccountId::from_raw(owner) /* I2: store next */, &owned)? else { return Ok(None) };
             let tracks = db.playlist_tracks(&AccountId::from_raw(owner) /* I2: store next */, &owned)?.unwrap_or_default();
             let tracks = tracks.into_iter().chain(std::iter::repeat(None));
-            Ok(Some(lines.into_iter().zip(tracks).map(|(line, track)| track.and_then(|t| led_to(&cat, &line, &t)).unwrap_or(line)).collect()))
+            let now = kept.iter().zip(tracks).map(|(line, track)| track.and_then(|t| led_to(&cat, line, &t)).unwrap_or_else(|| line.clone())).collect();
+            Ok(Some(Lines { kept, now }))
         });
-        led.await?.ok_or(StoreError::Unknown)
+        read.await?.ok_or(StoreError::Unknown)
+    }
+
+    /// A playlist's lines as they play now: an entry whose file went reads where its track's file is, as the next
+    /// `follow_tracks` will write it (decision 0101 point 11). A copy deleted leaves its lines on the other copy with no gap
+    /// for that minute to fall into. Read-only.
+    pub async fn led_entries(&self, name: &str) -> Result<Vec<String>, StoreError> {
+        Ok(self.lines(name).await?.now)
     }
 
     /// A playlist's entries by their ids (decision 0087), and when each one there came (epoch s; none for one held
@@ -720,11 +735,6 @@ impl Store {
             self.write_out(name, Some(&after)).await;
         }
         Edited { id: name.to_string(), before: text_of(&before), after: text_of(&after) }
-    }
-
-    /// The playlist's lines as kept now; the caller holds the write lock.
-    async fn lines(&self, name: &str) -> Result<Vec<String>, StoreError> {
-        self.entries(name).await
     }
 
     /// Tells its hook that playlist `name` came (`true`) or went, shared or not, by its key: after the write.
@@ -776,7 +786,7 @@ impl Store {
             return Err(StoreError::Unknown);
         }
         let _one_writer = self.write.lock().await;
-        let lines = self.lines(name).await?;
+        let lines = self.entries(name).await?;
         let (owned, cat, off, n) = (name.to_string(), self.cat.clone(), off.clone(), lines.len());
         let shown = self.ask(move |db, owner| Ok(shown_lines(&cat, &db.playlist_tracks(&AccountId::from_raw(owner) /* I2: store next */, &owned)?.unwrap_or_default(), n, &off))).await?;
         if !lines.iter().zip(&shown).filter_map(|(l, s)| s.then_some(l)).eq(expected.iter()) {
@@ -817,7 +827,7 @@ impl Store {
     #[allow(clippy::await_holding_invalid_type, reason = "the playlists' writer: one at a time by design, a write reads what a playlist holds and puts it in one turn")]
     pub async fn put_back_if(&self, name: &str, left: u64, text: &str) -> Result<Option<Edited>, StoreError> {
         let _one_writer = self.write.lock().await;
-        let now = self.lines(name).await?;
+        let now = self.entries(name).await?;
         if fingerprint(&text_of(&now)) != left {
             return Ok(None);
         }
@@ -828,7 +838,7 @@ impl Store {
     #[allow(clippy::await_holding_invalid_type, reason = "the playlists' writer: one at a time by design, a write reads what a playlist holds and puts it in one turn")]
     pub async fn delete_if(&self, name: &str, left: u64) -> Result<bool, StoreError> {
         let _one_writer = self.write.lock().await;
-        if fingerprint(&text_of(&self.lines(name).await?)) != left {
+        if fingerprint(&text_of(&self.entries(name).await?)) != left {
             return Ok(false);
         }
         self.delete_unlocked(name).await?;
@@ -932,7 +942,7 @@ impl Store {
         let _one_writer = self.write.lock().await;
         let mut changed = Vec::new();
         for (id, repairs) in by_playlist {
-            let before = self.lines(&id).await?;
+            let before = self.entries(&id).await?;
             let mut lines = before.clone();
             for r in repairs {
                 // A dead line pointed at a file the playlist already lists would become a repeat nobody asked for:
@@ -1007,7 +1017,7 @@ impl Store {
     #[allow(clippy::await_holding_invalid_type, reason = "the playlists' writer: one at a time by design, a write reads what a playlist holds and puts it in one turn")]
     pub async fn remove_repeats(&self, name: &str, off: &HashSet<i64>) -> Result<Option<Edited>, StoreError> {
         let _one_writer = self.write.lock().await;
-        let lines = self.lines(name).await?;
+        let lines = self.entries(name).await?;
         // By track (TK4): two lines of one track through two copies are repeats; lines with no track by their text.
         let (owned, cat, off, n) = (name.to_string(), self.cat.clone(), off.clone(), lines.len());
         let (tracks, shown) = self
@@ -1030,7 +1040,7 @@ impl Store {
     #[allow(clippy::await_holding_invalid_type, reason = "the playlists' writer: one at a time by design, a write reads what a playlist holds and puts it in one turn")]
     pub async fn append(&self, name: &str, entries: &[String]) -> Result<Edited, StoreError> {
         let _one_writer = self.write.lock().await;
-        let lines = self.lines(name).await?;
+        let lines = self.entries(name).await?;
         if entries.is_empty() {
             let text = text_of(&lines);
             return Ok(Edited { id: name.to_string(), before: text.clone(), after: text });
@@ -1604,6 +1614,30 @@ B/2.mp3
         assert_eq!(s.led_entries("Mix").await.unwrap(), ["A/1.mp3"]);
         s.refresh_dead().await;
         assert_eq!(s.entries("Mix").await.unwrap(), ["A/1.mp3"]);
+    }
+
+    /// A Replace whose new file lies at another path (an MP3's place taken by a FLAC): the rows move with the file and keep its
+    /// track (`move_files`), and the line on the old path reads the new one at once, beside the line as kept, in one reading for
+    /// every client (`lines`). A Subsonic app read the kept lines alone, and was shown none of them until the minute's pass.
+    #[tokio::test]
+    async fn a_line_whose_file_moved_reads_where_its_track_is_beside_the_line_kept() {
+        let d = Dir::new();
+        d.touch("Music/A/1.mp3");
+        let cat = Arc::new(Catalogue::open(None, vec![d.0.join("Music")]).unwrap());
+        cat.walk_all();
+        cat.pretend_read_for_tests();
+        cat.identify().unwrap();
+        let track = cat.track_of(cratarr_domain::ids::FolderKey::of_row(0), "A/1.mp3").unwrap();
+        let s = Store::open(Arc::new(UserData::open(None).unwrap()), cat.clone(), None, d.0.join("Music"), None, Hook::none_for_tests());
+        s.create("Mix").await.unwrap();
+        s.set_member("Mix", "A/1.mp3", true).await.unwrap();
+        s.refresh_dead().await;
+        std::fs::rename(d.0.join("Music/A/1.mp3"), d.0.join("Music/A/1.flac")).unwrap();
+        cat.move_files(0, "A/1.mp3", 0, "A/1.flac").unwrap();
+        let lines = s.lines("Mix").await.unwrap();
+        assert_eq!(lines, Lines { kept: vec!["A/1.mp3".to_string()], now: vec!["A/1.flac".to_string()] }, "the line as kept, and where it plays now");
+        assert_eq!(cat.line_track_ids(crate::source::CRATARR, &lines.now).unwrap(), [Some(cratarr_rules::ids::song(track))], "its track");
+        assert_eq!(s.led_entries("Mix").await.unwrap(), lines.now, "one reading for every client");
     }
 
     /// TK4 (T-DC1b-2, T-DC1b-39): membership is by track, whatever copy a line names. Night Ferry's track 3 has a copy in MUSIC and

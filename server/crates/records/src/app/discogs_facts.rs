@@ -516,7 +516,7 @@ pub async fn pass_due(served: Arc<cratarr_served::serve::Serve>, now: i64) -> Re
     }
     cratarr_core::run::spawn_blocking(move || -> Result<_> {
         let s = served;
-        let lacking: std::collections::HashSet<String> = s.library.lacking()?.into_iter().filter(|l| l.genre || l.year).map(|l| l.id).collect();
+        let lacking: std::collections::HashSet<String> = s.lacking()?.into_iter().filter(|l| l.genre || l.year).map(|l| l.id).collect();
         let untyped: std::collections::HashSet<String> = s.library.albums_to_type()?.into_iter().map(|a| a.0).collect();
         let mut out: Vec<(bool, String, String, String)> = Vec::new();
         for (album, _, artist, title) in s.library.album_subjects()? {

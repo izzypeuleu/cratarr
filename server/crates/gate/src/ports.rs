@@ -8,30 +8,41 @@ use anyhow::Result;
 
 use cratarr_store::source::Fut;
 
-/// Files on disk. Blocking: call from `spawn_blocking`.
+use crate::turn::Turn;
+
+/// Files on disk. Blocking: call from `spawn_blocking`. What changes a library's files asks for the one turn over them
+/// (`crate::turn`); what only looks (`can_write`, `shares`) does not.
 pub trait Files: Send + Sync {
     /// Move `rel` (an album folder or file) into the trash inside `folder`: a rename on the same file system, never a
     /// copy. Returns the token that restores it.
-    fn trash(&self, folder: &Path, rel: &str, now_epoch: i64) -> Result<String>;
+    fn trash(&self, turn: &Turn, folder: &Path, rel: &str, now_epoch: i64) -> Result<String>;
     /// Put a trashed item back where it was. Returns where that is.
-    fn restore(&self, folder: &Path, token: &str) -> Result<String>;
+    fn restore(&self, turn: &Turn, folder: &Path, token: &str) -> Result<String>;
     /// Empty what has been in the trash inside `folder` longer than `keep_days`. Returns how many went.
-    fn purge(&self, folder: &Path, now_epoch: i64, keep_days: u32) -> Result<usize>;
+    fn purge(&self, turn: &Turn, folder: &Path, now_epoch: i64, keep_days: u32) -> Result<usize>;
     /// Whether Cratarr can create and remove a file in `folder` (decision 0010).
     fn can_write(&self, folder: &Path) -> bool;
+    /// What Cratarr may do in `folder`, each right its own answer (SCENARIOS-WR K11), for an offer or an action (`Use`: an offer
+    /// takes a fresh no as it is, an action tests it again, WR8, WR11). The disk asks the one owner (WR1); a port that answers
+    /// `can_write` alone answers both rights by it.
+    fn rights(&self, folder: &Path, use_: cratarr_domain::writability::Use) -> cratarr_domain::writability::Rights {
+        use cratarr_domain::writability::{Answer, Rights};
+        let _ = use_;
+        if self.can_write(folder) { Rights::both(Answer::Yes) } else { Rights::both(Answer::No("cannot create a file here".into())) }
+    }
     /// Move files between Cratarr's folders, all or none, nothing overwritten (Keep and Replace, decision 0013).
-    fn move_all(&self, plan: &[crate::moves::Step]) -> Result<()>;
+    fn move_all(&self, turn: &Turn, plan: &[crate::moves::Step]) -> Result<()>;
     /// Undo `move_all`.
-    fn move_back(&self, plan: &[crate::moves::Step]) -> Result<()>;
+    fn move_back(&self, turn: &Turn, plan: &[crate::moves::Step]) -> Result<()>;
     /// Take away what a `move_all` stopped before any file arrived left at its targets.
-    fn clear_parts(&self, plan: &[crate::moves::Step]);
+    fn clear_parts(&self, turn: &Turn, plan: &[crate::moves::Step]);
     /// Copy files between Cratarr's folders, all or none, nothing overwritten, safe to repeat (Copy to, C38): which copies share
     /// the original's blocks, in the plan's order.
     #[allow(dead_code)] // Copy to's action (C40) is its first caller.
-    fn copy_all(&self, plan: &[crate::moves::Step]) -> Result<Vec<bool>>;
+    fn copy_all(&self, turn: &Turn, plan: &[crate::moves::Step]) -> Result<Vec<bool>>;
     /// `copy_all`, `told` how many of its files are there as each lands (RN's TU2). Where a port copies all at once: told at its end.
-    fn copy_all_told(&self, plan: &[crate::moves::Step], told: &dyn Fn(usize)) -> Result<Vec<bool>> {
-        let shared = self.copy_all(plan)?;
+    fn copy_all_told(&self, turn: &Turn, plan: &[crate::moves::Step], told: &dyn Fn(usize)) -> Result<Vec<bool>> {
+        let shared = self.copy_all(turn, plan)?;
         told(plan.len());
         Ok(shared)
     }
@@ -43,41 +54,73 @@ pub trait Files: Send + Sync {
 /// The disk itself.
 pub struct Disk;
 
+/// A write's outcome, its failure told to the one owner (SCENARIOS-WR WR14, WR9): where the disk refused it, the folders `blamed`
+/// names turn No at once, so the next offer hides what needs them; the turn has rolled the write back already. Every write of a
+/// library's files passes here, so no caller marks a folder of its own.
+fn blame<T>(outcome: Result<T>, wrote: cratarr_domain::writability::Wrote, from: &[&Path], to: &[&Path]) -> Result<T> {
+    if let Err(e) = &outcome {
+        let kind = e.chain().find_map(|c| c.downcast_ref::<std::io::Error>()).map(std::io::Error::kind);
+        let (source, target) = cratarr_domain::writability::blamed(wrote, kind);
+        let mut folders: Vec<&Path> = from.iter().filter(|_| source).chain(to.iter().filter(|_| target)).copied().collect();
+        folders.sort();
+        folders.dedup();
+        let why = format!("{e:#}");
+        for folder in folders {
+            cratarr_core::writability::owner().failed(folder, &why);
+        }
+    }
+    outcome
+}
+
+/// A plan's source folders and target folders (its libraries'), for `blame`.
+fn folders_of(plan: &[crate::moves::Step]) -> (Vec<&Path>, Vec<&Path>) {
+    (plan.iter().map(|s| s.from.0.as_path()).collect(), plan.iter().map(|s| s.to.0.as_path()).collect())
+}
+
 impl Files for Disk {
-    fn trash(&self, folder: &Path, rel: &str, now_epoch: i64) -> Result<String> {
-        crate::trash::trash(folder, rel, now_epoch)
+    fn trash(&self, turn: &Turn, folder: &Path, rel: &str, now_epoch: i64) -> Result<String> {
+        blame(crate::trash::trash(turn, folder, rel, now_epoch), cratarr_domain::writability::Wrote::Trash, &[folder], &[])
     }
 
-    fn restore(&self, folder: &Path, token: &str) -> Result<String> {
-        crate::trash::restore(folder, token)
+    fn restore(&self, turn: &Turn, folder: &Path, token: &str) -> Result<String> {
+        blame(crate::trash::restore(turn, folder, token), cratarr_domain::writability::Wrote::Trash, &[folder], &[])
     }
 
-    fn purge(&self, folder: &Path, now_epoch: i64, keep_days: u32) -> Result<usize> {
-        crate::trash::purge(folder, now_epoch, keep_days)
+    fn purge(&self, turn: &Turn, folder: &Path, now_epoch: i64, keep_days: u32) -> Result<usize> {
+        blame(crate::trash::purge(turn, folder, now_epoch, keep_days), cratarr_domain::writability::Wrote::Trash, &[folder], &[])
     }
 
     fn can_write(&self, folder: &Path) -> bool {
-        cratarr_core::mounts::writable(folder)
+        let r = self.rights(folder, cratarr_domain::writability::Use::Act);
+        r.create.is_yes() && r.remove.is_yes()
     }
 
-    fn move_all(&self, plan: &[crate::moves::Step]) -> Result<()> {
-        crate::moves::apply(plan)
+    fn rights(&self, folder: &Path, use_: cratarr_domain::writability::Use) -> cratarr_domain::writability::Rights {
+        cratarr_core::writability::owner().rights(folder, use_)
     }
 
-    fn move_back(&self, plan: &[crate::moves::Step]) -> Result<()> {
-        crate::moves::revert(plan)
+    fn move_all(&self, turn: &Turn, plan: &[crate::moves::Step]) -> Result<()> {
+        let (from, to) = folders_of(plan);
+        blame(crate::moves::apply(turn, plan), cratarr_domain::writability::Wrote::Move, &from, &to)
     }
 
-    fn clear_parts(&self, plan: &[crate::moves::Step]) {
-        crate::moves::clear_parts(plan)
+    fn move_back(&self, turn: &Turn, plan: &[crate::moves::Step]) -> Result<()> {
+        let (from, to) = folders_of(plan);
+        blame(crate::moves::revert(turn, plan), cratarr_domain::writability::Wrote::Move, &from, &to)
     }
 
-    fn copy_all(&self, plan: &[crate::moves::Step]) -> Result<Vec<bool>> {
-        crate::moves::copy(plan)
+    fn clear_parts(&self, turn: &Turn, plan: &[crate::moves::Step]) {
+        crate::moves::clear_parts(turn, plan)
     }
 
-    fn copy_all_told(&self, plan: &[crate::moves::Step], told: &dyn Fn(usize)) -> Result<Vec<bool>> {
-        crate::moves::copy_told(plan, told)
+    fn copy_all(&self, turn: &Turn, plan: &[crate::moves::Step]) -> Result<Vec<bool>> {
+        let (from, to) = folders_of(plan);
+        blame(crate::moves::copy(turn, plan), cratarr_domain::writability::Wrote::Copy, &from, &to)
+    }
+
+    fn copy_all_told(&self, turn: &Turn, plan: &[crate::moves::Step], told: &dyn Fn(usize)) -> Result<Vec<bool>> {
+        let (from, to) = folders_of(plan);
+        blame(crate::moves::copy_told(turn, plan, told), cratarr_domain::writability::Wrote::Copy, &from, &to)
     }
 
     fn shares(&self, from: &Path, to: &Path) -> bool {

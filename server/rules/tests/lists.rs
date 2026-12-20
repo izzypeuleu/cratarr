@@ -359,6 +359,17 @@ fn the_017_filters_land_on_their_places() {
     }
 }
 
+/// Best match (the owner: the Library's records only, as only long lists filter, decision 0111): the Library's place offers it while
+/// words are typed, and opens on it then, least first as a rank reads; no other place has one. Red first.
+#[test]
+fn the_librarys_records_offer_best_match_while_words_are_typed() {
+    let searched = |p: &str| PLACES.iter().find(|x| x.place == p).unwrap_or_else(|| panic!("the {p} place")).searched.map(|o| (o.key_name(), o.word, o.down));
+    assert_eq!(searched("library"), Some(("bestMatch", "Best match", false)));
+    for p in PLACES.iter().map(|p| p.place).filter(|p| *p != "library") {
+        assert_eq!(searched(p), None, "{p}: none");
+    }
+}
+
 /// 0.19's one table, T5: each kind's order keys are one closed type, the page's generated from it: every key its orders and its
 /// places' own orders name is the type's, and the type holds no other. Red first: the four types hold no key.
 #[test]
@@ -366,7 +377,7 @@ fn each_kinds_order_keys_are_one_type() {
     use std::collections::BTreeSet;
     let named = |k: &str| -> BTreeSet<&'static str> {
         let kind = kind(k).unwrap_or_else(|| panic!("the {k} kind"));
-        let own = PLACES.iter().filter(|p| p.kind == k).filter_map(|p| p.own);
+        let own = PLACES.iter().filter(|p| p.kind == k).flat_map(|p| p.own.into_iter().chain(p.searched));
         kind.orders.iter().copied().chain(own).map(|o| o.key_name()).collect()
     };
     let typed = |all: &[&'static str]| all.iter().copied().collect::<BTreeSet<_>>();

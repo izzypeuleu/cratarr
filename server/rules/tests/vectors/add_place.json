@@ -138,5 +138,28 @@
       "own"
     ],
     "name": "nothing plays, add to queue: at the end"
+  },
+  {
+    "by": "last",
+    "current": 0,
+    "expected": 4,
+    "lanes": [
+      "own",
+      "next",
+      "own",
+      "last",
+      "autoplay"
+    ],
+    "name": "after Add to queue's added before, ahead of Autoplay's tail"
+  },
+  {
+    "by": "next",
+    "current": 0,
+    "expected": 1,
+    "lanes": [
+      "own",
+      "last"
+    ],
+    "name": "Play next: right after the playing one, ahead of Add to queue's"
   }
 ]

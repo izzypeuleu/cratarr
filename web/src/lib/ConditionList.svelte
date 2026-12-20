@@ -34,7 +34,15 @@
   let opened = $state<number | null>(null);
   let adding = $state(false);
   function add(a: ListAxis) {
-    const value: Condition['value'] = a.kind === 'yes_no' ? { kind: 'yes' } : a.kind === 'range' ? { kind: 'range', min: null, max: null } : { kind: 'any_of', values: [] };
+    // A title (0.19.8) starts as "starts with", its text empty: it asks nothing until typed (lib/filterRow complete).
+    const value: Condition['value'] =
+      a.kind === 'yes_no'
+        ? { kind: 'yes' }
+        : a.kind === 'range'
+          ? { kind: 'range', min: null, max: null }
+          : a.kind === 'text'
+            ? { kind: 'text', how: 'starts', text: '' }
+            : { kind: 'any_of', values: [] };
     conditions = [...conditions, { axis: a.key, not: false, value }];
     opened = conditions.length - 1;
     adding = false;

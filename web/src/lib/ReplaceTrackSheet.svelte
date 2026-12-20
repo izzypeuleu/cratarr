@@ -40,6 +40,8 @@
   } from './replaceTrack';
   import { offers } from './capabilities.svelte';
   import { handledOne, nextStop, nextWanted, skipStop, startThrough, throughLine, type Stop, type Through } from './healthThrough';
+  import { errorWords } from './said';
+  import { shownLine } from './pageLog';
 
   let {
     source,
@@ -100,7 +102,7 @@
         if (t) void find(t);
       },
       (e) => {
-        if (here.album.id === at.album.id) error = e instanceof Error ? e.message : String(e);
+        if (here.album.id === at.album.id) error = errorWords(e, "The album's tracks couldn't be read.");
       },
     );
     const after = through?.stops[walk.at + 1];
@@ -148,7 +150,7 @@
         set(v);
         if (done(v)) return;
       } catch (e) {
-        if (alive()) error = e instanceof Error ? e.message : String(e);
+        if (alive()) error = errorWords(e, "How far it is couldn't be read.");
         return;
       }
       await new Promise((r) => setTimeout(r, 1500));
@@ -176,7 +178,7 @@
         () => searchId === id && step === 'search',
       );
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorWords(e, "The search couldn't be started.");
     }
   }
 
@@ -200,7 +202,7 @@
     try {
       files = await getTrackFiles([wanted?.artist ?? release?.artist ?? '', wanted?.title ?? ''].filter(Boolean).join(' '));
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorWords(e, "The files couldn't be searched.");
     }
   }
   /** A Soulseek candidate or a file on the server taken: fetched (or copied) and checked, then the same steps. */
@@ -222,7 +224,7 @@
         () => fetchId === id && step === 'fetch',
       );
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorWords(e, "The fetch couldn't be started.");
     }
   }
   // The live word on a fetch (`fetch` event), between the polls.
@@ -245,7 +247,7 @@
       walk = handledOne(walk, wanted.recording);
       onward();
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorWords(e, "It wasn't added.");
     } finally {
       adding = false;
     }
@@ -297,7 +299,7 @@
         : () => ((step = 'tracks'), (searchId = null))}
 >
   {#if error}
-    <p class="why">{error}</p>
+    <p class="why" role="alert" {@attach shownLine(error, 'ReplaceTrackSheet')}>{error}</p>
   {/if}
   {#if step === 'tracks'}
     {#if !release && !error}

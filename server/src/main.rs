@@ -26,13 +26,10 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
 /// `cratarr-server --healthcheck`: for the container's health check (the image has no curl). Exit code 0 when
-/// the local server answers its health endpoint with 200.
+/// the local server answers its health endpoint with 200, where its bind says it listens (`Config::health_address`).
 fn healthcheck() -> i32 {
-    let port = std::env::var("CRATARR_BIND")
-        .ok()
-        .and_then(|b| b.rsplit(':').next().map(str::to_string))
-        .unwrap_or_else(|| "8080".into());
-    let Ok(mut s) = std::net::TcpStream::connect(format!("127.0.0.1:{port}")) else { return 1 };
+    let Ok(config) = cratarr_core::config::Config::from_lookup(|k| std::env::var(k).ok()) else { return 1 };
+    let Ok(mut s) = std::net::TcpStream::connect(config.health_address()) else { return 1 };
     s.set_read_timeout(Some(Duration::from_secs(5))).ok();
     if s.write_all(b"GET /api/health HTTP/1.0\r\nHost: localhost\r\n\r\n").is_err() {
         return 1;
@@ -163,6 +160,15 @@ mod claims_whole;
 // The one command path through the router (SCENARIOS-GF, GF's core).
 #[cfg(test)]
 mod one_path;
+// A listening service's switch and Disconnect through the router (0.19.6, #1).
+#[cfg(test)]
+mod scrobble_whole;
+// A player's heart through the router reaching a favourites crate at once (0.19.6, #3).
+#[cfg(test)]
+mod favourite_whole;
+// Several playlists hearted at once, an id no playlist has refused (0.19.6, #4).
+#[cfg(test)]
+mod batch_favourite_whole;
 
 #[cfg(test)]
 mod lookups_dc2;
@@ -270,6 +276,9 @@ mod analysis_again_rn;
 
 #[cfg(test)]
 mod keys_dc1b;
+
+#[cfg(test)]
+mod similar_kept;
 
 
 /// What the arguments ask (W4): with none, the server; a known flag, its own work; anything else, nothing at all. So a flag
@@ -647,7 +656,22 @@ async fn start(workers: usize) -> Result<()> {
             cratarr_search::app::search::warm_missing(&*missing).await;
         });
         // A run of file changes a stop cut off: read now, before anything can write what it was to write.
-        crate::run::spawn(cratarr_incoming::app::file_runs::settle_cut_off(app.journal.clone()));
+        crate::run::spawn(cratarr_incoming::app::file_runs::settle_cut_off(app.incoming.clone()));
+        // The editions downloads placed for a record with no files were made into, joined to that record (P23, K8), once the start's
+        // first pass has read the files; what joined holds no link, so each start after joins nothing.
+        let splits = app.clone();
+        crate::run::spawn(async move {
+            while !splits.library.catalogue().passed() {
+                tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            }
+            let cat = splits.library.catalogue();
+            match cratarr_core::run::spawn_blocking(move || cat.join_placed_splits()).await {
+                Ok(Ok(joined)) if !joined.is_empty() => tracing::info!(target: "migration", joined = joined.len(), "downloads' editions joined to the records they were placed for: {joined:?}"),
+                Ok(Ok(_)) => {}
+                Ok(Err(e)) => tracing::warn!(target: "migration", "downloads' editions not joined: {e:#}"),
+                Err(e) => tracing::warn!(target: "migration", "downloads' editions not joined: {e}"),
+            }
+        });
     }
 
     // The OpenSubsonic API (decision 0030), kept in step with the catalogue in the background. Opened before the app

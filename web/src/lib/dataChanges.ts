@@ -7,9 +7,11 @@
 //   incoming    an Incoming library changed (`changed`: incoming)
 //   playlists   playlists changed (`changed`: playlists)
 //   words       a record's or a track's words, a kind's sources or its spellings (`changed`: words; decision 0097)
+//   crates      what the crates' covers and counts need came back other than kept: the asker's favourites (`changed`: crates, to
+//               that account's pages; 0.19.9 fix 10)
 // A run's own view follows the run as it goes (lib/fileRuns); this is for everything else that shows its outcome.
 
-export type DataKind = 'files' | 'collection' | 'incoming' | 'playlists' | 'words';
+export type DataKind = 'files' | 'collection' | 'incoming' | 'playlists' | 'words' | 'crates';
 type On = <T>(name: string, handler: (data: T) => void) => () => void;
 
 /** How long changes close together wait to be read as one. */
@@ -41,7 +43,7 @@ export function changesOn(on: On) {
     listening = true;
     on<{ state?: string }>('file_run', (r) => void (r.state === 'done' && changed('files')));
     on<{ area?: string }>('changed', ({ area }) => {
-      if (area === 'collection' || area === 'incoming' || area === 'playlists' || area === 'words') changed(area);
+      if (area === 'collection' || area === 'incoming' || area === 'playlists' || area === 'words' || area === 'crates') changed(area);
     });
   }
   /** `read` again whenever data of these kinds changed on the server (a few changes together read once). Until the

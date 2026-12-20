@@ -1315,6 +1315,10 @@ impl Packed {
             // Its record's, as the index's records carry them (LBL.7): the server's facts say the same ties.
             label_ids: self.records.id.binary_search(&c.record[row]).map_or_else(|_| Vec::new(), |at| self.records.label_ids.of(at).iter().map(|l| Arc::from(label_id(*l))).collect()),
             read_words: None,
+            // The track's and its record's own fields hold them (`Track::title`, `Record::title`), so a row reads back as written;
+            // `Index::facts`, what a crate is judged over here, fills them (issue #5).
+            record_title: None,
+            title: None,
         }
     }
 
@@ -1462,12 +1466,19 @@ impl Index {
     pub fn facts(&self, sounds: Option<&Sounds>) -> Vec<Facts> {
         let (p, t) = (&self.packed, &self.packed.tracks);
         let albums = p.albums();
+        // Each record's title, one copy for all its tracks (issue #5: the title axes judge as the server's facts do).
+        let titles: Vec<Arc<str>> = (0..p.records.id.len()).map(|at| Arc::from(p.records.title.get(at))).collect();
         let mut order: Vec<usize> = (0..t.id.len()).collect();
         // None is the lowest here as a NULL is there, so it comes last.
         order.sort_unstable_by(|&a, &b| t.born[b].cmp(&t.born[a]).then_with(|| t.folders.of(a).first().cmp(&t.folders.of(b).first())).then_with(|| t.line.get(a).cmp(t.line.get(b))));
         order
             .into_iter()
-            .map(|row| Facts { sound: sounds.and_then(|s| s.of(t.id[row])), ..p.facts_at(row, p.album_of(row, &albums)) })
+            .map(|row| Facts {
+                sound: sounds.and_then(|s| s.of(t.id[row])),
+                record_title: p.records.id.binary_search(&t.record[row]).ok().map(|at| titles[at].clone()),
+                title: Some(Arc::from(t.title.get(row))),
+                ..p.facts_at(row, p.album_of(row, &albums))
+            })
             .collect()
     }
 
@@ -2039,6 +2050,8 @@ pub fn made_up(tracks: usize, seed: u64) -> (Rows, Vec<(i64, Vec<f32>)>) {
                 labels: crate::crates::word_list(&kept_labels),
                 label_ids: Vec::new(),
                 read_words: None,
+                record_title: None,
+                title: None,
             };
             let artist_ids = if compilation { vec![artist.id] } else { vec![artist.id, album_artist.id] };
             out.tracks.push(Track { id, record, disc: (t % 7 == 0).then_some(1), number: Some(number), title, artist: Some(credit), artist_ids, facts });
@@ -2186,6 +2199,8 @@ mod tests {
             labels: shared(&["Warp"]),
             label_ids: shared(&["la-301", "la-304"]),
             read_words: None,
+            record_title: None,
+            title: None,
         };
         let track = Track { id: 3, record: 6, disc: Some(2), number: Some(11), title: "Tïtle".into(), artist: Some("Name feat. Other".into()), artist_ids: vec![5, 5], facts };
         let rows = Rows { libraries: vec![library, other], artists: vec![artist], records: vec![record], tracks: vec![track] };
@@ -2195,6 +2210,9 @@ mod tests {
         assert_eq!(index.record(6).as_ref(), Some(&rows.records[0]));
         assert_eq!(index.artist(5).as_ref(), Some(&rows.artists[0]));
         assert!(index.track(4).is_none() && index.record(5).is_none() && index.artist(6).is_none());
+        // What a crate is judged over here carries both titles, as the server's facts do (issue #5).
+        let judged = &index.facts(None)[0];
+        assert_eq!((judged.record_title.as_deref(), judged.title.as_deref()), (Some("Títle"), Some("Tïtle")));
     }
 
     #[test]

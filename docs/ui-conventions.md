@@ -16,8 +16,11 @@ exception changes this file first. Agreed with the owner on 2026-10-12.
   - **The sidebar's sections** (the owner, 0.10): Library's kinds and Discover's modes are links under their page's
     name, one section open at a time: the page's own, or one tapped open. A tap on a section's name only opens it (no
     page change; one of its links goes there); folded, the sidebar unfolds for it. One opened by hand folds again on a
-    tap or the pointer elsewhere. Where the sidebar scrolls, the section opened by hand stays in sight, else its top
-    for the pages from Home to Discover and its bottom for those at its foot.
+    tap or the pointer elsewhere, and a pick of one of its links folds it too (0.18.6: a section is open only for a
+    decision). The Advanced switch "Keep the sidebar section open" (Settings → Layout, off by default, wide windows
+    only) keeps it open past a pick, the pointer leaving and a page change; a click elsewhere and focus leaving still
+    fold it. Where the sidebar scrolls, the section opened by hand stays in sight, else its top for the pages from Home
+    to Discover and its bottom for those at its foot.
 - **Cratarr | Local** (decision 0052, the owner's picks): in the app, once a local folder is on (Settings → This device
   → Local music), the sidebar's top is the mode switcher (`lib/ModeSwitcher.svelte`, mock B): a bordered button, the
   mark on its 38 px tile, the mode over "● Connected" or this device's name, the up-down chevrons; a tap opens the two

@@ -10,6 +10,7 @@
   import Icon from './Icon.svelte';
   import Notice from './Notice.svelte';
   import { toast } from './toast.svelte';
+  import { errorWords } from './said';
 
   let { playlist }: { playlist: string } = $props();
 
@@ -36,7 +37,7 @@
       m.error = null;
     } catch (e) {
       m.found = null;
-      m.error = e instanceof Error ? e.message : "The library couldn't be searched.";
+      m.error = errorWords(e, "The library couldn't be searched.");
     } finally {
       m.busy = false;
     }
@@ -54,7 +55,7 @@
         // Each found again at once, by what its line says.
         untrack(() => lines!.forEach(search));
       },
-      (e) => !gone && (error = e instanceof Error ? e.message : "The playlist couldn't be read."),
+      (e) => !gone && (error = errorWords(e, "The playlist couldn't be read.")),
     );
     return () => (gone = true);
   });

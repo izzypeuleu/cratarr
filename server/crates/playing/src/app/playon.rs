@@ -2040,19 +2040,15 @@ impl PlayOn {
                     Some("library") => "Library".into(),
                     _ => name_of(&tracks),
                 });
-                // Play is play now (decision 0033, amended): with a queue playing (a track in it to play from), into it, the
-                // same queue going on; a queue moved or taken up again comes with its own id and stays a queue of its own.
-                let going_on = (queue_id.is_none() && !from.whole)
-                    .then(|| {
-                        self.entries()
-                            .get(name)
-                            .filter(|e| !e.queue.id.is_empty() && usize::try_from(e.index()).is_ok_and(|i| i < e.queue.tracks.len()))
-                            .map(|e| e.queue.id.clone())
-                    })
-                    .flatten();
-                let into = going_on.is_some();
-                let queue_id = Some(queue_id.or(going_on).unwrap_or_else(super::queue::new_entry));
-                let from = PlayFrom { whole: from.whole, into, ..PlayFrom::default() };
+                // A Play replaces the queue (decision 0033, amended 2026-12-14; SCENARIOS-PB PB.1): with a queue playing (a
+                // track in it to play from), a new queue in its place, the tracks added by hand to it kept unless the play
+                // says `clear` (PB.8; nothing says it where no sheet can show, PB.10), the one it leaves kept as it stood. A
+                // queue moved or taken up again comes with its own id and stays a queue of its own.
+                let replaces = queue_id.is_none()
+                    && !from.whole
+                    && self.entries().get(name).is_some_and(|e| usize::try_from(e.index()).is_ok_and(|i| i < e.queue.tracks.len()));
+                let queue_id = Some(queue_id.unwrap_or_else(super::queue::new_entry));
+                let from = PlayFrom { whole: from.whole, replaces, clear: from.clear, ..PlayFrom::default() };
                 Command::Play { from, tracks: Some(tracks), index, position_ms, shuffle: false, paused, queue_id, queue_name: Some(queue_name) }
             }
             // By name too (a playlist, an album, the favourites), as `play` takes them: Home Assistant's "add this album".
@@ -2139,6 +2135,7 @@ impl PlayOn {
         // What was to come, for the Undo of a shuffle or a clear.
         let before = matches!(command, Command::Shuffle { on: true } | Command::Clear).then(|| queue.tracks[start..].to_vec());
         // A jump past the next track moves it first, told as the move it is (SCENARIOS-HP HP2): players apply moves by entry.
+        // One to a played track is an add of it again, played now (SCENARIOS-PB PB.14).
         let command = match command {
             Command::Jump { index, entry } => {
                 let (moved, jump) = queue.jump_to(entry.as_deref(), index, current)?;
@@ -3129,7 +3126,7 @@ pub mod testing {
         let journal = Arc::new(cratarr_store::journal::Journal::open(None).unwrap());
         let state = cratarr_store::sync_state::SyncState::open(None).unwrap();
         let sync = Arc::new(cratarr_base::app::sync::SyncService::new(lib.clone(), state, journal.clone()));
-        PlayOn::new(lib.clone(), Arc::new(PlaylistService::new(lib, sync, journal, Some(served))), None)
+        PlayOn::new(lib.clone(), Arc::new(PlaylistService::for_tests(lib, sync, journal, Some(served))), None)
     }
 }
 
@@ -3867,34 +3864,62 @@ mod tests {
         assert_eq!(list.iter().map(|q| (q.name.as_str(), q.playing)).collect::<Vec<_>>(), vec![("Transit", false)]);
     }
 
-    #[tokio::test]
-    async fn an_album_played_goes_in_right_after_the_playing_track_and_the_queue_goes_on() {
-        // Play is play now (decision 0033, amended; SCENARIOS PN1, O1): B in right after A's playing track and started; what
-        // was to come after it stays after B, A's rest added by hand now; the same queue, named after what plays from now.
-        let p = play_on().await;
+    /// A tablet playing album A (a1 to a4) from a1, with p added by Play next and q by Add to queue; its connection cleared
+    /// of what it was told, and the queues it lists.
+    async fn album_with_added(p: &Arc<PlayOn>) -> (Commands, Vec<QueueItem>) {
         let t = |id: &str, album: &str| QueueTrack { source: "cratarr".into(), id: id.into(), name: id.into(), album: Some(album.into()), ..QueueTrack::default() };
         let mut tablet = p.connect("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
         let a: Vec<QueueTrack> = ["a1", "a2", "a3", "a4"].into_iter().map(|id| t(id, "A")).collect();
         p.command("tablet", Command::play(a, 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let version = p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue_version;
-        p.report("tablet", Report { index: 0, version: Some(version), playing: true, ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
+        playing_at(p, 0);
         let add = |id: &str, how: &str| Command::Add { from: PlayFrom::default(), tracks: vec![t(id, "X")], at: None, after: None, how: Some(how.into()), now: false };
         p.command("tablet", add("p", "next"), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
         p.command("tablet", add("q", "last"), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
         let before = p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queues.unwrap();
         said(&mut tablet);
+        (tablet, before)
+    }
 
-        let b: Vec<QueueTrack> = ["b1", "b2", "b3"].into_iter().map(|id| t(id, "B")).collect();
-        p.command("tablet", Command::play(b, 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
+    /// Album B's three tracks, played: as a Play button asks.
+    fn album_b(clear: bool) -> Command {
+        let b = ["b1", "b2", "b3"].into_iter().map(|id| QueueTrack { source: "cratarr".into(), id: id.into(), name: id.into(), album: Some("B".into()), ..QueueTrack::default() });
+        let mut play = Command::play(b.collect(), 0, 0);
+        if let Command::Play { from, .. } = &mut play {
+            from.clear = clear;
+        }
+        play
+    }
+
+    #[tokio::test]
+    async fn an_album_played_replaces_the_queue_and_keeps_what_was_added_by_hand() {
+        // A Play replaces the queue (decision 0033, amended 2026-12-14; SCENARIOS-PB PB.1): B is the queue, b1 starting, a
+        // new queue named after B; A is left behind as it stood. Asked where no sheet can show, the tracks added by hand
+        // still to come are kept, each in its place (PB.8's Keep, PB.10): p right after b1, q after B.
+        let p = play_on().await;
+        let (mut tablet, before) = album_with_added(&p).await;
+        p.command("tablet", album_b(false), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
         let play = told(&mut tablet).into_iter().rfind(|m| m["command"] == "play").expect("the player told the queue");
         let ids: Vec<&str> = play["tracks"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap()).collect();
-        assert_eq!(ids, ["a1", "b1", "b2", "b3", "p", "a2", "a3", "a4", "q"]);
-        assert_eq!(play["index"].as_u64(), Some(1), "B starts");
+        assert_eq!(ids, ["b1", "p", "b2", "b3", "q"]);
+        assert_eq!(play["index"].as_u64(), Some(0), "B starts");
         let lanes: Vec<Option<&str>> = play["tracks"].as_array().unwrap().iter().map(|t| t["lane"].as_str()).collect();
-        assert_eq!(&lanes[1..], [None, None, None, Some("next"), Some("next"), Some("next"), Some("next"), Some("next")], "A's rest added by hand now");
+        assert_eq!(lanes, [None, Some("next"), None, None, Some("last")], "p and q still added by hand, each in its lane");
         let after = p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queues.unwrap();
-        assert_eq!(after.len(), before.len(), "nothing left behind");
-        assert_eq!((after[0].id.as_str(), after[0].name.as_str()), (before[0].id.as_str(), "B"), "the same queue, named after B");
+        assert_eq!(after.len(), before.len() + 1, "A left behind");
+        assert_ne!(after[0].id, before[0].id, "a new queue");
+        assert_eq!(after[0].name, "B");
+        assert_eq!(after[1].id, before[0].id, "A, as it stood");
+    }
+
+    #[tokio::test]
+    async fn an_album_played_with_clear_leaves_what_was_added_by_hand_out() {
+        // The sheet's Clear (SCENARIOS-PB PB.8): B's tracks alone.
+        let p = play_on().await;
+        let (mut tablet, _) = album_with_added(&p).await;
+        p.command("tablet", album_b(true), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
+        let play = told(&mut tablet).into_iter().rfind(|m| m["command"] == "play").expect("the player told the queue");
+        let ids: Vec<&str> = play["tracks"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["b1", "b2", "b3"]);
     }
 
     /// A tablet playing `ids` from the first (its report in), and its connection, cleared of what it was told.
@@ -3933,13 +3958,13 @@ mod tests {
         let play = told(&mut tablet).into_iter().rfind(|m| m["command"] == "play").unwrap();
         assert_eq!(play["index"].as_u64(), Some(0), "nothing queued: it plays first");
         assert_eq!(queued(&p), ["t4", "t5", "t6"]);
-        // Into a queue that plays: right after its playing track, from t4 on.
+        // Over a queue that plays: it replaces it (SCENARIOS-PB PB.7), from t4 on.
         let p = play_on().await;
         let mut tablet = playing_on_the_tablet(&p, &["p", "q"]).await;
         p.command("tablet", Command::play(album(), 3, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
         let play = told(&mut tablet).into_iter().rfind(|m| m["command"] == "play").unwrap();
-        assert_eq!(play["index"].as_u64(), Some(1));
-        assert_eq!(queued(&p), ["p", "t4", "t5", "t6", "q"]);
+        assert_eq!(play["index"].as_u64(), Some(0));
+        assert_eq!(queued(&p), ["t4", "t5", "t6"]);
     }
 
     #[tokio::test]
@@ -3955,14 +3980,39 @@ mod tests {
         let names: Vec<&str> = heard.iter().filter_map(|m| m["command"].as_str()).collect();
         assert_eq!(names, ["move", "jump"]);
         assert_eq!((heard[0]["entry"].as_str(), heard[1]["entry"].as_str(), heard[1]["index"].as_u64()), (Some(w4.as_str()), Some(w4.as_str()), Some(1)));
-        // The next one and Back: where they are, nothing moved.
+        // The next one: where it is, nothing moved.
         playing_at(&p, 1);
         let w2 = entries(&p)[2].clone();
         p.command("tablet", Command::Jump { index: None, entry: Some(w2) }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        p.command("tablet", Command::Jump { index: Some(0), entry: None }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
         assert_eq!(queued(&p), ["w1", "w4", "w2", "w3", "w5"]);
         let names: Vec<String> = told(&mut tablet).iter().filter_map(|m| m["command"].as_str().map(str::to_string)).collect();
-        assert_eq!(names, ["jump", "jump"]);
+        assert_eq!(names, ["jump"]);
+    }
+
+    #[tokio::test]
+    async fn a_tap_on_a_played_track_plays_it_again_as_a_new_entry_and_the_past_stays() {
+        // SCENARIOS-PB PB.14 (the owner, 2026-12-18: the past only grows): w1 tapped in the queue while w3 plays goes in again
+        // right after w3, a new entry, and plays now; w1 and w2 stay as they played. Back is Previous, not a jump.
+        let p = play_on().await;
+        let mut tablet = playing_on_the_tablet(&p, &["w1", "w2", "w3", "w4"]).await;
+        playing_at(&p, 2);
+        let (w1, w3) = (entries(&p)[0].clone(), entries(&p)[2].clone());
+        p.command("tablet", Command::Jump { index: None, entry: Some(w1.clone()) }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
+        assert_eq!(queued(&p), ["w1", "w2", "w3", "w1", "w4"]);
+        let now = entries(&p);
+        assert_eq!(now[0], w1, "the played one stays where it played");
+        assert_ne!(now[3], w1, "a new entry");
+        let heard = told(&mut tablet);
+        let add = heard.iter().find(|m| m["command"] == "add").expect("told as an add");
+        assert_eq!((add["after"].as_str(), add["now"].as_bool()), (Some(w3.as_str()), Some(true)));
+        assert!(heard.iter().all(|m| m["command"] != "jump"), "no jump into the past");
+        // A queue that ended keeps its past: the tapped one goes in after its last.
+        playing_at(&p, 5);
+        let w4 = entries(&p)[4].clone();
+        p.command("tablet", Command::Jump { index: Some(1), entry: None }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
+        assert_eq!(queued(&p), ["w1", "w2", "w3", "w1", "w4", "w2"]);
+        let add = told(&mut tablet).into_iter().find(|m| m["command"] == "add").expect("told as an add");
+        assert_eq!(add["after"].as_str(), Some(w4.as_str()));
     }
 
     #[tokio::test]

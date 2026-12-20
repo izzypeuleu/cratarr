@@ -118,3 +118,205 @@ A security release.
   play no longer starts the stopped track again while the page says nothing plays, and the track leaves the system's media
   controls.
 - **Closing the full player leaves the record** you opened from a search: the search no longer comes back over it.
+
+## 0.19.6 (2026-12-17)
+
+### Playing
+
+- **A Play makes a new queue:** Play and Shuffle start a new queue, and a New queue toast's Undo takes the old one up
+  again. Tracks you added by hand are kept or cleared as a sheet asks (Keep, Clear, "Always do this", also in Settings'
+  Player part); where no sheet can show (a car, the lock screen, Home Assistant) they are kept. A row's tap still plays
+  the track now and leaves the queue as it was.
+- **Every radio replaces the queue** and keeps to its artist, label or crate for as long as it runs, with the same short
+  Undo (#7).
+- **Choosing This device while it drives a player that plays asks:** "Move music" brings the music here, as before;
+  "Decouple music" only takes this device's controls back and leaves that player playing.
+- **A track this device cannot play is skipped** with a line naming it, instead of a silent, stuck player.
+- **The sleep timer's "End of track"** fires only when a track ends by itself; Next, Previous or a new play keeps the
+  timer, which then pauses at the end of the track playing.
+- **Radio's tracks are no longer lost** when the playing track's details arrive first.
+- **Previous and Next on the mini player:** two rows in Settings › Layout, off until switched on; the swipe stays.
+
+### Cards and the panel
+
+- **The cover has five zones** (its corners and its middle, which draws a larger button) for Play and the heart; a card
+  not edited keeps Play upper right and the heart lower left (#9).
+- **The card's heart is the icon set's heart:** on the cover a green circle like Play's, in the rows the accent's heart.
+- **Chips after the artist** each have " · " before them, and **library dots after the artist** show, with room from the
+  name (#9).
+- **A full panel has Close** beside Back and Home: it closes every level and leaves the page as it was (#8).
+- **A deleted playlist leaves every level of the panel,** as a deleted crate does.
+- **A library switched off** reaches an open crate preview and search at once.
+- **Crates alike is quick again:** each account's crates are read once and kept until the crates or the library change
+  (#5).
+
+### Errors and the log
+
+- **A failure says what failed** in plain words, never a bare status such as "Server returned 500".
+- **Every error a page or the app shows is in Cratarr's log,** a request the page gave up on too (#6).
+- **The guest page** never shows an answer for words since changed.
+
+### The app (Android)
+
+- **Stay ready comes back after a restart** on Android 15, and **its notification is quiet:** least importance, no dot
+  on the icon.
+- **Kept items sync from the background** again; a pass that ends is logged.
+- **A play from the page starts at the track tapped,** and no longer ends the app when the list it plays is shorter.
+- **The queue keeps at most 500 played tracks** behind the playing one, so Repeat all and Autoplay no longer grow it for
+  days.
+- **Volume keys step a driven player** once per press, also in a quick burst.
+- **A play counted while scrobbles go out** no longer waits for them.
+
+### The desktop app
+
+- **A closed window goes to the tray only where one shows;** where none does (GNOME as Debian ships it) the app ends.
+- **Every page the app shows keeps to Cratarr's address,** a popup's too; other links open in the computer's browser.
+- **The media controls** are given the position only when it changes, so Linux desktops no longer hear four seeks a
+  second.
+
+### Files and the server
+
+- **Every change to library files takes the one turn,** and a track's Add, a cover run and "Before adding"'s cover are
+  kept as runs with an Undo that puts back only what they wrote. "Before adding"'s cover is kept in Cratarr's store, and
+  no file of the copy changes.
+- **A data file that cannot be read is set aside,** never written over (the conversion queue's too).
+- **A failed library build is built again** at the next check, and one that cannot follow its marks compares every row.
+- **Each account's time of day** goes by its own page's clock.
+- **Plays, stars and bookmarks follow a song to its new id.**
+- **A heart from a player** reaches a favourites crate at once, and **ListenBrainz and Last.fm** switch and disconnect
+  from Settings again.
+- **Soulseek's folders** are named by the library's naming rules, and **a fetch recognizes a file** on another recording
+  of the same release group.
+- **The health check** dials the address the server is bound to.
+
+## 0.19.7 (2026-12-19)
+
+### Playing
+
+- **Tapping a track already in the queue plays it there:** the queue moves to it, and tracks you added by hand stay.
+  **A track already played starts again as a new entry**, so the queue's past only grows.
+- **A Bandcamp record's sheet has Shuffle, Play next and Add to queue,** as its card menu has.
+- **The app (Android): a player silenced by another app** (a voice input, for one) shows paused, and one Play plays it
+  again.
+
+### The Library
+
+- **The artist page lists and plays every record of the artist,** whatever the libraries' switch says (as New for you
+  does).
+- **Files with no album or no artist named** are gathered by their folder, so untagged folders no longer run together as
+  one "[Unknown Album]"; a record's disc folders stay one record.
+- **A Bandcamp album link pasted in search** opens its view.
+
+### Requests
+
+- **Soulseek's sheet no longer fails** when a folder set aside twice was listed twice; it is one entry, with both
+  fetches' reasons.
+
+### The desktop app
+
+- **Started again with --player,** the app comes to the front with the full player open over the page.
+
+## 0.19.8 (2026-12-20)
+
+### The Library
+
+- **Search's records come in Best match order while you type,** a record whose name matches the words better first.
+- **An artist named in sort form** ("Hawk and a Hacksaw, A") is one artist with the plain name, which is the one shown.
+- **A record with no source at all says "No source"**, where it used to say a MusicBrainz id was missing.
+
+### Crates
+
+- **A crate can hold records or tracks by their title:** a title condition, typed and on its own row, read alike on the
+  server and on a device's own library.
+
+### Requests
+
+- **The Requests page counts every request,** no longer stopping at 200, and older ones come in as you scroll.
+
+### Records
+
+- **A record's header runs its words around its profile** on a wide panel, then the whole width below it.
+
+### The server
+
+- **Jobs waiting for memory take their turns by one rule,** so checks no longer wait behind one crate-facts build after
+  another (issue #12).
+
+## 0.19.9 (2026-12-20)
+
+### Playing
+
+- **A record you don't have plays the tracks its Bandcamp page has,** each row the page's preview; a row the page
+  doesn't have stays unplayable.
+- **Space types a space in every field,** a name you write in place too, instead of pausing the music.
+- **A tap on a row in a full queue plays the track you tapped,** not a moment of another.
+- **A page playing music takes a new Cratarr between tracks,** where it kept the old one until it stopped.
+- **The playing dots step four times a second,** the same look without keeping the graphics busy every frame.
+
+### The Library
+
+- **An artist field that gives one name two ways shows the plain one** on its songs and its record ("A Hawk and a
+  Hacksaw" beside "hawk and a hacksaw, a"), and **a name in sort form alone shows turned round:** "Beatles, The" as
+  "The Beatles".
+- **An artist every track spells another way is the album's one artist:** "YĪN YĪN" on the tracks and "Yin Yin" on the
+  album are one chip.
+- **"and" between two artists prints as "&"** everywhere a credit is shown.
+- **A sidebar section can stay open** while you pick its links: "Keep the sidebar section open" in Settings → Layout,
+  off by default. Thanks to izzypeuleu (PR #13).
+
+### Requests
+
+- **A request says what fetches it,** Lidarr or Soulseek ("Soulseek searches for it" for a Discogs-only Want), or in one
+  line why nothing does; Hand over again shows only then.
+- **Ask Lidarr again** hands a Want Lidarr didn't take back to it, Soulseek's search left as it is.
+- **A Want Lidarr was away for is asked again** once it answers, at the next round.
+- **A Want that arrived short says "Arrived short: 9 of 10 tracks",** and **Accept** takes it as delivered, with Undo: for its
+  asker, or anyone who answers requests.
+- **A download placed for a record with no files is that record's copy,** its missing or extra tracks shown on it, and
+  one placed as another edition of it joins it at the next start, its plays and favourites with it.
+
+### Records
+
+- **A record's artist chip names the artist it opens.**
+- **A record's genre rows below a short profile run the panel's whole width.**
+- **A classical record's card says its artist, then its performers,** never the performers in the artist's place.
+- **A record you don't have never flashes "Missing file"** on its rows while it opens.
+- **A track row names its artists only where they are others** than the record's.
+- **A section says "none" once a source answered with nothing,** and a source that answered quiets no other's failure;
+  Discogs' "none" as a catalogue number is no number.
+
+### Crates
+
+- **A title condition is found however it is written:** "record titles starting with …", "whose title", a bare "starts
+  with", quotes or none.
+- **Two saves of a crate at once both keep,** the later one after the first, and a crate whose name ends in a space no
+  longer reads as refused.
+- **A row with a long artist line keeps its pane's width,** the line cut short with an ellipsis.
+
+### Health and records
+
+- **Health lists the Wants that arrived short,** each with its Accept.
+- **Health counts the Wants Lidarr refused,** with the newest reason, and **the Wants nothing fetches,** each saying why.
+- **A record found by a name search confirms itself** when its tracklist matches your files in Music or your own music,
+  for Discogs and MusicBrainz alike, and goes back to a guess if the files stop matching. A copy waiting in Incoming
+  doesn't count yet. **"That's it" is yours,** and nothing undoes it.
+
+### Settings
+
+- **Cratarr says when it can't write in a library:** what needs to write there isn't offered, a write the disk refuses
+  says "Cratarr can't write in {library}" and is not offered again, and Settings shows which library is read-only.
+- **Users moves someone's music only where both libraries allow it,** and says how many records can't be moved.
+- **A copy into your own music** says when Cratarr can't write there, and why.
+
+### The app (Android)
+
+- **A play scrobbles only past the services' floor:** a track over 30 seconds, heard for half its length or 4 minutes.
+  Cratarr's own history still keeps every play.
+
+### The server
+
+- **Your favourites crate fills in by itself** once your music server answers with your favourites, with no reload.
+- **Subsonic apps show a playlist's tracks where they are now,** so a Replace that moved a file plays at once.
+- **The MCP has a `requests` tool:** your account's requests, each one's state, what fetches it, and whether Accept is
+  open.
+- **Soulseek's file check no longer holds up the folder pass,** which could stand still for half an hour.

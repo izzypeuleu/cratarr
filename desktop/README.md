@@ -20,12 +20,13 @@ installer can be built the same way (`npm run dist:win`) but has not been built 
   lets go of a site's storage when the disk runs low, the app asks for it to be kept.
 - Plays without a first click, and keeps its timers with its window hidden, so music sent from another player sounds
   at once.
-- Closing the window leaves it in the tray, still playing and still a player; **Quit** ends it. **Start at login**
-  (tray and menu) starts it with its window hidden.
+- Closing the window leaves it in the tray, still playing and still a player, where the desktop shows a tray (Windows;
+  on Linux KDE, Cinnamon, GNOME with its AppIndicator extension); where it shows none (GNOME as Debian ships it), closing
+  ends it. **Quit** ends it. **Start at login** (tray and menu) starts it with its window hidden.
 - Works over https and over plain http (a server's home-network address): there that one address is treated as
   secure, so Downloads work as on https.
 - The player's first name is the computer's name (Settings → This browser renames it).
-- Another site's links open in the computer's browser.
+- Another site's links open in the computer's browser, a popup's too; no file opens but the address page.
 
 ## Installing
 
@@ -65,9 +66,13 @@ The `.deb` depends on electron-builder's list plus what Electron needs that it l
 
 - `main.js`: the window, the tray and the menus, Start at login, the server's address; the page's requests, answered by
   the app's own page or sent on to the server, and the server's page as its health check tells it.
+- `guard.js`: where a page of the app's may go, every page's (a popup's too): Cratarr's address and the address page
+  stay in the app, another site opens in the computer's browser, nothing else loads.
 - `page.js`: the app's own copy of the page, which copy answers and how (`page.test.js`: `npm test`).
 - `copy-page.js`: the web app's build (`web/dist`, without the backdrops and skies) copied into `page/`, which the
   package carries as `resources/page`; only a build of the app's own release.
+- `tray.js`: where a closed window goes: to the tray where the desktop shows one (on Linux, asked of the session bus
+  at each close), else the app ends.
 - `preload.js`: `window.CratarrDesktop` for the page (the app's version, the computer's name); the address page's two
   questions.
 - `setup.html`: the address page, the app's one page of its own.

@@ -66,4 +66,8 @@ has_versions?: boolean,
  * The work it performs, with the work that holds it and its number there (0.12, decision 0086: an album's
  * movements under their work's heading): an album's rows on Cratarr's own library, where MusicBrainz says.
  */
-work?: RowWork, };
+work?: RowWork, 
+/**
+ * The source that plays it where not its view's own: a record not had's row its Bandcamp page has (0.19.9), `bandcamp`.
+ */
+source?: string, };

@@ -8,6 +8,7 @@ import { hereWith, wordHere } from './addresses';
 import { CLASSICAL } from './recordTypeRules';
 import { classicalListed, typeNow } from './recordTypes.svelte';
 import { byComposer, type Composer } from './composers';
+import { errorWords } from './said';
 
 export const classical = $state({
   composers: null as Composer[] | null,
@@ -28,7 +29,7 @@ export function loadComposers(fresh = false) {
   asked = key;
   getClassicalComposers(without).then(
     (l) => ((classical.composers = [...(l ?? [])].sort(byComposer)), (classical.error = null)),
-    (e) => (classical.error = e instanceof Error ? e.message : String(e)),
+    (e) => (classical.error = errorWords(e, "The composers couldn't be read.")),
   );
 }
 
@@ -50,7 +51,7 @@ export function followAddress() {
   const known = classical.composers?.find((c) => c.key === key);
   getClassicalComposer(key).then(
     (c) => shownKey === key && (classical.composer = { key, name: c.name || known?.name || '', records: new Set(c.records) }),
-    (e) => shownKey === key && (classical.error = e instanceof Error ? e.message : String(e)),
+    (e) => shownKey === key && (classical.error = errorWords(e, "The composer couldn't be read.")),
   );
 }
 if (typeof window !== 'undefined') addEventListener('hashchange', followAddress);

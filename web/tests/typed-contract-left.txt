@@ -6,7 +6,6 @@ lib/api.ts Undo
 lib/api.ts CrateCover
 # Each server answer typed inline where it is asked for, as "<file> <the function that asks>()".
 lib/api.ts createCrate()
-lib/api.ts updateCrate()
 lib/api.ts deleteCrate()
 lib/api.ts previewCrate()
 lib/api.ts crateToPlaylist()

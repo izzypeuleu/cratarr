@@ -179,11 +179,17 @@ impl Active {
         self.of(LibraryKind::Incoming)
     }
 
+    /// The folder `account`'s own music is in, made or not, by its path: what a write into it is judged by (WR24), whatever
+    /// `own_of` names it. None without an own-music folder, or with it off for `account`.
+    pub fn own_folder_of(&self, account: &str) -> Option<std::path::PathBuf> {
+        Some(self.cfg.own_music().filter(|_| self.cfg.own_music_on(&AccountId::from_raw(account) /* I2: base next */))?.join(account))
+    }
+
     /// Where `account`'s own music lies, made or not, as a library's id: its folder's id for life once made and placed (CU17, LI11);
     /// until then its folder's path, which is no library (`used` says so: it is made first, `Library::own_library`). None without an
     /// own-music folder, or with it off for `account`.
     pub fn own_of(&self, account: &str) -> Option<String> {
-        let folder = self.cfg.own_music().filter(|_| self.cfg.own_music_on(&AccountId::from_raw(account) /* I2: base next */))?.join(account);
+        let folder = self.own_folder_of(account)?;
         let at = |l: &cratarr_store::placement::PlacedLibrary| l.paths.first().or(l.folders.first()).is_some_and(|p| Path::new(p.trim_end_matches('/')) == folder);
         Some(self.placement.libraries.iter().find(|l| at(l)).map_or_else(|| folder.display().to_string(), |l| l.id.clone()))
     }
@@ -1023,6 +1029,17 @@ impl Library {
         })
     }
 
+    /// The name of the library `folder` is, as its server calls it, of any kind (SCENARIOS-WR N25: "Cratarr can't write in
+    /// {library}"); else the folder's own name.
+    pub fn library_name(&self, folder: &std::path::Path) -> String {
+        let f = folder.to_string_lossy();
+        let same = |x: &String| x.trim_end_matches('/') == f.trim_end_matches('/');
+        self.connected()
+            .iter()
+            .find_map(|(a, _)| a.placement.libraries.iter().find(|l| l.folders.iter().any(same)).map(|l| l.name.clone()))
+            .unwrap_or_else(|| folder.file_name().map_or_else(|| f.to_string(), |n| n.to_string_lossy().into_owned()))
+    }
+
     /// Where the playlists are kept (the user data): a playlist by its id.
     pub fn playlists_db(&self) -> &Arc<cratarr_store::userdata::UserData> {
         &self.playlists_db
@@ -1289,6 +1306,22 @@ pub mod switched_off_tests {
         assert_eq!(a.own_of("ann").as_deref(), Some("/own/ann"));
         assert_eq!(a.own_of("bo"), None, "nothing to add to");
         assert_eq!(a.own_of("cy").as_deref(), Some("/own/cy"), "on for everyone not named");
+        assert_eq!(a.own_folder_of("bo"), None, "off: no folder of theirs");
+    }
+
+    /// WR24: own music once placed is named by its library's id, never a path; its folder is still its path, which is what a write
+    /// into it is judged by (0.19.9's proof: a copy into own music in use was judged by its id, and refused as "folder not found").
+    #[test]
+    fn own_music_in_use_is_named_by_its_id_and_judged_by_its_folder() {
+        let placed = |id: &str, path: &str| cratarr_store::placement::PlacedLibrary { id: id.into(), name: id.into(), folders: vec![path.into()], paths: Vec::new(), read_only: false };
+        let values = [(cratarr_store::settings::OWN_MUSIC.to_string(), serde_json::json!("/own"))].into_iter().collect();
+        let cfg = SourceConfig { id: "cratarr".into(), kind: crate::source::cratarr::KIND.id.into(), enabled: true, libraries: Libraries(vec![LibrarySetting::new("/music", LibraryKind::Main)]), values };
+        let placement = Placement { roots: Vec::new(), libraries: vec![placed("1", "/music"), placed("7", "/own/ann")] };
+        let a = Active { cfg, source: None, placement, error: None };
+        assert_eq!(a.own_of("ann").as_deref(), Some("7"), "in use: its id");
+        assert_eq!(a.own_folder_of("ann"), Some(std::path::PathBuf::from("/own/ann")), "its folder, by its path");
+        assert_eq!(a.own_of("cy").as_deref(), Some("/own/cy"), "not made: its path");
+        assert_eq!(a.own_folder_of("cy"), Some(std::path::PathBuf::from("/own/cy")));
     }
 
     /// A second main library's track was on no list of folders here, so it could not be added to a playlist, one by one or among

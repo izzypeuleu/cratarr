@@ -120,7 +120,7 @@ fn due_albums(s: &cratarr_served::serve::Serve, now: i64) -> Result<Vec<(String,
         .map(|(album, _)| album)
         .collect();
     let mut albums: Vec<(i64, String, String)> = Vec::new();
-    for l in s.library.lacking()? {
+    for l in s.lacking()? {
         let at = checked.get(&l.id).copied().filter(|_| !stale.contains(&l.id));
         if at.is_some_and(|at| now - at < AGAIN) || failed(|f| f.get(&l.id).is_some_and(|t| now - t < FAILED_WAIT)) {
             continue;

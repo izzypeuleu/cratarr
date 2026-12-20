@@ -5,6 +5,7 @@ import { FILE_KINDS } from './fileKinds';
 import { whenChanged } from './dataChanged';
 import { type Area, areaOf, DOMAINS, iconOf } from './health';
 import type { IconName } from './Icon.svelte';
+import { errorWords } from './said';
 
 /** `error`: the files' problems could not be read; `reportError`: the report could not (the owner, 2026-11-02: errors
  *  are never shown as nothing, so never "All good." after either failed). `checked`: when each domain was last checked
@@ -29,11 +30,11 @@ export function loadHealth() {
   settled = { report: false, files: false };
   getHealthReport().then(
     (r) => ((health.findings = r.findings), (health.checked = r.checked ?? {}), (health.reportError = null), settle('report')),
-    (e) => ((health.reportError = e instanceof Error ? e.message : 'Unexpected error'), settle('report')),
+    (e) => ((health.reportError = errorWords(e, "The health report couldn't be read.")), settle('report')),
   );
   getFileProblems().then(
     (p) => ((health.problems = p), (health.error = null), settle('files')),
-    (e) => ((health.error = e instanceof Error ? e.message : 'Unexpected error'), settle('files')),
+    (e) => ((health.error = errorWords(e, "The files' problems couldn't be read.")), settle('files')),
   );
 }
 

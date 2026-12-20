@@ -561,34 +561,43 @@ export function upToPage(page: PageId) {
   didMove(null);
 }
 
-/** A renamed playlist stays viewed under its new name; a deleted one leaves the selection. */
+/** A renamed playlist stays viewed under its new name. */
 export function playlistRenamed(from: string, to: string) {
   if (!panel.selection.includes(from)) return;
   trail = trail.map((t) => ({ ...t, names: t.names.map((x) => (x === from ? to : x)) }));
   show();
 }
-export function playlistDeleted(id: string) {
-  if (!panel.selection.includes(id)) return;
-  const rest = panel.selection.filter((x) => x !== id);
-  if (!rest.length) return backOne();
-  swap(rest, panel.tab);
-}
 
-/** A crate deleted (0.18.12, as a playlist's delete closes its view): every level of the trail showing it (its view, its edit mode,
- *  lib/crates' `crate:` and `crate-edit:`) taken out, with the builder it was saved from (0.19.2: `crate-new` right under one of
- *  its views, its draft gone at the save), the panel on what is left, or closed where nothing is. */
-export function crateDeleted(id: string) {
-  const its = new Set([`crate:${id}`, `crate-edit:${id}`]);
+/** Something deleted, by one rule for a playlist and a crate (the repository audit of 2026-12-10, item 8): its names (`its`)
+ *  out of every level of the trail, a level left with none taken out, and with it a level that goes with the one opened over
+ *  it (`goesWith`); a level of several playlists stays with the others, a new open of them. The panel on what is left, or
+ *  closed where nothing is. */
+function subjectDeleted(its: Set<string>, goesWith: (t: Step, over: Step | undefined) => boolean = () => false) {
   const shows = (t: Step | undefined) => !!t?.names.some((n) => its.has(n));
-  const savedFrom = (t: Step, i: number) => t.names.includes('crate-new') && shows(trail[i + 1]);
-  const rest = trail.filter((t, i) => !shows(t) && !savedFrom(t, i));
-  if (rest.length === trail.length) return;
+  if (!trail.some(shows)) return;
+  const rest = trail
+    .filter((t, i) => !goesWith(t, trail[i + 1]))
+    .map((t) => (shows(t) ? level(t.names.filter((n) => !its.has(n)), t.tab, t.how) : t))
+    .filter((t) => t.names.length);
   if (!rest.length) return closePlaylist();
   const top = rest.at(-1) !== trail.at(-1);
   if (top) leave();
   trail = rest;
   if (top) reached = 'back';
   show();
+}
+
+/** A deleted playlist leaves every level of the trail showing it (subjectDeleted). */
+export function playlistDeleted(id: string) {
+  subjectDeleted(new Set([id]));
+}
+
+/** A crate deleted (0.18.12): every level of the trail showing it (its view, its edit mode, lib/crates' `crate:` and
+ *  `crate-edit:`) taken out, with the builder it was saved from (0.19.2: `crate-new` right under one of its views, its draft
+ *  gone at the save). */
+export function crateDeleted(id: string) {
+  const its = new Set([`crate:${id}`, `crate-edit:${id}`]);
+  subjectDeleted(its, (t, over) => t.names.includes('crate-new') && !!over?.names.some((n) => its.has(n)));
 }
 
 /** A record the server answers under another id than asked: an old link opened through the map kept at the migration, as

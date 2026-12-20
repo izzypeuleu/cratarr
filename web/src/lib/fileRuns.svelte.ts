@@ -8,6 +8,7 @@ import { withRun } from './fileChangeRules';
 import { me } from './me.svelte';
 import { HEALTH, openStep, viewInPlace, viewPlaylist } from './panel.svelte';
 import { toast } from './toast.svelte';
+import { errorWords } from './said';
 
 export const CHANGES = 'changes';
 
@@ -25,7 +26,7 @@ export function loadRuns() {
   }
   getFileRuns().then(
     (l) => ((fileRuns.list = l), (fileRuns.error = null)),
-    (e) => (fileRuns.error = e instanceof Error ? e.message : 'Unexpected error'),
+    (e) => (fileRuns.error = errorWords(e, "The runs couldn't be read.")),
   );
 }
 

@@ -35,7 +35,7 @@ pub async fn of_finding(app: &dyn IncomingHost, key: &str, acting: &cratarr_core
     // Year and genre from what is kept; album artist and MusicBrainz ids from a match (`matching`), its albums here.
     // Every library in use's albums, as Health finds them (the owner, 2026-11-02).
     let (mut fixes, to_match) = cratarr_core::run::spawn_blocking(move || -> Result<(Vec<Fix>, Vec<String>)> {
-        let lacking: Vec<cratarr_store::serve::library::Lacks> = s.library.lacking()?;
+        let lacking: Vec<cratarr_store::serve::library::Lacks> = s.lacking()?;
         let ids = |pick: fn(&cratarr_store::serve::library::Lacks) -> bool| lacking.iter().filter(|r| pick(r)).map(|r| r.id.clone()).collect::<Vec<_>>();
         Ok(match k.as_str() {
             "library:year" => (year_fixes(&s, lacking.iter().filter(|r| r.year).map(|r| r.id.as_str()), None)?, Vec::new()),
@@ -229,7 +229,7 @@ async fn of_album_only(app: &dyn IncomingHost, album: &str, fields: Option<&[&st
     let (rule, year, genre) = (wants("rule"), wants("year"), wants("genre"));
     let lacks = cratarr_core::run::spawn_blocking(move || match &place {
         Some((folder, dir)) => s.lacks_at(&a, FolderKey::of_row(*folder), dir),
-        None => s.library.lacks_of(&a),
+        None => s.lacks_of(&a),
     })
     .await??;
     // Discogs' genres, styles and year for it as kept (CRED.21: no plan's read asks Discogs; the one scheduled Discogs job and the

@@ -384,3 +384,21 @@ them.
   a search's results), a tap plays the one track now and keeps the queue, as a track's Play. Playing the list from that
   track (from track k, above) is a step in the track's menu sheet only. This replaces "a tap plays from a track" (0023,
   0024, 0025). The queue sheet's own tap stays the jump above.
+
+## Amendment, 2026-12-14: a Play makes a new queue
+
+The owner, by question (SCENARIOS-PB in the rules crate holds the cases). This replaces "Play is play now" above for an
+album's or playlist's Play; a track's tap stays play now.
+
+- **Play and Shuffle make a new queue**: the tracks played, from the one played on, the first starting. The queue left is
+  kept as it stood, in the queue list; a short "New queue" notice's Undo takes it up again. A list of one is a Play like
+  any other. Radio's inserts and Autoplay's tail go with the queue they were for; "Playing from" names the new one.
+- **A track's tap is a detour**: it plays now right after the playing track; the queue's own tracks stay its own, its
+  lanes, "Playing from" and Autoplay as they were.
+- **Tracks added by hand still to come** are kept or cleared. A sheet asks (Keep, Clear, "Always do this"); the choice
+  kept is the account's (Settings' Player part). Where no sheet can show (Home Assistant, a voice ask, a Subsonic app, a
+  car or the lock screen) they are kept.
+- **Kept, each in its own place**: Play next's right after the new queue's first track, Add to queue's after its tracks,
+  before Autoplay's. Add to queue's tracks are in a lane of their own (`last`, Play next's `next`), so neither is taken
+  for the other; both are added by hand wherever that counts. One rule for every player: the rules crate's
+  `play_replace`, and `added_waiting` for what the sheet asks about.

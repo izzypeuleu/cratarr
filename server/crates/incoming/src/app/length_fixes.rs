@@ -128,8 +128,8 @@ pub fn fix(served: &Serve, field: &str, folder: FolderKey, rel: &str) -> Result<
 /// Writes a length's change into a file (`op`: length, trim, seektable; `ms` a FLAC's length to set), through a copy: on an
 /// error, or a stop, the file is as it was. `ready` has the copy, as made, before it takes the file's place. The run on the
 /// one path keeps its original first (`file_runs`). Blocking.
-pub fn write(op: &str, path: &Path, ms: Option<i64>, ready: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
-    cratarr_gate::moves::replace_through_part(path, |copy| {
+pub fn write(turn: &cratarr_gate::turn::Turn, op: &str, path: &Path, ms: Option<i64>, ready: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+    cratarr_gate::moves::replace_through_part(turn, path, |copy| {
         std::fs::copy(path, copy).with_context(|| format!("copying {}", path.display()))?;
         match op {
             "seektable" => cratarr_catalogue::tags::flac_drop_seektable(copy),
@@ -155,7 +155,7 @@ pub fn file_write(served: &Serve, fix: &Fix) -> Result<Option<cratarr_store::jou
         after: vec![(field.to_string(), vec![fix.to.clone()])],
         from: vec![(field.to_string(), fix.source.clone())],
         undone: false,
-        whole: Some(cratarr_store::journal::Whole { op: fix.field.to_string(), ms, kept: None, planned: super::file_runs::print(&path)?, wrote: None }),
+        whole: Some(cratarr_store::journal::Whole { op: fix.field.to_string(), ms, kept: None, planned: cratarr_store::journal::print(&path)?, wrote: None }),
         path,
     }))
 }

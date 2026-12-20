@@ -34,5 +34,6 @@ test('a play with nothing queued here plays nothing: a resume, a toggle, the med
   assert.ok(handedEnd > 0);
   assert.match(toggle.slice(handedEnd), /if \(!audio \|\| local\.index < 0\) return;/, 'togglePlay, after a handed toggle (the app judges its own)');
   const resume = body('export function playOnCommand(').slice(body('export function playOnCommand(').indexOf("case 'resume':"));
-  assert.match(resume, /case 'resume':\s*if \(local\.index < 0\) return false;/, "Play On's resume says it plays nothing");
+  assert.match(resume, /case 'resume':\s*return resumeCommand\(\);/, "Play On's resume, by a helper of its own");
+  assert.match(body('function resumeCommand('), /^function resumeCommand\(\): boolean \{\s*if \(local\.index < 0\) return false;/, "Play On's resume says it plays nothing");
 });

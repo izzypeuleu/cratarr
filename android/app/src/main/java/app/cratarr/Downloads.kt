@@ -43,6 +43,10 @@ internal fun stateOf(download: Int, stored: Long, bytes: Long): String = when (d
     else -> "waiting"
 }
 
+/** [text] for the link log, any address in it cut before a sign-in in its host part and at its query, where another server's
+ *  stream carries its sign-in. */
+internal fun withoutQuery(text: String): String = text.replace(Regex("""//[^/\s@]+@"""), "//").replace(Regex("""\?\S*"""), "?…")
+
 @OptIn(UnstableApi::class)
 object Downloads {
     private const val TAG = "CratarrDownloads"
@@ -57,6 +61,8 @@ object Downloads {
     private var manager: DownloadManager? = null
     private val ahead = Executors.newSingleThreadExecutor()
     @Volatile private var writing: CacheWriter? = null
+    /** The downloads found with their copy gone from the store, each written to the link log once while the app runs. */
+    private val gone: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     @Synchronized
     private fun database(context: Context): StandaloneDatabaseProvider =
@@ -103,7 +109,18 @@ object Downloads {
         DownloadManager(app, database(app), cache(app), http(app), Executors.newFixedThreadPool(2)).also {
             it.maxParallelDownloads = 2
             it.requirements = requirements(Prefs(app))
+            it.addListener(failures(app))
             manager = it
+        }
+    }
+
+    /** What hears each download that fails, as the manager does, so with the app's window closed too: written to the link log
+     *  (decision 0104), the track's id and what went wrong, with no sign-in ([withoutQuery]). */
+    private fun failures(app: Context) = object : DownloadManager.Listener {
+        override fun onDownloadChanged(manager: DownloadManager, download: Download, finalException: Exception?) {
+            if (download.state == Download.STATE_FAILED) {
+                LinkLog.add(app, "warn", "downloads", "download failed", "track" to download.request.id, "why" to finalException?.let { withoutQuery(it.message ?: it.javaClass.simpleName) })
+            }
         }
     }
 
@@ -172,6 +189,11 @@ object Downloads {
                 // An older request without its album: the kept item's track has it (Kept.albumIds).
                 if (t.isNull("album_id")) albums[d.request.id]?.let { t.put("album_id", it) }
                 val state = stateOf(d.state, store.getCachedBytes(d.request.customCacheKey ?: d.request.id, 0, d.bytesDownloaded), d.bytesDownloaded)
+                // Finished, with its copy gone (a card taken out, the folder emptied): shown as failed, and written to the
+                // link log once (decision 0104), the list being made again at every change.
+                if (d.state == Download.STATE_COMPLETED && state == "failed" && gone.add(d.request.id)) {
+                    LinkLog.add(context, "warn", "downloads", "download's copy gone", "track" to d.request.id)
+                }
                 // Downloaded once by the account, or there only for what it syncs (decision 0038).
                 t.put("manual", manual)
                 t.put("download", JSONObject().put("id", d.request.id).put("state", state).put("bytes", d.bytesDownloaded).put("percent", d.percentDownloaded.toDouble()))

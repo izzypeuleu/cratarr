@@ -163,9 +163,11 @@ object Scrobblers {
         }
     }
 
-    /** A play this device's player counted (decision 0022), as the page describes its track, at `atMs`. */
-    fun played(context: Context, track: JSONObject, id: String, atMs: Long, lengthMs: Long) {
+    /** A play this device's player counted (decision 0022), as the page describes its track, at `atMs`, heard `heardMs` of
+     *  `lengthMs` (0: not known). Queued, or handed to its server, only past the services' floor ([ScrobbleFloor]). */
+    fun played(context: Context, track: JSONObject, id: String, atMs: Long, heardMs: Long, lengthMs: Long) {
         if (!tracking(context)) return
+        if (!ScrobbleFloor.scrobbles(heardMs, lengthMs.takeIf { it > 0 })) return
         val play = playOf(track, atMs / 1000, lengthMs)?.put("id", id) ?: return
         val source = track.optString("source")
         if (scrobbledByItsServer(context, source)) return
@@ -218,6 +220,7 @@ object Scrobblers {
     }
 
     private fun queue(context: Context, who: String = Who.current(context)): JSONObject = Prefs.shared(context).getString(QUEUE + who, null)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
+    private fun handover(context: Context, who: String): JSONObject? = Prefs.shared(context).getString(HANDOVER + who, null)?.let { runCatching { JSONObject(it) }.getOrNull() }
 
     @Synchronized
     private fun add(context: Context, store: String, play: JSONObject) {
@@ -246,10 +249,12 @@ object Scrobblers {
         }
     }
 
-    @Synchronized
+    /** What waits for the services signed in to here, sent in batches, once each. The queue is read and written with the lock
+     *  held and the services are asked with it let go (the repository audit, 2026-12-10): a play counted meanwhile, on the
+     *  player's thread, waits for no service, and the write after the send, of the queue as it is by then, keeps it. */
     private fun sendHere(context: Context) {
         val who = Who.current(context)
-        val q = queue(context, who)
+        val q = synchronized(this) { queue(context, who) }
         val plays = q.optJSONArray("plays") ?: return
         val sent = q.optJSONObject("sent") ?: JSONObject()
         val k = kept(context, who)
@@ -278,18 +283,30 @@ object Scrobblers {
                         lfm(l.optString("key"), l.optString("secret"), "track.scrobble", p)
                     }
                     had.addAll(batch.map { it.optString("id") })
+                    failing(context, s, null)
                 } catch (e: Refused) {
-                    if (e.signedOut) {
-                        k.optJSONObject(s)?.put("broken", e.message)
-                        keep(context, k, who)
-                    }
+                    if (e.signedOut) broken(context, who, s, k.getJSONObject(s), e.message)
+                    else failing(context, s, e.message ?: e.javaClass.simpleName)
                     break
                 } catch (e: Exception) {
+                    failing(context, s, e.message ?: e.javaClass.simpleName)
                     break
                 }
             }
             sent.put(s, JSONArray(had.toList()))
         }
+        synchronized(this) {
+            Prefs.shared(context).edit().putString(QUEUE + who, afterSend(queue(context, who), sent, services, now).toString()).apply()
+        }
+    }
+
+    /**
+     * The queue after a send, from the one [stored] by then (a play counted while the send was out in it): the plays a service
+     * signed in to here ([services]) has not had ([sent], each one's ids) and still can (Last.fm's within 14 days of [now], in
+     * seconds); with none signed in, all of them. Each service's ids are kept for the plays still waiting.
+     */
+    fun afterSend(stored: JSONObject, sent: JSONObject, services: List<String>, now: Long): JSONObject {
+        val plays = stored.optJSONArray("plays") ?: JSONArray()
         // Left: what a service signed in to here has not had and still can.
         val left = JSONArray()
         for (i in 0 until plays.length()) {
@@ -300,13 +317,41 @@ object Scrobblers {
         val ids = (0 until left.length()).map { left.getJSONObject(it).optString("id") }.toSet()
         val kept = JSONObject()
         for (s in services) kept.put(s, JSONArray((sent.optJSONArray(s)?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()).filter { it in ids }))
-        Prefs.shared(context).edit().putString(QUEUE + who, JSONObject().put("plays", left).put("sent", kept).toString()).apply()
+        return JSONObject().put("plays", left).put("sent", kept)
     }
 
-    @Synchronized
+    /** [service]'s sign-in, as [signIn] was when the send used it, marked broken ([why]) for [who]: as it is kept by then,
+     *  read again with the lock held, so one forgotten or signed in to again while the send was out stays as it is now. */
+    private fun broken(context: Context, who: String, service: String, signIn: JSONObject, why: String?) {
+        synchronized(this) {
+            val k = kept(context, who)
+            val held = k.optJSONObject(service) ?: return
+            if (held.optString("token") != signIn.optString("token") || held.optString("session") != signIn.optString("session")) return
+            held.put("broken", why)
+            seal(context, k, who)
+        }
+        onChanged?.invoke()
+        // Shown on the page, with why (decision 0104: in the log too).
+        LinkLog.add(context, "warn", "scrobble", "signed out", "service" to service, "why" to why)
+    }
+
+    /** Each service's last failure to send, for the link log. */
+    private val failures = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** A send to [service] came out so ([why]: what went wrong; null: it went), written to the link log as it changes
+     *  (decision 0104; its plays wait, counted on the page): each different failure, and the first send that goes after
+     *  one. */
+    private fun failing(context: Context, service: String, why: String?) {
+        val before = if (why == null) failures.remove(service) else failures.put(service, why)
+        if (why != null && why != before) LinkLog.add(context, "warn", "scrobble", "cannot send", "service" to service, "why" to why)
+        else if (why == null && before != null) LinkLog.add(context, "info", "scrobble", "sending again", "service" to service)
+    }
+
+    /** Through the server: the plays of other servers' tracks handed to Cratarr's server, 500 at a time. As [sendHere]: read
+     *  and written with the lock held, handed over with it let go. */
     private fun handOver(context: Context) {
         val who = Who.current(context)
-        val q = Prefs.shared(context).getString(HANDOVER + who, null)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return
+        val q = synchronized(this) { handover(context, who) } ?: return
         val plays = q.optJSONArray("plays") ?: return
         if (plays.length() == 0) return
         val batch = JSONArray()
@@ -320,9 +365,19 @@ object Scrobblers {
             false
         }
         if (!ok) return
+        val handed = (0 until batch.length()).map { batch.getJSONObject(it).optString("id") }.toSet()
+        synchronized(this) {
+            handover(context, who)?.let { Prefs.shared(context).edit().putString(HANDOVER + who, afterHandOver(it, handed).toString()).apply() }
+        }
+    }
+
+    /** The hand-over's queue after a batch went: the plays [stored] by then but those [handed] (by their ids), so a play
+     *  counted while the batch was out stays. */
+    fun afterHandOver(stored: JSONObject, handed: Set<String>): JSONObject {
+        val plays = stored.optJSONArray("plays") ?: JSONArray()
         val rest = JSONArray()
-        for (i in batch.length() until plays.length()) rest.put(plays.get(i))
-        Prefs.shared(context).edit().putString(HANDOVER + who, JSONObject().put("plays", rest).toString()).apply()
+        for (i in 0 until plays.length()) plays.optJSONObject(i)?.takeIf { it.optString("id") !in handed }?.let { rest.put(it) }
+        return JSONObject().put("plays", rest)
     }
 
     private fun toServer(context: Context, path: String, body: JSONObject): Boolean {
