@@ -703,6 +703,16 @@ pub fn merge(saved: &[SourceConfig], draft: Vec<SourceConfig>) -> Result<Vec<Sou
                 return Err(ChangeError::Invalid(format!("{}: the own-music folder can't lie in a library's folder or hold one", d.id)));
             }
         }
+        // No library lies inside another (two libraries over the same files): an Incoming folder inside a main one is read
+        // twice, once as its own album and once as the main library's copy of it.
+        let folders = cratarr_store::source::list(&d.values, "folders");
+        let plain = |p: &String| Path::new(p.trim_end_matches('/')).to_path_buf();
+        if let Some((a, b)) = folders.iter().map(|a| (a, plain(a))).find_map(|(a, p)| {
+            let outer = folders.iter().filter(|b| *b != a).map(|b| (b, plain(b))).find(|(_, q)| q != &p && (p.starts_with(q) || q.starts_with(&p)));
+            outer.map(|(b, _)| (a, b))
+        }) {
+            return Err(ChangeError::Invalid(format!("{}: {a} lies inside {b}: a library can't lie inside another", d.id)));
+        }
         let prev = saved.iter().find(|s| s.id == d.id && s.kind == d.kind);
         // The libraries in use, in order (0101 point 1): each once, one kind each; own music is no setting (its folder's,
         // 0101 point 9).
@@ -870,6 +880,27 @@ mod merge_tests {
         let kept = merge(&[], vec![off]).unwrap();
         assert!(kept[0].own_music_on(&AccountId::from_raw("ann")));
         assert!(!kept[0].own_music_on(&AccountId::from_raw("bo")));
+    }
+
+    /// One library's folders never lie inside another's (two libraries over the same files): an Incoming folder inside a main
+    /// library's folder is read twice, once as its own album and once as the main library's copy of it. Red first: nothing
+    /// refused the nesting, and music/Incoming-soulseek/<release> was catalogued beside music/<release>.
+    #[test]
+    fn a_library_never_lies_inside_another() {
+        let at = |folders: serde_json::Value| SourceConfig {
+            id: "cratarr".into(),
+            kind: cratarr_store::source::CRATARR.into(),
+            enabled: true,
+            libraries: list(&[("/srv/storage/music", LibraryKind::Main), ("/srv/storage/music/Incoming-soulseek", LibraryKind::Incoming)]),
+            values: [("folders".to_string(), folders)].into_iter().collect(),
+        };
+        let nested = serde_json::json!(["/srv/storage/music", "/srv/storage/music/Incoming-soulseek"]);
+        let e = merge(&[], vec![at(nested)]).unwrap_err();
+        assert!(e.to_string().contains("Incoming-soulseek") && e.to_string().contains("/srv/storage/music"), "names both: {e}");
+        assert!(merge(&[], vec![at(serde_json::json!(["/srv/storage/music/Incoming-soulseek", "/srv/storage/music"]))]).is_err(), "in the list's other order too");
+        assert!(merge(&[], vec![at(serde_json::json!(["/srv/storage/music", "/srv/storage/incoming"]))]).is_ok(), "siblings are two libraries");
+        assert!(merge(&[], vec![at(serde_json::json!(["/srv/storage/Music", "/srv/storage/music"]))]).is_ok(), "another capitals is another folder, not one inside it");
+        assert!(merge(&[], vec![at(serde_json::json!(["/srv/storage/music", "/srv/storage/mus"]))]).is_ok(), "a name that starts alike is no folder of its own");
     }
 
     #[test]

@@ -189,6 +189,11 @@ pub fn plan_replace(
         KeepRefusal::Names(n) => ReplaceRefusal::Names(n),
         KeepRefusal::Empty => ReplaceRefusal::Empty,
     })?;
+    // One track of the new album in two formats: Keep drops one of them, but Replace pairs its tracks with every new file,
+    // and a file it does not move takes no old track. Not guessed either (COU.7's rule): refused, naming the file.
+    if let Some(twin) = keep.dropped.first() {
+        return Err(ReplaceRefusal::Names(format!("{twin} is one track of the new album in a second format: Replace cannot say which to keep")));
+    }
     Ok(ReplacePlan {
         folder: keep.folder,
         moves: keep.moves,
@@ -204,6 +209,10 @@ pub struct KeepPlan {
     pub folder: String,
     /// (path relative to the album's Incoming folder → path relative to Music), music files first, in their order.
     pub moves: Vec<(String, String)>,
+    /// Files of the album Keep leaves behind (path relative to the album's Incoming folder): one track the arrival holds
+    /// twice, in two formats. They go into the Incoming library's trash, so the album's folder empties and the library holds
+    /// the track once.
+    pub dropped: Vec<String>,
 }
 
 /// Why Keep cannot name an album yet.
@@ -222,7 +231,7 @@ pub enum KeepRefusal {
 
 /// Name an album's files for Music: its music files (path inside the album folder, tags) by the library's template,
 /// its other files (a cover, a booklet) keeping their place inside the new folder. `year`, when given, stands in for a
-/// missing (original) release year.
+/// missing (original) release year. A track the album holds twice, in two formats, is named once (`without_twins`).
 pub fn plan_keep(
     template: &cratarr_core::naming::Template,
     music: &[(String, cratarr_core::naming::Tags)],
@@ -233,10 +242,12 @@ pub fn plan_keep(
     if music.is_empty() {
         return Err(KeepRefusal::Empty);
     }
+    let (kept, dropped) = without_twins(music)?;
     let year = year.map(str::trim).filter(|y| y.len() == 4 && y.bytes().all(|b| b.is_ascii_digit()));
-    let tracks: Vec<Track> = music
+    let tracks: Vec<Track> = kept
         .iter()
-        .map(|(rel, tags)| {
+        .map(|&i| {
+            let (rel, tags) = &music[i];
             let mut tags = tags.clone();
             if let Some(y) = year {
                 let has = |name: &str| tags.0.iter().any(|(n, v)| n.eq_ignore_ascii_case(name) && !v.trim().is_empty());
@@ -261,7 +272,7 @@ pub fn plan_keep(
         e => KeepRefusal::Names(e.to_string()),
     })?;
     let mut moves: Vec<(String, String)> =
-        music.iter().zip(&names.files).map(|((rel, _), name)| (rel.clone(), format!("{}/{name}", names.folder))).collect();
+        kept.iter().zip(&names.files).map(|(&i, name)| (music[i].0.clone(), format!("{}/{name}", names.folder))).collect();
     for rel in others {
         let to = format!("{}/{rel}", names.folder);
         if moves.iter().any(|(_, t)| t.eq_ignore_ascii_case(&to)) {
@@ -269,7 +280,53 @@ pub fn plan_keep(
         }
         moves.push((rel.clone(), to));
     }
-    Ok(KeepPlan { folder: names.folder, moves })
+    Ok(KeepPlan { folder: names.folder, moves, dropped })
+}
+
+/// The extensions whose files hold a track whole: of twins, the one of these is kept.
+const LOSSLESS: [&str; 4] = ["flac", "wav", "aiff", "aif"];
+
+/// A file's extension, lower case and without the dot (none: empty).
+fn format_of(rel: &str) -> String {
+    let name = rel.rsplit('/').next().unwrap_or(rel);
+    name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default()
+}
+
+/// Which of `music` Keep names, and which files it drops: two files of an album folder carrying the same disc, number and
+/// title in two formats (`02 X - Circuit.flac` beside `02 X - Circuit.mp3`) are one track, which Keep would name twice — the
+/// same name bar the format, so nothing refuses it. The lossless file is the one kept. Where no one of them is better (both
+/// lossless, or neither) the choice is not guessed: Keep refuses, naming them.
+fn without_twins(music: &[(String, cratarr_core::naming::Tags)]) -> Result<(Vec<usize>, Vec<String>), KeepRefusal> {
+    let facts: Vec<TrackFacts> = music.iter().map(|(rel, tags)| TrackFacts::of(tags, rel, None)).collect();
+    // The track a file is: its disc (none counts as 1), its number and its title, folded as Replace folds them. A file
+    // without a number or a title names no track, and is never a twin.
+    let key = |i: usize| {
+        let (f, title) = (&facts[i], fold(facts[i].shown()));
+        (f.number.is_some() && !title.is_empty()).then(|| (f.disc.unwrap_or(1), f.number, title))
+    };
+    let mut kept = vec![true; music.len()];
+    let mut dropped = Vec::new();
+    for i in 0..music.len() {
+        let Some(one) = key(i) else { continue };
+        if !kept[i] {
+            continue;
+        }
+        let group: Vec<usize> = (i..music.len()).filter(|&j| kept[j] && key(j).as_ref() == Some(&one)).collect();
+        // One format alone: one name, and the template refuses two alike. Nothing to collapse.
+        if group.iter().map(|&j| format_of(&music[j].0)).collect::<std::collections::BTreeSet<_>>().len() < 2 {
+            continue;
+        }
+        let lossless: Vec<usize> = group.iter().copied().filter(|&j| LOSSLESS.contains(&format_of(&music[j].0).as_str())).collect();
+        let [keep] = lossless[..] else {
+            let files: Vec<String> = group.iter().map(|&j| music[j].0.clone()).collect();
+            return Err(KeepRefusal::Names(format!("{} are one track in two formats: Keep cannot say which to keep", files.join(" and "))));
+        };
+        for &j in group.iter().filter(|&j| *j != keep) {
+            kept[j] = false;
+            dropped.push(music[j].0.clone());
+        }
+    }
+    Ok(((0..music.len()).filter(|&i| kept[i]).collect(), dropped))
 }
 
 /// Two folder names that differ only in capitals or accents: one folder on a disk that ignores case.
@@ -302,7 +359,7 @@ pub fn follow_spelling(plan: KeepPlan, existing: impl Fn(&str) -> Vec<String>) -
     }
     let old = format!("{}/", plan.folder);
     let moves = plan.moves.into_iter().map(|(from, to)| (from, to.strip_prefix(&old).map_or(to.clone(), |rest| format!("{folder}/{rest}")))).collect();
-    KeepPlan { folder, moves }
+    KeepPlan { folder, moves, dropped: plan.dropped }
 }
 
 /// The folder names in `music/parent`, for `follow_spelling`. Hidden folders are not candidates.
@@ -331,6 +388,7 @@ mod tests {
                 ("01 Gone Too Soon.flac".into(), "DARKSIDE/Spiral (2014)/01 DARKSIDE - Gone Too Soon.flac".into()),
                 ("cover.jpg".into(), "DARKSIDE/Spiral (2014)/cover.jpg".into()),
             ],
+            dropped: vec![],
         }
     }
 
@@ -348,7 +406,7 @@ mod tests {
 
     #[test]
     fn accents_count_as_the_same_spelling_and_a_case_twin_album_is_found() {
-        let plan = KeepPlan { folder: "Andre Bratten/picture music (2022)".into(), moves: vec![] };
+        let plan = KeepPlan { folder: "Andre Bratten/picture music (2022)".into(), moves: vec![], dropped: vec![] };
         let music = |parent: &str| match parent {
             "" => vec!["André Bratten".to_string()],
             _ => vec!["Picture Music (2022)".to_string()],
@@ -406,6 +464,49 @@ mod tests {
         twice[1].1 = twice[0].1.clone();
         assert!(matches!(plan_keep(&Default::default(), &twice, &[], None), Err(KeepRefusal::Names(_))));
         assert_eq!(plan_keep(&Default::default(), &[], &["cover.jpg".to_string()], None), Err(KeepRefusal::Empty));
+    }
+
+    /// One track in two files: an arrival that holds "02 X - Talisman.flac" beside "02 X - Talisman.mp3" is one track, not
+    /// two. Keep names it once — the lossless file into the library, the lossy twin out of Incoming (into its trash), so the
+    /// album's folder empties and the library holds one file. Red first: both moved, the track twice in the library.
+    #[test]
+    fn one_track_in_two_formats_is_kept_once() {
+        let mut files = moon_safari(true);
+        files.push(("02 - Talisman.mp3".to_string(), files[1].1.clone()));
+        let plan = plan_keep(&Default::default(), &files, &[], None).unwrap();
+        assert_eq!(
+            plan.moves,
+            vec![
+                ("01 - Sexy Boy.flac".to_string(), "Air - Moon Safari (1998)/01 Air - Sexy Boy.flac".to_string()),
+                ("02 - Talisman.flac".to_string(), "Air - Moon Safari (1998)/02 Air - Talisman.flac".to_string()),
+            ]
+        );
+        assert_eq!(plan.dropped, ["02 - Talisman.mp3".to_string()], "the lossy twin leaves Incoming, the lossless file stays");
+    }
+
+    /// Both files of the track lossless (a FLAC and a WAV of it): neither is better, and Keep does not guess — refused, naming
+    /// them, and nothing is dropped.
+    #[test]
+    fn two_lossless_files_of_one_track_refuse_keep() {
+        let mut files = moon_safari(true);
+        files.push(("02 - Talisman.wav".to_string(), files[1].1.clone()));
+        match plan_keep(&Default::default(), &files, &[], None) {
+            Err(KeepRefusal::Names(why)) => assert!(why.contains("Talisman"), "names them: {why}"),
+            other => panic!("refused, nothing guessed: {other:?}"),
+        }
+    }
+
+    /// Two different tracks that share a place are no twin of each other: only the same disc, number and title (in another
+    /// format) is one track.
+    #[test]
+    fn two_tracks_of_one_place_are_not_twins() {
+        let mut files = moon_safari(true);
+        let mut a = files[1].1.clone();
+        a.0 = a.0.into_iter().map(|(n, v)| if n == "title" { (n, "Hidden Track".to_string()) } else { (n, v) }).collect();
+        files.push(("02 - Hidden Track.mp3".to_string(), a));
+        let plan = plan_keep(&Default::default(), &files, &[], None).unwrap();
+        assert_eq!(plan.moves.len(), 3, "both kept: their titles differ");
+        assert!(plan.dropped.is_empty());
     }
 
     fn track(number: u32, title: &str, secs: u64) -> TrackFacts {

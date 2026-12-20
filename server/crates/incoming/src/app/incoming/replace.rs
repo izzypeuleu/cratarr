@@ -464,7 +464,7 @@ impl IncomingService {
             let names = namer.names(folder, &dir)?;
             let plan = match cratarr_store::incoming::plan_replace(&template, &old, &new, &names, &new_others, year.as_deref()) {
                 Ok(p) => {
-                    let keep = cratarr_store::incoming::KeepPlan { folder: p.folder, moves: p.moves };
+                    let keep = cratarr_store::incoming::KeepPlan { folder: p.folder, moves: p.moves, dropped: Vec::new() };
                     let keep = cratarr_store::incoming::follow_spelling(keep, |parent| cratarr_store::incoming::folders_in(&music, parent));
                     cratarr_store::incoming::ReplacePlan { folder: keep.folder, moves: keep.moves, ..p }
                 }

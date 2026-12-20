@@ -1780,7 +1780,7 @@ impl IncomingService {
                 return Err(KeepRefused::Other(format!("that library already has a folder named {dir}")));
             }
             let moves = files_under(&from.join(&dir)).into_iter().map(|rel| (rel.clone(), format!("{dir}/{rel}"))).collect();
-            Ok(cratarr_store::incoming::KeepPlan { folder: dir, moves })
+            Ok(cratarr_store::incoming::KeepPlan { folder: dir, moves, dropped: Vec::new() })
         })
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?;

@@ -294,6 +294,39 @@ async fn replace_by_an_untagged_arrival_keeps_every_id_and_writes_nothing() {
     }
 }
 
+/// BUG B's twin through the gate: the arrival holds T1 twice — "c.flac" and "c.mp3", both read as the record's track T1, as a
+/// download that brought both formats leaves it. One track, two files: Keep names it once, the lossless file into MUSIC, and the
+/// MP3 out of Incoming into its trash, so the album's folder empties and MUSIC holds the track once. Red first: both moved as
+/// "01 L1.flac" and "01 L1.mp3", the track twice in MUSIC, and the folder left behind.
+#[tokio::test]
+async fn a_track_the_arrival_holds_twice_is_kept_once() {
+    let (music, inc) = (folder("twin-keep-music"), folder("twin-keep-inc"));
+    let svc = on_disk(&music, &inc).await;
+    svc.lib.set_saved_template(Some(template()));
+    let cat = svc.lib.catalogue();
+    let r = record_of_list(&cat, "Low Tide", "Glass Harbour", "R305", &L, "2016");
+    placed_arrival(&cat, &inc, r, LOW_TIDE, &L, Some("www.flacsite.net"));
+    // A second file of T1, in the other format, as the same download left it.
+    files(&cat, &inc, 1, &[(format!("{LOW_TIDE}/c.mp3"), vec![("artist", "Glass Harbour"), ("title", "L1")], 200_000)]);
+    pass(&cat);
+    let t1 = cat.track_of(cratarr_domain::ids::FolderKey::of_row(1), &format!("{LOW_TIDE}/c.flac")).expect("the arrival's T1");
+    let mp3 = format!("{LOW_TIDE}/c.mp3");
+    cat.db_for_tests().execute("UPDATE files SET track = ?2 WHERE folder = 1 AND rel = ?1", rusqlite::params![mp3, t1]).unwrap();
+    let done = svc.move_located("cratarr", located(r, "Low Tide", LOW_TIDE, &inc), 0, cratarr_store::settings::Quality::None, None, &cratarr_core::serve::who::Acting::Cratarr).await.expect("kept");
+    let placed = "Glass Harbour/Low Tide (2016)";
+    assert_eq!(done.folder, placed);
+    let landed = lying(&music.join(placed));
+    assert_eq!(landed.keys().collect::<Vec<_>>(), ["01 L1.flac", "02 L2.flac", "03 L3.flac", "04 L4.flac", "05 L5.flac"], "the track once: its lossless file");
+    assert_eq!(landed["01 L1.flac"].0, b"c.flac".to_vec(), "the lossless file's bytes as it arrived");
+    assert!(!inc.join(LOW_TIDE).exists(), "the album's folder emptied: the second file left Incoming");
+    let trashed: Vec<&String> = lying(&inc).keys().filter(|k| k.starts_with(cratarr_store::catalogue::TRASH_DIR)).collect();
+    assert_eq!(trashed.len(), 1, "the lossy twin, in Incoming's trash: {trashed:?}");
+    assert!(trashed[0].ends_with("c.mp3"), "{trashed:?}");
+    for d in [music, inc] {
+        std::fs::remove_dir_all(d).ok();
+    }
+}
+
 /// 0092's one lock: a Keep never writes beside a file run. While a run holds the lock over the library's files, a Keep waits, writing
 /// nothing; once the run lets go, the Keep goes on. Red first: Keep took no lock and moved the files beside the run.
 #[tokio::test]
