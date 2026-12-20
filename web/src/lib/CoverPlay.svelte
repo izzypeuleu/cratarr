@@ -12,12 +12,16 @@
   import ProgressRing from './ProgressRing.svelte';
 
   /** `problem`: why it last failed to play: a red "!" in its place, a tap on it `onproblem` (the owner, 2026-10-26).
-   *  `disabled`: another is starting. `bandcamp`: it plays a Bandcamp preview, and says so. */
+   *  `disabled`: another is starting. `bandcamp`: it plays a Bandcamp preview, and says so. `deezer`: it plays an album's
+   *  thirty seconds from Deezer, the same corner for a card with no Bandcamp page (the owner, 2026-12-20), and says so.
+   *  `playing`: a preview this page plays itself, which is no queue's (Deezer's): it sounds (and a tap stops it). */
   let {
     label,
     busy = false,
     disabled = false,
     bandcamp = false,
+    deezer = false,
+    playing = false,
     shuffle = false,
     small = false,
     problem = null,
@@ -29,6 +33,8 @@
     busy?: boolean;
     disabled?: boolean;
     bandcamp?: boolean;
+    deezer?: boolean;
+    playing?: boolean;
     shuffle?: boolean;
     small?: boolean;
     problem?: string | null;
@@ -37,15 +43,16 @@
     onproblem?: (() => void) | null;
   } = $props();
   const current = $derived(album !== null && nowPlaying()?.album_id === album);
-  const sounding = $derived(current && !shownPaused());
+  /** What sounds: the player's album (paused as it says), or a preview of the page's own (`playing`). */
+  const sounding = $derived(current ? !shownPaused() : playing);
 </script>
 
 <button
   class="cover-play"
   class:small
   class:problem={!!problem}
-  aria-label={problem ? `${label} did not play: ${problem}` : sounding ? `Pause ${label}` : bandcamp ? `Play ${label} on Bandcamp` : shuffle ? `Shuffle ${label}` : `Play ${label}`}
-  title={problem ? 'It did not play' : sounding ? 'Playing' : bandcamp ? 'Play on Bandcamp' : shuffle ? 'Shuffle' : 'Play'}
+  aria-label={problem ? `${label} did not play: ${problem}` : sounding ? `Pause ${label}` : bandcamp ? `Play ${label} on Bandcamp` : deezer ? `Play thirty seconds of ${label}` : shuffle ? `Shuffle ${label}` : `Play ${label}`}
+  title={problem ? 'It did not play' : sounding ? 'Playing' : bandcamp ? 'Play on Bandcamp' : deezer ? 'Hear 30 s' : shuffle ? 'Shuffle' : 'Play'}
   disabled={busy || disabled}
   aria-busy={busy}
   onclick={(e) => {

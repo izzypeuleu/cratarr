@@ -1750,8 +1750,8 @@ mod tests {
     use super::{PreviewOf, attachment};
 
     /// EQ1 (the owner 2026-12-04: every source a row, a page and a switch): Settings' sources are every source the server asks, once
-    /// each in the gate's order, the account halves not again: its name, its label, its switch (none for Spotify, a person's own
-    /// connection alone) and its pace now (between two questions, and how many open at once).
+    /// each in the gate's order, the account halves not again: its name, its label, its switch (none for Spotify and Deezer, a
+    /// person's own play alone) and its pace now (between two questions, and how many open at once).
     #[tokio::test]
     #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
     async fn settings_lists_every_source_with_its_switch_and_pace() {
@@ -1764,7 +1764,7 @@ mod tests {
         let names: Vec<&str> = rows.iter().filter_map(|r| r["name"].as_str()).collect();
         assert_eq!(
             names,
-            ["musicbrainz", "discogs", "acoustid", "bandcamp", "lastfm", "listenbrainz", "wikimedia", "coverartarchive", "theaudiodb", "spotify"]
+            ["musicbrainz", "discogs", "acoustid", "bandcamp", "lastfm", "listenbrainz", "wikimedia", "coverartarchive", "theaudiodb", "spotify", "deezer"]
         );
         let row = |name: &str| rows.iter().find(|r| r["name"] == name).unwrap().clone();
         assert_eq!(row("wikimedia")["on"], serde_json::json!(false), "switched off");

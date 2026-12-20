@@ -14,6 +14,7 @@
   import { getDiscover, openDiscover, hideDiscover, notDiscover, notDiscoverArtist, refreshDiscover, wantDiscover, type AlbumRequest, type DiscoverAlbum, type DiscoverView } from './lib/api';
   import Cover from './lib/Cover.svelte';
   import CoverPlay from './lib/CoverPlay.svelte';
+  import { canHear, hear, thirty, thirtyFailed, stop as stopHearing } from './lib/deezerPreview.svelte';
   import CoverStatus from './lib/CoverStatus.svelte';
   import { markOf } from './lib/requests.svelte';
   import { cardStanding, requestOpen, standingTone } from './lib/requestState';
@@ -46,6 +47,7 @@
   import { progressOf, tasks } from './lib/tasks.svelte';
   import { me } from './lib/me.svelte';
   import { bandcampPlay, playOnBandcamp, bandcampFailed } from './lib/bandcampFound.svelte';
+  import { local, togglePlay } from './lib/localPlayer.svelte';
   import { ON_ITS_WAY } from './lib/requestState';
   import { toast } from './lib/toast.svelte';
 
@@ -228,7 +230,22 @@
 
   // Play (decision 0071): lib/bandcampFound's, one place for every cover that plays an album on Bandcamp.
   const previewing = $derived(bandcampPlay.key);
-  const preview = (a: DiscoverAlbum) => a.bandcamp && playOnBandcamp(a.key, a.bandcamp, a.album);
+  // A card with a Bandcamp page plays it (decision 0071); one without plays its thirty seconds from Deezer (the owner, 2026-12-20),
+  // the same corner of the same cover. Whichever plays, the other is stopped first, so the corner is never two sounds at once: a
+  // Bandcamp card stops the thirty seconds (lib/deezerPreview's `stop`), a Deezer one pauses the player a Bandcamp preview plays over —
+  // the pattern a held cover uses (lib/preview, its `resume`) — so the one asked for after the other sounds alone, both ways.
+  const preview = (a: DiscoverAlbum) => {
+    if (a.bandcamp) {
+      stopHearing();
+      return playOnBandcamp(a.key, a.bandcamp, a.album);
+    }
+    // Paused for it, not resumed by it: these thirty seconds are no queue's, and the player's own Play goes on where it was. A tap
+    // that stops the preview it started (the same card again) plays nothing, so it leaves the player as it is.
+    if (thirty.heard !== a.key && local.index >= 0 && !local.paused) togglePlay();
+    return hear(a.key, a.artist, a.album);
+  };
+  // The page left: its thirty seconds stop with it (its audio is the page's own, unlike the player's queue a Bandcamp preview fills).
+  $effect(() => () => stopHearing());
   // What went wrong with a card's request or its play (the owner, 2026-10-26): its round mark a red "!", the message
   // in a sheet with Try again, never the card's words.
   const problemOf = (a: DiscoverAlbum) => {
@@ -237,7 +254,7 @@
   };
   let problem = $state<{ title: string; text: string; retry: () => void } | null>(null);
   function onproblem(a: DiscoverAlbum, what: 'request' | 'play') {
-    const text = what === 'play' ? bandcampFailed[a.key] : problemOf(a);
+    const text = what === 'play' ? (bandcampFailed[a.key] ?? thirtyFailed[a.key]) : problemOf(a);
     if (!text) return;
     problem = what === 'play' ? { title: `${a.album} did not play`, text, retry: () => preview(a) } : { title: `${a.album} was not handed over`, text, retry: () => want(a) };
   }
@@ -327,7 +344,22 @@
          pills, which are its links (each through the Open/Copy sheet, as every link to another site). -->
     <button class="open" aria-label={`${a.album} by ${a.artist}`} onclick={() => tap(a)} use:longpress={() => (opened = a)}></button>
     <!-- Cratarr's own cover: a picture that does not load is its stand-in, and the suggestion stays. -->
-    <span class="cover"><Cover src={a.cover} /><CoverStatus mark={a.request ?? markOf(r)} problem={problemOf(a)} onproblem={() => onproblem(a, 'request')} />{#if a.bandcamp}<CoverPlay bandcamp label={a.album} busy={previewing === a.key} problem={bandcampFailed[a.key] ?? null} onplay={() => preview(a)} onproblem={() => onproblem(a, 'play')} />{/if}</span>
+    <span class="cover"><Cover src={a.cover} /><CoverStatus mark={a.request ?? markOf(r)} problem={problemOf(a)} onproblem={() => onproblem(a, 'request')} />{#if a.bandcamp}<CoverPlay
+          bandcamp
+          label={a.album}
+          busy={previewing === a.key}
+          problem={bandcampFailed[a.key] ?? null}
+          onplay={() => preview(a)}
+          onproblem={() => onproblem(a, 'play')}
+        />{:else if canHear(a.key)}<CoverPlay
+          deezer
+          label={a.album}
+          playing={thirty.heard === a.key}
+          busy={thirty.asking === a.key}
+          problem={thirtyFailed[a.key] ?? null}
+          onplay={() => preview(a)}
+          onproblem={() => onproblem(a, 'play')}
+        />{/if}</span>
     <span class="text">
         <b>{a.album}</b>
         <span class="by">{a.artist}{a.year ? ` · ${a.year}` : ''}{#if a.new_artist}<span class="new">New to you</span>{/if}</span>

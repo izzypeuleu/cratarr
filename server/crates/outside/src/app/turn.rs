@@ -155,9 +155,14 @@ pub const SPOTIFY: Policy = Policy {
     limits: &[429],
     unreachable: OFTEN,
 };
+/// Deezer (the owner, 2026-12-20: a Discover card's thirty seconds): its public API's fifty questions in five seconds, so one
+/// every 250 ms at most, two open at once; its 429 a minute doubling to a quarter hour. Askable only while someone waits (a card's
+/// play), so a page's patience beside it. Unreachable: `OFTEN`.
+pub const DEEZER: Policy =
+    Policy { name: "deezer", apart: Duration::from_millis(250), at_once: 2, first: MINUTE, most: RETRY_AFTER_MOST, longest: HOUR, limits: &[429], unreachable: OFTEN };
 
 /// Every source's policy.
-const POLICIES: [&Policy; 11] = [&MUSICBRAINZ, &ACOUSTID, &DISCOGS, &BANDCAMP, &GITHUB, &LASTFM, &LISTENBRAINZ, &WIKIMEDIA, &COVERARTARCHIVE, &THEAUDIODB, &SPOTIFY];
+const POLICIES: [&Policy; 12] = [&MUSICBRAINZ, &ACOUSTID, &DISCOGS, &BANDCAMP, &GITHUB, &LASTFM, &LISTENBRAINZ, &WIKIMEDIA, &COVERARTARCHIVE, &THEAUDIODB, &SPOTIFY, &DEEZER];
 
 /// A source's policy, by its connection's name.
 pub fn policy(name: &str) -> Option<&'static Policy> {

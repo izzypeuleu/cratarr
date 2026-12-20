@@ -111,6 +111,9 @@ pub(crate) fn routes() -> Router<Arc<App>> {
         .route("/api/discover/hide", post(discover_hide))
         .route("/api/discover/artist", get(discover_artist))
         .route("/api/discover/artist/photo", get(discover_artist_photo))
+        // A card's thirty seconds (the owner, 2026-12-20: heard before it is asked for). A POST, as LK.0 asks: it reaches a
+        // source for the person waiting on it, so it is no lookup a GET may answer.
+        .route("/api/discover/preview", post(discover_preview))
         .route("/api/discover/artist/{name}/not", post(discover_artist_not))
         .route("/api/discover/artist/albums", get(discover_artist_albums).post(discover_artist_albums_read))
 }
@@ -2708,6 +2711,46 @@ async fn discover_artist_albums_read(ctx: Ctx, Json(b): Json<AlbumsOf>) -> Resul
     let serve = ctx.serve()?;
     let (albums, task) = cratarr_records::app::discover::begin_albums(serve, b.mbid.trim(), b.name.trim(), ctx.account().as_ref().map(AccountId::as_str)).await;
     Ok(Json(DiscoverArtistAlbumsReadAnswer { albums, task }))
+}
+
+/// What `GET /api/discover/preview` is asked of: a card's own names, as it shows them.
+#[derive(Debug, Deserialize)]
+struct PreviewQuery {
+    #[serde(default)]
+    artist: String,
+    #[serde(default)]
+    album: String,
+}
+
+/// What `GET /api/discover/preview` answers (SCENARIOS-S3 T1: a named answer, from which its TypeScript is generated): a track's
+/// thirty seconds, and whose it is.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
+struct DiscoverPreview {
+    url: String,
+    track: String,
+    album: String,
+    artist: String,
+}
+
+/// A Discover card's thirty seconds (the owner, 2026-12-20: "Hoe weet ik dan of het vet is voor dat ik besluit te downloaden?"),
+/// heard before the album is asked for: Deezer's one preview of the album that is both the card's title and its artist (`204` where
+/// it has none), from `outside::deezer`. A POST because it reaches a source (LK.0: no GET asks one), asked while the person waits —
+/// there is nothing to poll, one album search and one fetch being all of it — and a page's question (OS2). Its answer is kept ten
+/// minutes either way (`deezer::KEPT_SECS`), so a second look at the same card asks Deezer nothing.
+async fn discover_preview(ctx: Ctx, Json(q): Json<PreviewQuery>) -> Result<Response, ApiError> {
+    let by = cratarr_outside::app::outside::By::listed_page(&ctx.app.outside());
+    let (artist, album) = (q.artist.trim(), q.album.trim());
+    if artist.is_empty() || album.is_empty() {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    }
+    let now = cratarr_store::app::moment::now_secs();
+    let found = cratarr_outside::app::deezer::preview_kept(artist, album, by, now).await.map_err(ToggleError::Upstream)?;
+    Ok(match found {
+        Some(p) => Json(DiscoverPreview { url: p.url, track: p.track, album: p.album, artist: p.artist }).into_response(),
+        None => StatusCode::NO_CONTENT.into_response(),
+    })
 }
 
 /// That artist's photo, as the artist store keeps it: the one it shows, by the artist a name is here, else the Listed one's;
