@@ -6559,6 +6559,56 @@ mod tests {
         let shown: Vec<(&str, &str, &str, &str)> = found.iter().map(|c| (c.album.as_str(), c.artist.as_str(), c.source, c.why.as_str())).collect();
         assert_eq!(shown, [("Night Walks", "Malin Genie", "company", "Stands beside Yaleesa Hall")]);
         assert!(found[0].score > 0.0 && found[0].score <= 1.0, "a score on the other sources' scale: {}", found[0].score);
+    }    /// Two artists of one name, both credited beside one the account plays, stand apart: the company is keyed by the
+    /// catalogue's id (`Beside::artist`), so neither takes the other's records nor its MusicBrainz id, and each card is
+    /// its own artist's. Red first.
+    #[tokio::test(start_paused = true)]
+    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
+    async fn two_artists_of_one_name_stand_apart() {
+        use cratarr_outside::app::outside::Source;
+        use cratarr_store::app::reach::stand_ins::{Asked, StandIns};
+        use cratarr_store::app::switches::{BACKGROUND, MUSICBRAINZ, TEST_STATE, set_for_tests};
+        let (namesake, group) = ("60606060-6666-4666-8666-666666666666", "70707070-7777-4777-8777-777777777777");
+        let _one = TEST_STATE.write().await;
+        let (reading, on) = (set_for_tests(BACKGROUND, true), set_for_tests(MUSICBRAINZ, true));
+        // Each namesake's own album: the group its id is asked for, so a merged pair shows as one card.
+        let stand = StandIns::set(Arc::new(move |asked: &Asked| {
+            (asked.path == "/ws/2/release-group").then(|| {
+                let (group, title) = if asked.query.contains(namesake) { (group, "Other Walks") } else { (COMPANY_GROUP, "Night Walks") };
+                (200, format!(r#"{{"release-group-count":1,"release-group-offset":0,"release-groups":[{{"id":"{group}","title":"{title}","primary-type":"Album","first-release-date":"2020-02-02"}}]}}"#))
+            })
+        }))
+        .await
+        .with_musicbrainz_ws();
+        cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
+        // One record, both of the name `Malin Genie` credited on it beside the played `Yaleesa Hall`, as two artists.
+        let cat = Arc::new(cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap());
+        let seed = cat.artist_for("Yaleesa Hall").unwrap();
+        cat.set_reference(&cratarr_library::ids::artist(seed), &cratarr_store::catalogue::records::Ref::new("musicbrainz", "artist", SEED_MBID), "search").unwrap();
+        for (mbid, shared) in [(MALIN_MBID, 3), (namesake, 2)] {
+            let them = cat.artist_apart("Malin Genie").unwrap();
+            cat.set_reference(&cratarr_library::ids::artist(them), &cratarr_store::catalogue::records::Ref::new("musicbrainz", "artist", mbid), "search").unwrap();
+            for n in 0..shared {
+                let record = cat.record_for_tests(&format!("Yaleesa Hall and Malin Genie {mbid} {n}"), 0);
+                for (artist, position) in [(seed, 0), (them, 1)] {
+                    cat.db_for_tests().execute(&format!("INSERT INTO record_artists (record, artist, position, how) VALUES ({record}, {artist}, {position}, 'files')"), []).unwrap();
+                }
+            }
+        }
+        let serve = cratarr_served::serve::Serve::with_catalogue_for_tests(cat);
+        let artists = [OwnArtist { name: "Yaleesa Hall".into(), mbid: Some(SEED_MBID.into()), plays: 30, albums: 1 }];
+        let none = |_: &str, _: u64, _: Option<u64>| {};
+        let found = from_company(&serve, &artists, &none, cratarr_outside::app::outside::By::background_for_tests()).await.unwrap();
+        cratarr_outside::app::outside::Outside::for_tests().turn(Source::MusicBrainz).lift(None);
+        set_for_tests(BACKGROUND, reading);
+        set_for_tests(MUSICBRAINZ, on);
+        assert_eq!(artists_asked(&stand), [MALIN_MBID, namesake], "each namesake's albums, the most shared first");
+        let shown: Vec<(&str, &str, &str)> = found.iter().map(|c| (c.album.as_str(), c.artist_mbid.as_deref().unwrap_or(""), c.why.as_str())).collect();
+        assert_eq!(
+            shown,
+            [("Night Walks", MALIN_MBID, "Stands beside Yaleesa Hall"), ("Other Walks", namesake, "Stands beside Yaleesa Hall")],
+            "two of one name: two cards, each its own artist's id"
+        );
     }
 
     /// An artist never credited beside one the account plays is no one to stand beside: nothing is suggested and
