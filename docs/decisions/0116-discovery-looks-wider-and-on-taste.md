@@ -80,3 +80,19 @@ plays (where only about a third of top played artists carried a MusicBrainz id).
   matching folder (`Some(empty)`) exclude albums in other folders (rows with no copy row stay). `have.release_groups`,
   `Matcher::library_albums`, and `have.known` deliberately remain whole-library so music already on the server is not suggested
   back as new.
+
+## Amendment (2026-12-20, PR #8 / `4c87c247`)
+
+Two leaks remained after PR #6: the albums-held fallback in `similar_seeds` still seeded from unplayed library artists (e.g. an
+owned pop album with zero plays), and ListenBrainz's collaborative-filtering recommendations (`from_listenbrainz`, normalized
+via `score / most` so even ~`0.0007` raw scores reached `1.0`) still led the look.
+
+- `played_seeds` now restricts the account's own seeds to library artists with `plays > 0` and a non-empty MusicBrainz id,
+  ordered most played first and then by name, deduped by lowercased id, capped at `OWN_SEEDS` (25). The `OwnArtist.albums`
+  fallback is removed; owned is not played, and fewer played artists honestly produce fewer seeds.
+- `OWN_SEEDS_ENOUGH` (5) and `its_own_taste_leads` gate ListenBrainz once the account has enough played seeds of its own:
+  `listenbrainz_jobs` skips `from_listenbrainz` entirely (keeping `from_fresh` and both error notes verbatim) and
+  `top_artists_for_seeds` skips `lb_top_artists`. Fresh accounts with fewer than `OWN_SEEDS_ENOUGH` own seeds are still filled
+  from ListenBrainz as before.
+- Extracting `listenbrainz_jobs` and `top_artists_for_seeds` lowers `look`'s cognitive complexity from 74 to 70 in
+  `complexity.txt`.
