@@ -122,3 +122,21 @@ not give:
   artists, two seeds and two cards.
 - The look's own growth is in helpers, not in `look` (`from_the_catalogue`, `name_albums`): `complexity.txt` lowers its score
   from 74 to 72, and main's own split (PR #8) takes the merged function to 68.
+
+## Amendment (2026-12-20, PR #9 / `e22aa8bc`)
+
+Discover cards without a Bandcamp page now play a thirty-second preview from Deezer through the same corner `CoverPlay` button
+(the owner: "Ik vind het jammer dat we geen previews hebben bij discover. Hoe weet ik dan of het vet is voor dat ik besluit te
+downloaden?"). Measured live, only 11 of 500 Discover albums carried a Bandcamp page.
+
+- `server/crates/outside/src/app/deezer.rs` resolves one album search (`q="<artist> <album>"`, limit 10) and one album fetch,
+  matching both title and artist modulo case and punctuation, and re-checking the chosen track URL against the album answer and
+  `Purpose::Previews` (`api.deezer.com`, `cdnt-preview.dzcdn.net`, `cdn-preview.dzcdn.net`). Hits and misses are kept in memory
+  for `KEPT_SECS` (600 s, inside Deezer's ~15 min `hdnea=exp` token) and expired entries are pruned on insert.
+- `POST /api/discover/preview` (`server/crates/api/src/api/records.rs`) replaces the initial `GET` draft so LK.0 is respected;
+  it is listed as `waiting LK.0c` in `server/tests/write_lookups.txt` (`FIRST_WAITING_WRITES` 13→14).
+- On the client, `web/src/lib/hearing.ts` tracks monotonic tokens for superseding taps/stops, a matching `KEEP_MS` (600 s) URL
+  TTL, and `forgetIf(token, key)` so a superseded `AbortError` never evicts a valid URL. `web/src/Discover.svelte` stops the
+  other audio source in both directions (Bandcamp ↔ Deezer) and stops the page's `<audio>` element on unmount.
+- Left open deliberately: `no-unplayable` still filters on `card.bandcamp.is_some()` because resolving Deezer previews for all
+  500 cards at look time would violate LK.0.
