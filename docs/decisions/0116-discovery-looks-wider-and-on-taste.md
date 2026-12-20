@@ -96,3 +96,29 @@ via `score / most` so even ~`0.0007` raw scores reached `1.0`) still led the loo
   from ListenBrainz as before.
 - Extracting `listenbrainz_jobs` and `top_artists_for_seeds` lowers `look`'s cognitive complexity from 74 to 70 in
   `complexity.txt`.
+
+## Amendment (2026-12-20, PR #7 / `5f29131a`)
+
+Two sources that answer from the catalogue's own shelves, never from the account's listening history (the owner: "de labels die
+je zelf verzamelt", "wie er naast elkaar op je platen staat"), which was the half of a taste ListenBrainz's stale history could
+not give:
+
+- `from_labels` reads the labels two or more of the library's records hold (`labels_held`), up to `TOP_LABELS` of them, each one
+  page of its releases by MusicBrainz label id (`LABEL_RELEASES` cards a label), what the library does not have, ranked by how
+  much the account collects it. A label's id is the catalogue's stored `musicbrainz/label` reference where there is one, else
+  MusicBrainz's search by its name — kept as a page keeps one (C56: `search`), so a label resolved once is not searched for
+  again — and a name MusicBrainz knows no label of costs nothing and is asked again another day.
+- `from_company` reads the other artists credited on the same records as the artists the account plays most (`standing_beside`
+  over `record_artists`, seeded by the seeds' MusicBrainz ids), the closest `TOP_COMPANY` by how many of those artists' records
+  they share in all, each one's albums through `from_discographies_of`: a discography kept and fresh is reused, and MusicBrainz
+  is asked only for what is missing (`COMPANY_DISCOGRAPHIES` a look). An artist the library already has albums by is none of
+  them — `Beside::library`, the same `LIBRARY_ARTISTS` rule by id — since its gaps are the missing list's own, and neither is
+  one the catalogue keeps no MusicBrainz id of.
+- Both count refusals as the discography walk does: `FAILURES_IN_A_ROW` (5) in a row ends that source for the look, one line in
+  the log, the cards it did read kept. A label's id a store will not keep is logged and is no refusal by MusicBrainz, and the
+  look goes on with the id it found.
+- Everything here is by id: no name is compared, so `discover.rs`'s `artist_of(` and `loose(` counts in
+  `tests/name_compares.txt` are unchanged, and two artists of one name — namesakes the catalogue numbers apart — stay two
+  artists, two seeds and two cards.
+- The look's own growth is in helpers, not in `look` (`from_the_catalogue`, `name_albums`): `complexity.txt` lowers its score
+  from 74 to 72, and main's own split (PR #8) takes the merged function to 68.

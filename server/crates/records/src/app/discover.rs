@@ -1215,16 +1215,38 @@ async fn label_mbid(serve: &Arc<cratarr_served::serve::Serve>, label: &Collected
     if let Some(mbid) = &label.mbid {
         return Ok(Some(mbid.clone()));
     }
-    let Some(found) = mb_label_by_name(&label.name, by).await? else {
+    let Some(found) = label_search(&label.name, by).await? else {
         tracing::info!("discover: the label {} is not on MusicBrainz", label.name);
         return Ok(None);
     };
-    let (cat, id, keeping) = (serve.catalogue().clone(), label.id, found.clone());
-    cratarr_core::run::spawn_blocking(move || {
-        cat.set_reference(&cratarr_library::ids::label(id), &cratarr_store::catalogue::records::Ref::new("musicbrainz", "label", &keeping), "search")
-    })
-    .await??;
+    keep_label_id(serve, label.id, &found, &label.name).await;
     Ok(Some(found))
+}
+
+/// MusicBrainz's search of a label by its name (`mb_label_by_name`), a refusal logged and given back as one: the look
+/// counts it against `FAILURES_IN_A_ROW` and stops on it.
+async fn label_search(name: &str, by: cratarr_outside::app::outside::By) -> Result<Option<String>> {
+    match mb_label_by_name(name, by).await {
+        Ok(found) => Ok(found),
+        Err(e) => {
+            tracing::info!("discover: the label {name} could not be found on MusicBrainz: {e:#}");
+            Err(e)
+        }
+    }
+}
+
+/// A label's MusicBrainz id kept as a page keeps one (C56: `search`), so the next look reads it from its id and searches
+/// no more. A store that will not keep it is logged and no more: the id found is this look's, and `FAILURES_IN_A_ROW`
+/// counts MusicBrainz's refusals alone.
+async fn keep_label_id(serve: &Arc<cratarr_served::serve::Serve>, id: i64, mbid: &str, name: &str) {
+    let (cat, subject, keeping) = (serve.catalogue().clone(), cratarr_library::ids::label(id), mbid.to_string());
+    let kept = cratarr_core::run::spawn_blocking(move || {
+        cat.set_reference(&subject, &cratarr_store::catalogue::records::Ref::new("musicbrainz", "label", &keeping), "search")
+    })
+    .await;
+    if let Err(e) = kept.map_err(anyhow::Error::from).and_then(|kept| kept) {
+        tracing::info!("discover: {name}'s MusicBrainz id could not be kept in the catalogue: {e:#}");
+    }
 }
 
 /// One page of a label's releases (`mb_label_releases`), the rest of the pages left: `Err` is MusicBrainz's refusal, with
@@ -1276,10 +1298,17 @@ fn label_card(l: cratarr_store::catalogue::records::Listing, label: &str, score:
     })
 }
 
-/// An artist standing beside one the account plays, as `from_company` ranks them: their name, their MusicBrainz id where
-/// the catalogue keeps one, how many of those artists' records they share in all, the one they stand beside most, and how
-/// many of theirs that is.
-type Standing = (String, Option<String>, usize, String, usize);
+/// An artist standing beside one the account plays, as `from_company` ranks them: their id here (what keeps two of one name
+/// apart: `Beside::artist`, never the name), their name, their MusicBrainz id where the catalogue keeps one, how many of
+/// those artists' records they share in all, the one they stand beside most, and how many of theirs that is.
+struct Standing {
+    artist: i64,
+    name: String,
+    mbid: Option<String>,
+    shared: usize,
+    seed: String,
+    closest: usize,
+}
 
 /// The artists who stand beside the ones the account plays (2026-12-20, the owner: "wie er naast elkaar op je platen
 /// staat"): the other artists credited on the same records as the artists the account plays most, by their MusicBrainz id
@@ -1303,7 +1332,7 @@ async fn from_company(serve: &Arc<cratarr_served::serve::Serve>, artists: &[OwnA
     let strangers: Vec<cratarr_store::catalogue::Beside> = beside.into_iter().filter(|b| !b.library).collect();
     let kept: Vec<Standing> = standing_by(&strangers, &seeds)
         .into_iter()
-        .filter(|(_, mbid, ..)| mbid.is_some())
+        .filter(|s| s.mbid.is_some())
         .take(TOP_COMPANY)
         .collect();
     if kept.is_empty() {
@@ -1311,36 +1340,45 @@ async fn from_company(serve: &Arc<cratarr_served::serve::Serve>, artists: &[OwnA
     }
     let own: Vec<OwnArtist> = kept
         .iter()
-        .map(|(name, mbid, shared, ..)| OwnArtist { name: name.clone(), mbid: mbid.clone(), plays: u32::try_from(*shared).unwrap_or(u32::MAX), albums: 0 })
+        .map(|s| OwnArtist { name: s.name.clone(), mbid: s.mbid.clone(), plays: u32::try_from(s.shared).unwrap_or(u32::MAX), albums: 0 })
         .collect();
     let mut out = from_discographies_of(serve, &own, COMPANY_DISCOGRAPHIES, "Reading the artists beside yours", progress, by).await?;
     for c in out.iter_mut() {
-        if let Some((.., seed, _)) = kept.iter().find(|(name, ..)| *name == c.artist) {
+        // The card names the artist it was read for, by id: two of one name are two cards, and each says its own reason.
+        if let Some(s) = kept.iter().find(|s| s.mbid.as_ref() == c.artist_mbid.as_ref()) {
             c.source = "company";
-            c.why = format!("Stands beside {seed}");
+            c.why = format!("Stands beside {}", s.seed);
         }
     }
     Ok(out)
 }
 
 /// `standing_beside`'s pairs, one row an artist (`Standing`): their records shared with each artist the account plays
-/// counted together for the rank, and the one they stand beside most for the reason. The closest first.
+/// counted together for the rank, and the one they stand beside most for the reason. One row an id here, never a name's
+/// (two artists of one name are two). The closest first.
 fn standing_by(beside: &[cratarr_store::catalogue::Beside], seeds: &[(String, String)]) -> Vec<Standing> {
     let mut standing: Vec<Standing> = Vec::new();
     for b in beside {
         let seed = seeds.iter().find(|(_, mbid)| *mbid == b.seed).map_or_else(String::new, |(name, _)| name.clone());
-        match standing.iter_mut().find(|(name, ..)| *name == b.name) {
-            Some(f) => {
-                f.2 += b.shared;
-                if b.shared > f.4 {
-                    f.3 = seed;
-                    f.4 = b.shared;
+        match standing.iter_mut().find(|s| s.artist == b.artist) {
+            Some(s) => {
+                s.shared += b.shared;
+                if b.shared > s.closest {
+                    s.seed = seed;
+                    s.closest = b.shared;
                 }
             }
-            None => standing.push((b.name.clone(), b.mbid.clone(), b.shared, seed, b.shared)),
+            None => standing.push(Standing {
+                artist: b.artist,
+                name: b.name.clone(),
+                mbid: b.mbid.clone(),
+                shared: b.shared,
+                seed,
+                closest: b.shared,
+            }),
         }
     }
-    standing.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+    standing.sort_by(|a, b| b.shared.cmp(&a.shared).then_with(|| a.name.cmp(&b.name)).then_with(|| a.artist.cmp(&b.artist)));
     standing
 }
 
@@ -6559,7 +6597,9 @@ mod tests {
         let shown: Vec<(&str, &str, &str, &str)> = found.iter().map(|c| (c.album.as_str(), c.artist.as_str(), c.source, c.why.as_str())).collect();
         assert_eq!(shown, [("Night Walks", "Malin Genie", "company", "Stands beside Yaleesa Hall")]);
         assert!(found[0].score > 0.0 && found[0].score <= 1.0, "a score on the other sources' scale: {}", found[0].score);
-    }    /// Two artists of one name, both credited beside one the account plays, stand apart: the company is keyed by the
+    }
+
+    /// Two artists of one name, both credited beside one the account plays, stand apart: the company is keyed by the
     /// catalogue's id (`Beside::artist`), so neither takes the other's records nor its MusicBrainz id, and each card is
     /// its own artist's. Red first.
     #[tokio::test(start_paused = true)]
