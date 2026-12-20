@@ -111,8 +111,9 @@ pub(crate) fn routes() -> Router<Arc<App>> {
         .route("/api/discover/hide", post(discover_hide))
         .route("/api/discover/artist", get(discover_artist))
         .route("/api/discover/artist/photo", get(discover_artist_photo))
-        // A card's thirty seconds (the owner, 2026-12-20: heard before it is asked for).
-        .route("/api/discover/preview", get(discover_preview))
+        // A card's thirty seconds (the owner, 2026-12-20: heard before it is asked for). A POST, as LK.0 asks: it reaches a
+        // source for the person waiting on it, so it is no lookup a GET may answer.
+        .route("/api/discover/preview", post(discover_preview))
         .route("/api/discover/artist/{name}/not", post(discover_artist_not))
         .route("/api/discover/artist/albums", get(discover_artist_albums).post(discover_artist_albums_read))
 }
@@ -2735,9 +2736,10 @@ struct DiscoverPreview {
 
 /// A Discover card's thirty seconds (the owner, 2026-12-20: "Hoe weet ik dan of het vet is voor dat ik besluit te downloaden?"),
 /// heard before the album is asked for: Deezer's one preview of the album that is both the card's title and its artist (`204` where
-/// it has none), from `outside::deezer`. A page's question (OS2: the card's play waits for it), paced by Deezer's turn; its answer is
-/// kept ten minutes either way (`deezer::KEPT_SECS`), so a second look at the same card asks Deezer nothing.
-async fn discover_preview(ctx: Ctx, Query(q): Query<PreviewQuery>) -> Result<Response, ApiError> {
+/// it has none), from `outside::deezer`. A POST because it reaches a source (LK.0: no GET asks one), asked while the person waits —
+/// there is nothing to poll, one album search and one fetch being all of it — and a page's question (OS2). Its answer is kept ten
+/// minutes either way (`deezer::KEPT_SECS`), so a second look at the same card asks Deezer nothing.
+async fn discover_preview(ctx: Ctx, Json(q): Json<PreviewQuery>) -> Result<Response, ApiError> {
     let by = cratarr_outside::app::outside::By::listed_page(&ctx.app.outside());
     let (artist, album) = (q.artist.trim(), q.album.trim());
     if artist.is_empty() || album.is_empty() {

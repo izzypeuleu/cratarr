@@ -2043,10 +2043,10 @@ export const previewBandcampArtist = (name: string, page?: string | null) =>
 
 import type { DiscoverPreview } from './generated/DiscoverPreview';
 /** A Discover card's thirty seconds (the owner, 2026-12-20: heard before an album is asked for): the album's one preview on
- *  Deezer, none where it has no album that is both this title and this artist (204, the card's button gone). Kept on the
- *  server ten minutes, hits and misses alike. */
+ *  Deezer, none where it has no album that is both this title and this artist (204, the card's button gone). A POST because the
+ *  server reaches Deezer for it (LK.0), kept there ten minutes, hits and misses alike. */
 export const previewDiscover = (artist: string, album: string) =>
-  request<DiscoverPreview | undefined>(`/api/discover/preview?${new URLSearchParams({ artist, album })}`);
+  post<DiscoverPreview | undefined>('/api/discover/preview', { artist, album });
 
 import type { ListenBrainzKeptAnswer } from './generated/ListenBrainzKeptAnswer';
 /** A ListenBrainz user's listens into the asking account's history (decisions 0064 and 0067), as a task. */

@@ -83,6 +83,7 @@ POST /api/discover/artist/{name}/not | /api/discover/artist/kitchen/not | 200 | 
 POST /api/discover/hide | /api/discover/hide | 422 | - | writes only what is kept | {}
 POST /api/discover/no | /api/discover/no | 422 | - | writes only what is kept | {}
 POST /api/discover/open | /api/discover/open | 200 | - | LK.D5: Discover's open begins its look and Around, jobs (DC3a 3a-4) | {}
+POST /api/discover/preview | /api/discover/preview | 204 | waiting LK.0c | a card's thirty seconds: Deezer asked while the person waits on it (there is nothing to poll: one search, one fetch, kept ten minutes) | {"artist":"Glass Harbour","album":"Night Ferry"}
 POST /api/discover/refresh | /api/discover/refresh | 202 | - | writes only what is kept | {}
 POST /api/discover/want | /api/discover/want | 422 | - | P3 (DC2 run 6, LK.P3) | {"page":"{page}","artist":"Glass Harbour","album":"Tide Tables"}
 POST /api/excluded | /api/excluded | 422 | - | writes only what is kept | {}

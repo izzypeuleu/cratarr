@@ -48,10 +48,13 @@ const FIRST_WAITING: [&str; 15] = [
 
 /// LK.0b's first waiting set: the non-GETs that asked a source in their handler or in a bare task (SCENARIOS-LOOKUPS' LK.0b
 /// table), the track fetch's (its release read, its check), and MCP's tools (R-N6).
-const FIRST_WAITING_WRITES: [&str; 13] = [
+const FIRST_WAITING_WRITES: [&str; 14] = [
     "POST /api/tracks/describe",
     "POST /api/players/{name}/command",
     "POST /api/discover/want",
+    // A card's thirty seconds (the owner, 2026-12-20): one album search and one album fetch, answered for the person waiting on the
+    // play, as the track fetch's are. No job: nothing is worth polling for an answer that is one lookup.
+    "POST /api/discover/preview",
     "POST /api/requests/want",
     "PUT /api/albums/{source}/{album}/references",
     "POST /api/spotify/sync",
@@ -698,6 +701,8 @@ fn answers(a: &Asked) -> Option<(u16, String)> {
         ("theaudiodb", _) => (200, r#"{"artists":null}"#.into()),
         ("wikimedia", _) => (200, r#"{"entities":{}}"#.into()),
         ("acoustid", _) => (200, r#"{"status":"ok","results":[]}"#.into()),
+        // A card's thirty seconds: no album of Deezer's matches, so the route answers 204 and the card keeps no button.
+        ("deezer", _) => (200, r#"{"data":[],"tracks":{"data":[]}}"#.into()),
         _ => (404, String::new()),
     })
 }
