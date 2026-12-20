@@ -411,6 +411,29 @@ impl Catalogue {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// The labels the library collects, by how many of their records it holds: each label's id, its name and that count, the
+    /// most held first and then by name; a merge or a forgotten label is none, and neither is one of fewer than `least` held
+    /// records (a label named by one record is a credit, not a collection). A record is held as the had rule has it: a present
+    /// file in a catalogue folder, so a row an open or a list made of it alone is none. On a reader. Blocking.
+    pub fn labels_held(&self, least: usize) -> Result<Vec<(i64, String, usize)>> {
+        // SE2: the records' tables read here, made as the records.
+        let _records = cratarr_core::db::owned::acting::<cratarr_discography::Mark>();
+        let read = |db: &Connection| -> Result<Vec<(i64, String, usize)>> {
+            let mut st = db.prepare(&format!(
+                "SELECT l.id, l.name, count(DISTINCT r.record)
+                 FROM labels l JOIN record_labels r ON r.label = l.id
+                 WHERE l.merged_into IS NULL AND EXISTS (
+                   SELECT 1 FROM tracks k JOIN files f ON f.track = k.id WHERE k.record = r.record AND k.retired_at IS NULL AND {})
+                 GROUP BY l.id HAVING count(DISTINCT r.record) >= ?1
+                 ORDER BY count(DISTINCT r.record) DESC, l.name",
+                super::PRESENT_F
+            ))?;
+            let rows = st.query_map([least as i64], |r| Ok((r.get(0)?, r.get(1)?, usize::try_from(r.get::<_, i64>(2)?).unwrap_or(0))))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        };
+        read(&*self.reader()?)
+    }
+
     /// A record's labels (C54: its page), each with its catalogue number there ('' none), in the order they were given ids. On a
     /// reader. Blocking.
     pub fn record_labels(&self, record: i64) -> Result<Vec<(LabelRow, String)>> {

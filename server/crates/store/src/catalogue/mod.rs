@@ -62,7 +62,7 @@ pub mod library_ids;
 pub mod signals;
 pub mod step_018;
 pub use artists::Opening;
-pub use artists::{ArtistState, CreditKept, Joined, NameSaid, files_names};
+pub use artists::{ArtistState, Beside, CreditKept, Joined, NameSaid, files_names};
 use std::collections::BTreeMap;
 #[cfg(test)]
 use std::collections::HashMap;

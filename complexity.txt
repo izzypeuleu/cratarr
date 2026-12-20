@@ -383,7 +383,7 @@ server	server/crates/records/src/app/cover_cache.rs	of_record_tried	39
 server	server/crates/records/src/app/discogs_facts.rs	read_record_as	23
 server	server/crates/records/src/app/discover.rs	||	17
 server	server/crates/records/src/app/discover.rs	from_related	16
-server	server/crates/records/src/app/discover.rs	look	70
+server	server/crates/records/src/app/discover.rs	look	68
 server	server/crates/records/src/app/discover.rs	one_list	17
 server	server/crates/records/src/app/discover.rs	read_settled	20
 server	server/crates/records/src/app/discover.rs	related_discography	22
