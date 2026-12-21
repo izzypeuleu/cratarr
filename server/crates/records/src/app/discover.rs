@@ -689,6 +689,7 @@ fn group_listings(groups: Vec<Group>) -> Vec<cratarr_store::catalogue::records::
 }
 
 /// An artist the library has, with how much the account plays them.
+/// `mbid` is a MusicBrainz id or nothing: a row that holds a Discogs id or a Bandcamp page there holds no id this is asked by.
 #[derive(Debug, Clone)]
 pub struct OwnArtist {
     pub name: String,
@@ -914,9 +915,20 @@ pub(super) async fn mb_label_releases(label: &str, offset: usize, by: cratarr_ou
     Ok((label_listings(&v), next_offset(&v, "release")))
 }
 
+/// Whether an id is a MusicBrainz one: 36 bytes, hyphens at 8/13/18/23, ASCII hex elsewhere. An artist row's `mbid` can
+/// hold a Discogs id or a Bandcamp page instead, and MusicBrainz answers those with 400.
+fn a_musicbrainz_id(id: &str) -> bool {
+    let b = id.as_bytes();
+    b.len() == 36
+        && b.iter().enumerate().all(|(at, c)| match at {
+            8 | 13 | 18 | 23 => *c == b'-',
+            _ => c.is_ascii_hexdigit(),
+        })
+}
+
 /// The artists a look may ask MusicBrainz about, in the order it takes them.
 fn askable(artists: &[OwnArtist]) -> Vec<&OwnArtist> {
-    artists.iter().filter(|a| a.mbid.is_some()).collect()
+    artists.iter().filter(|a| a.mbid.as_deref().is_some_and(a_musicbrainz_id)).collect()
 }
 
 /// Gaps in the library's artists' discographies (0069 amended, 0.9: "first"): each artist's albums and EPs, as
@@ -1045,7 +1057,7 @@ pub async fn from_related(serve: &Arc<cratarr_served::serve::Serve>, seeds: &[(S
 /// (`OWN_SEEDS`, the most played first; one never played or without an id is none), then the ListenBrainz user's top artists
 /// (`theirs`) not among them, each once by id.
 pub fn similar_seeds(artists: &[OwnArtist], theirs: &[(String, String)]) -> Vec<(String, String)> {
-    let mut played: Vec<&OwnArtist> = artists.iter().filter(|a| a.plays > 0 && a.mbid.is_some()).collect();
+    let mut played: Vec<&OwnArtist> = artists.iter().filter(|a| a.plays > 0 && a.mbid.as_deref().is_some_and(a_musicbrainz_id)).collect();
     played.sort_by(|a, b| b.plays.cmp(&a.plays));
     let mut out: Vec<(String, String)> = Vec::new();
     let own = played.into_iter().take(OWN_SEEDS).filter_map(|a| Some((a.name.clone(), a.mbid.clone()?)));
@@ -4949,17 +4961,18 @@ mod tests {
     /// seeded by the most played library artists by their MusicBrainz ids, then the ListenBrainz user's top artists not among them.
     #[test]
     fn similar_artists_come_from_listenbrainz_by_id() {
+        let id = |n: usize| format!("5c4a6d1e-9f8b-4c3a-8d2e-{n:012x}");
         let own = |name: &str, mbid: Option<&str>, plays: u32| OwnArtist { name: name.into(), mbid: mbid.map(Into::into), plays };
         let artists = vec![
-            own("Less", Some("m-less"), 3),
-            own("Unplayed", Some("m-unplayed"), 0),
+            own("Less", Some(&id(3)), 3),
+            own("Unplayed", Some(&id(4)), 0),
             own("No id", None, 50),
-            own("Most", Some("m-most"), 9),
+            own("Most", Some(&id(9)), 9),
         ];
-        let theirs = vec![("Most".to_string(), "M-MOST".to_string()), ("Theirs".to_string(), "m-theirs".to_string())];
-        let pair = |n: &str, m: &str| (n.to_string(), m.to_string());
-        assert_eq!(similar_seeds(&artists, &theirs), [pair("Most", "m-most"), pair("Less", "m-less"), pair("Theirs", "m-theirs")]);
-        let many: Vec<OwnArtist> = (0..OWN_SEEDS + 5).map(|i| own(&format!("A{i}"), Some(&format!("m{i}")), 100 - i as u32)).collect();
+        let theirs = vec![("Most".to_string(), id(9).to_uppercase()), ("Theirs".to_string(), id(7))];
+        let pair = |n: &str, m: String| (n.to_string(), m);
+        assert_eq!(similar_seeds(&artists, &theirs), [pair("Most", id(9)), pair("Less", id(3)), pair("Theirs", id(7))]);
+        let many: Vec<OwnArtist> = (0..OWN_SEEDS + 5).map(|i| own(&format!("A{i}"), Some(&id(1_000 + i)), 100 - i as u32)).collect();
         assert_eq!(similar_seeds(&many, &[]).len(), OWN_SEEDS);
         let look = cratarr_test_utils::code::production(include_str!("discover.rs"));
         assert_eq!(look.matches(["from_related(serve, &similar", "_seeds("].concat().as_str()).count(), 1, "the look asks it");
