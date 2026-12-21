@@ -914,13 +914,18 @@ pub(super) async fn mb_label_releases(label: &str, offset: usize, by: cratarr_ou
     Ok((label_listings(&v), next_offset(&v, "release")))
 }
 
+/// The artists a look may ask MusicBrainz about, in the order it takes them.
+fn askable(artists: &[OwnArtist]) -> Vec<&OwnArtist> {
+    artists.iter().filter(|a| a.mbid.is_some()).collect()
+}
+
 /// Gaps in the library's artists' discographies (0069 amended, 0.9: "first"): each artist's albums and EPs, as
 /// MusicBrainz lists them, ranked by how much the account plays the artist (`artists`, the most played first); the
 /// library's own are left out later, as every source's are. MusicBrainz is asked for `DISCOGRAPHIES_PER_LOOK` artists a
 /// look, those never read first (the most played first), then those read longest ago; the rest are kept from before,
 /// so the list fills over a few days.
 async fn from_discographies(serve: &Arc<cratarr_served::serve::Serve>, artists: &[OwnArtist], progress: &Progress, by: cratarr_outside::app::outside::By) -> Result<Vec<Candidate>> {
-    let ids: Vec<String> = artists.iter().filter_map(|a| a.mbid.clone()).collect();
+    let ids: Vec<String> = askable(artists).into_iter().filter_map(|a| a.mbid.clone()).collect();
     let ud = serve.userdata.clone();
     let mut kept: HashMap<String, (i64, Vec<Group>)> = cratarr_core::run::spawn_blocking(move || -> Result<_> {
         let mut out = HashMap::new();
@@ -934,7 +939,7 @@ async fn from_discographies(serve: &Arc<cratarr_served::serve::Serve>, artists: 
     .await??;
     let now = cratarr_store::app::moment::now_secs();
     let mut due: Vec<&OwnArtist> =
-        artists.iter().filter(|a| a.mbid.as_ref().is_some_and(|m| kept.get(m).is_none_or(|k| now - k.0 > DISCOGRAPHY_FRESH_SECS))).collect();
+        askable(artists).into_iter().filter(|a| a.mbid.as_ref().is_some_and(|m| kept.get(m).is_none_or(|k| now - k.0 > DISCOGRAPHY_FRESH_SECS))).collect();
     // Never read before read long ago; the sort keeps the most played first among equals.
     due.sort_by_key(|a| a.mbid.as_ref().and_then(|m| kept.get(m)).map_or(i64::MIN, |k| k.0));
     due.truncate(DISCOGRAPHIES_PER_LOOK);
@@ -4958,6 +4963,45 @@ mod tests {
         assert_eq!(similar_seeds(&many, &[]).len(), OWN_SEEDS);
         let look = cratarr_test_utils::code::production(include_str!("discover.rs"));
         assert_eq!(look.matches(["from_related(serve, &similar", "_seeds("].concat().as_str()).count(), 1, "the look asks it");
+    }
+
+    /// A look asks MusicBrainz by a MusicBrainz id alone: an artist row's `mbid` is filled from the album's artist credit,
+    /// whatever source that was, so it can hold a Discogs artist id, a Discogs number or a Bandcamp page. MusicBrainz answers
+    /// those with 400, they are never kept, and each sorts first every look and spends one of its twenty-five again.
+    #[test]
+    fn a_look_asks_musicbrainz_by_a_musicbrainz_id_alone() {
+        let own = |name: &str, mbid: Option<&str>, plays: u32| OwnArtist { name: name.into(), mbid: mbid.map(Into::into), plays };
+        let artists = vec![
+            own("Bobby Donny", Some("370175"), 9),
+            own("Ace Series", Some("4065073"), 8),
+            own("Bobby Donny & Ace Series", Some("https://bobbydonny-aceseries.bandcamp.com"), 7),
+            own("No id", None, 6),
+            own("A real one", Some("5c4a6d1e-9f8b-4c3a-8d2e-1a7b3c9d5e6f"), 1),
+        ];
+        let asked: Vec<&str> = askable(&artists).iter().filter_map(|a| a.mbid.as_deref()).collect();
+        assert!(!asked.contains(&"370175"), "a Discogs artist id is no id MusicBrainz answers by");
+        assert!(!asked.contains(&"4065073"), "a Discogs number is no id MusicBrainz answers by");
+        assert!(!asked.iter().any(|m| m.starts_with("https://")), "a Bandcamp page is no id MusicBrainz answers by");
+        assert_eq!(asked, ["5c4a6d1e-9f8b-4c3a-8d2e-1a7b3c9d5e6f"], "the one real id, asked; the most played are not asked by what they hold");
+    }
+
+    /// A seed is a MusicBrainz id alone (LF.5): `similar_seeds` hands ListenBrainz the most played artists' ids, and one that is
+    /// a Discogs artist id, a Discogs number or a Bandcamp page is answered with 400 there too.
+    #[test]
+    fn a_seed_is_a_musicbrainz_id_alone() {
+        let own = |name: &str, mbid: Option<&str>| OwnArtist { name: name.into(), mbid: mbid.map(Into::into), plays: 1 };
+        let artists = vec![
+            own("Bobby Donny", Some("370175")),
+            own("Ace Series", Some("4065073")),
+            own("Bobby Donny & Ace Series", Some("https://bobbydonny-aceseries.bandcamp.com")),
+            own("No id", None),
+            own("A real one", Some("5c4a6d1e-9f8b-4c3a-8d2e-1a7b3c9d5e6f")),
+        ];
+        assert_eq!(
+            similar_seeds(&artists, &[]),
+            [("A real one".to_string(), "5c4a6d1e-9f8b-4c3a-8d2e-1a7b3c9d5e6f".to_string())],
+            "a seed is a MusicBrainz id alone: a Discogs artist id, a Discogs number and a Bandcamp page seed nothing"
+        );
     }
 
     /// LF.5: a ListenBrainz user's top artists read by their MusicBrainz ids; one without an id is no seed.
