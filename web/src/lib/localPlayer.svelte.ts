@@ -831,8 +831,6 @@ async function appendTrack(index: number, from: number, gen: number, whole = fal
     }
     // A new stream, or the queue changed after this track (cutFrom): it no longer counts as appended.
     if (gen !== generation || ctl.signal.aborted) return;
-    // A whole track is in: the stream takes writes again, so a source taken away later is a new one (lib/sourceRetry).
-    sourceTries = 0;
     // A length the header did not give: what the stream now holds.
     if (segment.length === null && sb && sb.buffered.length) segment.length = sb.buffered.end(sb.buffered.length - 1) - start;
     // Never back from where it stood (the tablet, 2026-10-28: resumed at 6:10 of a 6:10 track, none of it was in, and
@@ -843,10 +841,16 @@ async function appendTrack(index: number, from: number, gen: number, whole = fal
       playback('warn', 'track passed over', { index, track: t.id, from: Math.round(from * 10) / 10, told, why: told !== null && from >= told - 1 ? 'asked at its end' : 'shorter than told' });
     streamEnd = Math.max(streamEnd, start + (segment.length ?? 0));
     lastAppended = index;
-    if (index === local.queue.length - 1 && ms?.readyState === 'open') {
+    if (index === local.queue.length - 1) {
+      // The wait below is where the browser can take the source away: read it again there, never on the check that came
+      // before the wait (a source gone meanwhile threw InvalidStateError out of endOfStream itself).
       await waitUpdate();
-      ms.endOfStream();
+      if (ms?.readyState === 'open') ms.endOfStream();
     }
+    // Only now is every step that can throw behind it, so the track really is in: the stream takes writes again, and a
+    // source taken away later is a new one (lib/sourceRetry). Given back before the `sb.buffered` read or the end of
+    // stream, a source taken away in either would keep the allowance of a track that never landed.
+    sourceTries = 0;
   } catch (e) {
     if ((e as DOMException).name === 'AbortError' || gen !== generation) return;
     // The browser took the stream's source away: our own SourceGone, or the InvalidStateError a write into a closed
