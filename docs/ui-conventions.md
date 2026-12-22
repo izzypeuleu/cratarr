@@ -68,10 +68,13 @@ exception changes this file first. Agreed with the owner on 2026-10-12.
     lists too): a tap its playlists, a long press the sheet. The device's own music (local mode) has no hearts.
     **Car mode** is the one exception this player has, and is set down here first for that reason
     (`lib/carMode.svelte.ts`, `lib/NowPlaying.svelte`): Settings → This device → Playing, a Basic row, off by
-    default, this browser's as that part's rows are. On, it shows a glance's layout instead: the cover small,
-    the track's name and artist large, and three controls only, previous, play/pause and next, with the
-    progress line and its two clocks under them, then one line of what comes next in the queue's own words.
-    The shapes stay this page's: circles either side, the play a rounded square in the accent. Close stays at
+    default, this browser's as that part's rows are. On, it keeps the player's own composition (its blurred cover
+    behind the veil, its framed cover over the controls column, or side by side on a short wide screen) scaled for a
+    glance: the framed cover, the track's name and artist large, the progress line with its two clocks and
+    waveform, three large controls only (previous, play/pause and next), and one line of what comes next at the
+    foot in the queue's own words. The shapes and finish stay the player's own: soft translucent circles either
+    side, and play/pause as the player's rounded square ringed and tinted in the cover's accent (`--art-accent`)
+    with its ramp fill inside. Close stays at
     the left where it always is; the rest of the top bar (add to playlist, the sleep timer, the visuals), the
     facts row, the bottom row and the player's bands do not show. While it shows, the page holds its screen
     awake, asking again whenever it comes back (a lock is dropped when it hides): a phone that sleeps drops

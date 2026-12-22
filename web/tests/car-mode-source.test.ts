@@ -50,6 +50,9 @@ test('the player branches on Car mode exactly once, and that branch has previous
   const car = player.slice(from, other);
   for (const kept of ["send('previous')", 'playPause', "send('next')", 'aria-label="Previous track"', 'aria-label="Next track"'])
     assert.ok(car.includes(kept), `${kept} is in the car layout`);
+  for (const frame of ['<div class="album">', '<div class="controls">', '<CoverWait', '<SeekWave', '{@render playFill()}'])
+    assert.ok(car.includes(frame), `${frame} keeps the player's own composition and ramp fill in Car mode`);
+  assert.match(player, /\{#snippet playFill\(\)\}[\s\S]*class="fillbg"/, "playFill carries the player's ramp fill");
   assert.match(car, /<div class="car-next">[\s\S]*Nothing comes next\./, "what comes next, in the queue's own words");
   for (const dropped of ['shuffle', 'repeat', 'sleep', 'visuals'])
     assert.ok(!car.includes(dropped), `${dropped} does not show in the car layout`);
@@ -57,6 +60,16 @@ test('the player branches on Car mode exactly once, and that branch has previous
   const header = player.slice(player.indexOf('<header'), from);
   assert.match(header, /class:landscape=\{layout\?\.landscape && !prefs\.carMode\}/, 'landscape is not the car layout');
   assert.match(header, /class:car-now=\{prefs\.carMode\}/, 'the car header is its own');
+  // And no step of the bands' layout reaches it either: a drop left over from the normal player would hide the car
+  // layout's progress or shorten its title through `header.drop-progress .progress { display: none }`.
+  assert.match(player, /const dropped = \(step: \(typeof STEPS\)\[number\]\) => !prefs\.carMode &&/, 'nothing is dropped in the car layout');
+});
+
+test('the car transport stops moving when the page is told to stop', () => {
+  const player = source('NowPlaying.svelte');
+  // Both ways this page turns motion off: the browser's own, and Settings > Display (Animations off).
+  assert.match(player, /@media \(prefers-reduced-motion: reduce\) \{\s*header\.car-now \.transport button \{\s*transition: none;/, "the browser's reduced motion reaches the car transport");
+  assert.match(player, /:global\(:root\[data-motion='off'\]\) header\.car-now \.transport button \{\s*transition: none;/, "the page's own Animations off reaches it too");
 });
 
 test('the player measures again when Car mode is switched either way: the key of what is shown names it', () => {
