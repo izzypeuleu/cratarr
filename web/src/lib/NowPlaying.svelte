@@ -560,6 +560,7 @@
           <i class="sp c"></i>
           <div class="car-next">
             <span class="car-next-label">Next</span>
+            <span class="dot" aria-hidden="true">·</span>
             {#if np.upcoming[0]}
               <span class="car-next-name">{np.upcoming[0].name}</span>
               {#if np.upcoming[0].artist}<span class="dot" aria-hidden="true">·</span><span class="car-next-artist">{np.upcoming[0].artist}</span>{/if}
