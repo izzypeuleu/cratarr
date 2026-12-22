@@ -105,6 +105,35 @@ test('a lock goes when the page hides and is asked for again when it comes back'
   letGo();
 });
 
+test('a second showing while a lock is still on its way is not a second request', async () => {
+  const page = browser();
+  const letGo = holdScreen();
+  page.show('visible');
+  page.show('visible');
+  assert.deepEqual(page.asked, ['screen'], 'one request out is one, whatever the page says again');
+  const lock = await page.arrive();
+  page.show('visible');
+  assert.deepEqual(page.asked, ['screen'], 'and a lock already held is not asked for again');
+  page.show('hidden');
+  assert.equal(lock.released, 1, 'it is dropped as the page hides');
+  letGo();
+});
+
+test('a lock that arrives while the page is hidden is released at once, not kept', async () => {
+  const page = browser();
+  const letGo = holdScreen();
+  assert.deepEqual(page.asked, ['screen'], 'asked for while the page showed');
+  page.show('hidden');
+  const late = await page.arrive();
+  assert.equal(late.released, 1, 'the lock asked for before the page hid goes as it arrives, never held while hidden');
+  page.show('visible');
+  assert.deepEqual(page.asked, ['screen', 'screen'], 'the page coming back asks for its own');
+  const back = await page.arrive(1);
+  assert.equal(back.released, 0, 'held, because the page shows by then');
+  letGo();
+  assert.equal(back.released, 1, 'and let go on the way out');
+});
+
 test('letting go releases the lock it holds and stops watching the page', async () => {
   const page = browser();
   const letGo = holdScreen();

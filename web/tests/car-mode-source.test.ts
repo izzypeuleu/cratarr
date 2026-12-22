@@ -59,6 +59,13 @@ test('the player branches on Car mode exactly once, and that branch has previous
   assert.match(header, /class:car-now=\{prefs\.carMode\}/, 'the car header is its own');
 });
 
+test('the player measures again when Car mode is switched either way: the key of what is shown names it', () => {
+  const player = source('NowPlaying.svelte');
+  const key = player.match(/const shown = \$derived\(JSON\.stringify\(\[[^\]]*\]\)\);/)?.[0] ?? '';
+  assert.ok(key, 'the player keys what is shown as one value');
+  assert.match(key, /prefs\.carMode/, 'the car player is another height, so its switch is part of what is laid out again');
+});
+
 test('the car layout holds the screen awake, through the function the module exports', () => {
   const player = source('NowPlaying.svelte');
   assert.match(player, /import \{ holdScreen \} from '\.\/carMode\.svelte'/, 'the player takes it from lib/carMode');
