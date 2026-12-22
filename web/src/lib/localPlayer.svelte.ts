@@ -39,6 +39,7 @@ import { BANDCAMP } from './bandcampPreview';
 import { firstFrame } from './mp3Frames';
 import { DEVICE } from './deviceMusic.svelte';
 import { RATE_FLOOR, RATE_TOP } from './rates';
+import { nextTry } from './sourceRetry';
 import { placesMoved } from './player/placesMoved';
 import { rampSlot } from './player/rampSlot';
 import { motionSlot } from './player/motionSlot';
@@ -270,6 +271,12 @@ let errorIndex = -1;
 let hold: HeldFor | null = null;
 /** Cratarr did not answer for it: the network, or its proxy's empty 5xx or bare 403. Nothing is known of the track. */
 class NotReached extends Error {}
+/** The browser took the stream's source away: it is closed, and nothing more can be written into it (lib/sourceRetry). Not
+ *  this track's failure - the stream is opened again where the queue has got to. */
+class SourceGone extends Error {}
+/** How many times the stream has been opened again in a row for a source taken away; a whole track in clears it, so a
+ *  source that keeps being taken away costs one track (lib/sourceRetry) and never loops. */
+let sourceTries = 0;
 
 // --- The tape engine's one state (decision 0075; the owner, 2026-10-27: "spread... fix it") ---
 // Everything that moves the tape, in one place, so no two parts of it can disagree: what a ramp has committed to and how
@@ -557,7 +564,8 @@ async function waitUpdate() {
 
 /** Seconds of audio buffered from the playing position on. */
 function ahead() {
-  if (!audio || !sb) return 0;
+  // A source the browser has taken away holds nothing it will play: asked, it would throw (lib/sourceRetry).
+  if (!audio || !sb || ms?.readyState === 'closed') return 0;
   const t = audio.currentTime;
   const b = sb.buffered;
   for (let i = 0; i < b.length; i++) if (b.start(i) <= t + 0.1 && b.end(i) > t) return b.end(i) - t;
@@ -601,6 +609,9 @@ async function appendSlice(bytes: Uint8Array<ArrayBuffer>, gen: number, signal: 
   // Cut meanwhile (the queue changed after this track): nothing more of it goes in.
   const gone = () => gen !== generation || !sb || signal.aborted;
   for (;;) {
+    // The browser took the source away (lib/sourceRetry): it is not this track's failure, and nothing - not a look at
+    // what it holds, not a write - is done to it any more. appendTrack opens the stream again.
+    if (!gone() && ms?.readyState === 'closed') throw new SourceGone();
     while (!gone() && ahead() > LEAD) {
       await evict();
       await playbackMoves(signal);
@@ -629,8 +640,8 @@ async function appendSlice(bytes: Uint8Array<ArrayBuffer>, gen: number, signal: 
 async function evict(keep = BEHIND) {
   if (!sb || !audio || !sb.buffered.length) return;
   // An ended stream holds all there is to come, and a removal would open it again: at its end the element would wait for
-  // more, not end, and the queue's last track never would.
-  if (ms?.readyState === 'ended') return;
+  // more, not end, and the queue's last track never would. A closed one (the browser took it away) has nothing to drop.
+  if (ms?.readyState !== 'open') return;
   const until = audio.currentTime - keep;
   if (until <= sb.buffered.start(0) + 1) return;
   await waitUpdate();
@@ -723,6 +734,9 @@ async function appendTrack(index: number, from: number, gen: number, whole = fal
     const sentFrom = kind === MPEG && startHeader !== null && Number.isFinite(Number(startHeader)) ? Number(startHeader) / 1000 : null;
     const placeMp3 = (h: Mp3Head) => place(h.rate, sentFrom !== null ? 0 : delayOf(h), sentFrom !== null ? null : h.samples);
     const place = async (rate: number, skip: number, samples: number | null) => {
+      // The browser took the source away (lib/sourceRetry): no buffer is added to it, nor its type changed, nor anything
+      // removed from it - each of those throws InvalidStateError. appendTrack opens the stream again instead.
+      if (ms?.readyState === 'closed') throw new SourceGone();
       if (!sb) {
         sb = ms!.addSourceBuffer(kind);
         if (Managed) sb.addEventListener('bufferedchange', purged);
@@ -827,12 +841,33 @@ async function appendTrack(index: number, from: number, gen: number, whole = fal
       playback('warn', 'track passed over', { index, track: t.id, from: Math.round(from * 10) / 10, told, why: told !== null && from >= told - 1 ? 'asked at its end' : 'shorter than told' });
     streamEnd = Math.max(streamEnd, start + (segment.length ?? 0));
     lastAppended = index;
-    if (index === local.queue.length - 1 && ms?.readyState === 'open') {
+    if (index === local.queue.length - 1) {
+      // The wait below is where the browser can take the source away: read it again there, never on the check that came
+      // before the wait (a source gone meanwhile threw InvalidStateError out of endOfStream itself).
       await waitUpdate();
-      ms.endOfStream();
+      if (ms?.readyState === 'open') ms.endOfStream();
     }
+    // Only now is every step that can throw behind it, so the track really is in: the stream takes writes again, and a
+    // source taken away later is a new one (lib/sourceRetry). Given back before the `sb.buffered` read or the end of
+    // stream, a source taken away in either would keep the allowance of a track that never landed.
+    sourceTries = 0;
   } catch (e) {
     if ((e as DOMException).name === 'AbortError' || gen !== generation) return;
+    // The browser took the stream's source away: our own SourceGone, or the InvalidStateError a write into a closed
+    // source throws before the guard in front of it is read. That is the source gone, not this track's failure (the
+    // owner's iPhone, 2026-12-22: 167 of them in one drive, 81 tracks, each then skipped and silent). The stream is
+    // opened again where the queue has got to, as often as lib/sourceRetry allows; past that it fails as any other, so a
+    // source that will not come back costs the queue one track and not every track after it.
+    if (e instanceof SourceGone || ((e as DOMException)?.name === 'InvalidStateError' && ms?.readyState === 'closed')) {
+      const here = where();
+      const at = here ? { index: here.seg.index, from: inTrack(here) } : local.index >= 0 ? { index: local.index, from: local.position } : null;
+      const how = nextTry({ readyState: ms?.readyState ?? null, tries: sourceTries, at: at?.from ?? null });
+      playback(how === 'reopen' ? 'info' : 'warn', 'source closed', { index, track: t.id, ms: ms?.readyState ?? null, sb: !!sb, mime, tries: sourceTries, at: at ? Math.round(at.from * 10) / 10 : null, how });
+      if (at && how === 'reopen') {
+        sourceTries++;
+        return void fresh(at.index, at.from, !local.paused);
+      }
+    }
     playback('warn', 'track failed', { track: t.id, source: t.source, error: e instanceof Error ? `${e.name}: ${e.message}` : String(e), ms: ms?.readyState ?? null, sb: !!sb, mime });
     // Cratarr out of reach, which says nothing of this track: held here, none of what follows asked for, so the queue does not
     // run out while the stream plays what it has. Said by nothing but the player waiting.
