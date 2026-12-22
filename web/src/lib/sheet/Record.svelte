@@ -56,6 +56,7 @@
   import { downloads, inApp, removeDownloads } from '../app.svelte';
   import { albumOfDownload } from '../albums.svelte';
   import { BANDCAMP, albumIdOf } from '../bandcampPreview';
+  import { playable } from '../playable';
   import type { LocalTrack } from '../localPlayer.svelte';
   import { port } from '../player/port.svelte';
   import { Said } from '../said';
@@ -328,11 +329,13 @@
     const [source, raw] = a.href.split('/').slice(3, 5).map(decodeURIComponent);
     return source === BANDCAMP && /^https?:/.test(raw) ? albumIdOf(raw) : null;
   }
-  /** A preview's tracks as its card menu hands them on (lib/BandcampAlbumMenu): its album view's. */
+  /** A preview's tracks as its card menu hands them on (lib/BandcampAlbumMenu): its album view's, the rows it can play. */
   async function previewTracks(album: string): Promise<LocalTrack[]> {
     const r = await albumView(BANDCAMP, album);
     if (!r.rows.length) throw new Said('That album has no tracks.');
-    return r.rows.map((x) => ({ source: r.source, id: x.id!, name: x.name ?? x.file, artist: x.artist, album: x.album, album_id: album, duration_secs: x.duration_secs }));
+    const rows = playable(r.rows);
+    if (!rows.length) throw new Said('None of its tracks can be found.');
+    return rows.map((x) => ({ source: r.source, id: x.id!, name: x.name ?? x.file, artist: x.artist, album: x.album, album_id: album, duration_secs: x.duration_secs }));
   }
   /** Play and Play from: the record's tracks queued here, from the copy named; a preview its Bandcamp album's. */
   function playIt(a: ActionView) {

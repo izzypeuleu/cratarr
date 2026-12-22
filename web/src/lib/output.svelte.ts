@@ -25,6 +25,7 @@ import { heldHere } from './deviceAnswers.svelte';
 import { playsToTell } from './playsToTell';
 import { reach, whenReached } from './reach.svelte';
 import { Said } from './said';
+import { playable } from './playable';
 
 // Which player the page drives, and what this device's queue shows of what plays: the port's (lib/player/port).
 export { isLocal, localNowPlaying, localState, tookLocal } from './player/port.svelte';
@@ -239,8 +240,10 @@ export async function playAlbumHere(source: string, album: string, title?: strin
   // The device's own (local mode, decision 0052): its album as the app lists it; a server's, as that server gives it.
   const r = source === DEVICE ? deviceAlbumView(album) : isServerSource(source) ? await serverAlbumView(source, album) : await albumView(source, album);
   if (!r.rows.length) throw new Said('That album has no tracks.');
+  const rows = playable(r.rows);
+  if (!rows.length) throw new Said('None of its tracks can be found.');
   playQueue(
-    r.rows.map((x) => ({ source: r.source, id: x.id!, name: x.name ?? x.file, artist: x.artist, album: x.album, album_id: album, duration_secs: x.duration_secs, ...(copy ? { from: copy } : {}) })),
+    rows.map((x) => ({ source: r.source, id: x.id!, name: x.name ?? x.file, artist: x.artist, album: x.album, album_id: album, duration_secs: x.duration_secs, ...(copy ? { from: copy } : {}) })),
     0,
     title ?? r.title,
   );
