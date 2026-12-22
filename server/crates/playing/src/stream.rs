@@ -581,4 +581,20 @@ mod tests {
         assert_eq!(info.sample_rate, 22050);
         assert_eq!(decode_mp4(mp4), original[40_960 * 2..]);
     }
+
+    /// A row the catalogue still names whose file is gone from the disk (Cratarr itself moved an Incoming copy aside, an
+    /// album's folder went): there is nothing to stream, so the route must answer the sentence it already has ("That track
+    /// is not in the library.") and never the OS's own words. Measured on the owner's iPhone (2026-12-22): four answers
+    /// carrying `opening /soulseek/…: No such file or directory (os error 2)` in four hours, for two albums.
+    #[test]
+    fn a_row_whose_file_is_gone_is_not_located() {
+        use cratarr_store::serve::listener::tests::{two, FLAC};
+        use cratarr_store::source::CRATARR;
+        let t = two("gone");
+        let who = t.who(None, &[]);
+        assert!(locate(&t.cat, &who, CRATARR, &t.song).is_some(), "the file is on the disk to begin with");
+        std::fs::remove_file(t.roots[0].join(FLAC)).unwrap();
+        assert!(locate(&t.cat, &who, CRATARR, &t.song).is_none(), "the catalogue names it, the disk no longer holds it");
+        assert!(locate_through(&t.cat, &who, &[(CRATARR.to_string(), t.song.clone())]).is_empty(), "nor is it one a wind runs on into");
+    }
 }
