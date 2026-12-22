@@ -7,19 +7,29 @@
 export function holdScreen(): () => void {
   if (typeof navigator === 'undefined' || !('wakeLock' in navigator)) return () => {};
   let lock: WakeLockSentinel | null = null;
+  // A request is out and has not answered yet: asking again would leave the browser two locks and us one.
+  let asked = false;
   let gone = false;
   const drop = () => {
     lock?.release().catch(() => {});
     lock = null;
   };
   const take = () => {
-    if (gone || document.visibilityState !== 'visible') return;
+    // One at a time: nothing while the page is hidden, while a request is still out, or while a lock is held.
+    if (gone || asked || lock || document.visibilityState !== 'visible') return;
+    asked = true;
     navigator.wakeLock.request('screen').then(
       (l) => {
-        if (gone) void l.release().catch(() => {});
+        asked = false;
+        // The page may have hidden, or the effect may have let go, while the request was out. Read where the page is
+        // now, not where it was when we asked: a lock held while the page is hidden is one nobody asked for, so it is
+        // the browser's again at once rather than kept.
+        if (gone || document.visibilityState !== 'visible') void l.release().catch(() => {});
         else lock = l;
       },
-      () => {},
+      () => {
+        asked = false;
+      },
     );
   };
   const onHide = () => (document.visibilityState === 'visible' ? take() : drop());
