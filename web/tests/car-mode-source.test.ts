@@ -60,6 +60,16 @@ test('the player branches on Car mode exactly once, and that branch has previous
   const header = player.slice(player.indexOf('<header'), from);
   assert.match(header, /class:landscape=\{layout\?\.landscape && !prefs\.carMode\}/, 'landscape is not the car layout');
   assert.match(header, /class:car-now=\{prefs\.carMode\}/, 'the car header is its own');
+  // And no step of the bands' layout reaches it either: a drop left over from the normal player would hide the car
+  // layout's progress or shorten its title through `header.drop-progress .progress { display: none }`.
+  assert.match(player, /const dropped = \(step: \(typeof STEPS\)\[number\]\) => !prefs\.carMode &&/, 'nothing is dropped in the car layout');
+});
+
+test('the car transport stops moving when the page is told to stop', () => {
+  const player = source('NowPlaying.svelte');
+  // Both ways this page turns motion off: the browser's own, and Settings > Display (Animations off).
+  assert.match(player, /@media \(prefers-reduced-motion: reduce\) \{\s*header\.car-now \.transport button \{\s*transition: none;/, "the browser's reduced motion reaches the car transport");
+  assert.match(player, /:global\(:root\[data-motion='off'\]\) header\.car-now \.transport button \{\s*transition: none;/, "the page's own Animations off reaches it too");
 });
 
 test('the player measures again when Car mode is switched either way: the key of what is shown names it', () => {

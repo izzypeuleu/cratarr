@@ -398,7 +398,10 @@
   // with steps dropped one by one and settles on what gives way, the cover's size and the orientation.
   let controls = $state<HTMLElement>();
   let layout = $state<Fit | null>(null);
-  const dropped = (step: (typeof STEPS)[number]) => !!layout && layout.level > STEPS.indexOf(step);
+  // The car layout has no steps to give up: it is not measured (relayout leaves it alone), and a level left over from
+  // the bands would drop this header's progress or shorten its title. Guarded at the source, so no rule of the normal
+  // layout (`header.drop-progress .progress { display: none }`) can reach it.
+  const dropped = (step: (typeof STEPS)[number]) => !prefs.carMode && !!layout && layout.level > STEPS.indexOf(step);
 
   function relayout() {
     const el = head;
@@ -1697,6 +1700,11 @@
     header.car-now .transport button {
       transition: none;
     }
+  }
+
+  /* The page's own Animations off (Settings > Display) is the other way motion is turned off here (as `:root[data-motion='off'] .player` above). */
+  :global(:root[data-motion='off']) header.car-now .transport button {
+    transition: none;
   }
 
   header.car-now .transport button:not(:disabled):active {
