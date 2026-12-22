@@ -24,6 +24,7 @@
   import { ownMode } from '../serverMode.svelte';
   import { prefs } from '../prefs.svelte';
   import { defaultBrowserName } from '../playOnTarget.svelte';
+  import { cutName, NAME_MOST } from '../playerName';
   import Group from './Group.svelte';
   import Item from './Item.svelte';
   import { offerReset } from './reset.svelte';
@@ -52,10 +53,13 @@
   let naming = $state(false);
   let where = $state(false);
   const name = $derived(inApp ? (appInfo.player ?? '') : prefs.browserName || defaultBrowserName());
+  // What is kept is what the server takes (lib/playerName): a name past its 64 characters is refused on every connect,
+  // and a refused connect says nothing of why (an EventSource reports no status), so a stored name like that is a
+  // player this browser can never be. The field is kept to the same rule rather than told a new one.
   function rename(v: string) {
     if (!v) return;
     if (inApp) setDevice({ player: v });
-    else prefs.browserName = v;
+    else prefs.browserName = cutName(v, NAME_MOST);
   }
   let tapeOpen = $state(false);
 </script>

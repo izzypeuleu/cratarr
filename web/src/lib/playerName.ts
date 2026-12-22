@@ -34,6 +34,26 @@ export function fitsName(name: string): boolean {
   return name.trim() !== '' && [...name].length <= NAME_MOST && !/\p{Cc}/u.test(name);
 }
 
+/** `name` as the server takes it: without control characters, at most `most` characters (a character, not a surrogate
+ *  pair's halves: the name is cut between characters, never inside one), trimmed. What a stored or typed name is kept
+ *  to, so it is never one the server refuses. */
+export function cutName(name: string, most: number): string {
+  return [...name.replace(/\p{Cc}/gu, '')].slice(0, most).join('').trim();
+}
+
+/** The first of `base`, "`base` 2", … that none of `players` has and that the server takes: `base` cut as far as the
+ *  number it is given needs, so its answer always fits (a name past the cap is refused on every connect, and an
+ *  EventSource says nothing of why). */
+export function freeFitting(base: string, players: { name: string }[]): string {
+  const taken = new Set(players.map((p) => p.name));
+  const root = unnumbered(base);
+  for (let n = 1; ; n++) {
+    const suffix = n === 1 ? '' : ` ${n}`;
+    const name = cutName(root, NAME_MOST - [...suffix].length) + suffix;
+    if (name.trim() !== '' && !taken.has(name)) return name;
+  }
+}
+
 /** In place of another user's player's name (the server refuses it with 409 and says so): this user's own added
  *  ("Chrome on Android (anna)"), else the next number. `account` is this user's name (lib/me), null while it is not
  *  known; `players` are Cratarr's players, so a name made free is one none of them has.
@@ -42,8 +62,10 @@ export function fitsName(name: string): boolean {
  *  characters, then 20, 29, 36 and 45 as two accounts took the device, each switch adding " (account)" for good; past
  *  64 every connect is refused - 148 of them in one evening, and every command sent to the page failed with "is not
  *  connected" - and an EventSource says nothing of why, so the page tried again for ever). Where adding this account's
- *  name would not fit, the name goes back to the device it is about and the first free one after it. */
+ *  name would not fit, the name goes back to the device it is about, cut to leave room for the number it is given, and
+ *  the first free one after it. The refused name counts as taken there, so the answer is never the name that was just
+ *  refused: the page would connect with it again and be refused again, for ever. */
 export function ownName(n: string, account: string | null, players: { name: string }[]): string {
   const own = account && !n.endsWith(` (${account})`) ? `${n} (${account})` : freeName(n, [{ name: n }]);
-  return fitsName(own) ? own : freeName(rootName(n), players);
+  return fitsName(own) ? own : freeFitting(rootName(n), [...players, { name: n }]);
 }
