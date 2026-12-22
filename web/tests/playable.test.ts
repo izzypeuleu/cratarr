@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 const { playable } = await import('../src/lib/playable.ts');
+const { rowTracks } = await import('../src/lib/rowTracks.ts');
 type PlaylistRow = import('../src/lib/generated/PlaylistRow.ts').PlaylistRow;
 
 /** A row as an album's view serves it: the fields a play reads, plus the two this module goes by (`id`, `missing`). */
@@ -39,4 +40,16 @@ test('a row whose file is gone is left out', () => {
 
 test('nothing that can play is nothing', () => {
   assert.deepEqual(playable([row('One', null), row('Two', null)]), []);
+});
+
+// The view's rows go through it too (lib/rowTracks), which every queue of a view's rows is built from.
+test("a view's rows are the ones that play: lib/rowTracks leaves the others out, a Bandcamp row with its own album", () => {
+  const one = row('One', 'tk-1');
+  const arriving = row('Two', null);
+  const gone = row('Three', 'tk-3', true);
+  const bandcamp = { ...row('By the hall', 'bc.abc.1'), source: 'bandcamp', album_id: 'bc.abc.0' };
+  const tracks = rowTracks([one, arriving, gone, bandcamp], 'cratarr', 'al-42');
+  assert.deepEqual(tracks.map((t) => t.id), ['tk-1', 'bc.abc.1'], 'only the rows the library holds a track for');
+  assert.equal(tracks[1].source, 'bandcamp');
+  assert.equal(tracks[1].album_id, 'bc.abc.0', "a Bandcamp row keeps its own album's id, not the record's");
 });
