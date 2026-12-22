@@ -333,7 +333,9 @@
   async function previewTracks(album: string): Promise<LocalTrack[]> {
     const r = await albumView(BANDCAMP, album);
     if (!r.rows.length) throw new Said('That album has no tracks.');
-    return playable(r.rows).map((x) => ({ source: r.source, id: x.id!, name: x.name ?? x.file, artist: x.artist, album: x.album, album_id: album, duration_secs: x.duration_secs }));
+    const rows = playable(r.rows);
+    if (!rows.length) throw new Said('None of its tracks can be found.');
+    return rows.map((x) => ({ source: r.source, id: x.id!, name: x.name ?? x.file, artist: x.artist, album: x.album, album_id: album, duration_secs: x.duration_secs }));
   }
   /** Play and Play from: the record's tracks queued here, from the copy named; a preview its Bandcamp album's. */
   function playIt(a: ActionView) {
