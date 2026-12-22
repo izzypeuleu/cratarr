@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const { NAME_MOST, fitsName, freeFitting, freeName, ownName, rootName } = await import('../src/lib/playerName.ts');
+const { NAME_MOST, cutName, fitsName, freeFitting, freeName, ownName, rootName, unnumbered } = await import('../src/lib/playerName.ts');
 
 const read = (f: string) => readFileSync(new URL(`../src/lib/${f}`, import.meta.url), 'utf8');
 /** One function as the page writes it, from `function <name>(` to the line that closes it (the page's own are at column 0).
@@ -111,3 +111,47 @@ test('a base with no name left in it is answered with a number, not a suffix of 
   assert.equal(freeFitting('   ', [{ name: '1' }, { name: '2' }]), '3', 'counted on from the numbers that are taken');
 });
 
+/** nameToUse() as the page runs it: its own text, the pieces it names given to it. The page's module cannot be imported
+ *  here (its runes need Vite's compiler and a browser), so the function is read as it is written and called with the same
+ *  helpers: the guard order itself is tried, not a copy of it. `stored` is prefs.browserName as the page keeps it. */
+function nameToUseWith(stored: string, desktop: { name: string } | null = null) {
+  const text = fn(read('playOnTarget.svelte.ts'), 'nameToUse');
+  const head = 'function nameToUse(): string {';
+  assert.ok(text.startsWith(head), 'the page still writes nameToUse as a function that answers a string');
+  const prefs = { browserName: stored };
+  const body = new Function(
+    'prefs', 'playOn', 'desktop', 'tabName', 'cutName', 'NAME_MOST', 'fitsName', 'freeFitting', 'rootName', 'unnumbered', 'defaultBrowserName',
+    text.slice(head.length),
+  );
+  const answer: string = body(
+    prefs, { players: [] }, desktop, { value: null },
+    cutName, NAME_MOST, fitsName, freeFitting, rootName, unnumbered, () => 'Chrome on macOS',
+  );
+  return { answer, named: prefs.browserName };
+}
+
+// A page that has never been named keeps no name at all: prefs.svelte.ts has `browserName: ''` until one is given. An
+// unset name is refused by the same rule that refuses a name past the cap (fitsName of it is false), so a heal that runs
+// before the default is chosen answers it freeFitting's bare number, and a fresh install's browser is a player "1".
+test('a page that has stored no name is the browser it is, not a player called "1"', () => {
+  const fresh = nameToUseWith('');
+  assert.notEqual(fresh.answer, '1', 'a fresh install was named by a number');
+  assert.equal(fresh.answer, 'Chrome on macOS', 'the browser name it was, before either heal existed');
+  assert.equal(fresh.named, 'Chrome on macOS', 'and that is the name it keeps');
+  // The desktop app is the computer's own player, taken over by its name (the owner, 2026-10-29).
+  assert.equal(nameToUseWith('', { name: 'Studio' }).answer, 'Studio');
+});
+
+test('a stored name of only whitespace is no name either, and is not answered "1"', () => {
+  for (const blank of ['   ', '\t\n ']) {
+    const page = nameToUseWith(blank);
+    assert.notEqual(page.answer, '1', `${JSON.stringify(blank)} was named by a number`);
+    assert.equal(page.answer, 'Chrome on macOS', `${JSON.stringify(blank)} is no name the page can keep`);
+  }
+});
+
+test('a stored name past the cap is still healed through the fitting rule', () => {
+  const page = nameToUseWith(custom(70));
+  assert.ok(fitsName(page.answer), `${page.answer} is ${[...page.answer].length} characters`);
+  assert.ok(page.answer.startsWith('Edge on Windows'), 'its own name, cut to fit, not replaced by a number');
+});

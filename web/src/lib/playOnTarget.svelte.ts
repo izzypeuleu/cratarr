@@ -28,7 +28,7 @@ import { announce, announceTold, announcing } from './announcer.svelte';
 /** A name without the numbers a free name was given, the first free one after it, a name without the account suffixes a
  *  page added, and what the server takes of one, and this user's own in place of another user's player's name:
  *  lib/playerName, kept apart so it can be tried without a browser. */
-import { fitsName, freeFitting, ownName, rootName, unnumbered } from './playerName';
+import { cutName, fitsName, freeFitting, NAME_MOST, ownName, rootName, unnumbered } from './playerName';
 import { errorDetail } from './said';
 
 /** Every so often a report, even with nothing changed: the position, and that the page is still there. */
@@ -103,19 +103,26 @@ function nameToUse(): string {
   // Every answer here is a name this page then connects with, so it is the fitting one (freeFitting): freeName hands its
   // base back while nothing has taken it, uncut, and a name past 64 is refused on every connect - an EventSource says
   // nothing of why, so the page tries again for ever.
+  // Whether this page has a name at all is decided once, before either heal, and the order is the rule: no name is not
+  // the same thing as a name the server would refuse, even though the same test refuses both. A page that has never been
+  // named keeps `browserName: ''` (prefs), and fitsName of that is false, so a heal running first answered it
+  // freeFitting's bare number - a fresh install's browser was a player called "1" instead of the browser's or the
+  // computer's own name, and the default below was never reached.
+  const stored = cutName(prefs.browserName, NAME_MOST) !== '';
   // A stored name grown by a page from before a free name counted from its root ("Safari on iOS 2 2 2 2 2 2 2", the owner's
   // iPhone, 2026-10-26): its numbers off, then the first free one again. Its base can itself be past the cap.
-  if (/( \d+){2,}$/.test(prefs.browserName)) prefs.browserName = freeFitting(unnumbered(prefs.browserName), playOn.players);
+  if (stored && /( \d+){2,}$/.test(prefs.browserName)) prefs.browserName = freeFitting(unnumbered(prefs.browserName), playOn.players);
   // A stored name past what the server takes (the owner's Safari on iOS, 2026-12-22: 45 characters and growing, an
   // account added every time another one took the device): past 64 every connect is refused - 148 in one evening - and
   // an EventSource says nothing of why, so the page tries again for ever, its commands failing with "is not connected".
   // Nothing else would ever shrink it: only another account switch changes the name, and that adds to it. Its account
   // suffixes and numbers off, then the first free one that fits: the root of a custom name is still the custom name, so
   // only cutting it makes room for the number it is given.
-  if (!fitsName(prefs.browserName)) prefs.browserName = freeFitting(rootName(prefs.browserName), playOn.players);
+  if (stored && !fitsName(prefs.browserName)) prefs.browserName = freeFitting(rootName(prefs.browserName), playOn.players);
   // The desktop app is the computer's own player: a player of this account by its name is taken over, not numbered past
   // (the owner, 2026-10-29: the app replaces the laptop's browser player, its name kept for Home Assistant's rules).
-  if (!prefs.browserName) prefs.browserName = desktop?.name ? desktop.name : freeFitting(defaultBrowserName(), playOn.players);
+  // No name to keep means this one, as it always did.
+  if (!stored) prefs.browserName = desktop?.name ? desktop.name : freeFitting(defaultBrowserName(), playOn.players);
   const t = tabName.value;
   return t && t.base === prefs.browserName ? t.name : prefs.browserName;
 }
