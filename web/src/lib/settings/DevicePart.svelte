@@ -70,6 +70,13 @@
 <Group title="Playing">
   <Item name="Player name" value={name} onclick={() => (naming = true)} />
   <Item name="Where music plays" value={outputName()} onclick={() => (where = true)} />
+  <!-- Car mode (lib/carMode; the owner, 2026-12-22): the player a glance's worth, and the screen kept awake while it
+       shows. -->
+  <Item
+    name="Car mode"
+    more="The player for a glance: the track's name and artist large, three big controls, the progress and what comes next. The screen stays awake while the player shows, so the music does not stop when it would sleep."
+    toggle={{ checked: prefs.carMode, onchange: (on) => (prefs.carMode = on) }}
+  />
   <!-- Level the volume (lib/settings/LevelItems: the same rows as the Level button's long press). -->
   <LevelItems />
   <!-- The tape (the owner, 2026-10-27: one page in order): Start and stop, the tape, its four motions, the deck, on its

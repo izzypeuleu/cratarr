@@ -29,6 +29,7 @@ export const ROWS: Partial<Record<SettingsSection, Readonly<Record<string, Tier>
   device: {
     'Player name': A,
     'Where music plays': B,
+    'Car mode': B,
     'Level the volume': B,
     'Not measured yet': A,
     Waveform: A,

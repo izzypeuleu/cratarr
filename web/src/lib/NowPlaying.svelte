@@ -25,6 +25,7 @@
   import { placeNow } from './trackPlace.svelte';
   import { art, clockText, coverComing, coverFailed, coverLate, coverSrc, shownCover, duration, favorite, paused, pending, playing, shownPlaying, position, seekTo, send, toggleFavorite, playPause, rampBusy, rampInert, shownPaused, wind, windTouch, hasNext, waveStill, playingKey } from './remote.svelte';
   import SeekWave from './SeekWave.svelte';
+  import { holdScreen } from './carMode.svelte';
   import CoverWait from './CoverWait.svelte';
   import { Seek } from './seekState.svelte';
   import { heardOf, loadWaveform, waveformOf, waveLoading } from './waveforms.svelte';
@@ -65,6 +66,12 @@
   // A server's track (decision 0098): whether that server has a mix of its own, asked once, for its Radio.
   $effect(() => {
     if (np && isServerSource(np.source)) askMix(np.source, np.id);
+  });
+  // Car mode (lib/carMode): the screen is held awake while its layout shows, and let go when it is switched off or this
+  // page hides - a phone that sleeps drops its audio session, which in the car reads as "nothing plays".
+  $effect(() => {
+    if (!prefs.carMode) return;
+    return holdScreen();
   });
   // The tape deck in the row under the title while an effect runs (lib/TapeDeck; the owner, 2026-10-27): a Start and
   // stop ramp or a rewind; kept DECK_HOLD_MS after the last of them ends (the owner, 2026-10-27: the fade only after the
@@ -474,7 +481,7 @@
   {/if}
   <div class="veil"></div>
   <header
-    class:landscape={layout?.landscape}
+    class:landscape={layout?.landscape && !prefs.carMode}
     class:drop-bands={dropped('bands')}
     class:drop-gapsBig={dropped('gapsBig')}
     class:drop-buttons={dropped('buttons')}
@@ -483,7 +490,60 @@
     class:drop-title={dropped('title')}
     class:drop-progress={dropped('progress')}
     bind:this={head}
+    class:car-now={prefs.carMode}
   >
+    {#if prefs.carMode}
+      <!-- Car mode (lib/prefs carMode; the owner, 2026-12-22): a glance's worth - the cover small, the track's name and
+           artist large, three big controls, the progress, and what comes next. The same buttons, calling the same
+           functions as the player's own; the close button leaves as it does. -->
+      <button class="corner left" aria-label={place === 'side' ? 'Fold the player' : 'Close the player'} onclick={close}><Icon name="collapse" size={26} /></button>
+      <div class="car">
+        <div class="car-track">
+          {#if np}<div class="car-cover"><Cover {src} lazy={false} whole onfail={coverFailed} /></div>{/if}
+          <div class="car-words">
+            {#if np}
+              <div class="title"><span>{np.name}</span></div>
+              {#if np.artist}<div class="car-artist">{np.artist}</div>{/if}
+            {:else if port().holdsQueue || live.view}
+              <!-- Another player's: said once its state was read, not before the first poll. -->
+              <div class="title idle"><span>Nothing is playing</span></div>
+            {/if}
+          </div>
+        </div>
+        {#if np}
+          {#if np.progress}
+            <div
+              class="progress"
+              class:paused={np.progress.paused}
+              class:estimated={np.progress.estimated}
+              title={np.progress.estimated
+                ? 'Estimated: no player reports this track, so this counts from when it started'
+                : np.progress.paused
+                  ? 'Paused'
+                  : undefined}
+            >
+              <span class="t">{np.progress.estimated ? '≈' : ''}{clockText(pos)}</span>
+              <SeekWave {seek} bins={wave} loading={np ? waveLoading(np.source, np.id) : null} {dur} {canSeek} paused={waveStill(np.progress)} estimated={np.progress.estimated} room={head} track={playingKey(playing())} />
+              <span class="t">{dur ? clockText(dur) : '–:––'}</span>
+            </div>
+          {/if}
+          <div class="transport" role="group" aria-label="Player controls">
+            <button aria-label="Previous track" onclick={() => send('previous')}><Icon name="previous" size={40} /></button>
+            <button class="main" aria-label={shownPaused() ? 'Play' : 'Pause'} aria-disabled={rampInert()} onclick={playPause}><Icon name={shownPaused() ? 'play' : 'pause'} size={48} /></button>
+            <button aria-label="Next track" disabled={!hasNext()} onclick={() => send('next')}><Icon name="next" size={40} /></button>
+          </div>
+          <div class="car-next">
+            <span class="car-next-label">Next</span>
+            {#if np.upcoming[0]}
+              <span class="car-next-name">{np.upcoming[0].name}</span>
+              {#if np.upcoming[0].artist}<span class="car-next-artist">{np.upcoming[0].artist}</span>{/if}
+            {:else}
+              <span class="car-next-name">Nothing comes next.</span>
+            {/if}
+          </div>
+        {/if}
+      </div>
+    {:else}
     <button class="corner left" aria-label={place === 'side' ? 'Fold the player' : 'Close the player'} onclick={close}><Icon name="collapse" size={26} /></button>
     <!-- Top right, icons only (what is on shows lit): the track's playlists (lit while it is in one), the sleep timer
          (only where the page holds the queue; lit while one runs), the full-screen visuals, and where the player goes. -->
@@ -717,6 +777,7 @@
         </button>
       {/if}
     </div>
+    {/if}
   </header>
 
   {#if queueMenuOpen}
@@ -1527,4 +1588,124 @@
     line-height: 16px;
     text-align: center;
   }
+
+  /* Car mode (lib/prefs carMode; the owner, 2026-12-22): what a glance takes in. The cover small, the words large, the
+     three controls big targets (88 px and over), the progress and the next track on one line each. Its own, so the
+     layout's drops never reach it (`header.car-now`, which the measuring leaves alone). */
+  .car {
+    box-sizing: border-box;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    justify-content: center;
+    gap: 22px;
+    width: 100%;
+    max-width: 640px;
+    padding: 8px 16px 0;
+  }
+
+  .car-track {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    min-width: 0;
+  }
+
+  .car-cover {
+    flex: none;
+    width: 96px;
+    height: 96px;
+    overflow: hidden;
+    border-radius: 8px;
+    box-shadow: 0 4px 24px rgb(0 0 0 / 0.3);
+  }
+
+  .car-words {
+    display: grid;
+    flex: 1;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  header.car-now .title {
+    justify-content: flex-start;
+    height: auto;
+    font-size: 2rem;
+    line-height: 1.15;
+    text-align: left;
+  }
+
+  .car-artist {
+    overflow: hidden;
+    color: var(--muted);
+    font-size: 1.15rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  header.car-now .progress {
+    display: flex;
+    font-size: 0.95rem;
+  }
+
+  header.car-now .transport {
+    gap: 16px;
+    justify-content: center;
+  }
+
+  header.car-now .transport button {
+    flex: 1 1 0;
+    width: auto;
+    max-width: 112px;
+    height: 96px;
+    min-height: 88px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+  }
+
+  /* Play and pause: the accent's own, as a primary button (the settings' `.primary`), larger than the two beside it. */
+  header.car-now .transport button.main {
+    max-width: 128px;
+    height: 112px;
+    border: 0;
+    border-radius: 28px;
+    background: var(--accent);
+    color: var(--accent-text);
+    box-shadow: none;
+  }
+
+  header.car-now .transport button:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+
+  /* What comes next, as the queue says it (lib/QueueSheet: "Nothing comes next."), on one line cut short. */
+  .car-next {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    min-width: 0;
+    font-size: 0.95rem;
+  }
+
+  .car-next > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .car-next .car-next-label {
+    flex: none;
+    color: var(--muted);
+  }
+
+  .car-next .car-next-name {
+    flex: 0 1 auto;
+  }
+
+  .car-next .car-next-artist {
+    flex: 0 1 auto;
+    color: var(--muted);
+  }
+
 </style>

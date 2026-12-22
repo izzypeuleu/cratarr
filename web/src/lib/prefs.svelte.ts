@@ -227,6 +227,10 @@ export type Prefs = {
   /** The full player's row under the title as a tape deck (lib/TapeDeck; the owner, 2026-10-27): never, during an
    *  effect (a Start and stop ramp, a rewind), or always. This page's showing only. */
   tapeDeck: 'off' | 'effects' | 'always';
+  /** Car mode (the owner, 2026-12-22): the full player shows a glance's layout instead of its own - the track's name
+   *  and artist large, three big controls, the progress and what comes next - and this page's screen is held awake
+   *  while it does (lib/carMode). This browser's; off until turned on. */
+  carMode: boolean;
   /** The installed page's downloads (0.9.8, lib/offline): smaller copies (Opus, or AAC where Opus is not played) or
    *  the originals (the owner, 2026-10-26: Opus in the options too). */
   offlineQuality: 'smaller' | 'original';
@@ -516,6 +520,7 @@ export const DEFAULTS: Prefs = {
   levelUnknown: 'typical',
   waveLevel: 'difference',
   tapeDeck: 'effects',
+  carMode: false,
   offlineQuality: 'smaller',
   startStop: startStopOf({}),
   playerSwipes: { ...SWIPES_DEFAULT },
@@ -715,6 +720,7 @@ function parse(kept: string | null): Prefs {
       if (saved.tapeDeck === 'off' || saved.tapeDeck === 'effects' || saved.tapeDeck === 'always') p.tapeDeck = saved.tapeDeck;
       // Its first form, a switch: on was during effects.
       else if (typeof saved.tapeDeck === 'boolean') p.tapeDeck = saved.tapeDeck ? 'effects' : 'off';
+      if (typeof saved.carMode === 'boolean') p.carMode = saved.carMode;
       if (saved.offlineQuality === 'smaller' || saved.offlineQuality === 'original') p.offlineQuality = saved.offlineQuality;
       if (saved.playerSwipes && typeof saved.playerSwipes === 'object') {
         const w = saved.playerSwipes;
