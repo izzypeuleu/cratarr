@@ -28,7 +28,7 @@ import { announce, announceTold, announcing } from './announcer.svelte';
 /** A name without the numbers a free name was given, the first free one after it, a name without the account suffixes a
  *  page added, and what the server takes of one, and this user's own in place of another user's player's name:
  *  lib/playerName, kept apart so it can be tried without a browser. */
-import { fitsName, freeName, ownName, rootName, unnumbered } from './playerName';
+import { fitsName, freeFitting, ownName, rootName, unnumbered } from './playerName';
 import { errorDetail } from './said';
 
 /** Every so often a report, even with nothing changed: the position, and that the page is still there. */
@@ -100,18 +100,22 @@ function setTabName(name: string) {
 /** A name no other player has (a second Chrome on Android is "Chrome on Android 2"), kept from then on; in the desktop
  *  app the computer's name as it is. */
 function nameToUse(): string {
-  // A stored name grown by a page from before freeName counted from the root ("Safari on iOS 2 2 2 2 2 2 2", the owner's
-  // iPhone, 2026-10-26): its numbers off, then the first free one again.
-  if (/( \d+){2,}$/.test(prefs.browserName)) prefs.browserName = freeName(unnumbered(prefs.browserName), playOn.players);
+  // Every answer here is a name this page then connects with, so it is the fitting one (freeFitting): freeName hands its
+  // base back while nothing has taken it, uncut, and a name past 64 is refused on every connect - an EventSource says
+  // nothing of why, so the page tries again for ever.
+  // A stored name grown by a page from before a free name counted from its root ("Safari on iOS 2 2 2 2 2 2 2", the owner's
+  // iPhone, 2026-10-26): its numbers off, then the first free one again. Its base can itself be past the cap.
+  if (/( \d+){2,}$/.test(prefs.browserName)) prefs.browserName = freeFitting(unnumbered(prefs.browserName), playOn.players);
   // A stored name past what the server takes (the owner's Safari on iOS, 2026-12-22: 45 characters and growing, an
   // account added every time another one took the device): past 64 every connect is refused - 148 in one evening - and
   // an EventSource says nothing of why, so the page tries again for ever, its commands failing with "is not connected".
   // Nothing else would ever shrink it: only another account switch changes the name, and that adds to it. Its account
-  // suffixes and numbers off, then the first free one again.
-  if (!fitsName(prefs.browserName)) prefs.browserName = freeName(rootName(prefs.browserName), playOn.players);
+  // suffixes and numbers off, then the first free one that fits: the root of a custom name is still the custom name, so
+  // only cutting it makes room for the number it is given.
+  if (!fitsName(prefs.browserName)) prefs.browserName = freeFitting(rootName(prefs.browserName), playOn.players);
   // The desktop app is the computer's own player: a player of this account by its name is taken over, not numbered past
   // (the owner, 2026-10-29: the app replaces the laptop's browser player, its name kept for Home Assistant's rules).
-  if (!prefs.browserName) prefs.browserName = desktop?.name ? desktop.name : freeName(defaultBrowserName(), playOn.players);
+  if (!prefs.browserName) prefs.browserName = desktop?.name ? desktop.name : freeFitting(defaultBrowserName(), playOn.players);
   const t = tabName.value;
   return t && t.base === prefs.browserName ? t.name : prefs.browserName;
 }
@@ -387,8 +391,10 @@ function connect() {
       // ("Chrome on Android (anna)"), at once.
       getPlayers().then(async (list) => {
         const players = list?.players ?? [];
+        // Its name held: the next free one after the browser's, which the server takes (freeFitting: a 63- or
+        // 64-character name numbered would come back at 65, and this tab would never connect).
         if (source === es && name && players.some((p) => p.name === name && p.online))
-          setTabName(freeName(prefs.browserName, players.filter((p) => p.online)));
+          setTabName(freeFitting(prefs.browserName, players.filter((p) => p.online)));
         else if (source === es && name && (await anotherUsers(name))) prefs.browserName = ownName(name, me.name, list?.players ?? []);
         else later();
       }, later);

@@ -3,8 +3,19 @@
 // took the device, and every connect past 64 refused, an EventSource saying nothing of why).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
-const { NAME_MOST, fitsName, freeName, ownName, rootName } = await import('../src/lib/playerName.ts');
+const { NAME_MOST, fitsName, freeFitting, freeName, ownName, rootName } = await import('../src/lib/playerName.ts');
+
+const read = (f: string) => readFileSync(new URL(`../src/lib/${f}`, import.meta.url), 'utf8');
+/** One function as the page writes it, from `function <name>(` to the line that closes it (the page's own are at column 0).
+ *  The page itself cannot be imported here - its runes need Vite's compiler and a browser - so what it calls is read as it
+ *  is written, as tests/typed-contract.test.ts reads its types. */
+const fn = (src: string, name: string) => {
+  const at = src.indexOf(`function ${name}(`);
+  assert.ok(at >= 0, `${name} is in the page's module`);
+  return src.slice(at, src.indexOf('\n}', at));
+};
 
 test('a name that grew to the limit is not grown past it', () => {
   const grown = ownName('Chrome on Mac (ilse) (Ismael) (ilse) (Ismael) (ilse) (Ismael)', 'ilse', []);
@@ -63,3 +74,40 @@ test('a name at the cap is never answered with itself', () => {
     assert.notEqual(name, refused, `${n}: the answer is the refused name`);
   }
 });
+
+test('a stored name past the cap is cut on the way out, not healed by a refused connect', () => {
+  const stored = custom(70);
+  // The rule nameToUse's stored-name path is: the device's own name, the first free one that fits.
+  const answered = freeFitting(rootName(stored), []);
+  assert.ok(fitsName(answered), `${answered} is ${[...answered].length} characters`);
+  // And it is that rule the page calls there: freeName answered this stored name at 70, uncut, and the page connected
+  // with it and was refused on every try, an EventSource saying nothing of why.
+  const nameToUse = fn(read('playOnTarget.svelte.ts'), 'nameToUse');
+  assert.match(nameToUse, /freeFitting\(rootName\(prefs\.browserName\), playOn\.players\)/);
+  assert.doesNotMatch(nameToUse, /freeName\(/, 'a stored name is never handed to the page as it is stored');
+});
+
+test('a second tab numbered off a 63-character name is given a name that fits', () => {
+  const browser = custom(63);
+  assert.ok(fitsName(browser), 'the server takes the browser name itself; it is the number that would not fit');
+  const answered = freeFitting(browser, [{ name: browser }]);
+  assert.ok(fitsName(answered), `${answered} is ${[...answered].length} characters`);
+  assert.notEqual(answered, browser, 'the tab would ask for the name it cannot be');
+  assert.ok(answered.startsWith('Edge on Windows'), 'rooted at the device it is about, not grown by a suffix');
+  assert.equal([...freeName(browser, [{ name: browser }])].length, NAME_MOST + 1, 'freeName, which the tab site used, numbers it past the cap');
+  // The page's own site: a tab takes its name out of the same fitting rule.
+  const page = read('playOnTarget.svelte.ts');
+  assert.match(page, /setTabName\(freeFitting\(prefs\.browserName, players\.filter\(\(p\) => p\.online\)\)\)/);
+  assert.doesNotMatch(page, /setTabName\(freeName\(/, 'a second tab is never numbered past what the server takes');
+});
+
+test('a base with no name left in it is answered with a number, not a suffix of nothing', () => {
+  for (const base of ['', '   ', '\t\n ']) {
+    const answered = freeFitting(base, []);
+    assert.ok(fitsName(answered), `${JSON.stringify(base)}: ${JSON.stringify(answered)} is not a name the server takes`);
+    assert.ok(!/^\s/.test(answered), `${JSON.stringify(base)}: ${JSON.stringify(answered)} is a suffix of nothing`);
+  }
+  assert.equal(freeFitting('', []), '1', 'a number alone: a name the server takes, and no word invented for it');
+  assert.equal(freeFitting('   ', [{ name: '1' }, { name: '2' }]), '3', 'counted on from the numbers that are taken');
+});
+

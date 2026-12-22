@@ -43,14 +43,21 @@ export function cutName(name: string, most: number): string {
 
 /** The first of `base`, "`base` 2", … that none of `players` has and that the server takes: `base` cut as far as the
  *  number it is given needs, so its answer always fits (a name past the cap is refused on every connect, and an
- *  EventSource says nothing of why). */
+ *  EventSource says nothing of why). Where nothing of `base` is left to cut - it is blank, or numbers only - there is no
+ *  name to number, so the answer is the number alone ("1", "2", …): a name the server takes, which invents no word and
+ *  is never a suffix of nothing (" 2"). */
 export function freeFitting(base: string, players: { name: string }[]): string {
   const taken = new Set(players.map((p) => p.name));
-  const root = unnumbered(base);
+  const root = cutName(unnumbered(base), NAME_MOST);
+  if (root === '') {
+    let n = 1;
+    while (taken.has(`${n}`)) n++;
+    return `${n}`;
+  }
   for (let n = 1; ; n++) {
     const suffix = n === 1 ? '' : ` ${n}`;
     const name = cutName(root, NAME_MOST - [...suffix].length) + suffix;
-    if (name.trim() !== '' && !taken.has(name)) return name;
+    if (!taken.has(name)) return name;
   }
 }
 
