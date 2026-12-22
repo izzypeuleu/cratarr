@@ -25,9 +25,10 @@ import { setOwnSleep, sleep } from './sleep.svelte';
 import { oneInFlight } from './oneInFlight';
 import { reportEntry } from './reportQueue';
 import { announce, announceTold, announcing } from './announcer.svelte';
-/** A name without the numbers a free name was given, and the first free one after it, and this user's own in place of
- *  another user's player's name: lib/playerName, kept apart so it can be tried without a browser. */
-import { freeName, ownName, unnumbered } from './playerName';
+/** A name without the numbers a free name was given, the first free one after it, a name without the account suffixes a
+ *  page added, and what the server takes of one, and this user's own in place of another user's player's name:
+ *  lib/playerName, kept apart so it can be tried without a browser. */
+import { fitsName, freeName, ownName, rootName, unnumbered } from './playerName';
 import { errorDetail } from './said';
 
 /** Every so often a report, even with nothing changed: the position, and that the page is still there. */
@@ -102,6 +103,12 @@ function nameToUse(): string {
   // A stored name grown by a page from before freeName counted from the root ("Safari on iOS 2 2 2 2 2 2 2", the owner's
   // iPhone, 2026-10-26): its numbers off, then the first free one again.
   if (/( \d+){2,}$/.test(prefs.browserName)) prefs.browserName = freeName(unnumbered(prefs.browserName), playOn.players);
+  // A stored name past what the server takes (the owner's Safari on iOS, 2026-12-22: 45 characters and growing, an
+  // account added every time another one took the device): past 64 every connect is refused - 148 in one evening - and
+  // an EventSource says nothing of why, so the page tries again for ever, its commands failing with "is not connected".
+  // Nothing else would ever shrink it: only another account switch changes the name, and that adds to it. Its account
+  // suffixes and numbers off, then the first free one again.
+  if (!fitsName(prefs.browserName)) prefs.browserName = freeName(rootName(prefs.browserName), playOn.players);
   // The desktop app is the computer's own player: a player of this account by its name is taken over, not numbered past
   // (the owner, 2026-10-29: the app replaces the laptop's browser player, its name kept for Home Assistant's rules).
   if (!prefs.browserName) prefs.browserName = desktop?.name ? desktop.name : freeName(defaultBrowserName(), playOn.players);

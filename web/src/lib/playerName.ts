@@ -36,8 +36,14 @@ export function fitsName(name: string): boolean {
 
 /** In place of another user's player's name (the server refuses it with 409 and says so): this user's own added
  *  ("Chrome on Android (anna)"), else the next number. `account` is this user's name (lib/me), null while it is not
- *  known. `players` is what the rule after this one asks — a name that no longer fits is made free from its root — and
- *  is unused here, where the extraction changes nothing. */
+ *  known; `players` are Cratarr's players, so a name made free is one none of them has.
+ *
+ *  A name is not grown past what the server takes (the owner's Safari on iOS, 2026-12-22: 'Safari on iOS' 13
+ *  characters, then 20, 29, 36 and 45 as two accounts took the device, each switch adding " (account)" for good; past
+ *  64 every connect is refused - 148 of them in one evening, and every command sent to the page failed with "is not
+ *  connected" - and an EventSource says nothing of why, so the page tried again for ever). Where adding this account's
+ *  name would not fit, the name goes back to the device it is about and the first free one after it. */
 export function ownName(n: string, account: string | null, players: { name: string }[]): string {
-  return account && !n.endsWith(` (${account})`) ? `${n} (${account})` : freeName(n, [{ name: n }]);
+  const own = account && !n.endsWith(` (${account})`) ? `${n} (${account})` : freeName(n, [{ name: n }]);
+  return fitsName(own) ? own : freeName(rootName(n), players);
 }
