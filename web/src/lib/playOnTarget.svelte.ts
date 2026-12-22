@@ -25,6 +25,9 @@ import { setOwnSleep, sleep } from './sleep.svelte';
 import { oneInFlight } from './oneInFlight';
 import { reportEntry } from './reportQueue';
 import { announce, announceTold, announcing } from './announcer.svelte';
+/** A name without the numbers a free name was given, and the first free one after it, and this user's own in place of
+ *  another user's player's name: lib/playerName, kept apart so it can be tried without a browser. */
+import { freeName, ownName, unnumbered } from './playerName';
 import { errorDetail } from './said';
 
 /** Every so often a report, even with nothing changed: the position, and that the page is still there. */
@@ -51,19 +54,6 @@ export function defaultBrowserName(): string {
   return os ? `${browser} on ${os}` : browser;
 }
 
-/** A name without the numbers a free name was given ("Edge on Windows 3 2 2" is "Edge on Windows"). */
-const unnumbered = (name: string) => name.replace(/( \d+)+$/, '') || name;
-
-/** The first of `base`, "`base` 2", … that none of `players` has; counted from the name without its numbers, so a
- *  name renumbered again never grows ("… 3 2 2", the owner's player list, 2026-10-24). */
-function freeName(base: string, players: { name: string }[]): string {
-  const taken = new Set(players.map((p) => p.name));
-  const root = unnumbered(base);
-  let name = base;
-  for (let n = 2; taken.has(name); n++) name = `${root} ${n}`;
-  return name;
-}
-
 /** Whether a player name is another user's (the server refuses it with 409 and says so). The connect is asked again
  *  only for its answer's head: one that would connect is let go at once. */
 async function anotherUsers(n: string): Promise<boolean> {
@@ -79,11 +69,6 @@ async function anotherUsers(n: string): Promise<boolean> {
   } finally {
     ctl.abort();
   }
-}
-
-/** In place of another user's player's name: this user's own added, else the next number. */
-function ownName(n: string): string {
-  return me.name && !n.endsWith(` (${me.name})`) ? `${n} (${me.name})` : freeName(n, [{ name: n }]);
 }
 
 /** This tab's own name while another tab of this browser holds the browser's ("PC 2"), for as long as the tab
@@ -397,7 +382,7 @@ function connect() {
         const players = list?.players ?? [];
         if (source === es && name && players.some((p) => p.name === name && p.online))
           setTabName(freeName(prefs.browserName, players.filter((p) => p.online)));
-        else if (source === es && name && (await anotherUsers(name))) prefs.browserName = ownName(name);
+        else if (source === es && name && (await anotherUsers(name))) prefs.browserName = ownName(name, me.name, list?.players ?? []);
         else later();
       }, later);
     }
