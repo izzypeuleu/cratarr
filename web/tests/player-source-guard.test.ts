@@ -183,6 +183,43 @@ test('a source taken away is the policy module\'s to answer, asked with what the
   assert.ok(track.indexOf("how === 'reopen'") > asked, 'the answer is asked after the stream was already opened again');
 });
 
+/** The last place `needle` is written before `at`, inside the block `b`; -1 where it is written not at all. */
+const written = (b: Block, at: number, needle: string) => {
+  const found = code.slice(b.start, at).lastIndexOf(needle);
+  return found < 0 ? -1 : b.start + found;
+};
+
+test('the readiness read that guards an end of stream is taken after the last await in front of it', () => {
+  // A source can be taken away while the page waits for its buffer (lib/sourceRetry): a readiness read from before that
+  // wait says nothing of the source the end of stream would be written into, and a stream that keeps failing there is
+  // taken for a track that failed - or counted as a source gone at the allowance it never earned back.
+  for (const at of sites('.endOfStream(')) {
+    const fn = enclosing(at);
+    assert.ok(fn, `an end of stream is outside every function: ${where(at)}`);
+    const read = written(fn, at, 'readyState');
+    assert.ok(read >= 0, `the stream is ended without asking whether it is open: ${where(at)}`);
+    const waited = written(fn, at, 'await');
+    assert.ok(
+      read > waited,
+      `the stream is ended on a readiness read taken before the last await in front of it: ${where(at)}`,
+    );
+  }
+});
+
+test('the allowance is given back only after the steps that can throw: the length read and the end of stream', () => {
+  const track = text(named('appendTrack'));
+  const cleared = track.indexOf('sourceTries = 0');
+  assert.ok(cleared >= 0, 'appendTrack never clears sourceTries: a whole track in would not start the allowance afresh');
+  assert.equal(track.split('sourceTries = 0').length - 1, 1, 'the allowance is cleared in more than one place');
+  // Both are the last steps of a whole track, and both throw on a source the browser has taken away. Cleared before
+  // them, a stream that keeps failing there has the allowance wiped by a track that never landed.
+  for (const step of ['sb.buffered', '.endOfStream(']) {
+    const at = track.indexOf(step);
+    assert.ok(at >= 0, `${step} is not in appendTrack: the steps the allowance waits for have moved`);
+    assert.ok(cleared > at, `the allowance is given back before ${step}: a failure there would wipe it`);
+  }
+});
+
 test('a source taken away is opened again at the place the queue has got to, not at the track\'s top', () => {
   const track = text(named('appendTrack'));
   const branch = track.slice(track.indexOf("how === 'reopen'"));
