@@ -341,6 +341,14 @@ pub fn locate(cat: &cratarr_store::catalogue::Catalogue, who: &Listener, source:
     let (folder, rel) = who.place(cat, source, item)?;
     let duration_ms = cat.duration_of(FolderKey::of_row(folder), &rel);
     let path = cat.folders().get(FolderKey::of_row(folder))?.join(rel);
+    // A row the catalogue still names whose file Cratarr itself moved away (an Incoming copy set aside, an album's folder
+    // moved): there is nothing to stream, and handing the path on let the opener's own words reach the page as the
+    // answer's reason — `opening …/02 - Murder Goons.flac: No such file or directory (os error 2)` in a toast (the
+    // owner's iPhone, 2026-12-22: four in four hours, for two albums). None makes every caller answer the sentence it
+    // already has.
+    if !path.is_file() {
+        return None;
+    }
     let kind = match path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
         Some("flac") => Some(Kind::Flac),
         Some("mp3") => Some(Kind::Mp3),
@@ -361,7 +369,10 @@ pub fn locate_through(cat: &cratarr_store::catalogue::Catalogue, who: &Listener,
         .map_while(|(track, files)| {
             let (folder, rel) = who.among(cratarr_domain::ids::TrackId::from_raw(track), files.iter().map(|(f, r, _)| (*f, r.clone())).collect())?;
             let duration_ms = files.iter().find(|(f, r, _)| *f == folder && *r == rel).and_then(|(_, _, d)| *d);
-            Some((folders.get(FolderKey::of_row(folder))?.join(rel), duration_ms))
+            let path = folders.get(FolderKey::of_row(folder))?.join(rel);
+            // A file Cratarr moved away since the catalogue read it is no track to run on into: the wind ends here, as it
+            // does at a track Cratarr keeps no file of, rather than handing the opener a path the disk no longer holds.
+            path.is_file().then_some((path, duration_ms))
         })
         .collect()
 }
