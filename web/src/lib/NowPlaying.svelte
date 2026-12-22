@@ -471,6 +471,18 @@
   const WAVE_CYCLE = ['file', 'difference', 'output'] as const;
 </script>
 
+{#snippet playFill()}
+  {#key `${ramp}:${ramping.at}`}<span
+      class="fillbg"
+      class:drain={ramp === 'out'}
+      class:fillup={ramp === 'in'}
+      class:empty={ramp === null && armed && paused()}
+      style:--pre={ramp === 'in' ? 1 - ramping.ms / Math.max(1, ramping.full) : armed && paused() ? pre : 0}
+      style:--from={ramp === 'out' ? Math.min(1, ramping.ms / Math.max(1, ramping.full)) : 1}
+      style:animation-duration={ramp ? `${ramping.ms}ms` : null}
+    ></span>{/key}
+{/snippet}
+
 <div class="player" class:in-sidebar={place === 'side'} style:--art-accent={art.accent ?? 'var(--accent)'}>
   <!-- The blurred cover: a new one fades in over the old one in a second (Finamp's background), the old one staying
        until it is covered. Unless the user said not (Settings › Appearance › Cover colours): the page's own ground. -->
@@ -493,55 +505,70 @@
     class:car-now={prefs.carMode}
   >
     {#if prefs.carMode}
-      <!-- Car mode (lib/prefs carMode; the owner, 2026-12-22): a glance's worth - the cover small, the track's name and
-           artist large, three big controls, the progress, and what comes next. The same buttons, calling the same
-           functions as the player's own; the close button leaves as it does. -->
+      <!-- Car mode (lib/prefs carMode): the player's own composition, reduced to a glance and three large controls.
+           Same framed cover (.album), same .controls / .sp rhythm, same .progress (SeekWave) and .transport
+           (.main with its ring and .fillbg ramp), plus one line of what comes next at the foot. -->
       <button class="corner left" aria-label={place === 'side' ? 'Fold the player' : 'Close the player'} onclick={close}><Icon name="collapse" size={26} /></button>
-      <div class="car">
-        <div class="car-track">
-          {#if np}<div class="car-cover"><Cover {src} lazy={false} whole onfail={coverFailed} /></div>{/if}
-          <div class="car-words">
-            {#if np}
-              <div class="title"><span>{np.name}</span></div>
-              {#if np.artist}<div class="car-artist">{np.artist}</div>{/if}
-            {:else if port().holdsQueue || live.view}
-              <!-- Another player's: said once its state was read, not before the first poll. -->
-              <div class="title idle"><span>Nothing is playing</span></div>
+      {#if np}
+        <div class="album">
+          <div class="car-cover">
+            {#if src || !coverSrc() || coverLate()}
+              {#key src}<Cover {src} lazy={false} whole onfail={coverFailed} />{/key}
             {/if}
+            <CoverWait waiting={coverComing()} size={48} />
           </div>
         </div>
-        {#if np}
-          {#if np.progress}
-            <div
-              class="progress"
-              class:paused={np.progress.paused}
-              class:estimated={np.progress.estimated}
-              title={np.progress.estimated
-                ? 'Estimated: no player reports this track, so this counts from when it started'
-                : np.progress.paused
-                  ? 'Paused'
-                  : undefined}
-            >
-              <span class="t">{np.progress.estimated ? '≈' : ''}{clockText(pos)}</span>
-              <SeekWave {seek} bins={wave} loading={np ? waveLoading(np.source, np.id) : null} {dur} {canSeek} paused={waveStill(np.progress)} estimated={np.progress.estimated} room={head} track={playingKey(playing())} />
-              <span class="t">{dur ? clockText(dur) : '–:––'}</span>
-            </div>
+      {/if}
+      <div class="controls">
+        <i class="sp a"></i>
+        <div class="track">
+          {#if np}
+            <div class="title"><span>{np.name}</span></div>
+            {#if np.artist}<div class="sub"><span class="car-artist">{np.artist}</span></div>{/if}
+          {:else if port().holdsQueue || live.view}
+            <!-- Another player's: said once its state was read, not before the first poll. -->
+            <div class="title idle"><span>Nothing is playing</span></div>
           {/if}
-          <div class="transport" role="group" aria-label="Player controls">
-            <button aria-label="Previous track" onclick={() => send('previous')}><Icon name="previous" size={40} /></button>
-            <button class="main" aria-label={shownPaused() ? 'Play' : 'Pause'} aria-disabled={rampInert()} onclick={playPause}><Icon name={shownPaused() ? 'play' : 'pause'} size={48} /></button>
-            <button aria-label="Next track" disabled={!hasNext()} onclick={() => send('next')}><Icon name="next" size={40} /></button>
+        </div>
+        {#if np}
+          <i class="sp b"></i>
+          <div class="area bare">
+            {#if np.progress}
+              <div
+                class="progress"
+                class:paused={np.progress.paused}
+                class:estimated={np.progress.estimated}
+                title={np.progress.estimated
+                  ? 'Estimated: no player reports this track, so this counts from when it started'
+                  : np.progress.paused
+                    ? 'Paused'
+                    : undefined}
+              >
+                <span class="t">{np.progress.estimated ? '≈' : ''}{clockText(pos)}</span>
+                <SeekWave {seek} bins={wave} loading={np ? waveLoading(np.source, np.id) : null} {dur} {canSeek} paused={waveStill(np.progress)} estimated={np.progress.estimated} room={head} track={playingKey(playing())} />
+                <span class="t">{dur ? clockText(dur) : '–:––'}</span>
+              </div>
+            {/if}
+            <div class="transport" role="group" aria-label="Player controls">
+              <button aria-label="Previous track" onclick={() => send('previous')}><Icon name="previous" size={38} /></button>
+              <button class="main" aria-label={shownPaused() ? 'Play' : 'Pause'} aria-disabled={rampInert()} onclick={playPause}
+                >{@render playFill()}<Icon name={shownPaused() ? 'play' : 'pause'} size={46} /></button
+              >
+              <button aria-label="Next track" disabled={!hasNext()} onclick={() => send('next')}><Icon name="next" size={38} /></button>
+            </div>
           </div>
+          <i class="sp c"></i>
           <div class="car-next">
             <span class="car-next-label">Next</span>
             {#if np.upcoming[0]}
               <span class="car-next-name">{np.upcoming[0].name}</span>
-              {#if np.upcoming[0].artist}<span class="car-next-artist">{np.upcoming[0].artist}</span>{/if}
+              {#if np.upcoming[0].artist}<span class="dot" aria-hidden="true">·</span><span class="car-next-artist">{np.upcoming[0].artist}</span>{/if}
             {:else}
-              <span class="car-next-name">Nothing comes next.</span>
+              <span class="car-next-name empty">Nothing comes next.</span>
             {/if}
           </div>
         {/if}
+        <i class="sp d"></i>
       </div>
     {:else}
     <button class="corner left" aria-label={place === 'side' ? 'Fold the player' : 'Close the player'} onclick={close}><Icon name="collapse" size={26} /></button>
@@ -681,15 +708,7 @@
                  from the top over the ramp; paused with Start and stop on it stays empty (a start winds up); winding up it
                  fills from the bottom over the ramp, the way it went. -->
             <button class="main" aria-label={shownPaused() ? 'Play' : 'Pause'} aria-disabled={rampInert()} onclick={playPause} use:longpress={() => (startStopOpen = true)}
-              >{#key `${ramp}:${ramping.at}`}<span
-                  class="fillbg"
-                  class:drain={ramp === 'out'}
-                  class:fillup={ramp === 'in'}
-                  class:empty={ramp === null && armed && paused()}
-                  style:--pre={ramp === 'in' ? 1 - ramping.ms / Math.max(1, ramping.full) : armed && paused() ? pre : 0}
-                  style:--from={ramp === 'out' ? Math.min(1, ramping.ms / Math.max(1, ramping.full)) : 1}
-                  style:animation-duration={ramp ? `${ramping.ms}ms` : null}
-                ></span>{/key}<Icon
+              >{@render playFill()}<Icon
                 name={shownPaused() ? 'play' : 'pause'}
                 size={32}
               /></button
@@ -1006,7 +1025,8 @@
   }
 
   /* The cover (lib/Cover), as Finamp's: radius 8, a soft shadow under it. */
-  .cover-btn {
+  .cover-btn,
+  .car-cover {
     border-radius: 8px;
     box-shadow: 0 4px 24px rgb(0 0 0 / 0.3);
   }
@@ -1589,103 +1609,136 @@
     text-align: center;
   }
 
-  /* Car mode (lib/prefs carMode; the owner, 2026-12-22): what a glance takes in. The cover small, the words large, the
-     three controls big targets (88 px and over), the progress and the next track on one line each. Its own, so the
-     layout's drops never reach it (`header.car-now`, which the measuring leaves alone). */
-  .car {
-    box-sizing: border-box;
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    justify-content: center;
-    gap: 22px;
-    width: 100%;
-    max-width: 640px;
-    padding: 8px 16px 0;
+  /* Car mode (lib/prefs carMode): the player's own portrait composition and rhythm, scaled for a glance and three
+     large controls one can hit without looking. */
+  .player:has(> header.car-now) {
+    container-type: size;
   }
 
-  .car-track {
-    display: flex;
-    align-items: center;
-    gap: 18px;
-    min-width: 0;
+  header.car-now {
+    padding: 53px 0 max(16px, env(safe-area-inset-bottom));
+  }
+
+  header.car-now .album {
+    margin-top: clamp(4px, 2cqh, 24px);
   }
 
   .car-cover {
-    flex: none;
-    width: 96px;
-    height: 96px;
+    position: relative;
+    width: clamp(112px, min(62cqw, 29cqh), 256px);
+    height: clamp(112px, min(62cqw, 29cqh), 256px);
     overflow: hidden;
-    border-radius: 8px;
-    box-shadow: 0 4px 24px rgb(0 0 0 / 0.3);
   }
 
-  .car-words {
-    display: grid;
-    flex: 1;
-    gap: 4px;
-    min-width: 0;
+  header.car-now .controls {
+    flex: 1 1 0;
+    min-height: 0;
+    width: 100%;
+    max-width: 560px;
+    padding: 0 clamp(14px, 4.5cqw, 28px);
+  }
+
+  header.car-now:has(.area) .sp.a {
+    flex: 0.65 1 0;
+    min-height: 10px;
+    max-height: 28px;
+  }
+
+  header.car-now:has(.area) .sp.d {
+    flex: 0.35 1 0;
+    min-height: 4px;
+    max-height: 20px;
   }
 
   header.car-now .title {
-    justify-content: flex-start;
-    height: auto;
-    font-size: 2rem;
-    line-height: 1.15;
-    text-align: left;
+    height: 2.36em;
+    font-size: clamp(1.45rem, 5.2cqw, 2rem);
+    font-weight: 700;
+    line-height: 1.18;
+  }
+
+  header.car-now .sub {
+    margin-top: 6px;
+    font-size: clamp(0.98rem, 3.2cqw, 1.15rem);
   }
 
   .car-artist {
     overflow: hidden;
-    color: var(--muted);
-    font-size: 1.15rem;
+    color: color-mix(in srgb, var(--text) 74%, transparent);
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
+  header.car-now .area.bare {
+    gap: clamp(18px, 3cqh, 28px);
+  }
+
   header.car-now .progress {
-    display: flex;
-    font-size: 0.95rem;
+    font-size: 0.92rem;
   }
 
   header.car-now .transport {
-    gap: 16px;
+    gap: clamp(12px, 4.2cqw, 24px);
     justify-content: center;
   }
 
   header.car-now .transport button {
-    flex: 1 1 0;
-    width: auto;
-    max-width: 112px;
-    height: 96px;
-    min-height: 88px;
-    border: 1px solid var(--border);
-    border-radius: 999px;
+    width: clamp(68px, 23cqw, 96px);
+    height: clamp(68px, 23cqw, 96px);
+    background: color-mix(in srgb, var(--text) 9%, transparent);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 12%, transparent);
+    transition:
+      background 120ms ease-out,
+      transform 120ms ease-out;
   }
 
-  /* Play and pause: the accent's own, as a primary button (the settings' `.primary`), larger than the two beside it. */
+  @media (prefers-reduced-motion: reduce) {
+    header.car-now .transport button {
+      transition: none;
+    }
+  }
+
+  header.car-now .transport button:not(:disabled):active {
+    background: color-mix(in srgb, var(--text) 16%, transparent);
+    transform: scale(0.96);
+  }
+
+  /* Play and pause: the player's rounded square (a quarter of its size as radius), ringed and tinted in the cover's
+     accent (--art-accent), with its ramp fill (.fillbg) inside. */
   header.car-now .transport button.main {
-    max-width: 128px;
-    height: 112px;
-    border: 0;
-    border-radius: 28px;
-    background: var(--accent);
-    color: var(--accent-text);
-    box-shadow: none;
+    width: clamp(84px, 28cqw, 114px);
+    height: clamp(84px, 28cqw, 114px);
+    border-radius: clamp(21px, 7cqw, 28px);
+    background: transparent;
+    color: var(--text);
+    box-shadow: 0 0 0 2px var(--art-accent);
+  }
+
+  header.car-now .transport button.main .fillbg {
+    background: color-mix(in srgb, var(--art-accent) 24%, transparent);
+  }
+
+  header.car-now .transport button.main:not(:disabled):active {
+    background: transparent;
+  }
+
+  header.car-now .transport button.main:not(:disabled):active .fillbg {
+    background: color-mix(in srgb, var(--art-accent) 34%, transparent);
   }
 
   header.car-now .transport button:disabled {
-    opacity: 0.4;
+    opacity: 0.35;
     cursor: default;
   }
 
-  /* What comes next, as the queue says it (lib/QueueSheet: "Nothing comes next."), on one line cut short. */
+  /* What comes next, as the queue says it (lib/QueueSheet: "Nothing comes next."), calm at the foot of the controls. */
   .car-next {
     display: flex;
     align-items: baseline;
-    gap: 10px;
+    justify-content: center;
+    gap: 6px;
     min-width: 0;
-    font-size: 0.95rem;
+    font-size: 0.92rem;
   }
 
   .car-next > span {
@@ -1694,18 +1747,82 @@
     white-space: nowrap;
   }
 
+  .car-next .dot,
+  .car-next .car-next-label,
+  .car-next .car-next-artist,
+  .car-next .car-next-name.empty {
+    color: var(--muted);
+  }
+
+  .car-next .dot,
   .car-next .car-next-label {
     flex: none;
-    color: var(--muted);
   }
 
   .car-next .car-next-name {
     flex: 0 1 auto;
+    color: color-mix(in srgb, var(--text) 86%, transparent);
+    font-weight: 500;
   }
 
   .car-next .car-next-artist {
     flex: 0 1 auto;
-    color: var(--muted);
+  }
+
+  /* Sideways phone mount or short wide window: cover beside controls, as the normal player's landscape. */
+  @container (min-width: 560px) and (max-height: 540px) {
+    header.car-now {
+      flex-direction: row;
+      gap: clamp(20px, 4cqw, 40px);
+      padding: 48px clamp(20px, 4cqw, 40px) max(16px, env(safe-area-inset-bottom));
+    }
+
+    header.car-now .album {
+      margin-top: 0;
+      margin-left: auto;
+    }
+
+    header.car-now .car-cover {
+      width: clamp(128px, min(34cqw, 64cqh), 240px);
+      height: clamp(128px, min(34cqw, 64cqh), 240px);
+    }
+
+    header.car-now .controls {
+      flex: 1 1 0;
+      width: auto;
+      max-width: 520px;
+      height: 100%;
+      margin-right: auto;
+      padding: 0;
+    }
+
+    header.car-now:has(.area) .sp.a,
+    header.car-now:has(.area) .sp.d {
+      flex: 1 1 0;
+      min-height: 4px;
+      max-height: none;
+    }
+
+    header.car-now .title {
+      height: auto;
+      max-height: 2.36em;
+      font-size: clamp(1.3rem, 3.2cqw, 1.8rem);
+    }
+
+    header.car-now .area.bare {
+      gap: clamp(12px, 3cqh, 22px);
+    }
+
+    header.car-now .transport button {
+      width: clamp(64px, 19cqh, 88px);
+      height: clamp(64px, 19cqh, 88px);
+    }
+
+    header.car-now .transport button.main {
+      width: clamp(76px, 23cqh, 104px);
+      height: clamp(76px, 23cqh, 104px);
+      border-radius: clamp(19px, 5.75cqh, 26px);
+    }
   }
 
 </style>

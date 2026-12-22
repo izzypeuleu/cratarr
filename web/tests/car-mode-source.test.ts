@@ -50,6 +50,9 @@ test('the player branches on Car mode exactly once, and that branch has previous
   const car = player.slice(from, other);
   for (const kept of ["send('previous')", 'playPause', "send('next')", 'aria-label="Previous track"', 'aria-label="Next track"'])
     assert.ok(car.includes(kept), `${kept} is in the car layout`);
+  for (const frame of ['<div class="album">', '<div class="controls">', '<CoverWait', '<SeekWave', '{@render playFill()}'])
+    assert.ok(car.includes(frame), `${frame} keeps the player's own composition and ramp fill in Car mode`);
+  assert.match(player, /\{#snippet playFill\(\)\}[\s\S]*class="fillbg"/, "playFill carries the player's ramp fill");
   assert.match(car, /<div class="car-next">[\s\S]*Nothing comes next\./, "what comes next, in the queue's own words");
   for (const dropped of ['shuffle', 'repeat', 'sleep', 'visuals'])
     assert.ok(!car.includes(dropped), `${dropped} does not show in the car layout`);
