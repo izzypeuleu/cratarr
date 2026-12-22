@@ -66,6 +66,20 @@ exception changes this file first. Agreed with the owner on 2026-10-12.
     apply (the players: the crate the queue came from, its own tracks; a crate's rows: that crate; none in the Queue
     sheet), and Exclude globally (decision 0024, amended). Track rows end in a heart before ⋮ everywhere (the panel's
     lists too): a tap its playlists, a long press the sheet. The device's own music (local mode) has no hearts.
+    **Car mode** is the one exception this player has, and is set down here first for that reason
+    (`lib/carMode.svelte.ts`, `lib/NowPlaying.svelte`): Settings → This device → Playing, a Basic row, off by
+    default, this browser's as that part's rows are. On, it shows a glance's layout instead: the cover small,
+    the track's name and artist large, and three controls only, previous, play/pause and next, with the
+    progress line and its two clocks under them, then one line of what comes next in the queue's own words.
+    The shapes stay this page's: circles either side, the play a rounded square in the accent. Close stays at
+    the left where it always is; the rest of the top bar (add to playlist, the sleep timer, the visuals), the
+    facts row, the bottom row and the player's bands do not show. While it shows, the page holds its screen
+    awake, asking again whenever it comes back (a lock is dropped when it hides): a phone that sleeps drops
+    its audio session, and in the car that reads as "nothing plays". It is a switch and not something the page
+    works out, because a browser cannot be told where its sound goes: `setSinkId` chooses an output and reads
+    none back, `enumerateDevices` lists no outputs, and `navigator.bluetooth` reaches only BLE, not the
+    speakers a phone is paired with. The Android app reports its own instead (`output: {type, name}`,
+    decision 0033), which is the counterpart that does know.
   - **Where it shows:** with room for it (a content area of 800 × 500 px or more) the full player sits beside the page
     by itself while something plays, resizable at its edge (handle in the middle), the width remembered; its chevron
     folds it to the mini-player until that is tapped. Otherwise the mini-player shows, and opens the full player
