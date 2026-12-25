@@ -74,10 +74,23 @@ targets:
     platform: iOS
     sources:
       - path: CratarrTests
-      # P3.1: the one real page→app player fixture, read from the test bundle (a host-path read from the
-      # simulator hangs; bundled, the test decodes the file as it is in the repository).
+      # P3.1/P1.5: the fixtures and the spec, read from the test bundle (a host-path read from the
+      # simulator hangs; bundled, the tests decode the files as they are in the repository). The two
+      # fixture directories are copied as folder references so the tests can list them and see which
+      # directory each file sits in — the repository files stay the single source of truth, no copies.
       - path: ../protocol/fixtures/page-to-app/player.json
         buildPhase: resources
+      - path: ../protocol/app.json
+        buildPhase: resources
+      # `type: folder` = folder reference: the directory is copied whole into the bundle so the
+      # tests can list it and see which directory each fixture sits in (individual files would be
+      # flattened into Resources and collide — player.json and app.json exist on both sides).
+      - path: ../protocol/fixtures/page-to-app
+        buildPhase: resources
+        type: folder
+      - path: ../protocol/fixtures/app-to-page
+        buildPhase: resources
+        type: folder
     dependencies:
       - target: Cratarr
     settings:
