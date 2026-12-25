@@ -46,7 +46,17 @@ public enum CookieHeader {
                 && (cookie.expiresDate.map { $0 > now } ?? true)
         }
         guard !usable.isEmpty else { return nil }
-        return usable.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+        // RFC 6265 §5.4: the longer path first, so a cookie set for `/api` is offered before one set for `/` under the
+        // same name — a server that takes the first match must get the more specific one. Equal paths keep the store's
+        // order, which is the order they were set in.
+        let ordered = usable.enumerated()
+            .sorted { a, b in
+                a.element.path.count == b.element.path.count
+                    ? a.offset < b.offset
+                    : a.element.path.count > b.element.path.count
+            }
+            .map(\.element)
+        return ordered.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
     }
 
     /// A host-only cookie (`example.test`) is that host and no other; a dotted one (`.example.test`) is any host under

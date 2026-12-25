@@ -298,6 +298,54 @@ final class CookieTests: XCTestCase {
                        "cratarr-session=\(Self.token)", "the cover request carried the page's sign-in")
     }
 
+    /// The reviewer's blocker, as a test: the sign-in is read asynchronously, so the track can change between the
+    /// question and the request. The double below makes that window deterministic — it skips the tile while it is
+    /// answering — and the claim is that the skipped track then asks the server for nothing at all: not a wasted
+    /// request, and not a stale `coverTask` for the newer track's cancel to hit.
+    func testATrackSkippedWhileTheSignInIsReadNeverAsksForItsCover() async {
+        guard let server = server() else { return }
+        defer { server.stop() }
+
+        /// Holds the tile only to change it, from inside the lookup it is answering.
+        final class SkippingCookies: CookieProviding {
+            let header: String
+            var skipOnPath: String?
+            var tile: DeviceNowPlaying?
+            init(_ header: String) { self.header = header }
+            func cookieHeader(for url: URL) async -> String? {
+                if let path = skipOnPath, url.path.contains(path), let tile {
+                    skipOnPath = nil
+                    await MainActor.run {
+                        tile.show(NowPlayingItem(title: "tr-2", artist: nil, album: nil,
+                                                 coverSource: "cratarr", coverID: "tr-2",
+                                                 durationMs: 1000, positionMs: 0, isPaused: false,
+                                                 playingKey: "cratarr/tr-2"))
+                    }
+                }
+                return header
+            }
+        }
+
+        let cookies = SkippingCookies("cratarr-session=\(Self.token)")
+        let tile = DeviceNowPlaying(base: server.baseURL,
+                                    session: URLSession(configuration: .ephemeral),
+                                    cookies: cookies)
+        cookies.tile = tile
+        cookies.skipOnPath = "tr-1"
+
+        tile.show(NowPlayingItem(title: "tr-1", artist: nil, album: nil,
+                                 coverSource: "cratarr", coverID: "tr-1",
+                                 durationMs: 1000, positionMs: 0, isPaused: false,
+                                 playingKey: "cratarr/tr-1"))
+        _ = server.waitForCookie(for: "/api/cover/cratarr/tr-2")
+        XCTAssertEqual(server.cookie(for: "/api/cover/cratarr/tr-2") ?? nil,
+                       "cratarr-session=\(Self.token)", "the track that plays asks for its picture")
+        // Long enough for the skipped track's lookup to have finished, had it gone on to ask.
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertNil(server.cookie(for: "/api/cover/cratarr/tr-1") ?? nil,
+                     "the track skipped during the lookup asked for nothing")
+    }
+
     // MARK: - the rule: which cookies a request may carry
 
     private func cookie(_ name: String, _ value: String, domain: String, path: String = "/",
@@ -329,9 +377,10 @@ final class CookieTests: XCTestCase {
         XCTAssertEqual(plain, "cratarr-session=own; cratarr-session=parent",
                        "host-only and dotted go, the other host, the expired one and the Secure one do not")
 
+        // RFC 6265 §5.4: the longer path first, so a server taking the first match gets the more specific cookie.
         let underAPI = CookieHeader.value(of: all, for: URL(string: "http://example.test/api/file/x")!)
-        XCTAssertEqual(underAPI, "cratarr-session=own; cratarr-session=parent; scope=api",
-                       "a cookie for /api is sent under /api")
+        XCTAssertEqual(underAPI, "scope=api; cratarr-session=own; cratarr-session=parent",
+                       "a cookie for /api is sent under /api, and before the ones for /")
 
         XCTAssertEqual(CookieHeader.value(of: all, for: URL(string: "http://example.test/apifile/x")!),
                        "cratarr-session=own; cratarr-session=parent",

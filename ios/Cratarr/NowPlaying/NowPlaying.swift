@@ -178,8 +178,9 @@ public final class DeviceNowPlaying: NowPlayingPublishing, @unchecked Sendable {
             .appendingPathComponent(item.coverSource)
             .appendingPathComponent(item.coverID)
         let key = item.playingKey
-        // The sign-in is read off the page's own store, which is asynchronous: the tile keeps showing what it has and
-        // the picture arrives when it arrives. Both hops below re-check that the track is still the one asked for.
+        // The sign-in is read off the page's own store, which is asynchronous, so the track can change before the
+        // request is made. That check is `startCover`'s, on the main actor, where `last` lives — one gate, and the one
+        // a test can hold to.
         Task { [weak self] in
             guard let self else { return }
             let header = await self.cookies?.cookieHeader(for: url)
@@ -188,7 +189,12 @@ public final class DeviceNowPlaying: NowPlayingPublishing, @unchecked Sendable {
     }
 
     /// One cover request, with the page's sign-in attached when there is one (P2.3).
+    ///
+    /// The track may have changed while the sign-in was being read: then this picture is for a track the app is not
+    /// playing, and asking the server for it would be a wasted request — and worse, a stale one holding `coverTask`, so
+    /// the newer track's own request would be the one a later cancel hit.
     private func startCover(url: URL, cookie: String?, key: String) {
+        guard last?.playingKey == key else { return }
         var request = URLRequest(url: url)
         if let cookie, !cookie.isEmpty { request.setValue(cookie, forHTTPHeaderField: "Cookie") }
         coverTask = session.dataTask(with: request) { [weak self] data, response, _ in
