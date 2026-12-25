@@ -34,18 +34,37 @@ struct WebShell: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    /// Prints what a load did, so a measurement is read from the device log instead of from squinting at a screen.
+    /// Reports what a load did through `NSLog`, so a measurement is read from the unified log — on a device as
+    /// well as in the simulator — instead of from squinting at a screen. P0.7 is decided by exactly this log.
     final class Coordinator: NSObject, WKNavigationDelegate {
+        /// What the *page* sees as the user agent, read back out of the web view.
+        ///
+        /// P0.9's second half asks whether the page notices it is inside the app: it looks for `CratarrApp/` in
+        /// `navigator.userAgent`. Setting that string (above) and it actually arriving are two different claims,
+        /// and this is the cheap one to check — it needs no sign-in.
+        private func reportUserAgent(_ webView: WKWebView) {
+            webView.evaluateJavaScript("navigator.userAgent") { value, error in
+                if let error {
+                    NSLog("[Cratarr spike] userAgent unreadable: %@", error.localizedDescription)
+                    return
+                }
+                NSLog("[Cratarr spike] userAgent: %@", value as? String ?? "(not a string)")
+            }
+        }
+
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            print("[Cratarr spike] loaded \(webView.url?.absoluteString ?? "?")")
+            NSLog("[Cratarr spike] loaded %@", webView.url?.absoluteString ?? "?")
+            reportUserAgent(webView)
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
-            print("[Cratarr spike] failed \(webView.url?.absoluteString ?? "?"): \(error.localizedDescription)")
+            NSLog("[Cratarr spike] failed %@: %@",
+                  webView.url?.absoluteString ?? "?", error.localizedDescription)
         }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
-            print("[Cratarr spike] could not start \(Self.attempted(webView.url)): \(error.localizedDescription)")
+            NSLog("[Cratarr spike] could not start %@: %@",
+                  Self.attempted(webView.url), error.localizedDescription)
         }
 
         /// The provisional failure carries no URL on the web view, only what was attempted.
