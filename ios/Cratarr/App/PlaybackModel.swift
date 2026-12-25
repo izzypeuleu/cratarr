@@ -71,6 +71,13 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
     private let durationMs: () -> Double?
     /// Activated exactly once, before the first play attempt; never re-activated per message.
     private var sessionActivated = false
+    /// Where the Now Playing tile's payload goes (S2). nil in a test that does not care, and in an app whose
+    /// construction has not attached one yet -- a missing tile is not a crash.
+    private(set) var nowPlaying: NowPlayingPublishing?
+    /// The session event rules, and the bit of memory they need (`pausedForInterruption`).
+    private var sessionPolicy = AudioSessionPolicy()
+    /// Held, not just started: a notification observer nobody keeps is one the system forgets.
+    private var sessionEvents: DeviceSessionEvents?
     /// The real 1 Hz clock. Optional so tests call `tick()` by hand, no timer at all.
     private var clock: Timer?
     /// The turnstile behind `pendingMessage`: the model is not an actor, and the bridge's tasks are
@@ -149,8 +156,14 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
             base = CratarrConfig.serverURL ?? Bundle.main.bundleURL
         }
         let root = (try? Store.rootURL()) ?? FileManager.default.temporaryDirectory
-        return wire(serverBase: base, storeRoot: root, session: DeviceAudioSession(),
-                    sink: { _ in }, now: { Date().timeIntervalSince1970 })
+        let model = wire(serverBase: base, storeRoot: root, session: DeviceAudioSession(),
+                         sink: { _ in }, now: { Date().timeIntervalSince1970 })
+        // S2: the phone's own edges. Its artwork is fetched from the same server base the page is loaded from, and
+        // the transport buttons send the page's own messages.
+        model.attachNowPlaying(DeviceNowPlaying(base: base))
+        model.attach(remoteCommands: DeviceRemoteCommands())
+        model.listen(to: DeviceSessionEvents())
+        return model
     }()
 
     // MARK: - the page's side
@@ -200,6 +213,9 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
             sessionActivated = true
         }
         await controller.handle(message)
+        // Every message ends in a state and, through the controller, in a report; the tile follows the
+        // same truth — after the turn, never during it (S2).
+        publishNowPlaying()
     }
 
     /// The shell's view appeared (the page loaded). Reporting switches on, and the page gets the
@@ -213,6 +229,60 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
     func pageDidDisappear() {
         page = nil
         reporter.isVisible = false
+    }
+
+    // MARK: - the phone's own edges (S2)
+
+    /// The lock screen, Control Center and the car. Attached by the app's construction; a test attaches a recorder.
+    func attachNowPlaying(_ publisher: NowPlayingPublishing) {
+        nowPlaying = publisher
+        publishNowPlaying()
+    }
+
+    /// The transport buttons. Each one sends the page's own player message, so the lock screen drives the same state
+    /// machine the page drives — there is no second path into the audio.
+    func attach(remoteCommands installer: RemoteCommandInstalling) {
+        installer.install { [weak self] json in
+            // The same door the bridge's bodies come through: parsed on the model's own task, never carried across it.
+            await self?.handlePageJSON(json)
+        }
+    }
+
+    /// Interruptions, route changes and a reset session. Started once per launch, and the observer is kept.
+    func listen(to events: DeviceSessionEvents) {
+        sessionEvents = events
+        // The observer runs on the main queue and cannot await: it decides on the spot and applies it on a task, which
+        // is the same shape the bridge uses for a page message.
+        events.start { [weak self] event in
+            self?.sessionEvent(event)
+        }
+    }
+
+    /// The synchronous door the notification observers use. The decision is taken here (the policy's memory lives on
+    /// the model), the op is applied on its own task.
+    func sessionEvent(_ event: AudioSessionEvent) {
+        // Both captured values are `Sendable` (the model is `@unchecked Sendable`, the event is a value); binding the
+        // model to a local keeps the closure's capture list to exactly those two and off the method's own region.
+        let model = self
+        Task { await model.handleSessionEvent(event) }
+    }
+
+    /// One phone event, turned into the page's own op by `AudioSessionPolicy` (which decides, and remembers why).
+    func handleSessionEvent(_ event: AudioSessionEvent) async {
+        guard let action = sessionPolicy.decide(event, state: controller.state) else { return }
+        switch action {
+        case .pause: await handlePageMessage(["type": "player", "op": "pause"])
+        case .resume: await handlePageMessage(["type": "player", "op": "play"])
+        case .stop: await handlePageMessage(["type": "player", "op": "stop"])
+        }
+    }
+
+    /// The tile's payload, from the state and the same clock the report reads. Nothing playing clears the tile.
+    private func publishNowPlaying() {
+        guard let nowPlaying else { return }
+        nowPlaying.show(NowPlaying.item(for: controller.state,
+                                        playedMs: playedMs(),
+                                        durationMs: durationMs()))
     }
 
     /// A report goes to the page through the same deliver call the `hello` reply uses. The web
@@ -233,21 +303,21 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
 
     // MARK: - the tick: position from the audio clock, never from wall time
 
-    /// The state a tick reports: the position replaced by what the audio clock says the current
-    /// item has played — ONLY when playing. A paused state keeps its position (a held file has
+    /// The state a tick reports: the position replaced by what the audio clock says the current item has
+    /// played — ONLY when playing. A paused state keeps its position (a held file has
     /// not advanced), and an empty queue has no clock to ask. Pure, so tests assert it directly.
+    ///
+    /// The rule itself lives on `PlayerState` (`withPosition`), because the lock screen reads it too: two copies of
+    /// "where are we" would be two answers, and the tile and the page would drift apart by a second.
     static func tickState(_ state: PlayerState, playedMs: Double?) -> PlayerState {
-        var reported = state
-        if !reported.paused, reported.index >= 0, let playedMs {
-            reported.positionMs = playedMs
-        }
-        return reported
+        state.withPosition(playedMs: playedMs)
     }
 
     /// One tick of the 1 Hz clock. The timer calls this; a test calls it by hand.
     func tick() {
         reporter.tick(state: Self.tickState(controller.state, playedMs: playedMs()),
                       durationMs: durationMs())
+        publishNowPlaying()
     }
 
     /// Starts the real 1 Hz timer on the main run loop. Idempotent: the shell may call it on
