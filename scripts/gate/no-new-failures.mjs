@@ -76,9 +76,22 @@ for (let i = 0; i < lines.length; i += 1) {
 // Compare by the test's own name, so a list entry may name the file or not: the file is documentation, the name is the
 // identity. Both directions must use the same rule, or a list of `file :: name` entries looks "fixed" the moment the
 // log carries bare names -- which is exactly how this failed on the real suite.
+//
+// An entry may also carry the platform it was seen on -- `[darwin] tests/... :: name` -- and is ignored anywhere else.
+// That is not a convenience: the three golden-frame failures reproduce on macOS arm64 and pass on Linux amd64 (the
+// page step is green in CI while the same suite is red here), so an untagged list would make CI fail for the opposite
+// reason it fails here. Naming the platform keeps both honest, and records where the drift actually lives.
 const bare = (value) => value.split(' :: ').at(-1).trim();
+const platform = process.platform;
+const everyEntry = [...known];
+const elsewhere = everyEntry.filter((entry) => {
+	const tag = /^\[(\w+)\]/.exec(entry);
+	return tag && tag[1] !== platform;
+});
+const here = everyEntry.filter((entry) => !elsewhere.includes(entry)).map((entry) => entry.replace(/^\[\w+\]\s*/, ''));
+
 const failedNames = new Map([...failures].map(([key, count]) => [bare(key), { key, count }]));
-const knownNames = new Map([...known].map((entry) => [bare(entry), entry]));
+const knownNames = new Map(here.map((entry) => [bare(entry), entry]));
 
 const newFailures = [...failedNames.keys()]
 	.filter((name) => !knownNames.has(name))
