@@ -16,14 +16,15 @@ import { test } from 'node:test';
 const judge = fileURLToPath(new URL('./no-new-failures.mjs', import.meta.url));
 
 /** Run the judge over a log and a list; return its status and streams. */
-function judgeLog(log, known = '') {
+function judgeLog(log, known = '', suites) {
 	const dir = mkdtempSync(join(tmpdir(), 'no-new-failures-'));
 	const logPath = join(dir, 'suite.tap');
 	const listPath = join(dir, 'known.txt');
 	writeFileSync(logPath, log);
 	writeFileSync(listPath, known);
+	const args = [judge, logPath, listPath, ...(suites ? [String(suites)] : [])];
 	try {
-		const out = execFileSync(process.execPath, [judge, logPath, listPath], { encoding: 'utf8', stdio: 'pipe' });
+		const out = execFileSync(process.execPath, args, { encoding: 'utf8', stdio: 'pipe' });
 		return { status: 0, out, err: '' };
 	} catch (error) {
 		return { status: error.status, out: error.stdout ?? '', err: error.stderr ?? '' };
@@ -100,8 +101,32 @@ test('a baseline entry with no file still matches that name in any file', () => 
 
 test('entries are per platform, so an entry from another one neither passes nor fails here', () => {
 	const log = `TAP version 13\n${failing('a test that fails', 'tests/x.test.ts')}\n`;
-	const other = '    [linux] tests/x.test.ts :: a test that fails\n';
-	const { status, err } = judgeLog(log, other);
+	// The opposite of whatever this machine is: a literal 'linux' would make this test assert nothing where CI runs.
+	const other = process.platform === 'darwin' ? 'linux' : 'darwin';
+	const { status, err } = judgeLog(log, `[${other}] tests/x.test.ts :: a test that fails\n`);
 	assert.equal(status, 1, 'an entry tagged for another platform must not suppress this failure');
 	assert.match(err, /not on the list/);
+});
+
+test('a suite that starts and never reports a summary is not a pass', () => {
+	// Two headers -- so the suit-count check is satisfied -- but only one summary: the second suite began and died.
+	// Nothing below may read that as "clean".
+	const log = `TAP version 13\n# tests 5\n# pass 5\n# fail 0\nTAP version 13\nok 1 - tests/y.test.ts\n`;
+	const { status, err } = judgeLog(log, '', 2);
+	assert.equal(status, 1);
+	assert.match(err, /reported a summary/);
+});
+
+test('a suite that reports zero tests is not a pass', () => {
+	const log = `TAP version 13\n# tests 0\n# pass 0\n# fail 0\n`;
+	const { status, err } = judgeLog(log, '', 1);
+	assert.equal(status, 1);
+	assert.match(err, /zero tests/);
+});
+
+test('a summary that admits fewer failures than the log contains is refused', () => {
+	const log = `TAP version 13\n${failing('a test that fails', 'tests/x.test.ts')}# tests 1\n# pass 1\n# fail 0\n`;
+	const { status, err } = judgeLog(log, '', 1);
+	assert.equal(status, 1);
+	assert.match(err, /refusing to guess/);
 });

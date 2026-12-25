@@ -58,6 +58,21 @@ if (expectedSuites && suites < Number(expectedSuites)) {
 	process.exit(1);
 }
 
+// A TAP header proves a suite STARTED, not that it finished. Only the summary proves the second thing, so the summary
+// is what the gate asks for: a suite that prints a header and dies has no `# tests` line at all, and would otherwise be
+// indistinguishable from a suite with nothing to report.
+const summaries = [...log.matchAll(/^# tests (\d+)/gm)].map((match) => Number(match[1]));
+if (expectedSuites && summaries.length < Number(expectedSuites)) {
+	console.error(
+		`no-new-failures: only ${summaries.length} of ${expectedSuites} suites reported a summary -- a suite that starts and never finishes is not a pass`,
+	);
+	process.exit(1);
+}
+if (summaries.some((count) => count === 0)) {
+	console.error('no-new-failures: a suite reported zero tests -- it ran nothing, and running nothing is not a pass');
+	process.exit(1);
+}
+
 /** key -> how many times it failed, so a flaky repeat is visible rather than merged away. */
 const failures = new Map();
 /** Files that reported a failure at file level: a load or syntax error, which has no children of its own. */
@@ -86,6 +101,10 @@ for (let i = 0; i < lines.length; i += 1) {
 	// silently matched nothing on the list -- caught only by running it on the real suite.
 	let file = '';
 	for (let j = i + 1; j < Math.min(i + 40, lines.length); j += 1) {
+		const trimmed = lines[j].trim();
+		// Stop at the block's end or at the next record. Without this a failure that has no location of its own
+		// borrows the next test's, and is filed against the wrong file.
+		if (trimmed === '...' || /^(ok|not ok) \d+/.test(trimmed)) break;
 		const location = /location:\s*'(.+?)'/.exec(lines[j]);
 		if (!location) continue;
 		const inside = /\/web\/(tests\/[^:]+\.test\.ts)/.exec(location[1].replace(/\\/g, '/'));
@@ -138,6 +157,16 @@ const newFailures = failedKeys
 const fixedFailures = [...knownExact.keys(), ...knownBare.keys()].filter(
 	(entry) => !failedKeys.some((key) => key === entry || (knownBare.has(bare(entry)) && bare(key) === bare(entry))),
 );
+
+// The summary's own count is the outside check on this parser: if more failures were read from the log than the summary
+// admits to, one of the two is wrong and there is no honest way to pick which.
+const reportedFails = [...log.matchAll(/^# fail (\d+)/gm)].reduce((sum, match) => sum + Number(match[1]), 0);
+if (expectedSuites && reportedFails < seen) {
+	console.error(
+		`no-new-failures: the summary reports ${reportedFails} failure(s) but ${seen} were read from the log -- refusing to guess which is right`,
+	);
+	process.exit(1);
+}
 
 if (newFailures.length === 0 && fixedFailures.length === 0) {
 	const listed = here.length ? `, ${here.length} known` : '';
