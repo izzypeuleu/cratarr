@@ -1,10 +1,9 @@
 // Which of the pure core's test failures are already known, and which are new.
 //
 // The page step stopped trusting an exit status for the same reason this exists: a suite that is red no matter what the
-// change is says nothing about the change. `cratarr-domain::artist_ids no_crate_names_an_artist_as_a_number` has failed
-// on every run of main since the fork point -- it catches `server/crates/records/src/app/discover.rs` naming an artist as
-// a bare `i64`, which is the half of 0.19 the maintainer has not finished. It is upstream's state, not ours to "fix",
-// and it must not be a reason no PR can ever merge.
+// change is says nothing about the change. A failure is listed here only when it predates every change we can make --
+// upstream's, or otherwise outside our reach. The first entry this file ever held failed that test: it was recorded as
+// the maintainer's unfinished migration, and `git blame` showed it was our own PR #7. It was fixed instead.
 //
 // Same rules as the page's list: a failure that is not listed fails the gate; a listed failure that starts passing fails
 // it too, so the list only shrinks. It is read from nextest's JUnit report, not from an exit code.
@@ -41,8 +40,11 @@ for (const file of files) {
 		const attribute = (name) => new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(head)?.[1] ?? '';
 		const key = `${attribute('classname')}::${attribute('name')}`;
 		// A self-closing <testcase/> has no children, so it passed; a failure or error child is what we are counting.
+		// `flakyFailure` counts too: server/.config/nextest.toml sets retries = 2 with flaky-result = "fail", so a test
+		// that fails once and passes on a retry is recorded as flaky -- and a flake that passes silently here would be
+		// the same fail-open hole this whole file exists to close.
 		const body = chunk.slice(0, Math.max(chunk.indexOf('</testcase>'), 0) || chunk.indexOf('/>') + 2);
-		const failed = /<(failure|error)[\s>]/.test(body);
+		const failed = /<(failure|error|flakyFailure|flakyError)[\s>]/.test(body);
 		results.set(key, (results.get(key) ?? false) || failed);
 	}
 }
@@ -68,11 +70,11 @@ const isKnown = (key) => knownSet.has(key) || knownSet.has(bare(key));
 
 const newFailures = failed.filter((key) => !isKnown(key));
 const fixedFailures = known.filter((entry) => !failedBare.has(entry));
-const failures = results.size;
+const total = results.size;
 
 if (newFailures.length === 0 && fixedFailures.length === 0) {
 	const listed = known.length ? `, ${known.length} known` : '';
-	console.log(`no-new-rust-failures: ${failures} test(s), ${failed.length} failure(s)${listed} -- all of them expected`);
+	console.log(`no-new-rust-failures: ${total} test(s), ${failed.length} failure(s)${listed} -- all of them expected`);
 	process.exit(0);
 }
 

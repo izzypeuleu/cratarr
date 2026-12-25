@@ -1311,7 +1311,7 @@ fn label_card(l: cratarr_store::catalogue::records::Listing, label: &str, score:
 /// apart: `Beside::artist`, never the name), their name, their MusicBrainz id where the catalogue keeps one, how many of
 /// those artists' records they share in all, the one they stand beside most, and how many of theirs that is.
 struct Standing {
-    artist: i64,
+    artist: ArtistId,
     name: String,
     mbid: Option<String>,
     shared: usize,

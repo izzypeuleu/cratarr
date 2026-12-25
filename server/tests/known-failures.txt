@@ -6,8 +6,8 @@
 # Nothing is added here without a reproducer on a clean main, and the list only shrinks: a listed failure that starts
 # passing fails the gate until its line is removed.
 #
-# The first entry is not a flake. It fails deterministically (three runs, three failures) because
-# server/crates/records/src/app/discover.rs names an artist as a bare `i64` -- the half of the 0.19 migration the
-# maintainer has not finished. The test is right; the code is mid-migration upstream. It is a question for ozdeboz, never
-# a local "fix".
-cratarr_domain::artist_ids::no_crate_names_an_artist_as_a_number
+# EMPTY ON PURPOSE. The first entry this file held was wrong. `cratarr_domain::artist_ids
+# no_crate_names_an_artist_as_a_number` was recorded here as the maintainer's half-finished 0.19 migration. It was not:
+# `git blame` puts `Standing { artist: i64 }` in records/discover.rs at our own PR #7 (`e0ffb275`), and upstream has no
+# `struct Standing` at all. So it was our regression, and a regression of ours is fixed, never listed. This list is for
+# what we cannot change; that we could.
