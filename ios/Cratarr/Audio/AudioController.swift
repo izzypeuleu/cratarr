@@ -1,0 +1,189 @@
+// P3.4 — the one object the app owns: a page's `{type: "player", …}` message in, audio out, the
+// report back. PlayerOps decided the move; this file acts on it: the tracks a moved-to queue needs
+// are fetched into the Store (TrackFetcher), the fetched files are scheduled on the audio output
+// (GaplessQueuePlayer behind the `AudioOutput` seam), and PlayerReporter tells the page what
+// happened — with the `durationMs` P3.3 left open, taken from the opened file's length in frames
+// over its sample rate, never invented.
+//
+// `handle` is `async` on purpose: the fetch is network work, and a caller (the app layer, wrapping
+// the bridge's message) decides on which task it runs. Everything except that fetch is synchronous,
+// so a test holds the controller by the hand one message at a time and no timing is guessed.
+
+import AVFoundation
+import Foundation
+
+/// The audio output, as the controller sees it: schedule files, stop, and say how long a queued
+/// item is. The real implementation delegates to `GaplessQueuePlayer`; tests substitute a fake, so
+/// no test path touches AVAudioEngine.
+public protocol AudioOutput: AnyObject {
+    /// Schedules the files back to back and starts. nil on success, else what went wrong.
+    @discardableResult func play(urls: [URL]) -> String?
+    /// Stops whatever is scheduled or playing.
+    func stop()
+    /// The duration of the item at `index` of the last `play`, in ms — from the file's length in
+    /// frames over its sample rate. nil when there is no such file or it cannot be opened.
+    func durationMs(at index: Int) -> Double?
+}
+
+/// The real output: `GaplessQueuePlayer` for the sound, `AVAudioFile` for the lengths. A file is
+/// opened once per index and kept in a small cache — `AVAudioFile.length` reads the header, but
+/// opening is not free and a tick asks for the duration every second.
+public final class GaplessAudioOutput: AudioOutput {
+    private let player = GaplessQueuePlayer()
+    private var urls: [URL] = []
+    private var lengths: [Int: (frames: AVAudioFramePosition, sampleRate: Double)] = [:]
+
+    public init() {}
+
+    public func play(urls: [URL]) -> String? {
+        self.urls = urls
+        lengths.removeAll()
+        return player.play(urls: urls)
+    }
+
+    public func stop() {
+        urls.removeAll()
+        lengths.removeAll()
+        player.stop()
+    }
+
+    public func durationMs(at index: Int) -> Double? {
+        guard urls.indices.contains(index) else { return nil }
+        if let known = lengths[index] {
+            return Double(known.frames) / known.sampleRate * 1000
+        }
+        guard let file = try? AVAudioFile(forReading: urls[index]) else { return nil }
+        let frames = file.length
+        let rate = file.processingFormat.sampleRate
+        lengths[index] = (frames, rate)
+        return Double(frames) / rate * 1000
+    }
+}
+
+/// P3.4 — the wiring. One message in: applied with `PlayerOps`, acted on with fetcher and output,
+/// reported back with `PlayerReporter`. The reporter's clock is injected by the caller, so the
+/// whole chain is deterministic in tests.
+public final class AudioController {
+    /// The player state this controller moves. The app layer reads it (and drives the real 1 Hz
+    /// `tick`) for the position as the audio clock advances it.
+    public private(set) var state = PlayerState()
+
+    private let output: AudioOutput
+    private let fetcher: TrackFetcher
+    private let serverBase: URL
+    private let storeRoot: URL
+    private let reporter: PlayerReporter
+
+    public init(output: AudioOutput,
+                fetcher: TrackFetcher,
+                serverBase: URL,
+                storeRoot: URL,
+                reporter: PlayerReporter) {
+        self.output = output
+        self.fetcher = fetcher
+        self.serverBase = serverBase
+        self.storeRoot = storeRoot
+        self.reporter = reporter
+    }
+
+    /// One page message, end to end. Returns only after the audio acted, so a caller (or a test)
+    /// can read `state` and the report right after.
+    public func handle(_ message: [String: Any]) async {
+        let effect = PlayerOps.apply(message, to: &state)
+        switch effect {
+        // The queue item that plays changed (or the queue was replaced): whatever is scheduled is
+        // stale — fetch what the moved-to queue needs and schedule from the current index.
+        case .queued, .jumped, .added(_, _, true), .advanced(to: .some),
+             .previous(_, to: .some), .removed:
+            await scheduleFromCurrentAndReport()
+
+        // Insertions and reorders below the playing item leave the very file playing; the state
+        // moved, so the page hears about it, but the audio is not touched.
+        case .added, .moved:
+            report()
+
+        // Resume: the queue is already scheduled from `index` — but after a pause the output was
+        // stopped, so it is scheduled again from the current item.
+        case .resumed:
+            await scheduleFromCurrentAndReport()
+
+        // Hold where it is: the sound stops (the honest reading of paused — the deck's pause
+        // ramps are a layer this app does not have yet). The state keeps the position; resuming
+        // restarts the item, see the limits in the header of the tests.
+        case .pausedNow:
+            output.stop()
+            report()
+
+        case .toggled(toPaused: true):
+            output.stop()
+            report()
+        case .toggled(toPaused: false):
+            await scheduleFromCurrentAndReport()
+
+        // Seek: the state moved (that is the page's truth); GaplessQueuePlayer exposes no seek
+        // into a scheduled stream, so the audio itself is not moved — reported as a limit, not
+        // silently claimed as sound.
+        case .seeked:
+            report()
+
+        // Stop: the queue is gone from the state, the sound goes with it, and the duration with
+        // the files.
+        case .stopped:
+            output.stop()
+            report()
+
+        // Nothing moved: an end-of-queue `next`, a `previous` with nothing playing, an op this
+        // machine does not own. The state did not change, so re-reporting would only restate the
+        // last truth the page already has.
+        case .advanced(to: nil), .previous(_, to: nil), .ignored:
+            break
+        }
+    }
+
+    // MARK: - the machinery
+
+    /// Fetches every queue item not yet in the Store (in queue order, so the current one is
+    /// fetched first), schedules from the current index to the end — the gapless join is made in
+    /// the schedule — and reports. A failed fetch is an error on the report and NO claim that the
+    /// item plays: the state's paused flag is set true before the error is reported.
+    private func scheduleFromCurrentAndReport() async {
+        guard state.index >= 0, state.index < state.queue.count else {
+            output.stop()
+            report()
+            return
+        }
+        for track in state.queue {
+            guard !isStored(track) else { continue }
+            do {
+                _ = try await fetcher.fetch(source: track.source, id: track.id,
+                                            serverBase: serverBase, storeRoot: storeRoot)
+            } catch {
+                state.paused = true
+                reporter.setError("fetch failed for \(track.source)/\(track.id): \(error)",
+                                  state: state)
+                return
+            }
+        }
+        let urls = state.queue[state.index...].compactMap {
+            Store.fileURL(root: storeRoot, source: $0.source, id: $0.id)
+        }
+        if let failure = output.play(urls: urls) {
+            state.paused = true
+            reporter.setError("audio output: \(failure)", state: state)
+            return
+        }
+        reporter.clearError(state: state, durationMs: output.durationMs(at: state.index))
+    }
+
+    private func isStored(_ track: PlayerTrack) -> Bool {
+        guard let url = Store.fileURL(root: storeRoot, source: track.source, id: track.id) else {
+            return false
+        }
+        return FileManager.default.fileExists(atPath: url.path)
+    }
+
+    /// The report: the state as it stands, with the duration of the current item from the output.
+    private func report() {
+        reporter.change(to: state, durationMs: output.durationMs(at: state.index))
+    }
+}
