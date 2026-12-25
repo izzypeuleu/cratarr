@@ -27,6 +27,37 @@ message it waits for must arrive, every feature that depends on the device must 
 - IDs are stable. Every dependency must resolve to an ID in this file.
 - **A phase opens only when the previous phase's gate command was actually run.** Not when its tasks "look done".
 
+## Build order: vertical slices, not phases
+
+The phases below (P0–P8) define **what** must be true and how each item is proven. They are not the order to
+build in. Build in **vertical slices**: each one ends with something a user can do, end to end.
+
+Why this is written down rather than left to judgement: the walk-the-skeleton practice is old and unambiguous
+(vertical slices deliver user value, horizontal layers don't; the first increment must establish the end-to-end
+flow so integration risk is exposed on day one). This repo learned it the expensive way on 2026-12-25 — nine
+tested modules and **zero wiring into the app**: contract, bridge, prefs, store, fetcher, gapless player,
+reporter, download manager, audio controller, all green in isolation, `0` references from `CratarrApp`. The
+integration defects that then appeared in review (queue index vs output slice index, `.removed` restarting the
+playing track, failure paths leaving audio running) were exactly what a skeleton would have exposed in hour one.
+
+| slice | ends with | rows it clears |
+|---|---|---|
+| **S1** | the app plays a track from the page; reports flow back; position advances from the audio clock | P3.3, and the wiring of P3.1/P3.2 |
+| **S2** | audio survives backgrounding; Now Playing metadata exists | P0.7 (build), P4.1, P4.2 |
+| **S3** | real library audio behaves: MP3 seek, levelling gain, `NotStarted` codes | P3.4, P3.5, P3.6 |
+| **S4** | downloads and kept wired, refuse-to-fill-the-phone, then the offline index | P5.3, P5.6, P5.4 |
+| **S5** | modes: repeat, radio, autoplay, sleep, skip-favourites, upcoming — **through the crate** | P6.1, P6.2, then P4.3 |
+| **S6** | the deck (preview, wind, direction, mode) and export-save | the rest of P3.1's op list, P5.5 |
+| **S7** | `ios/README.md` and close-out | P8.4, and the numbers in this file |
+
+Two consequences worth stating, because they are easy to get wrong:
+
+1. **S5 comes after the crate, not before.** The radio/repeat/autoplay/sleep/queue rules live in
+   `server/rules-ffi` so Kotlin and Swift share them. Writing them by hand in Swift first means writing them
+   twice, and the second version has to undo the first.
+2. **A slice is not a phase.** Do not run the review loop once per phase and call a slice done; the slice's
+   gate is the "ends with" column, run on the merged base, not the row's individual gate alone.
+
 ## How a phase runs: waves, not a swarm
 
 A phase is one **wave**: up to four lanes, one review, one merge, then the next phase opens on a clean base. This is
@@ -101,7 +132,7 @@ Everything after this phase is guesswork until these numbers exist. **No audio c
 | P0.6 | **Measure gapless**: MP3 with LAME headers and FLAC, across a track boundary | P0.5 | Both | `ios/SPIKE.md` | a number per format: samples of silence at the join, three albums each |
 | P0.7 | **Measure background survival**: play, lock, 30 minutes | P0.5 | Owner | `ios/SPIKE.md` | still playing at +30 min, no gap in the log |
 | P0.8 | **Measure Now Playing**: title, artist, artwork, transport on the lock screen and Control Center | P0.5 | Owner | `ios/SPIKE.md` | a screenshot with correct metadata |
-| P0.9 | **Measure LAN http**: page over `http://192.168.1.35:8082`, ATS exception, cookie shared with `URLSession` | P0.5 | Agent | `ios/SPIKE.md` | page loads, signs in, and a `URLSession` request is authenticated |
+| P0.9 | **Measure LAN http**: page over `http://cratarr.home:8082` (an example host — no real address in this repo), ATS exception, cookie shared with `URLSession` | P0.5 | Agent | `ios/SPIKE.md` | page loads, signs in, and a `URLSession` request is authenticated |
 | P0.10 | **Measure the car**: what the Bluetooth adapter displays, and its AVRCP version | P0.5 | Owner | `ios/SPIKE.md` | one line: adapter model, what its screen shows |
 
 **Gate P0**

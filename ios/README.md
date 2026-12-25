@@ -1,0 +1,116 @@
+# Cratarr for iPhone
+
+The server's own web UI in a `WKWebView`, plus a native audio backend so playback survives the screen
+locking. The page keeps doing what it already does; the app supplies the audio, the storage and the
+phone-side edges.
+
+**Read `ROADMAP.md` before touching anything.** It holds the requirements and their gates, and the
+*Build order: vertical slices* section that says how the work is sequenced. This file is only the
+mechanical part: how to build, run, test, and the traps that cost us hours.
+
+## Honest status
+
+| | |
+|---|---|
+| works, merged | contract conformance (TypeScript, Swift, Kotlin), `CratarrApp` bridge with an origin gate, both addresses + first-run entry, Application Support store, ranged resumable fetch, gapless queue player, player ops state machine, reporter, durable ETag-guarded downloads, `AudioController` |
+| **does not work yet** | the app does not play audio: `AudioController` exists and is tested but is **not instantiated in `CratarrApp`** (slice S1) |
+| not started | Now Playing, audio session, offline index, kept/download ops, export, disk guard, the deck |
+| device-only | background survival, lock screen, car display, the local-network permission prompt, background download handoff |
+
+## Prerequisites
+
+- **Xcode** (26 or later) — `xcode-select` deliberately stays on **Command Line Tools**, because git
+  needs them. Point at Xcode per command instead:
+
+  ```sh
+  export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+  ```
+
+- **xcodegen** — `Cratarr.xcodeproj` and the generated `Info.plist` are gitignored. `project.yml` is the
+  only source of truth for the project, so **generate before building**:
+
+  ```sh
+  cd ios && xcodegen generate
+  ```
+
+## Build, run, test
+
+Raw `xcodebuild` works. `mobilebuildmcp` (MIT, `npm i -g mobilebuildmcp`) is faster for repeat work and
+gives failures back instead of hanging:
+
+```sh
+# build once into portable test products (~7 s here, ~7 MB)
+mobilebuildmcp simulator build --scheme CratarrTests --project-path Cratarr.xcodeproj \
+  --simulator-name "iPhone 17" --build-for-testing --test-products-path build/tests.xctestproducts
+
+# run them, no rebuild
+mobilebuildmcp simulator test --test-products-path build/tests.xctestproducts --simulator-name "iPhone 17"
+```
+
+The plain route:
+
+```sh
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+xcodebuild test -project Cratarr.xcodeproj -scheme CratarrTests \
+  -destination 'platform=iOS Simulator,name=iPhone 17' -derivedDataPath build/tests CODE_SIGNING_ALLOWED=NO
+```
+
+Put a wall-clock bound on anything that can run long — a hung `xcodebuild test` never returns on its own,
+and none of these commands has a timeout of its own. Whatever you use (`timeout`, a wrapper, CI's job
+limit), decide it before you start rather than watching a terminal.
+
+## The trap that costs the most time
+
+**A failing assertion in this suite does not print a red line — it hangs**, because XCTest tries to
+symbolicate the source context and stalls for ten minutes in `CoreSymbolication`. So:
+
+- never `throw`, `XCTUnwrap` or force-unwrap in a test body — use `guard … else { print(…); XCTFail(); return }`;
+- never `await fulfillment` on the main queue;
+- make every assertion provably satisfiable **before** running, and treat a stall as *a failure you have
+  not read yet*, not as flakiness;
+- prefer deterministic seams (`scheduledOffsets`, `heldFrame`) over timing windows.
+
+Two more, learned the hard way: a `Double → Int64` conversion **traps** on `NaN`/`∞` (`seek` is guarded for
+that reason), and `JSONSerialization` **aborts the process** on a non-finite number — `try?` cannot catch it,
+so sanitise at the boundary.
+
+## One lane at a time
+
+Two agents testing on the same simulator produce `Test crashed with signal kill before establishing
+connection` — an environment condition that looks exactly like a code failure. Only one iOS job at a time.
+
+## Where things live
+
+```
+Cratarr/App/        CratarrApp, CratarrConfig, ServerAddress, AppAddress, ServerAddressEntryView
+Cratarr/Web/        WebShell — the WKWebView, user agent, http on the LAN
+Cratarr/Bridge/     CratarrBridge — window.CratarrApp, origin gate, buffered delivery
+Cratarr/Prefs/      Prefs — both addresses; trust is bound to the pair and dropped on any write
+Cratarr/Store/      Store (Application Support, out of backup) and DownloadManager
+Cratarr/Audio/      PlayerOps, TrackFetcher, GaplessQueuePlayer, PlayerReporter, AudioController
+CratarrTests/       the suite: 100+ tests across bridge, prefs, store, audio, conformance
+Probe/              the P0.6 gapless probe (fixtures supplied per run, none committed)
+../protocol/        app.json, the fixtures, and the conformance guardrails
+```
+
+The bridge's two sides are `Cratarr/Bridge/CratarrBridge.swift` and, on the server side,
+`protocol/app.json` (the kinds and their fields) with the page's own senders in
+`web/src/lib/app.svelte.ts` and `web/src/lib/views/*`. A message the app sends is a key in `app.json`; a
+message the page sends arrives as a `[String: Any]` the controller hands to `PlayerOps`.
+
+**P8.4 stays open until slice S7.** This file is written now because it is what the next person needs
+first; it is finished when S1–S6 have landed and its status table can say the app plays music.
+
+## House rules for anyone working here
+
+1. **No machine-identifying material in a committed file.** No LAN addresses, no usernames, no personal
+   names, no machine paths. Test hosts are `*.example` / `*.home`. `scripts/deny-private-material.sh` is
+   wired as a **pre-commit hook** (`scripts/hooks/pre-commit`) and checks what you commit; CI does not run
+   it — it runs `scripts/deny-test-edits.sh` — so the hook is the gate, and `--no-verify` skips it.
+2. **Prove the claim, not just the code.** A regression test must be shown failing against the old code; if
+   a fix cannot go red, prove the guard in reverse (silence the setter, no-op the effect).
+3. **Measure on the merged base.** A number taken before a merge describes a different repo.
+4. **A test double must enforce the same invariant as the real implementation.** A fake with its own
+   duration table hid a real index bug; the fake must index into what it was given.
+5. **One task per pull request**, and the review's blockers are the fix brief — verbatim, in a comment body,
+   not a summary.
