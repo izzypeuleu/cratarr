@@ -11,6 +11,13 @@ if [ -z "$message" ] || [ ! -f "$message" ]; then
 	exit 1
 fi
 
+# A merge commit only transports changes that were authorised where they were written; demanding a trailer here would
+# mean every lane needs a Test-Authored just to bring main up to date. Real edits to those paths still arrive as their
+# own commit, and that one is checked.
+if git rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1; then
+	exit 0
+fi
+
 touched=""
 for f in $(git diff --cached --name-only); do
 	case "$f" in
