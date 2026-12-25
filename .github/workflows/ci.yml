@@ -42,6 +42,24 @@ jobs:
           cache-from: type=gha,scope=ci-deny
           cache-to: ${{ env.CACHE_WRITE == 'true' && 'type=gha,mode=max,scope=ci-deny,ignore-error=true' || '' }}
 
+  # A change to the tests, the fixtures or the workflows is an authored act (scripts/deny-test-edits.sh says why). No
+  # checkout of the server, no docker: it reads the commits and answers in seconds, before the gate spends its minutes
+  # building something a weakened test would have blessed. `fetch-depth: 0` because it reads the range's trailers.
+  guard:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: The tests change only when someone says so
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          # A child agent can write a commit but cannot label a pull request: the label is the parent's authorisation.
+          GUARD_ALLOW: ${{ contains(github.event.pull_request.labels.*.name, 'test-authored') && '1' || '0' }}
+        run: sh scripts/deny-test-edits.sh "$BASE_SHA"
+
   gate:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
