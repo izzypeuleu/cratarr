@@ -84,13 +84,26 @@ if [ "$allow" = "1" ]; then
 	exit 0
 fi
 
-if git log --format=%B "$base..HEAD" | grep -q '^Test-Authored: .'; then
-	echo "guard: allowed by a Test-Authored trailer"
+# The trailer is checked per commit, not once for the range. Checking the range as a whole lets one authorised commit
+# authorise every quiet change that follows it -- which is how the first version of this script passed a probe that had
+# deleted nine assertion lines.
+offending=""
+for c in $(git rev-list "$base..HEAD" -- $touched); do
+	if ! git log -1 --format=%B "$c" | grep -q '^Test-Authored: .'; then
+		offending="$offending
+  $(git log -1 --format='%h %s' "$c")"
+	fi
+done
+
+if [ -z "$offending" ]; then
+	echo "guard: allowed -- every commit that touches these paths carries a Test-Authored trailer, or the label says so"
 	exit 0
 fi
 
 echo "" >&2
 echo "guard: refused. This change edits the tests, the fixtures or the workflows with no authorisation." >&2
+echo "" >&2
+echo "  commits that touch them without a Test-Authored trailer:$offending" >&2
 echo "" >&2
 if [ "$removed" -gt 0 ]; then
 	echo "  $removed assertion(s) went away. A suite that gets quieter is not a suite that passes." >&2
