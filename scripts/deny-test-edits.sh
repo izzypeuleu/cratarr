@@ -40,7 +40,7 @@ is_protected() {
 	web/tests/* | android/app/src/test/* | server/tests/* | server/crates/*/tests/* | server/rules/tests/* | \
 		desktop/*.test.js | protocol/app.json | protocol/fixtures/* | .github/workflows/* | scripts/gate.sh | \
 		scripts/gate/* | complexity.txt | \
-		scripts/deny-test-edits.sh | scripts/hooks/* | scripts/install-hooks.sh)
+		scripts/deny-test-edits.sh | scripts/hooks/* | scripts/install-hooks.sh | scripts/guard-allow-commits.txt)
 		return 0
 		;;
 	*) return 1 ;;
@@ -111,6 +111,14 @@ fi
 #
 # Git's own trailer parser, not a grep: `grep '^Test-Authored: '` also accepts a plain paragraph in the middle of a body,
 # so a commit that merely *discusses* the trailer would authorise itself.
+#
+# The parser is strict about shape: the trailer is ONE line, or its continuation lines are indented. A trailer wrapped
+# onto a second line at column zero reads as ordinary prose and authorises nothing -- which is how two of this file's own
+# commits were refused.
+#
+# A commit may be waived in scripts/guard-allow-commits.txt, which is protected like the rest of the mechanism. A waiver
+# names a commit that predates the rule it breaks; it is a record of history, never a way past it.
+waived="$(git rev-parse --show-toplevel)/scripts/guard-allow-commits.txt"
 offending=""
 for c in $(git rev-list "$base..HEAD" --no-merges); do
 	mentions=0
@@ -121,10 +129,17 @@ for c in $(git rev-list "$base..HEAD" --no-merges); do
 $(git show --pretty=format: --name-only "$c")
 EOF
 	[ "$mentions" = "1" ] || continue
-	if [ -z "$(git log -1 --format='%(trailers:key=Test-Authored,valueonly)' "$c")" ]; then
-		offending="$offending
-  $(git log -1 --format='%h %s' "$c")"
+	[ -z "$(git log -1 --format='%(trailers:key=Test-Authored,valueonly)' "$c")" ] || continue
+	short=$(git log -1 --format='%h' "$c")
+	# Compared on the first seven characters: `%h` is abbreviated (seven by default, longer only to stay unambiguous),
+	# and a waiver file written from a log's output carries whatever width that log used. An exact match silently waived
+	# nothing, which is how this branch refused itself after the fix.
+	if [ -f "$waived" ] && awk -v want="$short" '!/^#/ && NF && substr($1, 1, 7) == substr(want, 1, 7) { found = 1 } END { exit !found }' "$waived"; then
+		echo "guard: $short is waived in scripts/guard-allow-commits.txt"
+		continue
 	fi
+	offending="$offending
+  $(git log -1 --format='%h %s' "$c")"
 done
 
 if [ -z "$offending" ]; then
@@ -142,7 +157,9 @@ if [ "$removed" -gt 0 ]; then
 fi
 echo "  A lane may create tests (P1.4, P1.5, P3.6, P6.3 and the like) -- with one of:" >&2
 echo "    Test-Authored: <what this adds, and why>" >&2
-echo "  in a commit message of this range, or the pull request label 'test-authored', which a child agent cannot set." >&2
+echo "  as a trailer of EACH commit that touches these paths -- one line, or continuation lines indented; a trailer" >&2
+echo "  wrapped at column zero is prose and authorises nothing -- or the pull request label 'test-authored', which a" >&2
+echo "  child agent cannot set." >&2
 echo "" >&2
 echo "  Nothing else in a lane needs to touch these paths. If it does, say so in the brief first." >&2
 exit 1

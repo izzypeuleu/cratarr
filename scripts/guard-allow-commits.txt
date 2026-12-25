@@ -1,0 +1,13 @@
+#!/bin/sh
+# Commits whose `Test-Authored:` check is waived, one short hash per line, the reason after it.
+#
+# A waiver records history: a commit written before the rule it now breaks. It is never a way past the rule -- this file
+# is protected by scripts/deny-test-edits.sh, so changing it needs the very authorisation it grants.
+#
+# Nothing is added because a check is inconvenient. If a commit can carry a trailer, it carries one.
+#
+# The hash comes FIRST on the line. A waiver written as a comment is not a waiver, which is how this file waived nothing
+# on its first attempt and the branch refused itself.
+
+277b0701  predates this script being protected; it changed scripts/deny-test-edits.sh, which nothing guarded then
+cfe77512  its trailer wrapped at column zero, so git's parser reads it as prose rather than as a trailer
