@@ -1,0 +1,39 @@
+name: approval
+
+# The merge door. A pull request may merge only when its *current head* carries the reviewer's Approved (LGTM) marker;
+# scripts/gate/approval-gate.sh says why, and turns that comment into the `approval-gate` check. The repository ruleset
+# makes `approval-gate` required, so `gh pr merge`, the web button and any future tool are all refused by GitHub itself
+# without the marker. A push moves the head, this re-runs, and the check goes red until the new head is reviewed.
+#
+# `issue_comment` is here because that is when the marker usually arrives: a `pull_request` run has already finished by
+# then, so without this trigger an approval would sit on a red check until the next push.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  pull-requests: read
+  checks: write
+
+concurrency:
+  group: approval-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: true
+
+jobs:
+  approval-gate:
+    # The event payload differs per trigger; both kinds carry a pull request, a plain issue comment does not.
+    if: github.event_name == 'pull_request' || github.event.issue.pull_request != null
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: The reviewer's marker at this head, and nothing else
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number || github.event.issue.number }}
+        run: sh scripts/gate/approval-gate.sh "$REPO" "$PR" --check-run
