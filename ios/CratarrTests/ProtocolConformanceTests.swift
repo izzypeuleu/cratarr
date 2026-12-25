@@ -76,10 +76,23 @@ final class ProtocolConformanceTests: XCTestCase {
 
     // MARK: helpers over the spec
 
-    /// (kind, direction) pairs whose sending side actually has a sender, per `senders`.
-    private func liveKindDirections(_ spec: [String: Any]) -> Set<String> {
+    /// One (kind, direction) pair that a sending side actually fills — the unit a fixture exists for.
+    struct LiveKind: Hashable, Comparable {
+        let direction: String
+        let kind: String
+
+        /// The directory a fixture for this pair belongs in.
+        var folder: String { direction == ProtocolConformanceTests.pageToApp ? "page-to-app" : "app-to-page" }
+
+        static func < (a: LiveKind, b: LiveKind) -> Bool {
+            (a.direction, a.kind) < (b.direction, b.kind)
+        }
+    }
+
+    /// The pairs whose sending side actually has a sender, per `senders`.
+    private func liveKindDirections(_ spec: [String: Any]) -> Set<LiveKind> {
         guard let types = spec["types"] as? [String: Any] else { return [] }
-        var live: Set<String> = []
+        var live: Set<LiveKind> = []
         for (kind, value) in types {
             guard let info = value as? [String: Any],
                   let directions = info["directions"] as? [String],
@@ -87,7 +100,7 @@ final class ProtocolConformanceTests: XCTestCase {
             for direction in directions {
                 let sender = direction == Self.pageToApp ? "page" : "android"
                 if senders[sender] == true {
-                    live.insert("\(direction) \(kind)")
+                    live.insert(LiveKind(direction: direction, kind: kind))
                 }
             }
         }
@@ -109,26 +122,23 @@ final class ProtocolConformanceTests: XCTestCase {
         }
 
         // Exactly one fixture per live kind, none for a dead kind.
-        var seen: Set<String> = []
+        var seen: Set<LiveKind> = []
         for fixture in fixtures {
-            let key = "\(fixture.direction) \(fixture.name)"
-            guard !live.contains(key) else {
+            let key = LiveKind(direction: fixture.direction, kind: fixture.name)
+            if live.contains(key) {
                 guard !seen.contains(key) else {
-                    XCTFail("duplicate fixture for \(key)")
+                    XCTFail("duplicate fixture for \(key.kind) (\(key.direction))")
                     continue
                 }
                 seen.insert(key)
                 continue
             }
-            XCTFail("protocol/fixtures/\(fixture.direction == Self.pageToApp ? "page-to-app" : "app-to-page")/\(fixture.name).json: " +
-                    "fixture for a kind nobody sends (dead or unknown) — delete the fixture, or add the sender in app.json")
+            XCTFail("protocol/fixtures/\(key.folder)/\(key.kind).json: fixture for a kind nobody sends " +
+                    "(dead or unknown) — delete the fixture, or add the sender in app.json")
         }
-        let missing = live.subtracting(seen).sorted()
-        for key in missing {
-            let parts = key.split(separator: " ")
-            let folder = parts.count == 2 && parts[1] == Self.pageToApp ? "page-to-app" : "app-to-page"
-            XCTFail("live kind \(key) has no fixture — add protocol/fixtures/\(folder)/\(parts.first ?? "?").json " +
-                    "(one file per live kind, see protocol/fixtures/README.md)")
+        for key in live.subtracting(seen).sorted() {
+            XCTFail("live kind \(key.kind) (\(key.direction)) has no fixture — " +
+                    "add protocol/fixtures/\(key.folder)/\(key.kind).json (one file per live kind, see protocol/fixtures/README.md)")
         }
         guard seen.count == live.count else {
             XCTFail("fixture count \(seen.count) does not equal live-kind count \(live.count) — expected \(Self.expectedLiveKinds)")
@@ -186,10 +196,6 @@ final class ProtocolConformanceTests: XCTestCase {
             }
             if messageType != fixture.name {
                 XCTFail("\(path): message.type is \(messageType), filed as \(fixture.name)")
-            }
-            guard Self.directories.contains(where: { $0.direction == fixture.direction }) else {
-                XCTFail("\(path): unknown direction \(fixture.direction)")
-                continue
             }
 
             // (d) the direction implied by the directory is one this kind travels

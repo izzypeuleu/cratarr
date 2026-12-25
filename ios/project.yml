@@ -78,6 +78,9 @@ targets:
       # simulator hangs; bundled, the tests decode the files as they are in the repository). The two
       # fixture directories are copied as folder references so the tests can list them and see which
       # directory each file sits in — the repository files stay the single source of truth, no copies.
+      # Still needed as its own entry: PlayerTests loads `player.json` from the bundle ROOT
+      # (url(forResource: "player", withExtension: "json")), which the folder reference does not
+      # provide — the folder keeps the file at page-to-app/player.json. Removing this breaks P3.1.
       - path: ../protocol/fixtures/page-to-app/player.json
         buildPhase: resources
       - path: ../protocol/app.json
