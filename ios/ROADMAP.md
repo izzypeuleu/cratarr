@@ -197,6 +197,13 @@ rest is unchanged.
 | P3.5 | Levelling gain from `/api/track/<source>/<id>/gain`, album vs track, never above full | P3.2 | Agent | `ios/Cratarr/Audio/` | A/B against the web player's loudness |
 | P3.6 | Seeks inside an MP3 do not pass the track over (the PR #15 lesson) | P3.1 | Agent | `ios/Cratarr/Audio/` | 25 seeks, 25 play |
 
+*Status (2026-12-25):* **P3.1 is merged** in #35 (`b14cc622`): pure state machine in
+`ios/Cratarr/Audio/PlayerOps.swift` covering all twelve ops (`queue`, `add`, `move`, `remove`,
+`jump`, `next`, `previous`, `seek`, `play`, `pause`, `toggle`, `stop`), `ios/project.yml` bundling
+`protocol/fixtures/page-to-app/player.json` into the test target, and 35 player tests in
+`ios/CratarrTests/PlayerTests.swift` (60/60 total). Open follow-up: switch `queue`'s `play` field
+from `NSNumber.boolValue` to `flag(_:)`. P3.2–P3.6 remain open.
+
 **Lanes.** The engine is one object, so its core is one lane; the edges are not.
 
 - **Wave 1 — Lane A: P3.1, P3.2, P3.3** (`ios/Cratarr/Audio/` core: queue, range fetch, reports). P0's verdict binds
