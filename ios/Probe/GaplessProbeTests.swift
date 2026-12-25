@@ -4,17 +4,20 @@ import XCTest
 
 /// P0.6 — how many samples of silence a track join gains on iOS.
 ///
-/// Two measurements per album join:
+/// **The number comes from `testSeamContent`** and nowhere else: it renders a join offline through
+/// `AVAudioEngine` + `AVAudioFile` and looks for silence around the seam in the rendered content.
 ///
-/// 1. **Decode** (the number the decision uses) — decode one file with `AVAssetReader` and compare
-///    the frames it emits with the length the container declares (LAME header, FLAC STREAMINFO).
-///    Anything above the declared length is audio the encoder did not put there: silence at a join.
-///    The RMS of exactly those extra samples is reported next to the RMS of the music before them,
-///    so "silence" is measured, not assumed.
-/// 2. **Playback** (a smoke test, not an instrument) — play the clips through `AVQueuePlayer` with
-///    an `MTAudioProcessingTap` on the audio mix. The tap counts frames per render buffer, which
-///    are 4096 frames long, so it cannot resolve a difference of a few hundred samples; it is kept
-///    because it proves both items of a join really reach the renderer.
+/// The other tests are here because they produced a wrong answer once and then corrected it, and the
+/// trap they fall into is easy to repeat:
+///
+/// - `testSeamContent` — the measurement. Content, not counts.
+/// - `testDecodeVariants` — `AVAssetReader` (16-bit and float32) next to `AVAudioFile`. The reader's
+///   total changes with the PCM width the caller asks for, which is how the wrong answer was caught.
+/// - `testFileLengths`, `testDecodeLength` — per-file and per-join frame counts from `AVAssetReader`.
+///   Kept for the record; **not** the P0.6 number, because a streaming reader's frame total is not
+///   what a player renders.
+/// - `testPlaybackJoins` — smoke test that both items of a join reach the renderer. An
+///   `MTAudioProcessingTap` counts 4096-frame render buffers, so it cannot resolve this question.
 ///
 /// Fixtures are generated outside the repo (see `ios/SPIKE.md`); their directory arrives as the
 /// `GAPLESS_FIXTURES` build setting baked into this bundle's Info.plist, because `TEST_RUNNER_`
@@ -117,7 +120,7 @@ final class GaplessProbeTests: XCTestCase {
     /// Frames of history kept for the RMS comparison: enough for any encoder padding.
     private static let tailFrames = 16384
 
-    private func decoded(_ url: URL) async throws -> Decoded {
+    private func decoded(_ url: URL, float: Bool = false) async throws -> Decoded {
         let asset = AVURLAsset(url: url)
         guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
             throw ProbeError.noAudioTrack(url.lastPathComponent)
@@ -126,8 +129,8 @@ final class GaplessProbeTests: XCTestCase {
         let reader = try AVAssetReader(asset: asset)
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
             AVFormatIDKey: kAudioFormatLinearPCM,
-            AVLinearPCMBitDepthKey: 16,
-            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMBitDepthKey: float ? 32 : 16,
+            AVLinearPCMIsFloatKey: float,
             AVLinearPCMIsNonInterleaved: false,
             AVLinearPCMIsBigEndianKey: false,
         ])
@@ -168,7 +171,8 @@ final class GaplessProbeTests: XCTestCase {
         if reader.status == .failed {
             throw ProbeError.reader((reader.error as NSError?)?.description ?? "unknown")
         }
-        let pcmFrames = channels > 0 ? pcmBytes / Int64(2 * channels) : 0
+        let bytesPerSample = float ? 4 : 2
+        let pcmFrames = channels > 0 ? pcmBytes / Int64(bytesPerSample * channels) : 0
         return Decoded(frames: frames, pcmFrames: pcmFrames, sampleRate: rate, channels: channels,
                        duration: duration.isNumeric ? duration.seconds : nil, tail: tail)
     }
@@ -264,6 +268,251 @@ final class GaplessProbeTests: XCTestCase {
                         "ms": String(ms), "file": file.file])
         }
         Self.emit("files", out)
+    }
+
+    /// Is the excess in the decoder, or only in `AVAssetReader`'s PCM path?
+    ///
+    /// `AVAudioFile` is the API an `AVAudioEngine` pipeline reads through, so if its frame count matches the
+    /// container, the architecture can stay on AVFoundation and needs no decoder of its own — which would be a
+    /// materially cheaper answer than the one the AVAssetReader numbers give.
+    func testDecodeVariants() async {
+        struct FileRow: Decodable { let album: String; let format: String; let path: String }
+        let manifest = root.appendingPathComponent("manifest_files.json")
+        guard let data = try? Data(contentsOf: manifest),
+              let rows = try? JSONDecoder().decode([FileRow].self, from: data) else {
+            print("VARIANTS FAIL no manifest_files.json")
+            return
+        }
+
+        var lines: [[String: String]] = []
+        for row in rows {
+            let file = URL(fileURLWithPath: row.path)
+            let declared = (try? ContainerLengthReader.read(file))?.declaredSamples ?? 0
+            // Nothing in here may throw: a thrown error goes through XCTest's symbolication and hangs the run.
+            let reader16 = (try? await decoded(file, float: false).frames) ?? -1
+            let reader32 = (try? await decoded(file, float: true).frames) ?? -1
+            let audioFile = audioFileFrames(file) ?? (length: -1, read: -1)
+            print("PROBE variant \(row.album) declared=\(declared) reader16=\(reader16) "
+                + "reader32=\(reader32) avfLength=\(audioFile.length) avfRead=\(audioFile.read) "
+                + "\(file.lastPathComponent.prefix(30))")
+            lines.append(["album": row.album, "declared": String(declared),
+                          "reader16": String(reader16), "reader32": String(reader32),
+                          "avfLength": String(audioFile.length), "avfRead": String(audioFile.read),
+                          "file": file.lastPathComponent])
+        }
+        Self.emit("variants", lines)
+    }
+
+    /// Frames the `AVAudioFile` path reports and actually delivers. Returns nil when the format does not open,
+    /// which is itself the answer for that file — and must not throw.
+    private func audioFileFrames(_ url: URL) -> (length: Int64, read: Int64)? {
+        guard let file = try? AVAudioFile(forReading: url) else {
+            print("PROBE variant \(url.lastPathComponent) AVAudioFile cannot open this format")
+            return nil
+        }
+        let length = file.length
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat,
+                                            frameCapacity: 65536) else {
+            return (length, -1)
+        }
+        var read: Int64 = 0
+        var spins = 0
+        while spins < 100_000 {
+            spins += 1
+            if (try? file.read(into: buffer)) == nil { break }
+            if buffer.frameLength == 0 { break }
+            read += Int64(buffer.frameLength)
+        }
+        return (length, read)
+    }
+
+    /// The architecture the decode numbers point at, measured the way it will actually run.
+    ///
+    /// `AVAudioEngine` in manual (offline) rendering mode, two `AVAudioFile`s scheduled back to back on one
+    /// `AVAudioPlayerNode`, rendered as fast as the machine allows. Sample-exact by construction: whatever it
+    /// delivers beyond the two containers' declared lengths is silence the join gained.
+    func testOfflineRender() async {
+        var fixtures = (try? manifest("manifest_full.json")) ?? []
+        fixtures += (try? manifest("manifest_synth.json")) ?? []
+        var lines: [[String: String]] = []
+        for fixture in fixtures {
+            let a = try? ContainerLengthReader.read(resolve(fixture.a))
+            let b = try? ContainerLengthReader.read(resolve(fixture.b))
+            guard let declaredA = a?.declaredSamples, let declaredB = b?.declaredSamples else {
+                print("PROBE offline \(fixture.album) unreadable container")
+                continue
+            }
+            let result = offlineJoin(resolve(fixture.a), resolve(fixture.b))
+            let declared = declaredA + declaredB
+            let delta = result.frames - declared
+            let rate = a?.sampleRate == 0 ? 44100 : (a?.sampleRate ?? 44100)
+            let ms = (Double(delta) / rate * 1000 * 10).rounded() / 10
+            print("PROBE offline \(fixture.format) \(fixture.album) rendered=\(result.frames) "
+                + "declared=\(declared) delta=\(delta) ms=\(ms) \(result.error ?? "")")
+            lines.append(["album": fixture.album, "format": fixture.format,
+                          "rendered": String(result.frames), "declared": String(declared),
+                          "delta": String(delta), "ms": String(ms), "error": result.error ?? ""])
+        }
+        Self.emit("offline", lines)
+    }
+
+    /// P0.6's actual question, asked in content rather than in lengths.
+    ///
+    /// Every instrument based on counting frames is blunt here — `AVAssetReader` adds or drops a partial buffer,
+    /// the render loop halves in 4096-frame blocks. The synthetic fixtures are loud right up to the split, so the
+    /// rendered signal itself carries the answer: play the join offline and measure the run of silence around it.
+    /// Anything at the seam that is not sound is, in the most literal sense, samples of silence at the join.
+    func testSeamContent() async {
+        let fixtures = (try? manifest("manifest_synth.json")) ?? []
+        var lines: [[String: String]] = []
+        for fixture in fixtures {
+            guard let a = try? ContainerLengthReader.read(resolve(fixture.a)) else { continue }
+            let declaredA = a.declaredSamples
+            let declaredB = ((try? ContainerLengthReader.read(resolve(fixture.b)))?.declaredSamples) ?? 0
+            let target = Int(declaredA + declaredB) + 8192
+            let result = renderOffline(resolve(fixture.a), resolve(fixture.b), target: target)
+            guard let error = result.error else {
+                let seam = Int(declaredA)
+                let window = 22050  // ±0.5 s around the join
+                let silence = longestSilence(result.samples, around: seam, window: window)
+                let lastLoud = result.samples.lastIndex { abs($0) > 1e-3 } ?? -1
+                let total = result.samples.count
+                print("PROBE seam \(fixture.format) \(fixture.album) seam=\(seam) "
+                    + "silenceAtSeam=\(silence) rendered=\(total) lastLoud=\(lastLoud) "
+                    + "trailingSilence=\(total - lastLoud - 1)")
+                lines.append(["album": fixture.album, "format": fixture.format,
+                              "seam": String(seam), "silenceAtSeam": String(silence),
+                              "rendered": String(total), "lastLoud": String(lastLoud)])
+                continue
+            }
+            print("PROBE seam \(fixture.format) \(fixture.album) error=\(error)")
+            lines.append(["album": fixture.album, "format": fixture.format, "error": error])
+        }
+        Self.emit("seam", lines)
+    }
+
+    /// Longest run of near-silence inside a window around `around`, in samples.
+    private func longestSilence(_ samples: [Float], around: Int, window: Int) -> Int {
+        let low = max(0, around - window)
+        let high = min(samples.count, around + window)
+        guard low < high else { return -1 }
+        var best = 0
+        var run = 0
+        for index in low..<high {
+            if abs(samples[index]) <= 1e-3 {
+                run += 1
+                if run > best { best = run }
+            } else {
+                run = 0
+            }
+        }
+        return best
+    }
+
+    /// Render both files offline and return the first channel's samples, so content can be inspected.
+    ///
+    /// Renders a fixed number of frames (`target`) rather than stopping when the schedules report finished: a
+    /// completion callback arrives at a render-buffer boundary, which silently truncates the capture and would be
+    /// indistinguishable from missing audio.
+    private func renderOffline(_ first: URL, _ second: URL,
+                               target: Int) -> (samples: [Float], error: String?) {
+        do {
+            let fileA = try AVAudioFile(forReading: first)
+            let fileB = try AVAudioFile(forReading: second)
+            let engine = AVAudioEngine()
+            let player = AVAudioPlayerNode()
+            engine.attach(player)
+            let format = fileA.processingFormat
+            engine.connect(player, to: engine.mainMixerNode, format: format)
+            try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 4096)
+            try engine.start()
+
+            let finished = Counter()
+            player.scheduleFile(fileA, at: nil) { finished.add(1) }
+            player.scheduleFile(fileB, at: nil) { finished.add(1) }
+            player.play()
+
+            guard let buffer = AVAudioPCMBuffer(
+                pcmFormat: engine.manualRenderingFormat,
+                frameCapacity: engine.manualRenderingMaximumFrameCount) else {
+                return ([], "no render buffer")
+            }
+            var samples: [Float] = []
+            var idle = 0
+            while samples.count < target, idle < 50_000 {
+                let status = try engine.renderOffline(buffer.frameCapacity, to: buffer)
+                if status == .success, buffer.frameLength > 0 {
+                    if let channel = buffer.floatChannelData?[0] {
+                        samples.append(contentsOf: UnsafeBufferPointer(start: channel,
+                                                                      count: Int(buffer.frameLength)))
+                    }
+                    idle = 0
+                } else {
+                    idle += 1
+                }
+            }
+            engine.stop()
+            let short = samples.count < target
+            return (short ? samples : Array(samples.prefix(target)), short ? "capture stopped at \(samples.count) of \(target) frames" : nil)
+        } catch {
+            return ([], "\(error)")
+        }
+    }
+
+    /// Schedule both files back to back on one player node and render offline until both report finished.
+    ///
+    /// The number reported is the player's *own* sample position, not the frames the engine handed us: after a
+    /// schedule runs out the engine happily keeps rendering silence, so counting output buffers overstates the
+    /// length by seconds. `playerTime(forNodeTime:)` gives the frames the player actually consumed.
+    private func offlineJoin(_ first: URL, _ second: URL) -> (frames: Int64, error: String?) {
+        do {
+            let fileA = try AVAudioFile(forReading: first)
+            let fileB = try AVAudioFile(forReading: second)
+            let engine = AVAudioEngine()
+            let player = AVAudioPlayerNode()
+            engine.attach(player)
+            let format = fileA.processingFormat
+            engine.connect(player, to: engine.mainMixerNode, format: format)
+            try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 4096)
+            try engine.start()
+
+            let finished = Counter()
+            player.scheduleFile(fileA, at: nil) { finished.add(1) }
+            player.scheduleFile(fileB, at: nil) { finished.add(1) }
+            player.play()
+
+            guard let buffer = AVAudioPCMBuffer(
+                pcmFormat: engine.manualRenderingFormat,
+                frameCapacity: engine.manualRenderingMaximumFrameCount) else {
+                return (0, "no render buffer")
+            }
+
+            func consumed() -> Int64 {
+                guard let node = player.lastRenderTime, node.isSampleTimeValid,
+                      let time = player.playerTime(forNodeTime: node), time.isSampleTimeValid else {
+                    return 0
+                }
+                return time.sampleTime
+            }
+
+            var played: Int64 = 0
+            var idle = 0
+            // Render until both files have been consumed; bounded, so a broken schedule reports instead of hanging.
+            while finished.frames < 2, idle < 50_000 {
+                let status = try engine.renderOffline(buffer.frameCapacity, to: buffer)
+                if status == .success, buffer.frameLength > 0 { idle = 0 } else { idle += 1 }
+                played = max(played, consumed())
+            }
+            // A few more buffers so the final one is accounted for.
+            for _ in 0..<8 {
+                _ = try engine.renderOffline(buffer.frameCapacity, to: buffer)
+                played = max(played, consumed())
+            }
+            engine.stop()
+            return (played, finished.frames < 2 ? "scheduled files did not both finish" : nil)
+        } catch {
+            return (0, "\(error)")
+        }
     }
 
     // MARK: - Playback through AVQueuePlayer
