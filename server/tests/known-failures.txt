@@ -1,0 +1,13 @@
+# Test failures that predate every change we make, so the gate still says something about the change under test.
+#
+# One per line, as nextest's JUnit report names it: classname::name. A bare test name is accepted too, but the qualified
+# form is what keeps two crates' tests of the same name apart.
+#
+# Nothing is added here without a reproducer on a clean main, and the list only shrinks: a listed failure that starts
+# passing fails the gate until its line is removed.
+#
+# EMPTY ON PURPOSE. The first entry this file held was wrong. `cratarr_domain::artist_ids
+# no_crate_names_an_artist_as_a_number` was recorded here as the maintainer's half-finished 0.19 migration. It was not:
+# `git blame` puts `Standing { artist: i64 }` in records/discover.rs at our own PR #7 (`e0ffb275`), and upstream has no
+# `struct Standing` at all. So it was our regression, and a regression of ours is fixed, never listed. This list is for
+# what we cannot change; that we could.

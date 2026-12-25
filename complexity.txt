@@ -65,14 +65,14 @@ page	web/src/lib/glassRow.svelte.ts	decide	18
 page	web/src/lib/groupListen.svelte.ts	read	18
 page	web/src/lib/later.svelte.ts	sendLater	27
 page	web/src/lib/live.svelte.ts	take	31
-page	web/src/lib/localPlayer.svelte.ts	=>	23
+page	web/src/lib/localPlayer.svelte.ts	=>	24
 page	web/src/lib/localPlayer.svelte.ts	=>#2	28
 page	web/src/lib/localPlayer.svelte.ts	=>#3	16
 page	web/src/lib/localPlayer.svelte.ts	=>#4	21
 page	web/src/lib/localPlayer.svelte.ts	=>#5	29
 page	web/src/lib/localPlayer.svelte.ts	=>#6	20
-page	web/src/lib/localPlayer.svelte.ts	appendSlice	17
-page	web/src/lib/localPlayer.svelte.ts	appendTrack	118
+page	web/src/lib/localPlayer.svelte.ts	appendSlice	20
+page	web/src/lib/localPlayer.svelte.ts	appendTrack	139
 page	web/src/lib/localPlayer.svelte.ts	appLanding	21
 page	web/src/lib/localPlayer.svelte.ts	jump	18
 page	web/src/lib/localPlayer.svelte.ts	levelSchedule	27
@@ -107,7 +107,7 @@ page	web/src/lib/PlaylistView.svelte	cellText	17
 page	web/src/lib/playOnTarget.svelte.ts	=>	36
 page	web/src/lib/playOnTarget.svelte.ts	defaultBrowserName	28
 page	web/src/lib/playOnTarget.svelte.ts	sendReport	44
-page	web/src/lib/prefs.svelte.ts	parse	302
+page	web/src/lib/prefs.svelte.ts	parse	304
 page	web/src/lib/profileWindow.ts	windowsOf	20
 page	web/src/lib/proximity.ts	backbone	18
 page	web/src/lib/proximity.ts	communities	54
