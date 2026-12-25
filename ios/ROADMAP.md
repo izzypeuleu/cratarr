@@ -227,7 +227,15 @@ from `NSNumber.boolValue` to `flag(_:)`; and **eleven `player` ops surfaced by #
 not yet implemented in `PlayerOps.swift` and return `.ignored`: `sleep`, `radio`, `repeat`, `mode`,
 `preview`, `preview-end`, `skip_favourites`, `upcoming`, `wind`, `direction`, `autoplay` (tracked as
 a dedicated follow-up lane; `sleep`, `radio`, `repeat`, and `autoplay` connect to P6.2's rules crate).
-P3.2–P3.6 remain open.
+**P3.2 is merged** in #44 (`0fa5d8da`): `ios/Cratarr/Audio/TrackFetcher.swift` (ranged `/api/file/<source>/<id>`
+fetch with resume, `Store.fileURL` placement, validated `206 Content-Range` bounds, `416` already-complete
+handling, `CancellationError`/`URLError(.cancelled)` flush), `ios/Cratarr/Audio/GaplessQueuePlayer.swift`
+(`AVAudioEngine` + single `AVAudioPlayerNode` with offline-render seam), and
+`ios/CratarrTests/AudioFetchTests.swift` (84/84 total; loopback HTTP seam gate unchanged at
+`silenceAtSeam=1`, `interiorSilence=1`). Named follow-ups: `If-Range`/`ETag` on resume (P5.2), chunked
+reads for large FLACs, fail-closed `206 Content-Range` parsing (and trimming `spec` before `dropFirst`),
+removing unused `connected` in `GaplessQueuePlayer`, and a sample-rate-switching play test.
+P3.3–P3.6 remain open.
 
 **Lanes.** The engine is one object, so its core is one lane; the edges are not.
 
