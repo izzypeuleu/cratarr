@@ -41,22 +41,23 @@ gives failures back instead of hanging:
 ```sh
 # build once into portable test products (~7 s here, ~7 MB)
 mobilebuildmcp simulator build --scheme CratarrTests --project-path Cratarr.xcodeproj \
-  --simulator-name "iPhone 17" --build-for-testing --test-products-path ../.xctestproducts
+  --simulator-name "iPhone 17" --build-for-testing --test-products-path build/tests.xctestproducts
 
 # run them, no rebuild
-mobilebuildmcp simulator test --test-products-path ../.xctestproducts --simulator-name "iPhone 17"
+mobilebuildmcp simulator test --test-products-path build/tests.xctestproducts --simulator-name "iPhone 17"
 ```
 
 The plain route:
 
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
-~/.hermes/bin/runbounded 600 180 -- xcodebuild test -project Cratarr.xcodeproj -scheme CratarrTests \
+xcodebuild test -project Cratarr.xcodeproj -scheme CratarrTests \
   -destination 'platform=iOS Simulator,name=iPhone 17' -derivedDataPath build/tests CODE_SIGNING_ALLOWED=NO
 ```
 
-`runbounded WALL STALL -- cmd` is not optional for anything that can run long: a hung `xcodebuild test`
-never returns on its own.
+Put a wall-clock bound on anything that can run long — a hung `xcodebuild test` never returns on its own,
+and none of these commands has a timeout of its own. Whatever you use (`timeout`, a wrapper, CI's job
+limit), decide it before you start rather than watching a terminal.
 
 ## The trap that costs the most time
 
@@ -92,10 +93,20 @@ Probe/              the P0.6 gapless probe (fixtures supplied per run, none comm
 ../protocol/        app.json, the fixtures, and the conformance guardrails
 ```
 
+The bridge's two sides are `Cratarr/Bridge/CratarrBridge.swift` and, on the server side,
+`protocol/app.json` (the kinds and their fields) with the page's own senders in
+`web/src/lib/app.svelte.ts` and `web/src/lib/views/*`. A message the app sends is a key in `app.json`; a
+message the page sends arrives as a `[String: Any]` the controller hands to `PlayerOps`.
+
+**P8.4 stays open until slice S7.** This file is written now because it is what the next person needs
+first; it is finished when S1–S6 have landed and its status table can say the app plays music.
+
 ## House rules for anyone working here
 
 1. **No machine-identifying material in a committed file.** No LAN addresses, no usernames, no personal
-   names, no machine paths. Test hosts are `*.example` / `*.home`. CI enforces this.
+   names, no machine paths. Test hosts are `*.example` / `*.home`. `scripts/deny-private-material.sh` is
+   wired as a **pre-commit hook** (`scripts/hooks/pre-commit`) and checks what you commit; CI does not run
+   it — it runs `scripts/deny-test-edits.sh` — so the hook is the gate, and `--no-verify` skips it.
 2. **Prove the claim, not just the code.** A regression test must be shown failing against the old code; if
    a fix cannot go red, prove the guard in reverse (silence the setter, no-op the effect).
 3. **Measure on the merged base.** A number taken before a merge describes a different repo.
