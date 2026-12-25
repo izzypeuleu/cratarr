@@ -1,0 +1,86 @@
+name: Cratarr
+
+options:
+  bundleIdPrefix: app.cratarr
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_STRICT_CONCURRENCY: minimal
+
+targets:
+  Cratarr:
+    type: application
+    platform: iOS
+    sources:
+      - path: Cratarr
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.cratarr.ios
+        PRODUCT_NAME: Cratarr
+        TARGETED_DEVICE_FAMILY: "1,2"
+    info:
+      path: Cratarr/Info.plist
+      properties:
+        CFBundleDisplayName: Cratarr
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        # P0.7 measures whether audio survives the screen locking. The mode has to be declared to have a chance.
+        UIBackgroundModes:
+          - audio
+        # P0.9: the page is served over plain http from a LAN address.
+        NSLocalNetworkUsageDescription: Cratarr plays music from your own server, on your own network.
+        # Where the server is: a build setting, substituted here, so no machine's address is committed. An
+        # unset setting leaves the literal "$(CRATARR_SERVER_URL)", which CratarrConfig treats as "not configured".
+        CratarrServerURL: $(CRATARR_SERVER_URL)
+        NSAppTransportSecurity:
+          # Measured on iOS 27.3: this alone lets a WKWebView reach plain http on a private IPv4 address, so the
+          # spike needs no per-host exception domain (and therefore no address in the repository).
+          NSAllowsLocalNetworking: true
+        ITSAppUsesNonExemptEncryption: false
+
+  # P0.6: the gapless measurement. A test target, not a screen — it decodes fixture files with
+  # AVFoundation and prints numbers, so the measurement is one command and never an ear.
+  GaplessProbe:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Probe
+    dependencies:
+      - target: Cratarr
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.cratarr.ios.gaplessprobe
+    info:
+      path: Probe/Info.plist
+      properties:
+        CFBundleName: GaplessProbe
+        # Where the fixture albums live. Supplied per run as a build setting
+        # (`xcodebuild ... GAPLESS_FIXTURES=/path`) so no machine path is committed.
+        GaplessFixtures: $(GAPLESS_FIXTURES)
+
+schemes:
+  Cratarr:
+    build:
+      targets:
+        Cratarr: all
+    run:
+      config: Debug
+  GaplessProbe:
+    build:
+      targets:
+        Cratarr: all
+        GaplessProbe: [test]
+    test:
+      config: Debug
+      targets:
+        - GaplessProbe
