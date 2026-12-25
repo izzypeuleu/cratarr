@@ -28,9 +28,18 @@ esac
 
 # The repository is public. GitHub's push protection catches credentials it recognises; this catches what identifies
 # this machine or this person (LAN addresses, home paths). It reads only the lines being added.
+#
+# Fail closed: `[ -f "$guard" ]` meant a clone, a branch or a bad merge that lost the script silently turned the check
+# off, and a guard that disappears when it is inconvenient is not a guard. No script, no commit -- with the override
+# named, so a person can still get out deliberately.
 guard="$(git rev-parse --show-toplevel)/scripts/deny-private-material.sh"
-if [ -f "$guard" ]; then
-	sh "$guard" staged || exit 1
+if [ ! -f "$guard" ]; then
+	echo "pre-commit: $guard is missing, so the private-material check cannot run." >&2
+	echo "" >&2
+	echo "  Restore it (git checkout -- scripts/deny-private-material.sh) and commit again." >&2
+	echo "  Committing with --no-verify anyway is a choice a person makes, not one a missing file makes for them." >&2
+	exit 1
 fi
+sh "$guard" staged || exit 1
 
 exit 0
