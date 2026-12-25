@@ -168,9 +168,13 @@ A single fixture edited by hand must break both the Kotlin and the Swift test. P
 
 *Status (2026-12-25):* **P2.4 and P2.5 are merged** in #30 (`c7af503b`). **P2.6's safe-default store is
 merged** in #31 (`0685f94d`): `ios/Cratarr/Prefs/Prefs.swift`, shared `ServerAddress.normalize` (used by
-both `Prefs` and `CratarrConfig`), and 13 tests in `ios/CratarrTests/PrefsTests.swift`. Local trust stays
-in-memory and pair-bound (`preferredAddress` returns public until proven); the `Reach.kt` challenge/proof
-half and reading `Prefs.playerName` from `Bridge` remain open.
+both `Prefs` and `CratarrConfig`), and 13 tests in `ios/CratarrTests/PrefsTests.swift`. **P2.6's first-run
+address entry is merged** in #37 (`8f18a201`): pure `AppAddress.resolve(stored:buildSetting:)`
+(`ios/Cratarr/App/AppAddress.swift`), `ServerAddressEntryView` (`ios/Cratarr/App/ServerAddressEntryView.swift`),
+`MissingAddressView` removed, `CRATARR_SERVER_URL` kept as a read-only fallback without seeding, and 7 tests
+in `ios/CratarrTests/AppAddressTests.swift`. Local trust stays in-memory and pair-bound (`preferredAddress`
+returns public until proven); editing a saved address, the `Reach.kt` challenge/proof half, reading
+`Prefs.playerName` from `Bridge`, and P2.3 (cookie mirror) remain open.
 
 **Lanes.** The shell interlinks through one bridge object, so most of this is serial.
 
