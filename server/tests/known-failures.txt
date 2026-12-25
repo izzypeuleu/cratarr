@@ -1,0 +1,13 @@
+# Test failures that predate every change we make, so the gate still says something about the change under test.
+#
+# One per line, as nextest's JUnit report names it: classname::name. A bare test name is accepted too, but the qualified
+# form is what keeps two crates' tests of the same name apart.
+#
+# Nothing is added here without a reproducer on a clean main, and the list only shrinks: a listed failure that starts
+# passing fails the gate until its line is removed.
+#
+# The first entry is not a flake. It fails deterministically (three runs, three failures) because
+# server/crates/records/src/app/discover.rs names an artist as a bare `i64` -- the half of the 0.19 migration the
+# maintainer has not finished. The test is right; the code is mid-migration upstream. It is a question for ozdeboz, never
+# a local "fix".
+cratarr_domain::artist_ids::no_crate_names_an_artist_as_a_number
