@@ -7,7 +7,9 @@
 //    stopped it", and it is the one bit of memory this layer keeps.
 //
 // 2. THE HEADPHONES COME OUT: iOS answers with a route change whose reason is `oldDeviceUnavailable`. Pause, and never
-//    resume by itself: the sound was going into someone's ears and is now going into the room.
+//    resume by itself: the sound was going into someone's ears and is now going into the room. This one IS decided
+//    (decision 0031: "audio focus is asked for, and unplugged headphones pause"), and Android gets it free from Media3
+//    (`setHandleAudioBecomingNoisy(true)`, PlayerService.kt:156) -- the same rule, arriving by another route.
 //
 // 3. A DUCK IS NOT AN EVENT WE GET. There is no iOS notification for "another app is lowering your volume"; what
 //    exists is `AVAudioSession.CategoryOptions.duckOthers`, which makes US duck *them*, and we deliberately do not mix
