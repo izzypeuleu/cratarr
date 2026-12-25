@@ -145,8 +145,12 @@ none for the 5 dead kinds) plus `web/tests/app-fixtures.test.ts` (top-level keys
 in #40 (`624092d1`): `ios/CratarrTests/ProtocolConformanceTests.swift` mirrors the TypeScript guardrail
 against the same 55 bundled fixtures (folder references in `ios/project.yml`, keeping the standalone root
 `player.json` entry for `PlayerTests`), checking population, filing, `message.type`, direction, top-level
-`fields`, and `ops` (71/71 tests green). Reported follow-up: `page→app` `player` and `location` carry an
-`op` while `protocol/app.json` has no `ops` list for those kinds. **P1.4** remains open.
+`fields`, and `ops` (71/71 tests green). **P1.5's `ops` follow-up is resolved** in #42 (`84c56935`):
+`protocol/app.json` now lists `ops` for all 6 `op`-bearing kinds — adding `battery` (`settings`),
+`location` (`ask`), and `player` (23 ops, `shuffle` excluded because nothing sends or handles it) — and
+`protocol/fixtures/README.md` records the one-fixture-per-live-`(kind, direction)` rule. Remaining minor
+follow-up: mirror the `ops` check in `web/tests/app-fixtures.test.ts` and fail instead of silently
+skipping missing `ops` entries in `ProtocolConformanceTests.swift`. **P1.4** remains open.
 
 
 **Lanes.** One lane first, then two in parallel.
@@ -218,8 +222,12 @@ rest is unchanged.
 `ios/Cratarr/Audio/PlayerOps.swift` covering all twelve ops (`queue`, `add`, `move`, `remove`,
 `jump`, `next`, `previous`, `seek`, `play`, `pause`, `toggle`, `stop`), `ios/project.yml` bundling
 `protocol/fixtures/page-to-app/player.json` into the test target, and 35 player tests in
-`ios/CratarrTests/PlayerTests.swift` (60/60 total). Open follow-up: switch `queue`'s `play` field
-from `NSNumber.boolValue` to `flag(_:)`. P3.2–P3.6 remain open.
+`ios/CratarrTests/PlayerTests.swift` (60/60 total). Open follow-ups: switch `queue`'s `play` field
+from `NSNumber.boolValue` to `flag(_:)`; and **eleven `player` ops surfaced by #42 (`84c56935`)** are
+not yet implemented in `PlayerOps.swift` and return `.ignored`: `sleep`, `radio`, `repeat`, `mode`,
+`preview`, `preview-end`, `skip_favourites`, `upcoming`, `wind`, `direction`, `autoplay` (tracked as
+a dedicated follow-up lane; `sleep`, `radio`, `repeat`, and `autoplay` connect to P6.2's rules crate).
+P3.2–P3.6 remain open.
 
 **Lanes.** The engine is one object, so its core is one lane; the edges are not.
 
