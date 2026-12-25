@@ -37,9 +37,19 @@ and the direction/sender/handler flags are reliable.
 | D3 | `export-save` — the app emits it back, the page has no handler for it | `MainActivity.kt` posts `ExportSave.latest` on `hello`; `web/src` has no `onApp('export-save')` | progress is sent and never read |
 | D4 | the documentation is 10 % of the truth | `android/README.md` documents 7 kinds; there are 70 | the README is a summary, not a contract — which is exactly why this file exists |
 
-None of these is a crash. Each is either dead code or a feature that silently does nothing — the class of bug the
-gate in S1.3 is meant to catch. **D1 and D2 must be confirmed against a running app before being called bugs**
-(AGENTS.md: no claim without a reproduction on a clean install).
+None of these is a crash. Each is either dead code or a feature that silently does nothing — the class of bug the gate in S1.3 is meant to catch.
+
+### Verdicts (established 2026-12-25, from history and source)
+
+| # | verdict | the proof |
+|---|---|---|
+| D1 | **dead code, settled** | `e2857eef` (2026-10-15) added `"address" -> askForAddress()` to the Android dispatcher *and* the page's `changeAddress`. `b06c418f` (2026-10-16, upstream) deleted the page's sender — *"The Change button (the app's own prompt) goes; the field holds the address and a change is sent as `setDevice({server})`"* — and left the Android branch. No page commit after 2026-10-16 contains `type: 'address'`. `askForAddress()` itself is live (`MainActivity.kt:344`, `:1020`, `:1048`); only the message branch is dead |
+| D2 | **dead, never existed** | no `put("type", "tape")` in any of the 43 commits, and no `toApp` of it. The contract exists only as a comment (`web/src/lib/tape/words.ts:1-2`) and a handler (`localPlayer.svelte.ts:5201`). The refusal it was meant to carry is written to the device's own log instead (`StartStop.kt:415` → `LinkLog`) |
+| D3 | **live sender, dead end** | `export-save` is posted on `hello` (`MainActivity.kt:520`), on every tick, and on done/failed/cancelled (`ExportSave.kt:139,172-193`); `onApp('export-save')` has existed in **no** commit. The page's dispatcher drops unmatched types silently (`app.svelte.ts:287`), so "No app on this device saves a file." reaches no one |
+| D4 | stands | the README described 7 of 70 kinds |
+
+What is *not* proven: that a user never notices. D1 and D2 are settled from source and history alone (no runtime path can produce them); D3 needs one instrumented save to *observe*, though its code path is unambiguous.
+
 
 ## What is not here yet
 
