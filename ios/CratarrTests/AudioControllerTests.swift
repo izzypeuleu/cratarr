@@ -145,18 +145,26 @@ final class AudioControllerTests: XCTestCase {
         private(set) var pauseCalls = 0
         private(set) var resumeCalls = 0
         private(set) var seeks: [Double] = []
-        /// Per-index durations handed out by `durationMs(at:)`; an absent index answers nil.
+        /// Durations keyed by index WITHIN the last `play(urls:)` slice — the fake enforces the
+        /// same invariant as the real output: the current item is slice index 0, never a queue
+        /// index, and a stopped output has no current item at all. An absent key (or no live
+        /// schedule) answers nil.
         var durations: [Int: Double] = [:]
+        /// Whether a schedule is live (a `play` happened since the last `stop`), as the real
+        /// output's url list does.
+        private var scheduleLive = false
         /// What the next `resume()` answers: true = a frame was held, false = nothing held.
         var resumeAnswersHeld = false
 
         func play(urls: [URL]) -> String? {
             plays.append(urls)
+            scheduleLive = true
             return nil
         }
 
         func stop() {
             stops += 1
+            scheduleLive = false
         }
 
         func pause() {
@@ -173,8 +181,9 @@ final class AudioControllerTests: XCTestCase {
             return true
         }
 
-        func durationMs(at index: Int) -> Double? {
-            durations[index]
+        func currentDurationMs() -> Double? {
+            guard scheduleLive, let played = plays.last, !played.isEmpty else { return nil }
+            return durations[0]
         }
     }
 
@@ -586,5 +595,136 @@ final class AudioControllerTests: XCTestCase {
         XCTAssertEqual(rig.reports.items.count, 0, "ignored messages say nothing")
         XCTAssertEqual(rig.output.plays.count, 0, "ignored messages touch no audio")
         XCTAssertEqual(rig.controller.state, PlayerState(), "ignored messages move nothing")
+    }
+
+    // MARK: - f. regressions: the output's indices are SLICE indices
+
+    /// The output is handed `queue[index...]`, so inside the output the current item is slice
+    /// index 0 — on a 2-track queue after `next` the real output holds ONE url, and the old
+    /// queue-index query answered nil (or, worse, the wrong track's duration). The real output
+    /// must answer the new current item's duration from the file after a `next`.
+    func testRealOutputReportsTheNewCurrentTrackDurationAfterNext() async {
+        let source = "src"
+        // 22 050 frames @ 44 100 Hz = 500 ms; 11 025 frames = 250 ms — deliberately different,
+        // so a stale or wrong-index duration cannot pass by coincidence.
+        let dir = makeTempDir("realdur")
+        var bodies: [String: Data] = [:]
+        let specs: [(id: String, frames: Int64, ms: Double)] =
+            [("long", 22_050, 500.0), ("short", 11_025, 250.0)]
+        for spec in specs {
+            let url = dir.appendingPathComponent(spec.id + ".wav")
+            guard writeSweepWav(at: url, sampleRate: 44_100.0, frames: spec.frames) else {
+                XCTFail("wav write failed for \(spec.id)"); return
+            }
+            guard let data = try? Data(contentsOf: url) else {
+                XCTFail("wav read failed for \(spec.id)"); return
+            }
+            bodies["/api/file/\(source)/\(spec.id)"] = data
+        }
+        guard let server = LoopbackHTTPServer(bodies: bodies), server.start() else {
+            XCTFail("loopback server did not start"); return
+        }
+        defer { server.stop() }
+        let root = makeTempDir("store")
+        let reports = ReportBox()
+        let reporter = PlayerReporter(now: { 0 }, sink: { reports.items.append($0) })
+        reporter.isVisible = true
+        let controller = AudioController(
+            output: GaplessAudioOutput(), fetcher: TrackFetcher(), serverBase: server.baseURL,
+            storeRoot: root, reporter: reporter)
+
+        await controller.handle(queueMessage(source: source, ids: ["long", "short"]))
+        guard let first = reports.last.flatMap(parsed(_:)),
+              let d0 = first["durationMs"] as? NSNumber else {
+            XCTFail("first report carries no durationMs"); return
+        }
+        XCTAssertEqual(d0.doubleValue, 500.0, accuracy: 0.5, "track one's duration")
+
+        await controller.handle(["type": "player", "op": "next"])
+        XCTAssertEqual(controller.state.index, 1, "next moved to the second track")
+        guard let second = reports.last.flatMap(parsed(_:)),
+              let d1 = second["durationMs"] as? NSNumber else {
+            XCTFail("report after next carries no durationMs"); return
+        }
+        XCTAssertEqual(d1.doubleValue, 250.0, accuracy: 0.5,
+                       "after next the report must carry the SECOND track's duration from the file")
+    }
+
+    /// A queue that arrives paused (or `next` while paused) schedules the audio but must not
+    /// sound: the report says `paused: true` and the output was asked to hold, not play.
+    func testQueueWithPlayFalseSchedulesButDoesNotSound() async {
+        let source = "src"
+        let (bodies, durationMs) = makeBodies(source: source, ids: ["a"])
+        guard let rig = makeRig(bodies: bodies, durations: [0: durationMs]) else { return }
+        defer { rig.cleanup() }
+        var message = queueMessage(source: source, ids: ["a"])
+        message["play"] = false
+        await rig.controller.handle(message)
+
+        XCTAssertEqual(rig.output.plays.count, 1, "the queue is scheduled")
+        XCTAssertEqual(rig.output.pauseCalls, 1, "the output was asked to hold the schedule")
+        XCTAssertEqual(rig.controller.state.paused, true, "the state says paused")
+        guard let report = rig.reports.last.flatMap(parsed(_:)) else { XCTFail("no report"); return }
+        XCTAssertEqual(report["paused"] as? Bool, true, "the report agrees: not sounding")
+    }
+
+    /// `next` while paused keeps the pause: the new item is scheduled but held, and the report
+    /// still says paused — it must not start sounding.
+    func testNextWhilePausedSchedulesTheNewItemButKeepsItHeld() async {
+        let source = "src"
+        let (bodies, durationMs) = makeBodies(source: source, ids: ["a", "b"])
+        guard let rig = makeRig(bodies: bodies, durations: [0: durationMs]) else { return }
+        defer { rig.cleanup() }
+        await rig.controller.handle(queueMessage(source: source, ids: ["a", "b"]))
+        await rig.controller.handle(["type": "player", "op": "pause"])
+        XCTAssertEqual(rig.output.pauseCalls, 1, "pause held the first item")
+        await rig.controller.handle(["type": "player", "op": "next"])
+
+        XCTAssertEqual(rig.controller.state.index, 1, "next moved on")
+        XCTAssertEqual(rig.output.plays.count, 2, "the new item was scheduled")
+        XCTAssertEqual(rig.output.pauseCalls, 2, "and held, not played")
+        XCTAssertEqual(rig.controller.state.paused, true, "still paused")
+        guard let report = rig.reports.last.flatMap(parsed(_:)) else { XCTFail("no report"); return }
+        XCTAssertEqual(report["paused"] as? Bool, true, "the report agrees: still paused")
+    }
+
+    /// Removing a NON-playing track must not restart the playing one: only the report follows.
+    func testRemoveOfANonPlayingTrackDoesNotRestartTheAudio() async {
+        let source = "src"
+        let (bodies, durationMs) = makeBodies(source: source, ids: ["a", "b", "c"])
+        guard let rig = makeRig(bodies: bodies, durations: [0: durationMs]) else { return }
+        defer { rig.cleanup() }
+        await rig.controller.handle(queueMessage(source: source, ids: ["a", "b", "c"]))
+        let playsBefore = rig.output.plays.count
+        await rig.controller.handle(["type": "player", "op": "remove", "index": 2])
+
+        XCTAssertEqual(rig.controller.state.index, 0, "the playing item stays current")
+        XCTAssertEqual(rig.controller.state.queue.map { $0.id }, ["a", "b"], "c left the queue")
+        XCTAssertEqual(rig.output.plays.count, playsBefore,
+                       "no reschedule: the very file keeps playing")
+        XCTAssertEqual(rig.reports.items.count, 2, "only the report followed")
+    }
+
+    /// A failing fetch while a track was already playing must stop the old audio BEFORE the
+    /// error is reported: a report claiming `paused: true` over sound still playing is a lie.
+    func testFetchFailureWhilePlayingStopsTheAudioBeforeReportingTheError() async {
+        let source = "src"
+        let (bodies, durationMs) = makeBodies(source: source, ids: ["a"])
+        guard bodies.count == 1, let rig = makeRig(bodies: bodies, durations: [0: durationMs]) else { return }
+        defer { rig.cleanup() }
+        await rig.controller.handle(queueMessage(source: source, ids: ["a"]))
+        XCTAssertEqual(rig.output.plays.count, 1, "the first track plays")
+        XCTAssertEqual(rig.output.stops, 0, "nothing stopped yet")
+
+        // "a" is already stored; "missing" answers 404 — the fetch fails mid-queue.
+        await rig.controller.handle(queueMessage(source: source, ids: ["a", "missing"]))
+
+        XCTAssertEqual(rig.output.stops, 1, "the failing queue stopped the playing track")
+        XCTAssertEqual(rig.output.plays.count, 1, "nothing new was scheduled")
+        XCTAssertEqual(rig.controller.state.paused, true, "the state says paused")
+        guard let report = rig.reports.last.flatMap(parsed(_:)) else { XCTFail("no report"); return }
+        guard let error = report["error"] as? String else { XCTFail("report carries no error"); return }
+        XCTAssertTrue(error.contains("missing"), "the error names the failed track: \(error)")
+        XCTAssertEqual(report["paused"] as? Bool, true, "the report agrees: not sounding")
     }
 }

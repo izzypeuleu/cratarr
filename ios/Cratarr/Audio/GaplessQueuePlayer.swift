@@ -80,6 +80,7 @@ public final class GaplessQueuePlayer {
         queue = files
         currentIndex = 0
         pausedFrame = nil
+        heldFrame = nil
         scheduledOffsets.removeAll(keepingCapacity: true)
         scheduleFrom(0, startingAt: 0)
         player.play()
@@ -108,9 +109,12 @@ public final class GaplessQueuePlayer {
     /// if it was paused. False when there is nothing to seek in.
     @discardableResult
     public func seek(toMs: Double) -> Bool {
+        // NaN and ±Infinity trap the Double → AVAudioFramePosition conversion; a negative goes
+        // nowhere, so it clamps to the item's start. Refused, not converted.
+        guard toMs.isFinite else { return false }
         guard queue.indices.contains(currentIndex) else { return false }
         let rate = queue[currentIndex].processingFormat.sampleRate
-        let frame = AVAudioFramePosition((toMs / 1000.0) * rate)
+        let frame = AVAudioFramePosition((max(0, toMs) / 1000.0) * rate)
         let wasPlaying = pausedFrame == nil && player.isPlaying
         player.stop()
         scheduleFrom(currentIndex, startingAt: frame)

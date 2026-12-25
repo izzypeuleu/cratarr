@@ -825,4 +825,29 @@ final class AudioFetchTests: XCTestCase {
         XCTAssertFalse(player.resume(), "a resume with nothing paused must be refused, not restart")
         XCTAssertEqual(player.scheduledOffsets, [0], "a refused resume must not touch the schedule")
     }
+
+    /// NaN and ±Infinity trap the Double → AVAudioFramePosition conversion — a seek that
+    /// converts them would kill the process (and hang the gate). They are refused, the schedule
+    /// untouched. A negative is clamped to the item's start, not refused.
+    func testSeekRefusesNonFiniteMillisecondsWithoutTrapping() {
+        let dir = makeTempDir("nonfinite")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("a.wav")
+        guard writeSweepWav(at: url, sampleRate: 44100.0, frames: 22_050) else {
+            XCTFail("could not write fixture"); return
+        }
+        let player = GaplessQueuePlayer()
+        defer { player.stop() }
+        guard player.play(urls: [url]) == nil else {
+            XCTFail("play failed"); return
+        }
+        XCTAssertFalse(player.seek(toMs: Double.nan), "a NaN seek is refused")
+        XCTAssertFalse(player.seek(toMs: Double.infinity), "an +infinity seek is refused")
+        XCTAssertFalse(player.seek(toMs: -Double.infinity), "a -infinity seek is refused")
+        XCTAssertEqual(player.scheduledOffsets, [0],
+                       "refused seeks must not touch the schedule")
+        XCTAssertTrue(player.seek(toMs: -250.0), "a negative seek is clamped, not refused")
+        XCTAssertEqual(player.scheduledOffsets, [0, 0],
+                       "a negative seek lands on the item's start frame")
+    }
 }

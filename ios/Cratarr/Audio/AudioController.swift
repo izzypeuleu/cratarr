@@ -20,9 +20,11 @@ public protocol AudioOutput: AnyObject {
     @discardableResult func play(urls: [URL]) -> String?
     /// Stops whatever is scheduled or playing.
     func stop()
-    /// The duration of the item at `index` of the last `play`, in ms — from the file's length in
-    /// frames over its sample rate. nil when there is no such file or it cannot be opened.
-    func durationMs(at index: Int) -> Double?
+    /// The duration of the CURRENT item — index 0 of the last `play` slice — in ms, from the
+    /// file's length in frames over its sample rate. nil when nothing is scheduled or the file
+    /// cannot be opened. Named for the current item on purpose: the output's indices are slice
+    /// indices (what `play` was handed), never queue indices, so the contract cannot drift again.
+    func currentDurationMs() -> Double?
     /// Pauses: the sound stops, but the played frame is remembered so `resume` continues there —
     /// not a stop that loses the place.
     func pause()
@@ -68,15 +70,15 @@ public final class GaplessAudioOutput: AudioOutput {
         player.seek(toMs: toMs)
     }
 
-    public func durationMs(at index: Int) -> Double? {
-        guard urls.indices.contains(index) else { return nil }
-        if let known = lengths[index] {
+    public func currentDurationMs() -> Double? {
+        guard let url = urls.first else { return nil }
+        if let known = lengths[0] {
             return Double(known.frames) / known.sampleRate * 1000
         }
-        guard let file = try? AVAudioFile(forReading: urls[index]) else { return nil }
+        guard let file = try? AVAudioFile(forReading: url) else { return nil }
         let frames = file.length
         let rate = file.processingFormat.sampleRate
-        lengths[index] = (frames, rate)
+        lengths[0] = (frames, rate)
         return Double(frames) / rate * 1000
     }
 }
@@ -110,13 +112,26 @@ public final class AudioController {
     /// One page message, end to end. Returns only after the audio acted, so a caller (or a test)
     /// can read `state` and the report right after.
     public func handle(_ message: [String: Any]) async {
+        // The index BEFORE the op moved the state: `.removed` needs it to tell the removal of the
+        // playing item (the audio must move with it) from the removal of a non-playing item (the
+        // very file keeps playing — only the report follows).
+        let oldIndex = state.index
         let effect = PlayerOps.apply(message, to: &state)
         switch effect {
         // The queue item that plays changed (or the queue was replaced): whatever is scheduled is
         // stale — fetch what the moved-to queue needs and schedule from the current index.
         case .queued, .jumped, .added(_, _, true), .advanced(to: .some),
-             .previous(_, to: .some), .removed:
+             .previous(_, to: .some):
             await scheduleFromCurrentAndReport()
+
+        // A removal touches the audio only when the playing item went (or the queue went empty —
+        // the guard in `scheduleFromCurrentAndReport` then stops the output). Removing a
+        // non-playing item leaves the very file playing: like `.added`/`.moved`, only the report
+        // follows. Rescheduling here would restart the playing track from frame 0.
+        case .removed(let at, _, let emptied) where emptied || at == oldIndex:
+            await scheduleFromCurrentAndReport()
+        case .removed:
+            report()
 
         // Insertions and reorders below the playing item leave the very file playing; the state
         // moved, so the page hears about it, but the audio is not touched.
@@ -187,6 +202,9 @@ public final class AudioController {
                 _ = try await fetcher.fetch(source: track.source, id: track.id,
                                             serverBase: serverBase, storeRoot: storeRoot)
             } catch {
+                // Old audio, if any, goes first: an error report that says `paused: true` over a
+                // track that is still sounding would be a lie to the page.
+                output.stop()
                 state.paused = true
                 reporter.setError("fetch failed for \(track.source)/\(track.id): \(error)",
                                   state: state)
@@ -197,11 +215,21 @@ public final class AudioController {
             Store.fileURL(root: storeRoot, source: $0.source, id: $0.id)
         }
         if let failure = output.play(urls: urls) {
+            output.stop()
             state.paused = true
             reporter.setError("audio output: \(failure)", state: state)
             return
         }
-        reporter.clearError(state: state, durationMs: output.durationMs(at: state.index))
+        // The schedule replaced the audio; now bring it in line with the state the ops decided:
+        // a queue that arrived paused (or `next` while paused) must not sound, and a position the
+        // state carried is where the item starts, not frame 0.
+        if state.positionMs > 0 {
+            _ = output.seek(toMs: state.positionMs)
+        }
+        if state.paused {
+            output.pause()
+        }
+        reporter.clearError(state: state, durationMs: output.currentDurationMs())
     }
 
     private func isStored(_ track: PlayerTrack) -> Bool {
@@ -213,6 +241,6 @@ public final class AudioController {
 
     /// The report: the state as it stands, with the duration of the current item from the output.
     private func report() {
-        reporter.change(to: state, durationMs: output.durationMs(at: state.index))
+        reporter.change(to: state, durationMs: output.currentDurationMs())
     }
 }
