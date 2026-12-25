@@ -154,16 +154,21 @@ const matches = (key) => knownExact.has(key) || knownBare.has(bare(key));
 const newFailures = failedKeys
 	.filter((key) => !matches(key))
 	.map((key) => ({ key, count: failures.get(key) }));
-const fixedFailures = [...knownExact.keys(), ...knownBare.keys()].filter(
-	(entry) => !failedKeys.some((key) => key === entry || (knownBare.has(bare(entry)) && bare(key) === bare(entry))),
-);
+/** A listed entry is fixed when no failure matched it, under the same rule that decided whether a failure matched. */
+const fixedFailures = [
+	...knownExact.keys().filter((entry) => !failedKeys.includes(entry)),
+	...knownBare.keys().filter((name) => !failedKeys.some((key) => bare(key) === name)),
+];
 
-// The summary's own count is the outside check on this parser: if more failures were read from the log than the summary
-// admits to, one of the two is wrong and there is no honest way to pick which.
+// The summary's own count is the outside check on this parser, and it has to hold in BOTH directions. Guarding only
+// `reported < seen` catches a parser that invents failures -- harmless, it fails loudly. The dangerous direction is
+// `reported > seen`: the summary admits to failures the parser never read (a form it does not recognise, a truncated
+// block), and every one of them would be missing from the verdict. That is the fail-open case, so the counts must be
+// equal, not merely ordered.
 const reportedFails = [...log.matchAll(/^# fail (\d+)/gm)].reduce((sum, match) => sum + Number(match[1]), 0);
-if (expectedSuites && reportedFails < seen) {
+if (expectedSuites && reportedFails !== seen) {
 	console.error(
-		`no-new-failures: the summary reports ${reportedFails} failure(s) but ${seen} were read from the log -- refusing to guess which is right`,
+		`no-new-failures: the summary reports ${reportedFails} failure(s), the log was read as ${seen} -- disagreeing counts mean the verdict is missing something, so it is not given`,
 	);
 	process.exit(1);
 }

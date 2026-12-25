@@ -7,7 +7,7 @@
 // Run: node --test scripts/gate/no-new-failures.test.mjs
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,6 +28,9 @@ function judgeLog(log, known = '', suites) {
 		return { status: 0, out, err: '' };
 	} catch (error) {
 		return { status: error.status, out: error.stdout ?? '', err: error.stderr ?? '' };
+	} finally {
+		// The fixtures are disposable, so they are removed rather than left for the next run to trip over.
+		rmSync(dir, { recursive: true, force: true });
 	}
 }
 
@@ -128,5 +131,14 @@ test('a summary that admits fewer failures than the log contains is refused', ()
 	const log = `TAP version 13\n${failing('a test that fails', 'tests/x.test.ts')}# tests 1\n# pass 1\n# fail 0\n`;
 	const { status, err } = judgeLog(log, '', 1);
 	assert.equal(status, 1);
-	assert.match(err, /refusing to guess/);
+	assert.match(err, /disagreeing counts/);
+});
+
+test('a summary that admits MORE failures than the parser read is refused, because that is the fail-open case', () => {
+	// The summary says two tests failed; the parser recognised one. Whatever the second looks like, a verdict that
+	// ignores it is wrong -- and this is the direction that would let a real failure through unseen.
+	const log = `TAP version 13\n${failing('a test that fails', 'tests/x.test.ts')}# tests 2\n# pass 0\n# fail 2\n`;
+	const { status, err } = judgeLog(log, 'tests/x.test.ts :: a test that fails\n', 1);
+	assert.equal(status, 1, 'a known failure plus an unread one must not pass on the strength of the known one');
+	assert.match(err, /the summary reports 2 failure\(s\), the log was read as 1/);
 });
