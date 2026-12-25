@@ -166,6 +166,12 @@ A single fixture edited by hand must break both the Kotlin and the Swift test. P
 | P2.5 | Origin trust gate on the bridge | P2.2 | Agent | `ios/Cratarr/Bridge/` | a page from another origin gets no port |
 | P2.6 | Both addresses (public, local), switched as `Reach.kt` does | P2.1 | Agent | `ios/Cratarr/Prefs/` | both work; the preference survives relaunch |
 
+*Status (2026-12-25):* **P2.4 and P2.5 are merged** in #30 (`c7af503b`). **P2.6's safe-default store is
+merged** in #31 (`0685f94d`): `ios/Cratarr/Prefs/Prefs.swift`, shared `ServerAddress.normalize` (used by
+both `Prefs` and `CratarrConfig`), and 13 tests in `ios/CratarrTests/PrefsTests.swift`. Local trust stays
+in-memory and pair-bound (`preferredAddress` returns public until proven); the `Reach.kt` challenge/proof
+half and reading `Prefs.playerName` from `Bridge` remain open.
+
 **Lanes.** The shell interlinks through one bridge object, so most of this is serial.
 
 - **Lane A — P2.1, P2.2** (`ios/project.yml`, `ios/Cratarr/Web/`).
