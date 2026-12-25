@@ -10,6 +10,7 @@
 #   2. cable the device, tap Trust, then Settings -> Privacy & Security -> Developer Mode on, and reboot
 #
 # Usage: ios/build-and-install.sh
+#        IPHONEOS_DEPLOYMENT_TARGET=16.7 ios/build-and-install.sh      (see below)
 set -eu
 
 # The address is configuration, never a literal in the tree: name it on the command line.
@@ -34,11 +35,31 @@ fi
 echo "== generating the project =="
 xcodegen generate
 
+# The stand-in iPad runs iOS 16.7; the product's deployment target is 18.0 (project.yml). Passing the
+# target on the command line beats the generated project, so this is a MEASUREMENT tool and not a
+# change to what the product requires. A 16.7 run proves the logic -- the track boundary, a seek, a
+# level, gapless playback -- and cannot prove the version-specific device rows (background survival,
+# the lock screen), which need a modern device.
+target=""
+if [ -n "${IPHONEOS_DEPLOYMENT_TARGET:-}" ]; then
+	target="IPHONEOS_DEPLOYMENT_TARGET=$IPHONEOS_DEPLOYMENT_TARGET"
+	echo "== this build claims iOS $IPHONEOS_DEPLOYMENT_TARGET (the product still requires 18.0) =="
+fi
+
+# An install needs a signed-in Apple ID: no identity means the build stops at "no signing certificate"
+# long after the interesting part, so say it here instead.
+if ! security find-identity -p codesigning -v 2>/dev/null | grep -q "Apple Development"; then
+	echo "" >&2
+	echo "Xcode has no Apple ID signed in (0 codesigning identities)." >&2
+	echo "Xcode -> Settings -> Accounts -> + -> Apple ID; a free Personal Team is enough." >&2
+	exit 1
+fi
+
 echo "== building for the device =="
 # -allowProvisioningUpdates lets Xcode mint and refresh the free profile from the signed-in Apple ID.
 xcodebuild -project Cratarr.xcodeproj -scheme Cratarr \
 	-destination "id=$device" -configuration Debug \
-	-allowProvisioningUpdates "CRATARR_SERVER_URL=$CRATARR_SERVER_URL" build 2>&1 |
+	-allowProvisioningUpdates $target "CRATARR_SERVER_URL=$CRATARR_SERVER_URL" build 2>&1 |
 	grep -E "error:|warning:|BUILD (SUCCEEDED|FAILED)" | head -20
 
 app=$(find "$HOME/Library/Developer/Xcode/DerivedData" -path '*Debug-iphoneos/Cratarr.app' -newermt '-10 minutes' 2>/dev/null | head -1)
