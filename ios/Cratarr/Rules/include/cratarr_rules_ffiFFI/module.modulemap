@@ -1,0 +1,7 @@
+module cratarr_rules_ffiFFI {
+    header "cratarr_rules_ffiFFI.h"
+    export *
+    use "Darwin"
+    use "_Builtin_stdbool"
+    use "_Builtin_stdint"
+}

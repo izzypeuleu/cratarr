@@ -25,6 +25,9 @@ docker run --rm -v "$(pwd):/src" -v cratarr-android-ndk:/opt/ndk -v cargo-androi
   cargo ndk -t arm64-v8a -t x86_64 -o /src/android/app/build/rustJniLibs build --release
   # The rules crate is a cdylib too (for the page): only the bridge goes in the app.
   rm -f /src/android/app/build/rustJniLibs/*/libcratarr_rules.so
+  # And the crate is a staticlib too, for iOS (P6.1): an `.a` has no business in the app's
+  # jniLibs, so it is dropped here exactly as the page's `.so` is.
+  rm -f /src/android/app/build/rustJniLibs/*/libcratarr_rules_ffi.a
   chown -R "$(stat -c %u:%g /src)" /src/android/app/build/rustJniLibs
   # The Kotlin from the metadata in the bridge, which the release build strips: read from an unstripped host build.
   cargo build -q --lib

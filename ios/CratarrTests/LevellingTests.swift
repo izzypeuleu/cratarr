@@ -148,9 +148,9 @@ final class LevellingTests: XCTestCase {
     func testAlbumOrderAnswersEveryRowOfTheSharedTable() {
         guard let level = sharedTable(), let rows = level["album_wise"] as? [[String: Any]] else { return }
         let rules = RulesLevel()
-        func neighbour(_ value: Any?) -> LevelNeighbour? {
+        func neighbour(_ value: Any?) -> TrackNeighbour? {
             guard let object = value as? [String: Any] else { return nil }
-            return LevelNeighbour(album: object["album"] as? String, lane: object["lane"] as? Bool ?? false)
+            return TrackNeighbour(album: object["album"] as? String, lane: object["lane"] as? Bool ?? false)
         }
         var checked = 0
         for row in rows {

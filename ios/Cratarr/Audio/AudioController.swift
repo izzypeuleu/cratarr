@@ -219,7 +219,7 @@ public final class AudioController {
             // P3.5: the level ends with the track — nothing plays, nothing is turned down, and the
             // next play decides from its own track.
             levelling.forget()
-            apply(level: Level(factor: 1, shownDB: 0, known: false))
+            apply(level: TrackLevel.unity)
             report()
 
         // Nothing moved: an end-of-queue `next`, a `previous` with nothing playing, an op this
@@ -323,7 +323,7 @@ public final class AudioController {
         guard let gains else {
             // Levelling off: unity, said once per start so a level from a previous track (or a
             // previous launch) cannot linger on the node.
-            apply(level: Level(factor: 1, shownDB: 0, known: false))
+            apply(level: TrackLevel.unity)
             return
         }
         guard state.index >= 0, state.index < state.queue.count else { return }
@@ -343,7 +343,7 @@ public final class AudioController {
                                  typical: unknownIsTypical))
     }
 
-    private func apply(level: Level) {
+    private func apply(level: TrackLevel) {
         output.setLevel(level.factor)
         reporter.setLevel(level.shownDB)
     }
@@ -353,9 +353,9 @@ public final class AudioController {
     /// brings it — so every neighbour is "not a lane's".
     private func albumWise(at index: Int) -> Bool {
         guard state.queue.indices.contains(index) else { return false }
-        func neighbour(_ at: Int) -> LevelNeighbour? {
+        func neighbour(_ at: Int) -> TrackNeighbour? {
             guard state.queue.indices.contains(at) else { return nil }
-            return LevelNeighbour(album: state.queue[at].albumID, lane: false)
+            return TrackNeighbour(album: state.queue[at].albumID, lane: false)
         }
         return rules.albumWise(album: state.queue[index].albumID,
                                prev: neighbour(index - 1),
