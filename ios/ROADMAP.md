@@ -96,7 +96,7 @@ Everything after this phase is guesswork until these numbers exist. **No audio c
 | P0.1 | Xcode 27.3 installed (App Store, Apple ID) | — | Owner | `/Applications` | `xcodebuild -version` prints 27.x |
 | P0.2 | One iOS simulator runtime | P0.1 | Agent | Xcode | `xcrun simctl list devices available` lists an iPhone |
 | P0.3 | `xcodegen` installed; `ios/project.yml` is the only project source | P0.1 | Agent | `ios/`, `brew` | `xcodegen generate` writes `ios/Cratarr.xcodeproj` |
-| P0.4 | `mobilebuildmcp` registered with Hermes (stdio) | P0.1, P0.3 | Agent | Hermes config | its `list_schemes` returns the Cratarr scheme |
+| P0.4 | ~~`mobilebuildmcp` registered with Hermes (stdio)~~ — **superseded, see below** | P0.1, P0.3 | Agent | Hermes config | ~~its `list_schemes` returns the Cratarr scheme~~ |
 | P0.5 | Hello app: one `WKWebView` showing the server's page | P0.3, P0.4 | Agent | `ios/` | builds in the simulator and installs on the owner's iPhone |
 | P0.6 | **Measure gapless**: MP3 with LAME headers and FLAC, across a track boundary | P0.5 | Both | `ios/SPIKE.md` | a number per format: samples of silence at the join, three albums each |
 | P0.7 | **Measure background survival**: play, lock, 30 minutes | P0.5 | Owner | `ios/SPIKE.md` | still playing at +30 min, no gap in the log |
@@ -135,6 +135,14 @@ The contract is the product's definition of done; it must be machine-checkable b
 *Status (2026-12-25):* **P1.3 is merged** in #28 (`cd5711b4`): 55 fixtures (32 `page→app`, 23 `app→page`,
 none for the 5 dead kinds) plus `web/tests/app-fixtures.test.ts` (top-level keys only). **P1.4** and
 **P1.5** are now unblocked.
+
+*P0.4, recorded so the graph stops lying:* the plan was to register `mobilebuildmcp` so builds came
+through an MCP server, and nothing ever did — `manage_connections` reports **no MCP servers at all**.
+Every build and test since P0.1 has gone straight through `xcodebuild` with
+`DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`, which is what actually works here and is
+what the ios skill documents. P0.4 is therefore **superseded, not pending**, and it is no longer a
+dependency of anything: `P0.5` and `P1.5` are unblocked on their own merits. Left in the table rather
+than deleted, because a phase that vanishes from the roadmap is a phase someone will re-plan.
 
 **Lanes.** One lane first, then two in parallel.
 
