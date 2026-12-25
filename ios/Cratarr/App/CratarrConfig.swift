@@ -4,8 +4,8 @@ import Foundation
 ///
 /// The address arrives as a build setting (`CRATARR_SERVER_URL`) that Xcode substitutes into the bundle's
 /// `Info.plist`, so no machine's LAN address is committed and anyone can build the same layout against their own
-/// server. P2.6 replaces this with a value the user enters on first run; until then a build without the setting is
-/// a build that has not been told where to look, and it says so instead of showing a blank screen.
+/// server, and it is now only a **fallback**: the address the owner enters is stored in `Prefs` and wins, so a
+/// build without the setting is a build that asks for the address on first run instead of showing a blank screen.
 enum CratarrConfig {
     /// The rule lives in `ServerAddress` so the address this reads, the one `Prefs` stores and the
     /// one `WebShell` loads are validated the same way: "foo" must land on the entry screen

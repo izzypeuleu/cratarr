@@ -65,4 +65,23 @@ final class AppAddressTests: XCTestCase {
             return
         }
     }
+
+    /// A stored value that is present but is not an address must fall through, not win.
+    func testAnInvalidStoredValueFallsThroughToTheBuildSetting() {
+        let got = AppAddress.resolve(stored: "not-a-url", buildSetting: "https://cratarr.example")
+        guard got == .use("https://cratarr.example") else {
+            fail("an unusable stored value should fall through: \(got)")
+            return
+        }
+    }
+
+    /// What the resolver hands on is the normalised address, so nothing downstream has to trim it.
+    func testAStoredAddressIsHandedOnTrimmed() {
+        let got = AppAddress.resolve(stored: "  https://cratarr.example\n", buildSetting: nil)
+        guard got == .use("https://cratarr.example") else {
+            fail("a stored address should come back trimmed: \(got)")
+            return
+        }
+    }
+
 }

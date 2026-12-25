@@ -2,18 +2,14 @@ import SwiftUI
 
 @main
 struct CratarrApp: App {
-    /// The launch decision, computed once in `init` so the app does not re-seed on every re-render.
+    /// The launch decision, computed once in `init` so it cannot change under a re-render.
     @State private var resolution: AppAddress.Resolution
 
     init() {
-        // SEEDING, once: if nothing is stored yet but the build setting carries an address, copy it
-        // into `Prefs` so the owner can edit it in the entry screen later instead of being stuck
-        // with a compile-time value. From then on the stored value wins, per `AppAddress`'s order.
-        // This only ever fires on the first launch of a build-with-setting; the entry screen path
-        // (no setting at all) has nothing to seed.
-        if Prefs.publicAddress == nil, let configured = CratarrConfig.serverURL {
-            try? Prefs.setPublicAddress(configured.absoluteString)
-        }
+        // Deliberately NOT seeding: copying the build setting into `Prefs` would pin the first
+        // `CRATARR_SERVER_URL` a build ever had — a rebuild with a different one would keep opening
+        // the old address, because stored wins and there is no screen yet to change it. The build
+        // setting stays a read-only fallback until the owner can edit the stored value.
         _resolution = State(initialValue: AppAddress.resolve(
             stored: Prefs.preferredAddress(),
             buildSetting: CratarrConfig.serverURL?.absoluteString))
