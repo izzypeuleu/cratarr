@@ -31,6 +31,12 @@ public enum SeekPlacement {
                              rate: Double) -> AVAudioFramePosition {
         guard ms.isFinite, ms > 0, length > 0, rate > 0, rate.isFinite else { return 0 }
         let asked = ms / 1000.0 * rate
+        // `isFinite` on `ms` is not enough: `1e20 ms` at 44 100 Hz is a finite `asked` far past
+        // `Int64.max`, and `AVAudioFramePosition(1e20)` traps — the same refusal this file's callers
+        // promise for NaN. So the clamp happens in `Double`, where nothing can trap, and the
+        // conversion below only ever sees a value inside the item.
+        let limit = Double(length - 1)
+        guard asked.isFinite, asked < limit else { return length - 1 }
         // An integral ask is taken as it is: a ceiling on an exact frame would skip the very frame
         // asked for. Anything between two frames goes to the later one — never earlier.
         let nearest = asked.rounded()

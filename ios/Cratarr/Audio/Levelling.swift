@@ -178,10 +178,15 @@ public final class Levelling {
     /// Whether this start decides the level again: at a track's start, for a track not decided yet,
     /// or when the device's choice for unmeasured tracks changed — never within a track for a
     /// change to the queue around it (LV1).
+    ///
+    /// A start whose ask never answered decides again, even for the same track and the same choice:
+    /// `held` remembers what was DECIDED, and without the second half of this test a failed ask
+    /// would be "held" for the rest of the session — a track that was never measured would stay at
+    /// the typical gain and never be asked again (LV5, `Levelling.kt`'s `started`).
     @discardableResult
     public func decides(key: String, typical: Bool) -> Bool {
         let now = Held(key: key, typical: typical)
-        let again = held != now
+        let again = held != now || answers[key] == nil
         held = now
         return again
     }

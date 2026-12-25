@@ -128,6 +128,16 @@ final class SeekTests: XCTestCase {
 
     /// An ask at or past the end is clamped INSIDE the item: the last frame plays and the queue goes
     /// on afterwards. A seek that scheduled nothing would take the track with it.
+    /// `isFinite` is not enough: a finite ask far past the item is still past `Int64.max`, and
+    /// `AVAudioFramePosition(1e20)` traps at runtime instead of answering a frame.
+    func testAFiniteAskBeyondTheItemIsTheLastFrameNotATrap() {
+        let length: AVAudioFramePosition = 4_410_000
+        for ms in [1e20, Double.greatestFiniteMagnitude, 1e308] {
+            let frame = SeekPlacement.frame(forMs: ms, length: length, rate: 44_100)
+            XCTAssertEqual(frame, length - 1, "\(ms) ms is the item's last frame, not a crash")
+        }
+    }
+
     func testAnAskAtOrPastTheEndStaysInsideTheItem() {
         let length: AVAudioFramePosition = 264_600
         for ms in [132_300.0, 6_000.0, 9_999.0] {

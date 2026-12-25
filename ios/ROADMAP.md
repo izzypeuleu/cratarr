@@ -276,7 +276,7 @@ JSON serialization regression test, and the 30-minute cadence/conformance/round-
 integration gaps (still open for wiring): nothing calls `PlayerReporter` yet (`PlayerOps` → `TrackFetcher`
 → `GaplessQueuePlayer` → `PlayerReporter` → bridge), `durationMs` stays absent until the wiring layer
 supplies it, and real `AVFoundation` clock drift is not yet measured.
-**P3.4, P3.5 and P3.6 are implemented** on `ios/seek` (170 tests; 148 on S2):
+**P3.4, P3.5 and P3.6 are implemented** (173 tests on the branch; 150 on `main` after S1 and S2):
 
 - **P3.4** — `ios/Cratarr/Audio/NotStarted.swift` holds the line Android's `NotStarted.kt` writes,
   `{seq, reason, why, track, name, record}`, carried in the report beside `error`; the codes are the

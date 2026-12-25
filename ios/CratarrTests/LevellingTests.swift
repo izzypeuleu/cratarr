@@ -280,8 +280,11 @@ final class LevellingTests: XCTestCase {
                        "a typical track's level (UNKNOWN_DB)")
         XCTAssertEqual(rig.reports.lastLevelDb ?? 0, -6.0, accuracy: 1e-9, "shown as -6.0 dB")
 
-        await rig.controller.handle(op("jump", ["index": 1]))
-        XCTAssertEqual(gains.asked, ["src/a", "src/b"], "the failure was not kept: both were asked")
+        // The same track, started again — not a different one: a queue that comes back to `src/a`
+        // must ask again, or a track whose ask failed is never measured for the rest of the session.
+        await rig.controller.handle(queueOp([tracks[0]]))
+        XCTAssertEqual(gains.asked, ["src/a", "src/a"], "the failure was not kept: the restart asked again")
+
     }
 
     /// The device's choice for unmeasured tracks: "as it is" leaves the track at unity instead of a
