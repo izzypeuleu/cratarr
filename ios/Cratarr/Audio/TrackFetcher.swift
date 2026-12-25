@@ -68,10 +68,13 @@ public enum TrackFetchError: Error, CustomStringConvertible {
 
 public final class TrackFetcher: @unchecked Sendable {
     private let session: URLSession
+    /// The page's sign-in (P2.3). nil in a test that needs none, and in an app whose web view has not signed in yet —
+    /// then the server answers `401` and the play reports that it did not start, which is the truth.
+    private let cookies: CookieProviding?
 
     /// An ephemeral, non-caching session by default: a download is body bytes to a file, and a
     /// cached answer would defeat both the range negotiation and the length check.
-    public init(session: URLSession? = nil) {
+    public init(session: URLSession? = nil, cookies: CookieProviding? = nil) {
         if let session {
             self.session = session
         } else {
@@ -79,6 +82,7 @@ public final class TrackFetcher: @unchecked Sendable {
             config.requestCachePolicy = .reloadIgnoringLocalCacheData
             self.session = URLSession(configuration: config)
         }
+        self.cookies = cookies
     }
 
     /// Downloads `source`/`id` from `<serverBase>/api/file/<source>/<id>` into `storeRoot`,
@@ -97,11 +101,17 @@ public final class TrackFetcher: @unchecked Sendable {
         // TODO(P5.2): carry the previous response's ETag in an `If-Range` header so a resume
         // cannot splice two different recordings when `/api/file/<source>/<id>` has come to
         // resolve to a different file. Deliberately not this PR.
-        var request = URLRequest(url: serverBase
+        let url = serverBase
             .appendingPathComponent("api")
             .appendingPathComponent("file")
             .appendingPathComponent(source)
-            .appendingPathComponent(id))
+            .appendingPathComponent(id)
+        var request = URLRequest(url: url)
+        // P2.3: the sign-in the page holds, or the server refuses this as an anonymous request (401) — which on this
+        // server is what "no audio" looked like, with every other piece in place.
+        if let cookies, let header = await cookies.cookieHeader(for: url) {
+            request.setValue(header, forHTTPHeaderField: "Cookie")
+        }
         // A Range header always goes out — `bytes=0-` on a fresh file, `bytes=<existing>-` on a
         // partial one — so a range-capable server is asked on every call, not only on resumes.
         request.setValue("bytes=\(resumedFrom)-", forHTTPHeaderField: "Range")

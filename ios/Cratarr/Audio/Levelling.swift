@@ -132,8 +132,11 @@ public protocol GainSource: Sendable {
 /// fetched plays at the typical level (LV5: the ask is simply made again at its next start).
 public final class HTTPGainSource: GainSource, @unchecked Sendable {
     private let session: URLSession
+    /// P2.3: the page's sign-in. `/api/track/<source>/<id>/gain` answers `401` to an anonymous request, and a level
+    /// nobody could read is a track played at full scale against Cratarr's own choice.
+    private let cookies: CookieProviding?
 
-    public init(session: URLSession? = nil) {
+    public init(session: URLSession? = nil, cookies: CookieProviding? = nil) {
         if let session {
             self.session = session
         } else {
@@ -143,6 +146,7 @@ public final class HTTPGainSource: GainSource, @unchecked Sendable {
             config.timeoutIntervalForResource = 4
             self.session = URLSession(configuration: config)
         }
+        self.cookies = cookies
     }
 
     public func downs(source: String, id: String, serverBase: URL) async -> Downs? {
@@ -152,7 +156,11 @@ public final class HTTPGainSource: GainSource, @unchecked Sendable {
             .appendingPathComponent(source)
             .appendingPathComponent(id)
             .appendingPathComponent("gain")
-        guard let (data, response) = try? await session.data(from: url),
+        var request = URLRequest(url: url)
+        if let cookies, let header = await cookies.cookieHeader(for: url) {
+            request.setValue(header, forHTTPHeaderField: "Cookie")
+        }
+        guard let (data, response) = try? await session.data(for: request),
               let http = response as? HTTPURLResponse,
               (200...299).contains(http.statusCode),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
