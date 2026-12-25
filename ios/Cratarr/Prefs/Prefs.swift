@@ -2,21 +2,25 @@ import Foundation
 
 /// P2.6 — where the app's two server addresses live, and which one to use.
 ///
-/// The user's server is reachable at a public address (https, via a reverse proxy) and often
-/// also at a local one (plain http on the LAN). This store keeps both, validates them with the
-/// same rule `CratarrConfig` uses (scheme http or https, host non-empty), and answers the one
-/// question WebShell will eventually ask: which address should be used?
+/// The user's server is reachable at a public address (https, via a reverse proxy) and often also
+/// at a local one (plain http on the LAN). This store keeps both and answers the one question
+/// `WebShell` will eventually ask: which address should be used?
 ///
-/// `localVerified` deserves its own paragraph. Choosing the local address means loading plain
-/// http into the web view — a security posture decision. It may only happen once the local
-/// address has actually been proven to be the same server as the public one (a trust proof:
-/// e.g. the server answering over both addresses with matching credentials). That proof is a
-/// separate change and is NOT part of this commit. The flag exists so the address chooser
-/// cannot be built unsafely by accident: it defaults to false and nothing in this commit ever
-/// sets it to true, so until the proof lands, `preferredAddress` always returns the public
-/// address.
+/// **The local address is not trusted by a flag.** Loading plain http into the web view is a
+/// security posture decision, and Android's `Reach.kt` does not take it on a preference: it waits
+/// until that address proves it is the same Cratarr (the same `instance`, and a fresh challenge
+/// signed with the key learned at the public address), because on another Wi-Fi the same address
+/// may be anyone's. Two consequences, both encoded here:
+///
+/// - the trust is kept **in memory**, as `Reach.kt` keeps `localTrusted`: a relaunch on another
+///   network must not inherit what a previous session proved;
+/// - the trust is bound to the **exact pair it was proven for** — write either address and the
+///   comparison no longer matches, so a trust can never vouch for a server it never saw.
+///
+/// Nothing in this change earns that trust: `markLocalTrusted()` is what the proof will call, and
+/// until it does, `preferredAddress` returns the public address.
 enum Prefs {
-    /// Error returned when an address fails `CratarrConfig`'s validation rule.
+    /// Error returned when an address is not one.
     struct InvalidAddressError: Error, CustomStringConvertible {
         let raw: String
         var description: String { "invalid address (must be http/https with a non-empty host): \(raw)" }
@@ -27,61 +31,72 @@ enum Prefs {
     static let localAddressKey = "localAddress"
     static let preferLocalKey = "preferLocal"
     static let playerNameKey = "playerName"
-    static let localVerifiedKey = "localVerified"
 
     /// The defaults suite to use; overridable for tests.
     private nonisolated(unsafe) static var defaults: UserDefaults = .standard
 
-    /// Point the store at a named suite (tests use this; production never calls it).
+    /// The pair the local address was proven to be the same Cratarr at, as `public\nlocal`.
+    /// In memory on purpose — see the type documentation.
+    private nonisolated(unsafe) static var trustedPair: String?
+
+    /// Point the store at a named suite (tests use this; production never calls it). The trust is
+    /// dropped with it: it belongs to a session and to one pair of addresses.
     static func useDefaults(_ d: UserDefaults) {
         defaults = d
+        trustedPair = nil
     }
 
-    /// The validation rule from `CratarrConfig`, factored out so both agree.
-    static func isValidAddress(_ raw: String) -> Bool {
-        let address = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !address.isEmpty, !address.hasPrefix("$(") else { return false }
-        guard let url = URL(string: address),
-              let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https",
-              let host = url.host, !host.isEmpty else { return false }
-        return true
-    }
+    // MARK: - Addresses
 
     static var publicAddress: String? {
-        get { defaults.string(forKey: publicAddressKey) }
-        set { try? setAddress(newValue, key: publicAddressKey) }
+        defaults.string(forKey: publicAddressKey)
     }
 
     static var localAddress: String? {
-        get { defaults.string(forKey: localAddressKey) }
-        set { try? setAddress(newValue, key: localAddressKey) }
+        defaults.string(forKey: localAddressKey)
     }
 
-    /// Setting either address to nil clears it; a non-nil value must pass validation or it is
-    /// refused (the previous value survives untouched). The throwing form is the real API; the
-    /// property setters swallow the error for convenience, callers that need to know use
-    /// `setAddress` directly.
-    static func setAddress(_ raw: String?, key: String) throws {
+    /// Stores the address as `ServerAddress.normalize` returns it, so what was validated is what is
+    /// kept; nil clears it. An invalid value throws and leaves the previous one untouched.
+    static func setPublicAddress(_ raw: String?) throws {
+        try store(raw, at: publicAddressKey)
+    }
+
+    static func setLocalAddress(_ raw: String?) throws {
+        try store(raw, at: localAddressKey)
+    }
+
+    private static func store(_ raw: String?, at key: String) throws {
         guard let raw else {
             defaults.removeObject(forKey: key)
             return
         }
-        guard isValidAddress(raw) else {
+        guard let address = ServerAddress.normalize(raw) else {
             throw InvalidAddressError(raw: raw)
         }
-        defaults.set(raw, forKey: key)
+        defaults.set(address, forKey: key)
+        // The stored pair just changed, so any trust recorded for the old pair is now stale; the
+        // comparison in `localVerified` already stops matching, and this makes it explicit.
+        if key != playerNameKey, trustedPair != nil, trustedPair != currentPair {
+            trustedPair = nil
+        }
     }
+
+    // MARK: - The rest of the preferences
 
     static var preferLocal: Bool {
         get { defaults.bool(forKey: preferLocalKey) }
         set { defaults.set(newValue, forKey: preferLocalKey) }
     }
 
+    /// nil and the empty string both clear it: a player with no name is not a player called "".
     static var playerName: String? {
-        get { defaults.string(forKey: playerNameKey) }
+        get {
+            guard let name = defaults.string(forKey: playerNameKey), !name.isEmpty else { return nil }
+            return name
+        }
         set {
-            if let newValue {
+            if let newValue, !newValue.trimmingCharacters(in: .whitespaces).isEmpty {
                 defaults.set(newValue, forKey: playerNameKey)
             } else {
                 defaults.removeObject(forKey: playerNameKey)
@@ -89,16 +104,29 @@ enum Prefs {
         }
     }
 
-    /// Whether the local address has been proven to be the same server as the public one.
-    /// Nothing in this commit sets this to true — see the type documentation.
-    static var localVerified: Bool {
-        get { defaults.bool(forKey: localVerifiedKey) }
-        set { defaults.set(newValue, forKey: localVerifiedKey) }
+    // MARK: - Trust
+
+    /// What the proof calls once the local address has proved it is the same Cratarr. Nothing in
+    /// this change calls it.
+    static func markLocalTrusted() {
+        trustedPair = currentPair
     }
 
-    /// Which address to use. Safe by construction: the local address is only ever returned when
-    /// `preferLocal` is true AND a local address is stored AND `localVerified` is true. Until the
-    /// trust proof exists, that last condition is never met and the public address wins.
+    /// True only for the exact pair that was proven, in this process.
+    static var localVerified: Bool {
+        guard let trusted = trustedPair, let pair = currentPair else { return false }
+        return trusted == pair
+    }
+
+    private static var currentPair: String? {
+        guard let publicAddress, let localAddress else { return nil }
+        return "\(publicAddress)\n\(localAddress)"
+    }
+
+    // MARK: - The answer
+
+    /// Which address to use. The local one only when it is preferred, present, and trusted for the
+    /// pair in front of us; the public one otherwise.
     /// `preferLocal` defaults to the stored preference, so a caller cannot quietly bypass what the
     /// owner chose; the parameter exists for the tests to state both cases explicitly.
     static func preferredAddress(preferLocal: Bool? = nil) -> String? {

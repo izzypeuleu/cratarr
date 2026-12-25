@@ -4,25 +4,27 @@ import XCTest
 
 /// P2.6 — the two-address store and the safe-default chooser.
 ///
-/// House rules for this target (learned the hard way, see BridgeTests.swift): never `throw` from
-/// a test body and never `XCTUnwrap` — a thrown error here hangs CoreSymbolication for 10+
-/// minutes — so every failure path is `guard ... else { print; XCTFail; return }`.
+/// House rules for this target (learned the hard way, see BridgeTests.swift): never `throw` from a
+/// test body and never `XCTUnwrap` — a thrown error here hangs CoreSymbolication for 10+ minutes —
+/// so every failure path is `guard ... else { print; XCTFail; return }`.
 final class PrefsTests: XCTestCase {
 
     private var suiteName: String!
-    private var defaults: UserDefaults!
 
     override func setUp() {
         super.setUp()
         suiteName = "app.cratarr.ios.tests.prefs." + UUID().uuidString
-        defaults = UserDefaults(suiteName: suiteName)
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+            XCTFail("could not open a defaults suite")
+            return
+        }
+        defaults.removePersistentDomain(forName: suiteName)
         Prefs.useDefaults(defaults)
     }
 
     override func tearDown() {
         Prefs.useDefaults(.standard)
-        if let suiteName { defaults.removePersistentDomain(forName: suiteName) }
-        defaults = nil
+        if let suiteName { UserDefaults().removePersistentDomain(forName: suiteName) }
         suiteName = nil
         super.tearDown()
     }
@@ -32,24 +34,29 @@ final class PrefsTests: XCTestCase {
         XCTFail(what)
     }
 
+    /// The two addresses a normal install has, used by most tests below.
+    @discardableResult
+    private func storeBoth() -> Bool {
+        guard (try? Prefs.setPublicAddress("https://cratarr.example")) != nil else {
+            fail("a valid public address was refused")
+            return false
+        }
+        guard (try? Prefs.setLocalAddress("http://cratarr.home:8082")) != nil else {
+            fail("a valid local address was refused")
+            return false
+        }
+        return true
+    }
+
     // MARK: - a) round trip
 
     func testRoundTripSurvivesAFreshInstanceOverTheSameSuite() {
-        if (try? Prefs.setAddress("https://cratarr.example", key: Prefs.publicAddressKey)) == nil {
-            fail("the public address was refused")
-            return
-        }
-        if (try? Prefs.setAddress("http://cratarr.home:8082", key: Prefs.localAddressKey)) == nil {
-            fail("the local address was refused")
-            return
-        }
+        guard storeBoth() else { return }
         Prefs.preferLocal = true
         Prefs.playerName = "Test Player"
-        Prefs.localVerified = true
 
-        // A fresh instance reading the same suite must see every field.
-        let fresh = UserDefaults(suiteName: suiteName)
-        guard let fresh else {
+        // A fresh instance reading the same suite must see every stored field.
+        guard let fresh = UserDefaults(suiteName: suiteName) else {
             fail("could not reopen the suite")
             return
         }
@@ -62,20 +69,30 @@ final class PrefsTests: XCTestCase {
             fail("localAddress did not survive: \(String(describing: Prefs.localAddress))")
             return
         }
-        guard Prefs.preferLocal == true else {
+        guard Prefs.preferLocal else {
             fail("preferLocal did not survive")
             return
         }
         guard Prefs.playerName == "Test Player" else {
-            fail("playerName did not survive")
+            fail("playerName did not survive: \(String(describing: Prefs.playerName))")
             return
         }
-        guard Prefs.localVerified == true else {
-            fail("localVerified did not survive")
+        // The trust is deliberately NOT one of the surviving fields: it belongs to a process and a
+        // pair of addresses, exactly as Reach.kt keeps it.
+        guard Prefs.localVerified == false else {
+            fail("the trust survived a fresh instance, which it must not")
             return
         }
-        guard Prefs.preferredAddress(preferLocal: true) == "http://cratarr.home:8082" else {
-            fail("chooser should return the local address in the verified round-trip state")
+    }
+
+    /// What was validated must be what is stored: the trim happens once, in `ServerAddress`.
+    func testAnAddressIsStoredTrimmed() {
+        guard (try? Prefs.setPublicAddress("  https://cratarr.example\n")) != nil else {
+            fail("a valid address with surrounding whitespace was refused")
+            return
+        }
+        guard Prefs.publicAddress == "https://cratarr.example" else {
+            fail("the raw value was stored instead of the normalised one: \(String(describing: Prefs.publicAddress))")
             return
         }
     }
@@ -83,13 +100,13 @@ final class PrefsTests: XCTestCase {
     // MARK: - b) invalid addresses are refused, not stored
 
     func testInvalidAddressesAreRefusedAndDoNotOverwriteAGoodValue() {
-        guard (try? Prefs.setAddress("https://cratarr.example", key: Prefs.publicAddressKey)) != nil else {
+        guard (try? Prefs.setPublicAddress("https://cratarr.example")) != nil else {
             fail("the good address was refused")
             return
         }
-        for bad in ["foo", "ftp://x", ""] {
-            let set = try? Prefs.setAddress(bad, key: Prefs.publicAddressKey)
-            guard set == nil else {
+        let rejected = ["foo", "ftp://x", "", "   ", "$(CRATARR_SERVER_URL)", "https://"]
+        for bad in rejected {
+            guard (try? Prefs.setPublicAddress(bad)) == nil else {
                 fail("\"\(bad)\" should have thrown InvalidAddressError")
                 return
             }
@@ -98,46 +115,93 @@ final class PrefsTests: XCTestCase {
                 return
             }
         }
-        // The same rule applies to the local address.
-        guard (try? Prefs.setAddress("foo", key: Prefs.localAddressKey)) == nil,
+        guard (try? Prefs.setLocalAddress("foo")) == nil,
               Prefs.localAddress == nil else {
             fail("an invalid local address was stored: \(String(describing: Prefs.localAddress))")
             return
         }
     }
 
-    // MARK: - c) unverified local never wins, even with preferLocal
-
-    func testChooserReturnsPublicWhenLocalIsNotVerified() {
-        guard (try? Prefs.setAddress("https://cratarr.example", key: Prefs.publicAddressKey)) != nil,
-              (try? Prefs.setAddress("http://cratarr.home:8082", key: Prefs.localAddressKey)) != nil else {
-            fail("valid addresses were refused")
+    func testAnAddressCanBeCleared() {
+        guard (try? Prefs.setLocalAddress("http://cratarr.home:8082")) != nil else {
+            fail("a valid address was refused")
             return
         }
-        Prefs.preferLocal = true
-        // localVerified is left at its default (false), exactly the state this commit ships in.
-        guard Prefs.localVerified == false else {
-            fail("localVerified must default to false")
+        guard (try? Prefs.setLocalAddress(nil)) != nil else {
+            fail("clearing an address failed")
             return
         }
-        guard Prefs.preferredAddress(preferLocal: true) == "https://cratarr.example" else {
-            fail("unverified local must lose to public, got: \(String(describing: Prefs.preferredAddress(preferLocal: true)))")
+        guard Prefs.localAddress == nil else {
+            fail("clearing left something behind: \(String(describing: Prefs.localAddress))")
             return
         }
     }
 
-    // MARK: - d) verified + preferLocal picks local
+    // MARK: - c) the local address never wins unproven
 
-    func testChooserReturnsLocalOnceVerifiedAndPreferred() {
-        guard (try? Prefs.setAddress("https://cratarr.example", key: Prefs.publicAddressKey)) != nil,
-              (try? Prefs.setAddress("http://cratarr.home:8082", key: Prefs.localAddressKey)) != nil else {
-            fail("valid addresses were refused")
+    func testChooserReturnsPublicWhenLocalIsNotVerified() {
+        guard storeBoth() else { return }
+        Prefs.preferLocal = true
+        // Nothing has proven anything: exactly the state this commit ships in.
+        guard Prefs.localVerified == false else {
+            fail("localVerified must be false until a proof marks it")
             return
         }
+        guard Prefs.preferredAddress() == "https://cratarr.example" else {
+            fail("unverified local must lose to public, got: \(String(describing: Prefs.preferredAddress()))")
+            return
+        }
+        guard Prefs.preferredAddress(preferLocal: true) == "https://cratarr.example" else {
+            fail("the explicit argument must not bypass the missing proof either")
+            return
+        }
+    }
+
+    // MARK: - d) proven + preferred picks local
+
+    func testChooserReturnsLocalOnceVerifiedAndPreferred() {
+        guard storeBoth() else { return }
         Prefs.preferLocal = true
-        Prefs.localVerified = true
-        guard Prefs.preferredAddress(preferLocal: true) == "http://cratarr.home:8082" else {
-            fail("verified + preferLocal must return local, got: \(String(describing: Prefs.preferredAddress(preferLocal: true)))")
+        Prefs.markLocalTrusted()
+        guard Prefs.localVerified else {
+            fail("the pair in front of us was not recognised as trusted")
+            return
+        }
+        guard Prefs.preferredAddress() == "http://cratarr.home:8082" else {
+            fail("a proven, preferred local address was not used: \(String(describing: Prefs.preferredAddress()))")
+            return
+        }
+    }
+
+    /// The trust must not outlive the values it was recorded for. A trust that survived a change of
+    /// address would vouch for a server it never saw — and on another Wi-Fi the same address may be
+    /// someone else's.
+    func testChangingEitherAddressDropsTheTrust() {
+        guard storeBoth() else { return }
+        Prefs.preferLocal = true
+        Prefs.markLocalTrusted()
+
+        guard (try? Prefs.setLocalAddress("http://cratarr.other:8082")) != nil else {
+            fail("a valid replacement local address was refused")
+            return
+        }
+        guard Prefs.localVerified == false else {
+            fail("the trust survived a change of local address")
+            return
+        }
+        guard Prefs.preferredAddress() == "https://cratarr.example" else {
+            fail("used the new, unproven local address: \(String(describing: Prefs.preferredAddress()))")
+            return
+        }
+
+        // The same for the public address: a trust is for a pair, not for a LAN address.
+        Prefs.markLocalTrusted()
+        guard (try? Prefs.setPublicAddress("https://other.example")) != nil else {
+            fail("a valid replacement public address was refused")
+            return
+        }
+        guard Prefs.localVerified == false else {
+            fail("the trust survived a change of public address")
             return
         }
     }
@@ -145,15 +209,25 @@ final class PrefsTests: XCTestCase {
     // MARK: - e) preferLocal false: public wins regardless
 
     func testChooserReturnsPublicWhenPreferLocalIsFalse() {
-        guard (try? Prefs.setAddress("https://cratarr.example", key: Prefs.publicAddressKey)) != nil,
-              (try? Prefs.setAddress("http://cratarr.home:8082", key: Prefs.localAddressKey)) != nil else {
-            fail("valid addresses were refused")
+        guard storeBoth() else { return }
+        Prefs.preferLocal = false
+        Prefs.markLocalTrusted()
+        guard Prefs.preferredAddress() == "https://cratarr.example" else {
+            fail("local won without being preferred: \(String(describing: Prefs.preferredAddress()))")
             return
         }
-        Prefs.preferLocal = false
-        Prefs.localVerified = true
-        guard Prefs.preferredAddress(preferLocal: false) == "https://cratarr.example" else {
-            fail("preferLocal false must return public even when verified, got: \(String(describing: Prefs.preferredAddress(preferLocal: false)))")
+    }
+
+    /// Preferred and trusted but no local address stored: there is nothing to switch to.
+    func testTrustedAndPreferredWithoutALocalAddressFallsBackToPublic() {
+        guard (try? Prefs.setPublicAddress("https://cratarr.example")) != nil else {
+            fail("a valid address was refused")
+            return
+        }
+        Prefs.preferLocal = true
+        Prefs.markLocalTrusted()
+        guard Prefs.preferredAddress() == "https://cratarr.example" else {
+            fail("chose something other than the public address: \(String(describing: Prefs.preferredAddress()))")
             return
         }
     }
@@ -169,8 +243,46 @@ final class PrefsTests: XCTestCase {
             fail("a fresh suite must default to empty/false")
             return
         }
-        guard Prefs.preferredAddress(preferLocal: true) == nil else {
-            fail("with nothing stored the chooser must return nil, got: \(String(describing: Prefs.preferredAddress(preferLocal: true)))")
+        guard Prefs.preferredAddress() == nil else {
+            fail("with nothing stored the chooser must return nil, got: \(String(describing: Prefs.preferredAddress()))")
+            return
+        }
+    }
+
+    func testAnEmptyPlayerNameIsNoName() {
+        Prefs.playerName = "Kitchen"
+        guard Prefs.playerName == "Kitchen" else {
+            fail("a player name did not stick")
+            return
+        }
+        Prefs.playerName = ""
+        guard Prefs.playerName == nil else {
+            fail("an empty name was stored as a name: \(String(describing: Prefs.playerName))")
+            return
+        }
+    }
+
+    // MARK: - the shared rule
+
+    /// The rule `CratarrConfig` and `Prefs` both use, exercised directly: it decides whether a
+    /// typed address can become the URL the web view loads.
+    func testTheServerAddressRule() {
+        guard ServerAddress.normalize("https://cratarr.example") == "https://cratarr.example" else {
+            fail("a valid address was not normalised")
+            return
+        }
+        guard ServerAddress.normalize("  http://cratarr.home:8082  ") == "http://cratarr.home:8082" else {
+            fail("surrounding whitespace was not trimmed")
+            return
+        }
+        for bad in ["", "   ", "foo", "ftp://x", "$(CRATARR_SERVER_URL)", "https://", "http:///path"] {
+            guard ServerAddress.normalize(bad) == nil else {
+                fail("accepted an address that is not one: \"\(bad)\"")
+                return
+            }
+        }
+        guard ServerAddress.url("https://cratarr.example") != nil else {
+            fail("a valid address did not become a URL")
             return
         }
     }
