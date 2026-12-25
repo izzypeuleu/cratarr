@@ -13,6 +13,14 @@ import Foundation
 /// lock screen has nothing else to show a title with -- and deliberately NOT added to the report: the page sent them, so
 /// echoing them back would be traffic for a fact its sender already holds (P3.3's rule: report what we can honestly
 /// fill, nothing else).
+///
+/// Where a title is *supposed* to come from, per decision 0033 ("`POST /api/tracks/describe` … The browser's own player
+/// and the app's notification and lock screen use it, since they need titles before or without the server's state"):
+/// the page has already run that describe over its own queue (`web/src/lib/described.svelte.ts`) and a `LocalTrack`'s
+/// name is required, so the same answer travels inside the message. Named follow-up, not a gap to paper over: a queue
+/// that reaches the app unnamed (another sender, or a track the page never described) shows `source/id`, and asking
+/// describe from the app is the step that would fix it -- Android does exactly that (`Describe.fill`, PlayerService.kt
+/// :636-642).
 public struct PlayerTrack: Equatable {
     public let source: String
     public let id: String
