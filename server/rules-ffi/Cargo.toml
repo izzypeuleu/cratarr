@@ -10,7 +10,10 @@ publish = false
 [workspace]
 
 [lib]
-crate-type = ["cdylib", "lib"]
+# `cdylib` for Android (the JNI library in the app) and the page's wasm-free builds, `staticlib` for
+# iOS (P6.1: Xcode links a static library; a dylib would have to be signed and embedded as a
+# framework), `lib` so the binding generator can be built against the same crate.
+crate-type = ["cdylib", "staticlib", "lib"]
 name = "cratarr_rules_ffi"
 
 # Writes the Kotlin from the built library (`cargo run --bin uniffi-bindgen -- generate --library …`).

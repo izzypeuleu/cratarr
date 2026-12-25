@@ -18,12 +18,25 @@ targets:
     type: application
     platform: iOS
     sources:
+      # P6.1: `Rules/include` holds the generated C header and its module map, which Swift reaches
+      # through SWIFT_INCLUDE_PATHS — not through the target's own sources.
       - path: Cratarr
+        excludes:
+          - Rules/include
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.cratarr.ios
         PRODUCT_NAME: Cratarr
         TARGETED_DEVICE_FAMILY: "1,2"
+        # P6.1: the rules crate, linked in as a static library (`scripts/rules-ios.sh` builds it
+        # into ios/build/rules, which is not kept). The Swift half of the bindings is
+        # Cratarr/Rules/cratarr_rules_ffi.swift, generated and committed; the C half is the module
+        # map this path points at. One library per SDK, because a simulator slice cannot be linked
+        # into a device build.
+        SWIFT_INCLUDE_PATHS: $(SRCROOT)/Cratarr/Rules/include
+        "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": $(inherited) $(SRCROOT)/build/rules/aarch64-apple-ios-sim
+        "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": $(inherited) $(SRCROOT)/build/rules/aarch64-apple-ios
+        OTHER_LDFLAGS: $(inherited) -lcratarr_rules_ffi
     info:
       path: Cratarr/Info.plist
       properties:
@@ -105,6 +118,10 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: app.cratarr.ios.tests
         TEST_HOST: $(BUILT_PRODUCTS_DIR)/Cratarr.app/Cratarr
         BUNDLE_LOADER: $(TEST_HOST)
+        # P6.1: the tests call the crate's bindings through the app's own seam, so the C half of
+        # the bindings has to be reachable here as well (the symbols come from the app binary the
+        # test bundle loads, not from a second copy of the library).
+        SWIFT_INCLUDE_PATHS: $(SRCROOT)/Cratarr/Rules/include
     info:
       path: CratarrTests/Info.plist
       properties:

@@ -4,14 +4,15 @@
 // never above 0 dB (`turned_down` in server/rules/src/level.rs), so what arrives here is what a
 // player may apply as it stands; this file only picks one and converts it to a factor.
 //
-// **The rule here is a copy, and that is P6.1's debt.** Android takes `level`/`levelAlbumWise` from
-// the shared rules crate (`app.cratarr.rules`, `server/rules-ffi`); iOS's bindings to the same
-// crate are P6.1 (slice S5). Writing the formula by hand twice is exactly what the roadmap forbids
-// at the end, so it stays in ONE place, behind `LevellingRules` — one injectable seam — and the
-// tests hold it against `shared/rules.json`'s own rows: the table every build (page, app, server)
-// checks its implementation against. When P6.1 lands, `RulesLevel` becomes the FFI call and
-// nothing else in the app moves. `albumWise` has the same shape and the same debt; its `lane`
-// input is Radio's/Autoplay's (S5), so no lane exists here yet and callers pass `lane: false`.
+// **The rule is the shared crate's, not this app's (P6.1).** `RulesLevel` calls the rules crate
+// through the bindings in `Cratarr/Rules/` (generated and committed; `scripts/rules-ios.sh` builds
+// the library behind them), so the page, the Android app and this app answer from one
+// implementation — what S5's ordering asked for, and what "Swift holds no musical decision" means.
+// The hand-written copy S3 had here is gone. `LevellingRules` stays as the seam: a test can answer
+// with its own numbers, and the app does not spread UniFFI's types through its own code.
+//
+// `albumWise`'s `lane` input is Radio's/Autoplay's (S5), so no lane exists here yet and callers
+// pass `lane: false`.
 //
 // A level is decided at a track's START and held to its end (LV1): a queue change around it waits
 // for the next track. `Levelling` below is that decision, and the controller is what makes the
@@ -45,7 +46,7 @@ public struct Downs: Equatable, Sendable {
 
 /// A queue neighbour of the playing track, as the album-order rule takes it: its album, and whether
 /// a lane (Radio's, Autoplay's) put it there.
-public struct LevelNeighbour: Equatable, Sendable {
+public struct TrackNeighbour: Equatable, Sendable {
     public var album: String?
     public var lane: Bool
 
@@ -57,7 +58,10 @@ public struct LevelNeighbour: Equatable, Sendable {
 
 /// The level a track plays at: the factor its sound is multiplied by (never above 1), the dB shown
 /// for it (one decimal, the same on every device), and whether it is a measured level.
-public struct Level: Equatable, Sendable {
+///
+/// Deliberately not the crate's own `Level`: the seam is where UniFFI's types stop, so the rest of
+/// the app never sees them (and so a test can answer with a number the crate would not).
+public struct TrackLevel: Equatable, Sendable {
     public var factor: Double
     public var shownDB: Double
     public var known: Bool
@@ -67,49 +71,54 @@ public struct Level: Equatable, Sendable {
         self.shownDB = shownDB
         self.known = known
     }
+
+    /// Nothing turned down: levelling off, or no level decided.
+    public static let unity = TrackLevel(factor: 1, shownDB: 0, known: false)
 }
 
-/// The shared rule, as a seam. P6.1 replaces the DEFAULT implementation with the crate's own
-/// functions; nothing else in the app changes, and the tests that hold `RulesLevel` against
-/// `shared/rules.json` become the proof that the crate behind it answers the same.
+/// The shared rule, as a seam. `RulesLevel` is the crate; a test may answer with its own numbers.
 public protocol LevellingRules: Sendable {
     /// The level a track plays at, decided at its start. In its album's order the album's figure
     /// (the track's where the album has none); else the track's own; nothing known: `typical` says
     /// whether an unmeasured track plays as a typical one or as it is.
-    func level(trackDown: Double?, albumDown: Double?, albumWise: Bool, typical: Bool) -> Level
+    func level(trackDown: Double?, albumDown: Double?, albumWise: Bool, typical: Bool) -> TrackLevel
 
     /// Whether an album plays in its own order: unshuffled, and a queue neighbour no lane put
     /// there is of the playing track's album.
-    func albumWise(album: String?, prev: LevelNeighbour?, next: LevelNeighbour?, shuffled: Bool) -> Bool
+    func albumWise(album: String?, prev: TrackNeighbour?, next: TrackNeighbour?, shuffled: Bool) -> Bool
 }
 
-/// `server/rules/src/level.rs` (`rules::level`, `rules::album_wise`), one for one. See this file's
-/// header: this is the copy P6.1 removes.
+/// The shared rule (`server/rules`, through `server/rules-ffi`), as this app gets it.
+///
+/// Nothing is decided here any more: the two methods convert at the seam and hand the question to
+/// the crate. The two file-scope hops below exist because the bindings declare `level(...)` and
+/// `levelAlbumWise(...)` at module scope with the very names the seam's methods carry — inside a
+/// method, `level(...)` would mean `self.level`.
 public struct RulesLevel: LevellingRules {
-    /// The level of a track nothing was measured of, as a typical track (`rules::UNKNOWN_DB`).
-    public static let unknownDB: Double = -6.0
-
     public init() {}
 
-    public func level(trackDown: Double?, albumDown: Double?, albumWise: Bool, typical: Bool) -> Level {
-        let down = albumWise ? (albumDown ?? trackDown) : trackDown
-        let db = down ?? (typical ? Self.unknownDB : 0.0)
-        // Never up: the player only lowers. `+ 0.0` keeps a -0.0 from showing as "-0".
-        let clamped = min(db, 0.0)
-        return Level(
-            factor: pow(10.0, clamped / 20.0),
-            shownDB: (clamped * 10.0).rounded() / 10.0 + 0.0,
-            known: down != nil)
+    public func level(trackDown: Double?, albumDown: Double?, albumWise: Bool, typical: Bool) -> TrackLevel {
+        let answer = sharedLevel(trackDown: trackDown, albumDown: albumDown,
+                                 albumWise: albumWise, typical: typical)
+        return TrackLevel(factor: answer.factor, shownDB: answer.shownDb, known: answer.known)
     }
 
-    public func albumWise(album: String?, prev: LevelNeighbour?, next: LevelNeighbour?, shuffled: Bool) -> Bool {
-        guard let album = album, !album.isEmpty else { return false }
-        func ofIt(_ n: LevelNeighbour?) -> Bool {
-            guard let n else { return false }
-            return !n.lane && n.album == album
-        }
-        return !shuffled && (ofIt(prev) || ofIt(next))
+    public func albumWise(album: String?, prev: TrackNeighbour?, next: TrackNeighbour?, shuffled: Bool) -> Bool {
+        sharedAlbumWise(album: album,
+                        prev: prev.map { LevelNeighbour(album: $0.album, lane: $0.lane) },
+                        next: next.map { LevelNeighbour(album: $0.album, lane: $0.lane) },
+                        shuffled: shuffled)
     }
+}
+
+/// The crate's answer, one hop from the module scope its bindings live at.
+private func sharedLevel(trackDown: Double?, albumDown: Double?, albumWise: Bool, typical: Bool) -> Level {
+    level(trackDown: trackDown, albumDown: albumDown, albumWise: albumWise, typical: typical)
+}
+
+/// The crate's album-order answer, one hop for the same reason.
+private func sharedAlbumWise(album: String?, prev: LevelNeighbour?, next: LevelNeighbour?, shuffled: Bool) -> Bool {
+    levelAlbumWise(album: album, prev: prev, next: next, shuffled: shuffled)
 }
 
 /// Where a gain comes from: Cratarr's `/api/track/<source>/<id>/gain`. nil means "not known" — the
