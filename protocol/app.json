@@ -900,12 +900,43 @@
   }
  },
  "ops": {
+  "battery": [
+   "settings"
+  ],
   "device-music": [
    "allow",
    "folder",
    "folders",
    "library",
    "mode"
+  ],
+  "location": [
+   "ask"
+  ],
+  "player": [
+   "add",
+   "autoplay",
+   "direction",
+   "jump",
+   "mode",
+   "move",
+   "next",
+   "pause",
+   "play",
+   "preview",
+   "preview-end",
+   "previous",
+   "queue",
+   "radio",
+   "remove",
+   "repeat",
+   "seek",
+   "skip_favourites",
+   "sleep",
+   "stop",
+   "toggle",
+   "upcoming",
+   "wind"
   ],
   "scrobblers": [
    "forget",

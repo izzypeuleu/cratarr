@@ -30,6 +30,16 @@ A kind is live when the side that would send it actually has a sender, per `send
 for a message nobody sends would pin a shape that does not exist. Their findings are recorded in
 `../../protocol/README.md`.
 
+## Fixtures are one per live (kind, direction) pair
+
+These files say **what a live message of the kind looks like** — nothing more. There is exactly one
+fixture per live (kind, direction) pair, never one per op: a `player` op has no fixture of its own.
+Per-op coverage lives in the consumers' tests — P3.1 covers the twelve player ops, and
+P1.4/P1.5 decode every fixture in this directory. If a new op needs a test, write it
+there; adding `player-play.json`, `player-seek.json`, … here breaks the population guardrail
+(`app-fixtures.test.ts` asserts the exact fixture count) without pinning anything the fixtures don't
+already say.
+
 ## What the gate checks
 
 `web/tests/app-fixtures.test.ts` enforces one fixture per live kind, each fixture's declared `kind`,
