@@ -39,9 +39,10 @@ when a parked phase is skipped. A partial task is partial. A phase whose gate wa
 | `web` suite, correct Node | 1837 pass, 0 fail; isolated 793 tests, 790 pass, **3 fail** | `PATH=/opt/homebrew/opt/node@24/bin:$PATH pnpm test` in the main checkout |
 | the 3 pre-existing failures | `tests/isolated/golden-frames.test.ts` — `points.flame.1.x` drift | `standard`, `standard-metered`, `example:fire`; the other nine goldens pass |
 | wrong Node, for the record | Node 22 → ~30 fail + ~50 cancel; Node 26 → harness throws | `web/tests/harness/pageGlobals.ts` needs the pinned 24 (`.node-version`) |
-| the page↔app contract | 56 type names, 70 direction×type kinds | `protocol/app.json`; the drift gate is `web/tests/app-protocol.test.ts` |
-| the contract's known noise | 10 of the 56 are `op` values, not types; 14 kinds carry a `needs-review` reason | `protocol/README.md` |
+| the page↔app contract | 46 message types, 60 direction×type kinds (36 page→app, 24 app→page) | `protocol/app.json`; the drift gate is `web/tests/app-protocol.test.ts`, 7 tests, both directions |
+| the contract's known gaps | `address`, `open`, `settings`, `tape` carry a `needs-review` reason; 10 `op` values live in a separate `ops` object | `protocol/README.md` |
 | `android/` for comparison | 130 Kotlin files, 25,622 lines, of which 3,453 are generated UniFFI bindings | the port target is the other 22,169 |
+| `CI gate` on `main` | **red before any of our work** | run 51767313444 (the PR #18 merge): `cratarr-domain::artist_ids no_crate_names_an_artist_as_a_number` fails after 3 tries (835/836 pass), and the complexity ratchet names four worsened entries — `localPlayer.svelte.ts` `appendSlice` 20 (listed 17), `appendTrack` 139 (listed 118), `=>` 24 (listed 23), `prefs.svelte.ts` `parse` 304 (listed 302). A branch whose gate fails on exactly these is not the cause; compare the failure lines, not the colour |
 
 The gate for iOS work compares against this baseline, not against "green": the 3 goldens are red on `main` and are
 not ours.
