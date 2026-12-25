@@ -1,0 +1,53 @@
+import SwiftUI
+import WebKit
+
+/// The spike's shell (P0.5): one `WKWebView` showing the server's own page, so that the measurements have something
+/// to run inside. The real shell learns its address on first run (P2.6) and gains `window.CratarrApp` (P2.4); this
+/// one does neither on purpose. Its whole job is to answer P0.9 — does Cratarr's page load over plain http from a
+/// LAN address inside an app, and does the page notice it is in one.
+struct WebShell: UIViewRepresentable {
+    /// Where this Cratarr lives. Hard-coded for the spike; P2.6 replaces it with the stored preference.
+    private static let server = URL(string: "http://192.168.1.35:8082")!
+
+    /// The page asks `navigator.userAgent.includes('CratarrApp/')` — web/src/lib/app.svelte.ts and the settings
+    /// parts. Appending through this configuration property is the public way; reading `userAgent` off a web view
+    /// is not.
+    private static let agentName = "CratarrApp/0.1"
+
+    func makeUIView(context: Context) -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        // The page's player has to be able to start without a tap, as the Android app arranges (decision 0031).
+        configuration.mediaTypesRequiringUserActionForPlayback = []
+        configuration.allowsInlineMediaPlayback = true
+        // Persistent, so IndexedDB and localStorage survive a relaunch — P0.9's second half.
+        configuration.websiteDataStore = .default()
+        configuration.applicationNameForUserAgent = Self.agentName
+
+        let view = WKWebView(frame: .zero, configuration: configuration)
+        view.navigationDelegate = context.coordinator
+        view.load(URLRequest(url: Self.server))
+        return view
+    }
+
+    func updateUIView(_ view: WKWebView, context: Context) {}
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    /// Prints what a load did, so a measurement is read from the device log instead of from squinting at a screen.
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            print("[Cratarr spike] loaded \(webView.url?.absoluteString ?? "?")")
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+            print("[Cratarr spike] failed \(webView.url?.absoluteString ?? "?"): \(error.localizedDescription)")
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+            print("[Cratarr spike] could not start \(Self.attempted(webView.url)): \(error.localizedDescription)")
+        }
+
+        /// The provisional failure carries no URL on the web view, only what was attempted.
+        private static func attempted(_ url: URL?) -> String { url?.absoluteString ?? "the address" }
+    }
+}

@@ -1,0 +1,47 @@
+name: Cratarr
+
+options:
+  bundleIdPrefix: app.cratarr
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_STRICT_CONCURRENCY: minimal
+
+targets:
+  Cratarr:
+    type: application
+    platform: iOS
+    sources:
+      - path: Cratarr
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.cratarr.ios
+        PRODUCT_NAME: Cratarr
+        TARGETED_DEVICE_FAMILY: "1,2"
+    info:
+      path: Cratarr/Info.plist
+      properties:
+        CFBundleDisplayName: Cratarr
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        # P0.7 measures whether audio survives the screen locking. The mode has to be declared to have a chance.
+        UIBackgroundModes:
+          - audio
+        # P0.9: the page is served over plain http from a LAN address.
+        NSLocalNetworkUsageDescription: Cratarr plays music from your own server, on your own network.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+          NSExceptionDomains:
+            "192.168.1.35":
+              NSExceptionAllowsInsecureHTTPLoads: true
+              NSIncludesSubdomains: true
+        ITSAppUsesNonExemptEncryption: false
