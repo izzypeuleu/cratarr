@@ -7,7 +7,7 @@
    "android/app/src/main/java/",
    "web/src/"
   ],
-  "method": "script over the sources, then hand-checked 2026-12-25 against web/src/lib/*.svelte.ts and android/app/src/main/java/app/cratarr/*.kt; fields are the top-level keys the sender writes, sorted alphabetically; `type` itself never counts; both-ways types carry the UNION of what the page and the app write; fixed: keys that leaked between Kotlin put-chains, and sends made through a ternary or a variable (download-remove, index-look, index-again)"
+  "method": "re-derived 2026-12-25 from web/src with the drift gate itself (web/tests/app-protocol.test.ts), which now resolves computed sends: literal toApp({ type: 'x' }) including both arms of a ternary (download-remove), object shorthand resolved one hop through the wrapper that owns it (tellApp(type) -> index-look, index-again in deviceSync.svelte.ts), spreads (device-set), and the six types handled inside port.onmessage (app, downloads, network-test, ramp, snippet, target). senders.page/handlers.page must match that recomputation in BOTH directions. Fields: the top-level keys the sender writes, sorted alphabetically; `type` itself never counts; both-ways types carry the UNION of what the page and the app write; keys that leaked between Kotlin put-chains are fixed. The ten `op` values that are not message kinds moved to the top-level `ops` map."
  },
  "types": {
   "account": {
@@ -43,20 +43,6 @@
    ]
   },
   "address": {
-   "directions": [
-    "page→app"
-   ],
-   "senders": {
-    "page": false,
-    "android": false
-   },
-   "handlers": {
-    "page": false,
-    "android": true
-   },
-   "fields": []
-  },
-  "allow": {
    "directions": [
     "page→app"
    ],
@@ -317,7 +303,7 @@
     "page→app"
    ],
    "senders": {
-    "page": false,
+    "page": true,
     "android": false
    },
    "handlers": {
@@ -368,48 +354,6 @@
     "token"
    ]
   },
-  "folder": {
-   "directions": [
-    "page→app"
-   ],
-   "senders": {
-    "page": false,
-    "android": false
-   },
-   "handlers": {
-    "page": false,
-    "android": true
-   },
-   "fields": []
-  },
-  "folders": {
-   "directions": [
-    "page→app"
-   ],
-   "senders": {
-    "page": false,
-    "android": false
-   },
-   "handlers": {
-    "page": false,
-    "android": true
-   },
-   "fields": []
-  },
-  "forget": {
-   "directions": [
-    "page→app"
-   ],
-   "senders": {
-    "page": false,
-    "android": false
-   },
-   "handlers": {
-    "page": false,
-    "android": true
-   },
-   "fields": []
-  },
   "hello": {
    "directions": [
     "page→app"
@@ -429,7 +373,7 @@
     "page→app"
    ],
    "senders": {
-    "page": false,
+    "page": true,
     "android": false
    },
    "handlers": {
@@ -443,7 +387,7 @@
     "page→app"
    ],
    "senders": {
-    "page": false,
+    "page": true,
     "android": false
    },
    "handlers": {
@@ -453,20 +397,6 @@
    "fields": [
     "told"
    ]
-  },
-  "keep": {
-   "directions": [
-    "page→app"
-   ],
-   "senders": {
-    "page": false,
-    "android": false
-   },
-   "handlers": {
-    "page": false,
-    "android": true
-   },
-   "fields": []
   },
   "kept": {
    "directions": [
@@ -556,48 +486,6 @@
     "height"
    ]
   },
-  "lastfm": {
-   "directions": [
-    "page→app"
-   ],
-   "senders": {
-    "page": false,
-    "android": false
-   },
-   "handlers": {
-    "page": false,
-    "android": true
-   },
-   "fields": []
-  },
-  "library": {
-   "directions": [
-    "page→app"
-   ],
-   "senders": {
-    "page": false,
-    "android": false
-   },
-   "handlers": {
-    "page": false,
-    "android": true
-   },
-   "fields": []
-  },
-  "list": {
-   "directions": [
-    "page→app"
-   ],
-   "senders": {
-    "page": false,
-    "android": false
-   },
-   "handlers": {
-    "page": false,
-    "android": true
-   },
-   "fields": []
-  },
   "live": {
    "directions": [
     "page→app",
@@ -639,20 +527,6 @@
     "lon",
     "op"
    ]
-  },
-  "mode": {
-   "directions": [
-    "page→app"
-   ],
-   "senders": {
-    "page": false,
-    "android": false
-   },
-   "handlers": {
-    "page": false,
-    "android": true
-   },
-   "fields": []
   },
   "network": {
    "directions": [
@@ -1022,36 +896,33 @@
     "to",
     "why"
    ]
-  },
-  "way": {
-   "directions": [
-    "page→app"
-   ],
-   "senders": {
-    "page": false,
-    "android": false
-   },
-   "handlers": {
-    "page": false,
-    "android": true
-   },
-   "fields": []
   }
+ },
+ "ops": {
+  "device-music": [
+   "allow",
+   "folder",
+   "folders",
+   "library",
+   "mode"
+  ],
+  "scrobblers": [
+   "forget",
+   "keep",
+   "lastfm",
+   "list",
+   "way"
+  ],
+  "servers": [
+   "forget",
+   "keep",
+   "list"
+  ]
  },
  "needs-review": {
   "address": "Handled by MainActivity (\"address\" -> askForAddress(), reads no fields) but no sender found in web/src.",
-  "allow": "Not a message type: `allow` is an `op` value of `device-music` (deviceMusic.svelte.ts, MainActivity.kt).",
-  "folder": "Not a message type: `folder` (with path, on) is an `op` value of `device-music`.",
-  "folders": "Not a message type: `folders` is an `op` value of `device-music`.",
-  "forget": "Not a message type: `forget` is an `op` value of `scrobblers` and `servers`.",
-  "keep": "Not a message type: `keep` is an `op` value of `scrobblers` and `servers`.",
-  "lastfm": "Not a message type: `lastfm` is an `op` value of `scrobblers`.",
-  "library": "Not a message type: `library` is an `op` value of `device-music`.",
-  "list": "Not a message type: `list` is an `op` value of `scrobblers` and `servers`.",
-  "mode": "Not a message type: `mode` is an `op` value of `device-music` (the page's local-mode switch).",
   "open": "README and the Kotlin handler (`\"open\" -> message.optString(\"url\")`) agree on `url`, but no sender of this type exists in web/src today.",
   "settings": "README documents `{\"type\":\"settings\"}` (no fields) and MainActivity handles it, but no sender exists in web/src today.",
-  "tape": "Listed app->page with no sender: no `.put(\"type\",\"tape\")` in android/ and no `toApp` of it in web/src; only Prefs tape settings mention it.",
-  "way": "Not a message type: `way` is an `op` value of `scrobblers`."
+  "tape": "Listed app->page with no sender: no `.put(\"type\",\"tape\")` in android/ and no `toApp` of it in web/src; only Prefs tape settings mention it."
  }
 }
