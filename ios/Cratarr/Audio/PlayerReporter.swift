@@ -46,6 +46,18 @@ public final class PlayerReporter {
     /// text while broken; it is cleared by `clearError()`.
     public private(set) var error: String?
 
+    /// P3.4: the play that did not start, while it stands — one line per play, its own `seq`, held
+    /// until a play starts (see NotStarted.swift). Android's `NotStarted.json()` in the report.
+    public private(set) var notStarted: NotStarted?
+    /// The `seq` the next line gets. Monotonic for the life of the reporter (a launch), because the
+    /// page dedupes by it: a report that comes again must not say the same thing twice.
+    private var notStartedSeq = 0
+
+    /// P3.5: what levelling turns the playing track down by, in dB (0 or less; 0 with levelling off
+    /// or nothing measured). The page shows it (`levelDb` in `localPlayer.svelte.ts`), so this is a
+    /// report field, not a state the audio stack owns alone.
+    public private(set) var levelDb: Double = 0
+
     private var current: PlayerState?
     /// The duration the audio layer last handed us. A `tick` called without a
     /// `durationMs` clears it — the caller passes the current duration every time
@@ -99,7 +111,39 @@ public final class PlayerReporter {
         change(to: state, durationMs: durationMs)
     }
 
-    /// Real entry point, as with `tick`. `error` goes back to `null`, the fixture's
+    /// P3.4 — a play that did not start: the fetch/audio failure, as the line the page reads, with
+    /// this reporter's next `seq`, and a report at once (an error is not held a full second). Held
+    /// until a play starts: every report in between carries it, and the page says it once by `seq`.
+    public func setNotStarted(_ error: Error, track: PlayerTrack, state: PlayerState, durationMs: Double? = nil) {
+        notStartedSeq += 1
+        notStarted = NotStarted.of(error, track: track, seq: notStartedSeq)
+        change(to: state, durationMs: durationMs)
+    }
+
+    /// A play started: the line goes. Android's `begin()` at each play handed to the player, which
+    /// is where a fresh attempt clears the last one's words.
+    public func clearNotStarted(state: PlayerState, durationMs: Double? = nil) {
+        guard notStarted != nil else { return }
+        notStarted = nil
+        change(to: state, durationMs: durationMs)
+    }
+
+    /// P3.5 — the level in force for the playing track (dB, 0 or less). A standing fact, not an
+    /// event: it rides the next report rather than forcing one, and it is what the page's Level
+    /// button and waveform read.
+    public func setLevel(_ shownDb: Double) {
+        levelDb = shownDb.isFinite ? min(0, shownDb) : 0
+    }
+
+    /// A play started (P3.4): the last play's line goes, and the last error with it, in ONE report
+    /// — two reports for one fact would only restate it to the page.
+    public func started(state: PlayerState, durationMs: Double? = nil) {
+        error = nil
+        notStarted = nil
+        change(to: state, durationMs: durationMs)
+    }
+
+    /// Real entry point, as with `tick`. `error` goes back to `null`, the fixture's healthy shape.
     /// healthy shape.
     public func clearError(state: PlayerState, durationMs: Double? = nil) {
         error = nil
@@ -131,6 +175,10 @@ public final class PlayerReporter {
             "positionMs": state.positionMs.isFinite ? max(0, state.positionMs) : 0,
             "paused": state.paused,
             "error": error ?? NSNull(),
+            // P3.4: Android's `notStarted` part, `NSNull` while no play is holding a line.
+            "notStarted": notStarted?.json ?? NSNull(),
+            // P3.5: what levelling turns it down by; the page clamps anything at 0 or above to 0.
+            "levelDb": levelDb,
             "queue": state.queue.map { item in
                 // Only the two identities this state carries. The fixture's queue
                 // items carry names, artists, durations — this app's player state

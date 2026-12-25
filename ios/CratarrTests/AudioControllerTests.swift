@@ -155,6 +155,13 @@ final class AudioControllerTests: XCTestCase {
         private var scheduleLive = false
         /// What the next `resume()` answers: true = a frame was held, false = nothing held.
         var resumeAnswersHeld = false
+        /// P3.5: the level in force, and every level asked for in order.
+        private(set) var level: Double = 1
+        private(set) var levels: [Double] = []
+        func setLevel(_ factor: Double) {
+            level = factor
+            levels.append(factor)
+        }
 
         func play(urls: [URL]) -> String? {
             plays.append(urls)
