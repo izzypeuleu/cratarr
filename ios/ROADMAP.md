@@ -373,18 +373,26 @@ in `pause()` so cancelled attempts do not record a spurious `lastError`. P5.3–
 | P6.2 | Radio, repeat, autoplay, sleep and queue rules through the crate | P6.1 | Agent | `ios/Cratarr/Rules/` | Swift holds no musical decision; a grep for such logic finds none |
 | P6.3 | Parity: the same inputs through the Kotlin and Swift bindings agree | P6.2, P1.4 | Agent | both | identical decision output on the same fixtures |
 
-*Status (2026-12-26):* **P6.1 was measured on this machine and it builds** — the roadmap's "to be
-re-checked before it is written off" is answered, and P6.1 stays in scope. Measured, not quoted:
-`rustup target list --installed` has `aarch64-apple-ios-sim` (the device target still has to be
-added); `cd server/rules-ffi && CARGO_TARGET_DIR=/tmp/rulesffi cargo build --release --target
-aarch64-apple-ios-sim` finished in 37 s and wrote a 2.0 MB `libcratarr_rules_ffi.dylib`; and
-`cargo run --release --bin uniffi-bindgen -- generate --library <that dylib> --language swift
---out-dir <dir>` (36 s) wrote `cratarr_rules_ffi.swift`, its `…FFI.h` and a modulemap. The generated
-signatures are the ones `LevellingRules` (S3) already mirrors, nearly verbatim:
-`level(trackDown:albumDown:albumWise:typical:) -> Level`, `levelAlbumWise(album:prev:next:shuffled:)`,
-`levelSwitchMs()`. So S5's ordering stands and its first step is `scripts/rules-ios.sh`, built the
-way `scripts/rules-android.sh` is (the Android one runs in Docker for the NDK; iOS needs no
-container, only the two Rust targets and Xcode).
+*Status (2026-12-26):* **P6.1 is done.** `scripts/rules-ios.sh` is the Android twin without Docker (it
+builds `server/rules-ffi` for `aarch64-apple-ios-sim` and `aarch64-apple-ios` as static libraries under
+`ios/build/rules`, then generates the Swift from the crate's own metadata into `ios/Cratarr/Rules/` and
+stops the build if the kept copy changed — the same contract as the Kotlin). The crate is a
+`staticlib` as well as a `cdylib` for that, and `rules-android.sh` drops the `.a` from the app's
+jniLibs the way it already drops the page's `.so`. `ios/project.yml` links it per SDK and carries the
+module map through `SWIFT_INCLUDE_PATHS`, for the app and the test bundle.
+
+Measured: the app **builds for the device** (`xcodebuild -destination 'generic/platform=iOS'
+CODE_SIGNING_ALLOWED=NO`) and the crate's symbols are in the binary
+(`_uniffi_cratarr_rules_ffi_checksum_func_level`), and **175 tests pass** on the simulator, five of them
+new in `CratarrTests/RulesTests.swift`: the crate answers `shared/rules.json`'s L1–L11 and A1–A6 rows,
+owns `switch_ms`, and — the one that matters for S5 — the app's own seam answers **exactly** what the
+crate answers, bit for bit. Proven red by a second opinion in Swift (`+0.1 dB` at the seam): rows L4–L11
+fail on "the same dB".
+
+**The Swift copy of the rule is gone.** `RulesLevel` (S3's `LevellingRules`) now converts and asks the
+crate; `TrackLevel`/`TrackNeighbour` are the seam's own types, so UniFFI's types stop at the seam and
+the rest of the app never sees them. S3's levelling therefore runs through the crate already — P6.2's
+remaining work is the OTHER rules (radio, repeat, autoplay, sleep, queue), not levelling.
 
 **Lanes.** Nearly serial, and that is the correct answer here.
 
