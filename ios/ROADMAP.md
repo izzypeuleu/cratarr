@@ -288,12 +288,21 @@ grep -n "seeks:" ios/QA.md        # the 25/25 measurement, signed by the Owner
 (Application Support root, `isExcludedFromBackupKey` read back after setting with cache cleared,
 pure `tracks/<source>/<id>` path builder refusing separators, `.`/`..`, empty segments and `\0`)
 and 5 tests in `ios/CratarrTests/StoreTests.swift` (using a throwaway base directory via
-`rootURL(base:)`). P5.2–P5.6 remain open.
+`rootURL(base:)`). **P5.2 is merged** in #49 (`0c9017e9`): `ios/Cratarr/Store/DownloadManager.swift`
+(durable `downloads.json` queue in the Store root with `.running` → `.pending` normalization on
+relaunch, `ETag`/`If-Range` resume replacing from zero on `200` and clearing stale validators via
+`ValidatorUpdate.set`, fail-closed `206 Content-Range` parsing, `416` already-complete handling matching
+`serve/files.rs`, `runnerID` generation guard for `pause()`/`start()`, and traversal-safe
+`remove(ids:)` via `Store.fileURL`) and `ios/CratarrTests/DownloadTests.swift` (97/97 total with fake
+transport). Open follow-ups: real iPad out-of-process background `URLSession` handoff
+(`urlSessionDidFinishEvents(forBackgroundURLSession:)` and `getTasksWithCompletionHandler` recovery),
+cancelling/invalidating in-flight transfers during `remove(ids:)` (for P5.3), and bumping `runnerID`
+in `pause()` so cancelled attempts do not record a spurious `lastError`. P5.3–P5.6 remain open.
 
 **Lanes.** The store splits by file, which makes this the most parallel phase in the roadmap.
 
 - **Wave 1 — Lane A: P5.1** (`Store/Store.swift`). Everything else needs the layout to exist.
-- **Wave 2, three lanes with disjoint files — B: P5.2** (`Store/Downloads.swift`); **C: P5.4**
+- **Wave 2, three lanes with disjoint files — B: P5.2** (`Store/DownloadManager.swift`); **C: P5.4**
   (`Store/DeviceIndex.swift`); **D: P5.5** (`Store/ExportSave.swift`).
 - **Wave 3, two lanes — E: P5.3** (the bridge messages, needs P5.2's behaviour) alongside **F: P5.6** (the space
   budget, also after P5.2). Both wait on P5.2, so neither may be pulled into wave 2.
