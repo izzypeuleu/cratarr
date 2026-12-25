@@ -320,3 +320,36 @@ A security release.
 - **The MCP has a `requests` tool:** your account's requests, each one's state, what fetches it, and whether Accept is
   open.
 - **Soulseek's file check no longer holds up the folder pass,** which could stand still for half an hour.
+
+## 0.19.10 (2026-12-24)
+
+### Playing
+
+- **A seek inside an MP3 on the iPhone plays from the place you asked,** where it went silent or on to the next track
+  (pull request #15).
+- **A track's Favourite comes back by itself** after Cratarr was out of reach for a moment; until then the menu keeps it
+  in its place, disabled.
+
+### The Library
+
+- **A placeholder date is no year:** "0001" or "0000" in a file's tags no longer gives a folder, a playlist's row or an
+  Incoming card a year. A real old one, such as an opera's 1870, stays.
+- **A playlist's row shows its record's year,** the one the record's own page shows.
+- **A label you put Out stays Out,** also after its last record left and its music came back.
+- **A discography stops asking MusicBrainz for artists it can't know,** those another source named, so the others are read
+  sooner (pull request #16).
+
+### Crates
+
+- **A favourite counts for its own account's crates alone.** Where a media server keeps one user's favourites, another
+  account's crates see a new one within a minute.
+
+### Your files
+
+- **A tag Cratarr writes reaches the disk before it takes the track's place,** so a power cut leaves the old file or the
+  new one. The file keeps its owner where Cratarr may set it, and a write that fails leaves no copy behind.
+
+### The server
+
+- **Less memory after new music:** the library, the crates' facts and the radio are built from fewer copies of the same
+  tags. In our test of a busy server the peak went from about 650 MB to about 550.

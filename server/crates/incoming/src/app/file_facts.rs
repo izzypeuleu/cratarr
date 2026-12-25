@@ -76,9 +76,9 @@ pub fn facts_of(files: &[FileWrite]) -> HashMap<String, Vec<cratarr_store::sourc
     out
 }
 
-/// A year as a date's first four digits.
+/// A date's year as the pure core reads it (`hygiene::year`).
 fn year_of(date: &str) -> Option<u32> {
-    date.trim().get(..4).and_then(|y| y.parse().ok())
+    cratarr_rules::hygiene::year(date)
 }
 
 /// What one track of a record gets: each field that differs, its values before (as the file has them) and after, and

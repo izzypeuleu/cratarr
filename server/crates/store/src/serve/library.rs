@@ -520,8 +520,9 @@ pub enum Change {
 
 /// The parts of a print (`Library::change`'s), each by the words it begins with and its name in the log: the catalogue with its
 /// folders, the added dates and the original years first, then each of the rest.
-const PRINT_PARTS: [(&str, &str); 9] = [
+const PRINT_PARTS: [(&str, &str); 10] = [
     ("", "catalogue, folders, added or originals"),
+    (" words ", GENRES_PART),
     (" kinds ", "kinds"),
     (" rules ", "rules"),
     (" files ", "files"),
@@ -531,6 +532,9 @@ const PRINT_PARTS: [(&str, &str); 9] = [
     (" ids ", "ids"),
     (" | analysis ", "analysis"),
 ];
+
+/// The part of the print that is the words store's genres (`Library::set_store_genres`).
+pub const GENRES_PART: &str = "the words' genres";
 
 /// A print's parts, by name, each its text. Each found by its last occurrence: a folder's path, early in the print, may hold any word,
 /// the parts after it numbers and digests alone.
@@ -674,6 +678,8 @@ pub struct Library {
     builds: std::sync::atomic::AtomicU64,
     /// Of `builds`, those a request did (a person's own change, not a lookup's job): the facts rebuild for them at once.
     builds_by_hand: std::sync::atomic::AtomicU64,
+    /// Of `builds`, those for the words store's genres alone (`built_for_genres`).
+    builds_for_genres: std::sync::atomic::AtomicU64,
     /// Whether its first check since it opened has ended, built or not (`checked_now`): the crates' facts wait for it.
     checked: std::sync::atomic::AtomicBool,
     /// Woken when the words store hands genres other than the library's (FINDINGS-SF): its check looks at once.
@@ -749,11 +755,10 @@ pub struct RelSong {
     pub genres: Vec<String>,
 }
 
+/// A date's year as the pure core reads it (`hygiene::year`). `0001-01-01` is a tagger's placeholder, not a year (12 albums on
+/// the real library): as a real date it would beat the original year, and a copy with it would give its record the year 1.
 pub fn year_of(v: &str) -> Option<u32> {
-    let y: String = v.trim().chars().take(4).collect();
-    // `0001-01-01` is a tagger's placeholder, not a year (12 albums on the real library): as a real date it would beat the
-    // original year, and a copy with it would give its record the year 1.
-    (y.len() == 4).then(|| y.parse().ok()).flatten().filter(|y| *y > 1)
+    cratarr_rules::hygiene::year(v)
 }
 
 /// What a song shows and is grouped by.
@@ -983,6 +988,7 @@ impl Library {
             declined: Mutex::default(),
             builds: Default::default(),
             builds_by_hand: Default::default(),
+            builds_for_genres: Default::default(),
             checked: Default::default(),
             genres_handed: tokio::sync::Notify::new(),
         })
@@ -996,6 +1002,16 @@ impl Library {
     /// Of its builds, those a request did (a person's own change; a lookup is a job, never a request's work).
     pub fn builds_by_hand(&self) -> u64 {
         self.builds_by_hand.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Of its builds, those for the words store's genres alone: the crates' facts, whose build handed them, read no other thing anew.
+    pub fn builds_for_genres(&self) -> u64 {
+        self.builds_for_genres.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Its last build was for the words store's genres alone (`Serve::refresh` knows what moved).
+    pub fn built_for_genres(&self) {
+        self.builds_for_genres.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Whether its first check since it opened has ended (built or not): before it, what it serves may be empty, so facts read
@@ -1100,14 +1116,16 @@ impl Library {
     /// The words store's genres, as its build made them (FINDINGS-SF): kept for the next start, and a change builds again the
     /// albums whose genres it changes (`album_src`), the library's check woken for it (`genres_handed`).
     pub fn set_store_genres(&self, genres: StoreGenres) {
-        {
+        let json = {
             let mut held = self.store_genres.lock().unwrap_or_else(|p| p.into_inner());
             if held.as_ref() == Some(&genres) {
                 return;
             }
-            *held = Some(genres.clone());
-        }
-        let kept = serde_json::to_string(&genres).map_err(anyhow::Error::from).and_then(|json| {
+            let json = serde_json::to_string(&genres);
+            *held = Some(genres);
+            json
+        };
+        let kept = json.map_err(anyhow::Error::from).and_then(|json| {
             self.store.owned::<cratarr_library::Mark>().write_blocking(|tx| Ok(tx.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)", params![STORE_GENRES, json])?))
         });
         if let Err(e) = kept {
@@ -1324,25 +1342,29 @@ impl Library {
         let mut copies = album_copies(&folders, rules);
         let kinds = self.kinds();
         copies.iter_mut().for_each(|a| a.rank = keeping(kind_in(&kinds, a.folder).0));
-        if cat.records_unsettled() || copies.iter().any(|a| a.split) {
+        let given = if cat.records_unsettled() || copies.iter().any(|a| a.split) {
             // A row with no record is not served, so a build going on without them would take those albums off the lists,
             // and note itself as up to date. The library stays as it is until the next pass can give them.
             let (given, moved) = cat.assign_records_own(&copies).context("giving the albums their records")?;
             own.push(moved);
-            // A row says its record, and `row_src` prints it: built from rows read before, a track given one now would
-            // build without it, and build again at the next pass.
-            if given > 0 {
-                // The records given mark their files (`tracks.record`); read again after them, those marks are built too, or the
-                // next build would find every file it gave a record marked and compare every row again (S4.14).
-                upto = cat.changed_upto().context("reading how far the marks go")?;
-                folders = read()?;
-            }
+            given
         } else {
             // Every record settled: what the files name and credit is still kept, so a retag shows (R4).
             own.push(cat.keep_files_names_own(&copies).context("keeping what the albums' files name")?);
-        }
+            0
+        };
         let tracks: Vec<i64> = copies.iter().flat_map(|a| a.tracks.iter().map(|t| t.0)).collect();
         drop(copies);
+        // A row says its record, and `row_src` prints it: built from rows read before, a track given one now would
+        // build without it, and build again at the next pass.
+        if given > 0 {
+            // The records given mark their files (`tracks.record`); read again after them, those marks are built too, or the
+            // next build would find every file it gave a record marked and compare every row again (S4.14).
+            upto = cat.changed_upto().context("reading how far the marks go")?;
+            // The first read let go before the second: side by side they are two of every row.
+            folders.clear();
+            folders = read()?;
+        }
         // As for records: a new name has its id before anything written names it.
         self.credit(cat, folders.iter().flat_map(|f| f.rows.iter().map(move |r| (f.folder, r))), rules)?;
         self.confirm_hits(cat, &tracks);
@@ -4470,13 +4492,14 @@ mod tests {
     #[test]
     fn the_prints_parts_that_moved_are_named() {
         let print = |names: &str, analysis: &str| {
-            format!("catalogue 3 [(0, \"/music\")] 10 originals 0 kinds [(0, Main)] rules ab files 2/30/40/3/0 covers 1/2/3/0/0 credits 0/0/0 names {names} ids d41d | analysis {analysis}")
+            format!("catalogue 3 [(0, \"/music\")] 10 originals 0 words 1/ab kinds [(0, Main)] rules ab files 2/30/40/3/0 covers 1/2/3/0/0 credits 0/0/0 names {names} ids d41d | analysis {analysis}")
         };
         let was = print("1/1000/5", "4/99");
         assert_eq!(print_parts_differ(Some(&was), &was), Vec::<&str>::new(), "nothing moved");
         assert_eq!(print_parts_differ(Some(&was), &print("1/2000/5", "4/99")), ["names"], "an artist's said time");
         assert_eq!(print_parts_differ(Some(&was), &print("1/2000/5", "5/120")), ["names", "analysis"]);
-        assert_eq!(print_parts_differ(None, &was).len(), 9, "never built: every part");
+        assert_eq!(print_parts_differ(Some(&was), &was.replace("words 1/", "words 2/")), [GENRES_PART], "the words store's genres alone");
+        assert_eq!(print_parts_differ(None, &was).len(), 10, "never built: every part");
         assert!(print_parts_differ(Some("catalogue 3 files 2/30"), &was).contains(&"analysis"), "a print from before");
     }
 
@@ -5431,7 +5454,7 @@ mod tests {
         let mut facts: Vec<cratarr_rules::crates::Facts> = rows
             .iter()
             .map(|r| {
-                let tags: BTreeMap<&str, &str> = r.tags.iter().rev().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+                let tags: BTreeMap<&str, &str> = r.tags.iter().rev().collect();
                 cratarr_rules::crates::Facts { rel: r.rel.clone(), track: r.track, folders: vec![0], year: cratarr_rules::crates::year_of(&tags), ..cratarr_rules::crates::Facts::default() }
             })
             .collect();

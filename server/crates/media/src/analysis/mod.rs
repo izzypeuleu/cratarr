@@ -179,19 +179,33 @@ impl Loudness {
     }
 }
 
-/// An album's gain and peak from its tracks' analyses (ReplayGain 2.0's album gain: R128 over all their blocks).
-pub fn album_gain(tracks: &[&Analysis]) -> Option<(f32, f32)> {
-    let mut merged = vec![0u32; BINS];
-    for t in tracks {
-        for &(i, n) in &t.blocks.0 {
-            if let Some(b) = merged.get_mut(usize::from(i)) {
+/// An album's gain and peak from its tracks' blocks and peaks (ReplayGain 2.0's album gain: R128 over all their blocks), added as they
+/// come: no track's analysis is held for it.
+pub struct AlbumGain {
+    merged: Vec<u32>,
+    peak: f32,
+}
+
+impl Default for AlbumGain {
+    fn default() -> Self {
+        Self { merged: vec![0; BINS], peak: 0.0 }
+    }
+}
+
+impl AlbumGain {
+    pub fn add(&mut self, blocks: &Loudness, track_peak: f32) {
+        for &(i, n) in &blocks.0 {
+            if let Some(b) = self.merged.get_mut(usize::from(i)) {
                 *b += n;
             }
         }
+        self.peak = self.peak.max(track_peak);
     }
-    let loudness = Loudness::integrated(&merged)?;
-    let peak = tracks.iter().map(|t| t.track_peak).fold(0.0, f32::max);
-    Some(((REFERENCE - loudness) as f32, peak))
+
+    /// Its gain and peak; none without any block.
+    pub fn of(&self) -> Option<(f32, f32)> {
+        Loudness::integrated(&self.merged).map(|loudness| ((REFERENCE - loudness) as f32, self.peak))
+    }
 }
 
 /// The file from `start` on, as if that were its beginning: an MP3 whose ID3v2 tag (a large cover, say) keeps the probe
@@ -743,6 +757,13 @@ pub mod tests {
     // Shared with the tests of the crates above (test-utils): the helpers only its own tests call are idle there.
     #![cfg_attr(not(test), allow(dead_code, unused_imports))]
     use super::*;
+
+    /// An album's gain and peak from these tracks, added as the library adds them.
+    fn album_gain(tracks: &[&Analysis]) -> Option<(f32, f32)> {
+        let mut album = AlbumGain::default();
+        tracks.iter().for_each(|t| album.add(&t.blocks, t.track_peak));
+        album.of()
+    }
 
     #[test]
     fn complete_is_measured_against_what_the_reader_walked() {

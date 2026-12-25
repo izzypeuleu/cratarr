@@ -46,9 +46,13 @@ desktop app (Electron) around the same page. This is how to build it, check a ch
 - For anything beyond a fix, open an issue first, so the decision behind it can be talked through before the work.
 - Send a pull request against `main`, one task each, with the checks above run. `main` is the last release, so a
   change made on it fits the release it names.
-- **Commits**: one subject line that says what changed for the person using Cratarr, then why, and anything a reader
-  of the code later needs: what was measured, what was tried and dropped, which decision it follows. Tests that pin
-  the behaviour come in the same commit as the change.
+- **Commits**: one subject line of at most 72 characters that says what changed for the person using Cratarr, then why, and
+  anything a reader of the code later needs: what was measured, what was tried and dropped, which decision it follows.
+- **The test first**: a fix or a feature comes as two commits: first its test alone, which fails (the red, its subject
+  starting with `Red: `), then the change that makes it pass (the green), whose `Red-Test:` trailer names that test; the
+  gate runs it on both. A change no test can show carries a `No-Red:` line saying why.
+- **One rule, one place**: before adding a helper or a check, look for one that does it already and use that; where it does
+  not fit, say why in the pull request.
 - **Licences**: what you contribute is under the AGPL-3.0-or-later ([LICENSE](LICENSE)), and under the GPL-2.0 in
   `android/` ([android/LICENSE.md](android/LICENSE.md)). Code copied or translated from another project keeps a notice
   naming its origin, copyright holder and licence, and says what was changed

@@ -277,12 +277,14 @@ fn move_old_play_queues(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Where the user data names records and artists by their ids for life, (table, column): what `top_named`, `artists_named` and
-/// `records_named` read.
-const NAMING: [(&str, &str); 20] = [
+/// Where the user data names records, artists and labels by their ids for life, (table, column): what `top_named`,
+/// `artists_named`, `records_named` and `labels_named` read.
+const NAMING: [(&str, &str); 21] = [
     ("annotation", "item"),
     // An Out entry kept by artist (NAMES.17; ENT.5).
     ("excluded_artist", "key"),
+    // A label's Out entry (LBL.7, LBL.8): kept, the label keeps its id, so the entry still names it when its music comes back.
+    ("excluded_label", "label"),
     ("added", "album"),
     ("imported", "item"),
     ("album_review", "album"),
@@ -764,8 +766,8 @@ impl UserData {
         self.named_by("al-", |text| cratarr_library::ids::records_named(text).collect())
     }
 
-    /// Every label the user data names by its id for life (`ids::labels_named`), wherever `NAMING` looks: a heart, a preference, what
-    /// changed when (LBL.9, T-DC3-33: a label is never forgotten while it does). Blocking.
+    /// Every label the user data names by its id for life (`ids::labels_named`), wherever `NAMING` looks: a heart, an Out entry, a
+    /// preference, what changed when (LBL.9, T-DC3-33: a label is never forgotten while it does). Blocking.
     pub fn labels_named(&self) -> Result<std::collections::BTreeSet<i64>> {
         self.named_by("la-", |text| cratarr_library::ids::labels_named(text).collect())
     }

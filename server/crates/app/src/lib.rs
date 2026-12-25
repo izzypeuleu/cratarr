@@ -8,3 +8,8 @@ pub mod fixtures;
 
 #[cfg(test)]
 mod moved_tests;
+
+/// Its tests count what they hold (`cratarr_test_utils::held`).
+#[cfg(test)]
+#[global_allocator]
+static COUNTED: cratarr_test_utils::held::Counted = cratarr_test_utils::held::Counted;

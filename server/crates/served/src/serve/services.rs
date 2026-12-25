@@ -54,6 +54,8 @@ pub trait ArtistPictures: Send + Sync {
 pub trait FactsFrom: Send + Sync {
     /// Classical where its album is one (`app::classical::add_kind`).
     fn add_classical(&self, serve: &Serve, facts: &mut [cratarr_rules::crates::Facts]) -> Result<()>;
+    /// Whether each file is Classical, or not, as its album is now (`app::classical::kind_stands`).
+    fn classical_stands(&self, serve: &Serve, facts: &[cratarr_rules::crates::Facts]) -> Result<bool>;
     /// Each file with its record's words and its own (`app::words::build`).
     fn add_words(&self, serve: &Serve, album_of: &HashMap<String, String>, facts: &mut [cratarr_rules::crates::Facts]) -> Result<()>;
     /// Every album's labels as kept from Discogs, by its id (`app::discogs_facts::kept_labels`).

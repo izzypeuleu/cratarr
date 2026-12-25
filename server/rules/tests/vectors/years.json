@@ -1,0 +1,17 @@
+{
+  "about": "S6, P4: a date tag's year as a fact reads it, by the rules crate's hygiene::year: its first four characters when all are digits and the year lies from 1000 to 2100; year null is none (a tagger's placeholder, 0000 or 0001; a year before 1000 or after 2100; a date without four digits). Written by hand from the real library's dates (2026-12-24: 1870 an opera's year, kept; 0000 and 0001 placeholders), never by a write.",
+  "cases": [
+    { "date": "0000", "year": null },
+    { "date": "0001", "year": null },
+    { "date": "0001-01-01", "year": null },
+    { "date": "999", "year": null },
+    { "date": "2101", "year": null },
+    { "date": "1000", "year": 1000 },
+    { "date": "1870", "year": 1870 },
+    { "date": "2100", "year": 2100 },
+    { "date": "1870-06-26", "year": 1870 },
+    { "date": "9", "year": null },
+    { "date": "19", "year": null },
+    { "date": "abcd", "year": null }
+  ]
+}

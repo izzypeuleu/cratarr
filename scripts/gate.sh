@@ -24,7 +24,7 @@
 #
 # Needs git, docker with buildx, Node 24 with corepack, a JDK 21 and the Android SDK; the full tier the browser suite's
 # Chromium (CHROMIUM, see scripts/browser-e2e.sh). GATE_CACHE=gha: each docker build cached in GitHub's cache, a scope a
-# target (CI).
+# target (CI); gha-read reads it and writes nothing (CI off main).
 set -eu
 # The repository's own path as its tools read it: on Git for Windows the drive form (C:/…), for MSYS_NO_PATHCONV below leaves
 # a /c/… path untranslated and Windows' git cannot open it (the gate's first run on a Windows machine, 2026-12-07).
@@ -106,9 +106,10 @@ build() {
   target=$1
   shift
   set -- --progress=plain --target "$target" "$@"
-  if [ "${GATE_CACHE:-}" = gha ]; then
-    set -- "$@" --cache-from "type=gha,scope=gate-$target" --cache-to "type=gha,mode=max,scope=gate-$target"
-  fi
+  case "${GATE_CACHE:-}" in
+  gha) set -- "$@" --cache-from "type=gha,scope=gate-$target" --cache-to "type=gha,mode=max,scope=gate-$target,ignore-error=true" ;;
+  gha-read) set -- "$@" --cache-from "type=gha,scope=gate-$target" ;;
+  esac
   docker build "$@" -f "$(native "$TREE")/Dockerfile" "$(native "${RED_FROM:-$TREE}")"
 }
 

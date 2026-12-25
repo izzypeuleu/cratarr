@@ -732,10 +732,10 @@ fn file_name(rel: &str) -> String {
     rel.rsplit_once('/').map_or(rel, |(_, f)| f).to_string()
 }
 
-/// The year at the start of a date tag ("1998", "1998-03-16"), when it is a plausible release year.
+/// The year at the start of a date tag ("1998", "1998-03-16") as the pure core reads it (`hygiene::year`), within what the
+/// charts span.
 fn year_of(date: &str) -> Option<u32> {
-    let y: u32 = date.trim().get(..4)?.parse().ok()?;
-    (1900..=2100).contains(&y).then_some(y)
+    cratarr_rules::hygiene::year(date).filter(|y| (1900..=2100).contains(y))
 }
 
 #[cfg(test)]

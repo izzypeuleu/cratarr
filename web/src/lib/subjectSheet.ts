@@ -85,6 +85,9 @@ export function trackQuery(p: TrackPlace): string {
  *  mode (`isServer`) or a Bandcamp preview, whose sheets the page draws as today. */
 export const asksServer = (source: string, isServer: (s: string) => boolean): boolean => source === 'cratarr' && !isServer(source);
 
+/** How a track's Favourite is drawn: known, waiting in its place (disabled) while it is read, or not there (none to have). */
+export const heartEntry = (favorite: boolean | null | undefined, unread: boolean): 'known' | 'waiting' | null => (typeof favorite === 'boolean' ? 'known' : unread ? 'waiting' : null);
+
 /** What a link's address opens: a record, an artist by id, a crate (a word's included), a playlist, or a page outside. */
 export type Opens = { kind: 'album' | 'artist'; source: string; id: string } | { kind: 'crate' | 'playlist'; id: string } | { kind: 'outside'; url: string } | null;
 export function opensOf(href: string): Opens {

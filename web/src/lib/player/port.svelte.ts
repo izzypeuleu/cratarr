@@ -11,12 +11,10 @@ import {
   setMember,
   setTrackFavorite,
   setTrackMember,
-  trackState,
   type NowPlaying,
   type PlayHow,
   type PlayMode,
   type Playlist,
-  type TrackStateView,
   type Transport,
 } from '../api';
 import { live } from '../live.svelte';
@@ -48,10 +46,13 @@ import { toast } from '../toast.svelte';
 import { withUndo } from '../undo.svelte';
 import { tickWords } from '../playlistUndo';
 import { holdsQueue } from './commands';
+import { favoriteUnread, followTrack, isOf, loadState, localState, tookLocal } from './localState.svelte';
 import { askAdded } from '../addedAsk.svelte';
 import { loadQueues, queues, queuesPlayer, switchQueue } from '../queueHistory.svelte';
 import { addedWaiting, queueRulesReady, queueRulesStarted } from '../wasm/queuePlace';
 import { Said } from '../said';
+
+export { localState, tookLocal };
 
 type Dir = 'back' | 'forward';
 /** What plays, to move it elsewhere: the queue, the place in it and the position (s). */
@@ -64,6 +65,8 @@ export type PlayerPort = {
   playing(): NowPlaying | null;
   /** Actions on what plays wait (a command not confirmed yet, or the track's playlists and favourite being asked). */
   pending(): boolean;
+  /** What plays has a favourite, not read yet: on its way, or its ask lost. */
+  favoriteUnread(): boolean;
   /** A command to the server's player is not confirmed yet: what plays may still turn out otherwise. */
   moving(): boolean;
   /** Its position where the page knows it itself (s); null: the remote's clock runs it on from the reports. */
@@ -183,38 +186,10 @@ const nowLocal = $derived.by((): NowPlaying | null => {
 });
 export const localNowPlaying = (): NowPlaying | null => nowLocal;
 
-// The local track's playlists and favourite: the server's state covers only its own player's track, so they are
-// asked for this one (on each new track, and when the playlists change).
-// `loading`: the playing track's are asked for. Meanwhile the track before's stay shown (the heart, the playlists),
-// disabled: the same answer, as between tracks of one album, then shows no change at all.
-export const localState = $state<{ key: string | null; view: TrackStateView | null; loading: boolean }>({
-  key: null,
-  view: null,
-  loading: false,
-});
-const keyOf = (t: LocalTrack) => `${t.source}/${t.id}`;
-async function loadState(t: LocalTrack) {
-  try {
-    // A server's track (decision 0098): its heart is its star there, as its lists said it.
-    const view = isServerSource(t.source) ? serverTrackState(t.source, t.id) : await trackState(t.source, t.id);
-    if (localState.key !== keyOf(t)) return;
-    localState.view = view;
-  } catch {
-    /* shown as in no playlist, without a heart */
-    if (localState.key === keyOf(t)) localState.view = null;
-  } finally {
-    if (localState.key === keyOf(t)) localState.loading = false;
-  }
-}
 $effect.root(() => {
   $effect(() => {
     const t = local.queue[local.index];
-    const key = t ? keyOf(t) : null;
-    if (key === localState.key) return;
-    localState.key = key;
-    if (!t) localState.view = null;
-    localState.loading = !!t;
-    if (t) loadState(t);
+    followTrack(t);
   });
   // Playlists made, renamed or changed elsewhere: the server's state says so (by their counts and names).
   let seen = '';
@@ -227,11 +202,6 @@ $effect.root(() => {
     if (!first && t && isLocal()) loadState(t);
   });
 });
-
-/** The local favourite changed: the answer, if it is still about the playing track. */
-export function tookLocal(source: string, id: string, view: TrackStateView) {
-  if (localState.key === `${source}/${id}`) localState.view = view;
-}
 
 /** A Play that replaces the queue (a list played, a row of another list played from; decision 0033, amended 2026-12-14,
  *  SCENARIOS-PB): the tracks added by hand still to come are kept or cleared as the account says, else as a sheet asks,
@@ -282,6 +252,7 @@ const here: PlayerPort = {
   holdsQueue: true,
   playing: localNowPlaying,
   pending: () => localState.loading,
+  favoriteUnread,
   moving: () => false,
   position: () => local.position,
   rewinding: () => rewindNow.on,
@@ -322,7 +293,7 @@ const here: PlayerPort = {
     const view = await setTrackMember(t.source, t.id, playlistId, member);
     // Its Undo (TK5).
     withUndo(tickWords(view.playlists.find((p) => p.id === playlistId)?.name ?? 'the playlist', member), [view.undo]);
-    if (localState.key === keyOf(t)) localState.view = view;
+    if (isOf(t)) localState.view = view;
   },
   async playPlaylist(id, mode) {
     // With their names: a player elsewhere (the app, a Cratarr player) shows them at once, on its lock screen too.
@@ -362,6 +333,7 @@ const nowhere: PlayerPort = {
   holdsQueue: false,
   playing: () => null,
   pending: () => false,
+  favoriteUnread: () => false,
   moving: () => false,
   position: () => null,
   rewinding: () => false,

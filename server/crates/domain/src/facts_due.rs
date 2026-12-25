@@ -17,6 +17,8 @@ pub struct Stamps {
     pub marks: i64,
     /// The library's builds as of its credits.
     pub credited: u64,
+    /// Its builds for the words store's genres alone (`Why::Genres`), in none of the others.
+    pub genres: u64,
     /// Those of them a person's own change asked for (a request's: an artist set by hand, a label out), not a lookup's.
     pub by_hand: u64,
     /// The catalogue's writes to what they are read from, counted.
@@ -53,6 +55,9 @@ pub enum Why {
     Writes,
     /// Words harvested since, long enough ago.
     Words,
+    /// The library built again for the genres the words store gave it, which came with the facts themselves: of all they read only
+    /// Classical asks an album's genres, so they are built again only where a file's Classical is another now.
+    Genres,
 }
 
 impl Why {
@@ -67,6 +72,7 @@ impl Why {
             Why::ByHand => "changed by hand",
             Why::Writes => "catalogue written",
             Why::Words => "words harvested",
+            Why::Genres => "the library's genres",
         }
     }
 }
@@ -179,7 +185,10 @@ fn due_by_inputs(kept: Option<&Kept>, inputs: &Stamps, writes: Option<Writes>, n
     if was.credited != inputs.credited && spaced(kept, now) {
         return Some(Why::Credits);
     }
-    (was.words != inputs.words && spaced(kept, now)).then_some(Why::Words)
+    if was.words != inputs.words && spaced(kept, now) {
+        return Some(Why::Words);
+    }
+    (was.genres != inputs.genres).then_some(Why::Genres)
 }
 
 #[cfg(test)]
@@ -187,7 +196,7 @@ mod tests {
     use super::*;
 
     const NOW: i64 = 1_800_000_000;
-    const BUILT: Stamps = Stamps { folders: 1, rules: 2, built: 100, marks: 3, credited: 4, by_hand: 1, written: 50, words: 6, hand_words: 5 };
+    const BUILT: Stamps = Stamps { folders: 1, rules: 2, built: 100, marks: 3, credited: 4, genres: 1, by_hand: 1, written: 50, words: 6, hand_words: 5 };
 
     fn kept(ago: i64) -> Kept {
         Kept { stamps: BUILT, at: NOW - ago, took: 40 }

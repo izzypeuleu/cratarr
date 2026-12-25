@@ -21,6 +21,11 @@ pub mod source;
 pub mod sync_state;
 pub mod userdata;
 
+/// Its tests count what they hold (`cratarr_test_utils::held`).
+#[cfg(test)]
+#[global_allocator]
+static COUNTED: cratarr_test_utils::held::Counted = cratarr_test_utils::held::Counted;
+
 /// The store's mark (SE2): a statement on a table the store's own file keeps for itself (the user data's `meta`) is the store's.
 pub struct Mark;
 

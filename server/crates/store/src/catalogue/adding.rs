@@ -101,8 +101,10 @@ impl Catalogue {
             }
         }
         let decides = deciding.contains(&folder.number());
-        // The copy's own year where the record knows none: its files' by majority, through the rule.
-        let own_year = most(files.iter().filter_map(|(_, tags)| own(tags, "originaldate").or_else(|| own(tags, "date")).and_then(|d| d.get(..4).map(str::to_string))));
+        // The copy's own year where the record knows none: its files' by majority, each file's the first of its original date and its
+        // date with a year by the one rule, as naming reads them: a placeholder is none.
+        let year_of = |tags: &[(String, String)]| ["originaldate", "date"].into_iter().find_map(|name| own(tags, name).and_then(|d| cratarr_rules::hygiene::year(&d)));
+        let own_year = most(files.iter().filter_map(|(_, tags)| year_of(tags)).map(|y| y.to_string()));
         let year = names.year.map(|y| y.to_string()).or(own_year);
         let mut place = db.prepare_cached("SELECT t.id, t.disc, t.number FROM files f JOIN tracks t ON t.id = f.track WHERE f.folder = ?1 AND f.rel = ?2 AND t.retired_at IS NULL")?;
         let mut other = db.prepare_cached(&format!("SELECT f.folder, f.rel FROM files f WHERE f.track = ?1 AND f.folder <> ?2 AND {PRESENT_F} ORDER BY f.folder, f.rel"))?;

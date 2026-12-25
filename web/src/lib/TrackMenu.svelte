@@ -80,7 +80,7 @@
   import { prefs } from './prefs.svelte';
   import PlaylistToggles from './PlaylistToggles.svelte';
   import MenuSheet from './MenuSheet.svelte';
-  import { shownCover, favorite, pending, playing, toggleFavorite } from './remote.svelte';
+  import { shownCover, favorite, favoriteUnread, pending, playing, toggleFavorite } from './remote.svelte';
   import { enqueue, moveUpcoming, removeUpcoming, tapQueue } from './localPlayer.svelte';
   import { playUpcoming } from './remote.svelte';
   import { setPlayingMember, shownPlaylists } from './output.svelte';
@@ -96,7 +96,7 @@
   import { grabCrate } from './quickCrates.svelte';
   import { lineEntity, trackEntity, type TrackEntity } from './api';
   import { reach } from './reach.svelte';
-  import { asksServer, awayOffered, offered, opensOf, sends, trackQuery, type Offer, type TrackPlace } from './subjectSheet';
+  import { asksServer, awayOffered, heartEntry, offered, opensOf, sends, trackQuery, type Offer, type TrackPlace } from './subjectSheet';
   import { CRATE } from './crates.svelte';
   import { openTab, viewPlaylist } from './panel.svelte';
   import { askFor, followingNow } from './following.svelte';
@@ -278,8 +278,11 @@
     viewFor(subject, t.id);
   }
   const heartOn = $derived(forPlaying ? favorite() : !!other?.favorite);
-  const heartKnown = $derived(forPlaying ? np?.favorite !== null : other !== null && other.favorite !== null);
+  /** Its favourite is still being read, or asked for again: the entry waits in its place, disabled. */
+  const heartUnread = $derived(forPlaying ? favoriteUnread() : server && !line && !other && !otherFailed);
+  const heartShown = $derived(heartEntry(forPlaying ? np?.favorite : other?.favorite, heartUnread) !== null);
   const busy = $derived(forPlaying ? pending() : !other);
+  const heartBusy = $derived(busy || heartUnread);
   // Playlists holding the track first, then the rest by name.
   // In the order its Add to playlist's header says (lib/PlaylistToggles).
   const playlists = $derived(forPlaying ? shownPlaylists() : (other?.playlists ?? []));
@@ -568,7 +571,7 @@
     {:else if e === 'otherVersions'}
       {#if versions && offers(e).length}<MenuEntry icon={ICON_OF.versions} label={offers(e)[0].title} onclick={() => (step = 'versions')} />{/if}
     {:else if e === 'favourite'}
-      {#if offers(e).length && heartKnown}<MenuEntry icon="heart" label={offers(e)[0].title} switched={heartOn} disabled={busy} onclick={heart} />{/if}
+      {#if offers(e).length && heartShown}<MenuEntry icon="heart" label={offers(e)[0].title} switched={heartOn} disabled={heartBusy} onclick={heart} />{/if}
     {:else if e === 'excludeEverywhere'}
       {#if offers(e).length && excludedGloballyOf(t.source, t.id) !== null}
         {@const out = !!excludedGloballyOf(t.source, t.id)}
@@ -642,7 +645,7 @@
     <!-- A preview's Want is its album's, by the album's own artist as its page says it (W12): never the track's. -->
     {#if !onServer}<DiscoverEntries page={bandcampPage} {onclose} />{/if}
   {:else if e === 'favourite'}
-    {#if heartKnown}<MenuEntry icon="heart" label="Favourite" switched={heartOn} disabled={busy} onclick={heart} />{/if}
+    {#if heartShown}<MenuEntry icon="heart" label="Favourite" switched={heartOn} disabled={heartBusy} onclick={heart} />{/if}
   {:else if e === 'excludeEverywhere'}
     <!-- Feel (decision 0058): this track out everywhere, a switch beside its artists' (the owner, 2026-10-31), shown once
          its source's list says which way it stands. -->
@@ -715,7 +718,7 @@
     title={t.name}
   item={{ title: t.name, by: t.artist }}
     chips={line && entity?.state.words ? [entity.state.words] : [t.artist, t.album].filter((c): c is string => !!c)}
-    heart={heartKnown ? { on: heartOn, disabled: busy, toggle: heart } : null}
+    heart={heartShown ? { on: heartOn, disabled: heartBusy, toggle: heart } : null}
     actions={step === 'download' || step === 'feel'
       ? []
       : step === 'lists' && onplaylists
@@ -756,7 +759,7 @@
            sheet's heart), and this track out everywhere as the switch it is in the menu. -->
       <MenuCards>
         <MenuGroup>
-          {#if heartKnown}<MenuEntry icon="heart" label="Favourite" switched={heartOn} disabled={busy} onclick={heart} />{/if}
+          {#if heartShown}<MenuEntry icon="heart" label="Favourite" switched={heartOn} disabled={heartBusy} onclick={heart} />{/if}
           {#each feelOuts as o (o.label)}
             <MenuEntry
               icon={o.icon}

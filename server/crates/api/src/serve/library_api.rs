@@ -250,7 +250,7 @@ async fn set_favourite(serve: Arc<Serve>, track: String, on: bool, acting: &crat
                     tracing::warn!("the change of {item} not kept: {e:#}");
                 }
                 // The crates' kept favourites take it at once (decision 0024), as after the page's heart.
-                cratarr_store::crates::favourite_changed(cratarr_base::source::cratarr::KIND.id, &track, on);
+                cratarr_store::crates::favourite_changed(Some(&owner), cratarr_base::source::cratarr::KIND.id, &track, on);
                 StatusCode::NO_CONTENT.into_response()
             }
             Err(e) => failed(e),
@@ -336,13 +336,10 @@ mod tests {
             born: Some(1),
             size: 10,
             mtime: 1,
-            tags: vec![
-                ("title".into(), format!("t{n}")),
-                ("artist".into(), "A".into()),
-                ("album".into(), "X".into()),
-                ("date".into(), "2001".into()),
-                ("genre".into(), "Dub".into()),
-            ],
+            tags: [("title", format!("t{n}").as_str()), ("artist", "A"), ("album", "X"), ("date", "2001"), ("genre", "Dub")]
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .into_iter()
+                .collect(),
             ..ServedRow::default()
         };
         serve.library.refresh(&[FolderRows { folder: cratarr_domain::ids::FolderKey::of_row(0), root: "/music".into(), rows: vec![row(1), row(2)] }], &FolderRules::default()).unwrap();

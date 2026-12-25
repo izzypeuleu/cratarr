@@ -3130,9 +3130,10 @@ pub fn needs_favourite_albums(conditions: &[Condition]) -> bool {
     conditions.iter().any(|c| c.enabled && c.axis == "favourite_album")
 }
 
-/// The years and BPM a file's tags give: the original date's year before the date's; a BPM above zero.
+/// The years and BPM a file's tags give: the original date's year before the date's, each as a fact reads it
+/// (`hygiene::year`); a BPM above zero.
 pub fn year_of(tags: &BTreeMap<&str, &str>) -> Option<f64> {
-    let year = |s: &str| s.get(..4).and_then(|y| y.parse::<f64>().ok()).filter(|y| *y > 0.0);
+    let year = |s: &str| crate::hygiene::year(s).map(f64::from);
     tags.get("originaldate").and_then(|d| year(d)).or_else(|| tags.get("date").and_then(|d| year(d)))
 }
 

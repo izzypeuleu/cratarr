@@ -31,20 +31,30 @@ pub fn image_crate(file: &str) -> Option<String> {
 
 // --- Freshness of the media server's favourites (decision 0024, issue 5) ---
 
-/// The favourites Cratarr itself changed, numbered: (number, server, track id, favourite now). The kept favourites
-/// take these at once instead of being asked for again: asking Jellyfin for 4,786 took a minute (2026-10-14).
-static FAVOURITES_CHANGED: std::sync::Mutex<(u64, Vec<(u64, String, String, bool)>)> = std::sync::Mutex::new((0, Vec::new()));
+/// The favourites Cratarr itself changed, numbered. The kept favourites take these at once instead of being asked for
+/// again: asking Jellyfin for 4,786 took a minute (2026-10-14).
+static FAVOURITES_CHANGED: std::sync::Mutex<(u64, Vec<FavouriteChange>)> = std::sync::Mutex::new((0, Vec::new()));
 
-fn favourite_log() -> std::sync::MutexGuard<'static, (u64, Vec<(u64, String, String, bool)>)> {
+/// A favourite Cratarr itself changed: its number, whose heart it is (decision 0051: each user's own; none, no one is signed
+/// in), on which server, the track's id there, and whether it is a favourite now.
+struct FavouriteChange {
+    n: u64,
+    account: Option<AccountId>,
+    source: String,
+    track: String,
+    on: bool,
+}
+
+fn favourite_log() -> std::sync::MutexGuard<'static, (u64, Vec<FavouriteChange>)> {
     FAVOURITES_CHANGED.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Cratarr itself made `track` a favourite on `source` (`on`), or not.
-pub fn favourite_changed(source: &str, track: &str, on: bool) {
+/// Cratarr itself made `track` a favourite of `account`'s on `source` (`on`), or not.
+pub fn favourite_changed(account: Option<&AccountId>, source: &str, track: &str, on: bool) {
     let mut log = favourite_log();
     log.0 += 1;
     let n = log.0;
-    log.1.push((n, source.to_string(), track.to_string(), on));
+    log.1.push(FavouriteChange { n, account: account.cloned(), source: source.to_string(), track: track.to_string(), on });
 }
 
 /// The number of the latest change: an answer asked for now holds every change up to it.
@@ -52,14 +62,14 @@ pub fn favourite_changes_made() -> u64 {
     favourite_log().0
 }
 
-/// The changes on `source` after number `after`, oldest first: (track id, favourite now).
-pub fn favourite_changes_since(source: &str, after: u64) -> Vec<(String, bool)> {
-    favourite_log().1.iter().filter(|(n, s, _, _)| *n > after && s == source).map(|(_, _, t, on)| (t.clone(), *on)).collect()
+/// `account`'s changes on `source` after number `after`, oldest first: (track id, favourite now).
+pub fn favourite_changes_since(account: Option<&AccountId>, source: &str, after: u64) -> Vec<(String, bool)> {
+    favourite_log().1.iter().filter(|c| c.n > after && c.source == source && c.account.as_ref() == account).map(|c| (c.track.clone(), c.on)).collect()
 }
 
-/// An answer from `source` holds its changes up to `upto`: those are no longer needed.
-pub fn favourite_changes_held(source: &str, upto: u64) {
-    favourite_log().1.retain(|(n, s, _, _)| *n > upto || s != source);
+/// An answer from `source` for `account` holds that account's changes up to `upto`: those are no longer needed.
+pub fn favourite_changes_held(account: Option<&AccountId>, source: &str, upto: u64) {
+    favourite_log().1.retain(|c| c.n > upto || c.source != source || c.account.as_ref() != account);
 }
 
 // --- One's own crates, kept in crates.json ---
@@ -869,14 +879,14 @@ mod tests {
     fn own_favourite_changes_are_numbered_per_server_and_dropped_once_heard() {
         // Its own server names: the log is shared by every test.
         let before = favourite_changes_made();
-        favourite_changed("test-a", "t1", true);
-        favourite_changed("test-b", "t2", true);
-        favourite_changed("test-a", "t1", false);
-        assert_eq!(favourite_changes_since("test-a", before), vec![("t1".to_string(), true), ("t1".to_string(), false)]);
+        favourite_changed(None, "test-a", "t1", true);
+        favourite_changed(None, "test-b", "t2", true);
+        favourite_changed(None, "test-a", "t1", false);
+        assert_eq!(favourite_changes_since(None, "test-a", before), vec![("t1".to_string(), true), ("t1".to_string(), false)]);
         let held = favourite_changes_made();
-        favourite_changed("test-a", "t3", true);
-        favourite_changes_held("test-a", held);
-        assert_eq!(favourite_changes_since("test-a", before), vec![("t3".to_string(), true)]);
-        assert_eq!(favourite_changes_since("test-b", before), vec![("t2".to_string(), true)]);
+        favourite_changed(None, "test-a", "t3", true);
+        favourite_changes_held(None, "test-a", held);
+        assert_eq!(favourite_changes_since(None, "test-a", before), vec![("t3".to_string(), true)]);
+        assert_eq!(favourite_changes_since(None, "test-b", before), vec![("t2".to_string(), true)]);
     }
 }

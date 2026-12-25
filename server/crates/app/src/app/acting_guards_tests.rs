@@ -1,6 +1,6 @@
 //! A4.5 (0.19's changes): who acts is handed by name (A2), so a reader gets the account it is given, from a request or from a task
 //! the request spawned, never another's. These passed when written; each guards against falling back (an account read from the task,
-//! or none read as everyone).
+//! or none read as everyone). The last, a heart's (0.19.10), did not: a heart was everyone's until the favourites were asked again.
 
 use std::time::Duration;
 
@@ -91,4 +91,26 @@ async fn an_events_task_reads_as_its_account() {
     let listed: Vec<serde_json::Value> = serde_json::from_str(&players.data).unwrap();
     let names: Vec<&str> = listed.iter().filter_map(|p| p["name"].as_str()).collect();
     assert_eq!(names, ["Den"], "bob's player alone");
+}
+
+/// 0.19.10: a heart is its account's. Bob's heart leaves what alice's crates take as hearted as it was; his reading his own in between
+/// leaves her the answer she was given, so she is not told her favourites are known anew.
+#[tokio::test]
+async fn a_heart_and_the_answer_kept_are_one_account_s() {
+    let app = fixture_app("a-heart-its-own").await;
+    let songs = songs(&app);
+    let (sid, source) = app.playlists.source_of(None).unwrap();
+    let hearted = |who: &'static str| {
+        let (app, sid, source) = (app.clone(), sid.clone(), source.clone());
+        async move { app.playlists.favourite_lines(&sid, &source, &acting(who)).await.expect("Cratarr's own library answers") }
+    };
+    let alices = hearted("alice").await;
+    assert!(alices.is_empty(), "alice took no heart: {alices:?}");
+    app.playing.track_favorite(&sid, &songs[0], true, &acting("bob")).await.unwrap();
+    assert_eq!(hearted("alice").await, alices, "bob's heart is his: alice's crates take what they took");
+    assert_eq!(hearted("bob").await.len(), 1, "and in his crates");
+    let mut told = cratarr_playlists::app::playlists::subscribe_favourites();
+    assert_eq!(hearted("alice").await, alices);
+    let anew = std::iter::from_fn(|| told.try_recv().ok()).filter(|u| u.as_deref() == Some("alice")).count();
+    assert_eq!(anew, 0, "bob's read leaves alice the answer she was given: nothing is known anew for her");
 }

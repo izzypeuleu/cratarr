@@ -53,8 +53,10 @@ pub fn rewrite_named(_: &Turn, track: &Path, edit: impl FnOnce(&mut Tag), by_nam
     let stem = track.file_stem().and_then(|n| n.to_str()).unwrap_or("track");
     let ext = track.extension().and_then(|x| x.to_str()).unwrap_or("");
     let copy = track.with_file_name(format!(".{stem}.cratarr-tags.{ext}"));
-    std::fs::copy(track, &copy).with_context(|| format!("copying {}", track.display()))?;
-    let checked = (|| -> Result<()> {
+    // Every way out but the copy taking the track's place takes the copy away (0053's copy): one left behind is a full-size
+    // hidden file that nothing sweeps.
+    let written = (|| -> Result<()> {
+        std::fs::copy(track, &copy).with_context(|| format!("copying {}", track.display()))?;
         // Only what `edit` changed is written (0.13): `edit` sees the format's own tag as lofty's generic one, and
         // the fields of each key it changed are replaced in the format's own tag; every other field stays as it was.
         // Through the generic tag alone, every field lofty has no key for was dropped (Vorbis STYLE,
@@ -107,15 +109,26 @@ pub fn rewrite_named(_: &Turn, track: &Path, edit: impl FnOnce(&mut Tag), by_nam
         if audio_print(&copy, kind)?.context("its audio could not be found after writing")? != before {
             bail!("writing the tag would have changed the audio");
         }
-        check(&copy)
+        check(&copy)?;
+        // On disk before it takes the track's place (0053's copy): a rename can reach the disk before the data, and a power
+        // cut then leaves an empty track. Opened to write: Windows flushes only a handle that may write.
+        std::fs::OpenOptions::new().write(true).open(&copy)?.sync_all()?;
+        let was = std::fs::metadata(track)?;
+        // The track's owner kept where Cratarr may give a file away (0053's copy is Cratarr's own until then): tried, never
+        // required. Given before the permissions are set, which a change of owner can clear.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            std::os::unix::fs::chown(&copy, Some(was.uid()), Some(was.gid())).ok();
+        }
+        std::fs::set_permissions(&copy, was.permissions())?;
+        std::fs::rename(&copy, track)?;
+        Ok(())
     })();
-    if let Err(e) = checked {
+    if written.is_err() {
         std::fs::remove_file(&copy).ok();
-        return Err(e);
     }
-    std::fs::set_permissions(&copy, std::fs::metadata(track)?.permissions())?;
-    std::fs::rename(&copy, track)?;
-    Ok(())
+    written
 }
 
 /// Lidarr's second Vorbis field for the release type.
@@ -412,6 +425,55 @@ mod tests {
             assert_eq!(audio_of(&std::fs::read(t).unwrap(), kind), audio_of(&before, kind), "the audio as it was");
         }
         assert!(std::fs::read_dir(&d).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with('.')), "no copy left");
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// A rewrite that fails once its copy is made takes the copy away (0053's copy): here the track gone while its copy is
+    /// checked, and the track made a folder the copy cannot take the place of. A copy left behind is a full-size hidden file
+    /// that nothing sweeps.
+    #[test]
+    fn a_rewrite_that_fails_leaves_no_copy_behind() {
+        let d = dir("retag-failed");
+        for (name, a_folder) in [("gone", false), ("folder", true)] {
+            let f = d.join(format!("{name}.mp3"));
+            mp3(&f);
+            let r = rewrite(
+                &crate::turn::Turn::for_tests(),
+                &f,
+                |tag| {
+                    tag.insert_text(ItemKey::TrackTitle, "Changed".to_string());
+                },
+                |_| {
+                    std::fs::remove_file(&f).unwrap();
+                    if a_folder {
+                        std::fs::create_dir(&f).unwrap();
+                    }
+                    Ok(())
+                },
+            );
+            assert!(r.is_err(), "{name}: the copy cannot take the track's place");
+            let left: Vec<_> = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name()).filter(|n| n.to_string_lossy().starts_with('.')).collect();
+            assert!(left.is_empty(), "{name}: {left:?} left behind");
+        }
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// A rewritten track keeps its owner (0053's copy is Cratarr's own until given the track's): the track given to another
+    /// account first, which only a root run can do, so a root run is where this proves anything; elsewhere it returns at once.
+    #[cfg(unix)]
+    #[test]
+    fn a_rewritten_track_keeps_its_owner() {
+        use std::os::unix::fs::MetadataExt;
+        let d = dir("retag-owner");
+        let f = d.join("one.mp3");
+        mp3(&f);
+        if std::os::unix::fs::chown(&f, Some(4242), Some(4242)).is_err() {
+            std::fs::remove_dir_all(&d).ok();
+            return;
+        }
+        set_bpm(&crate::turn::Turn::for_tests(), &f, Some(120)).unwrap();
+        let m = std::fs::metadata(&f).unwrap();
+        assert_eq!((m.uid(), m.gid()), (4242, 4242), "the track's owner kept");
         std::fs::remove_dir_all(&d).ok();
     }
 

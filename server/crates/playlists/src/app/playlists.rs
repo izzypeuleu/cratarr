@@ -706,13 +706,12 @@ const FAVOURITES_KEEP: std::time::Duration = std::time::Duration::from_secs(60);
 /// The media server's favourites as the crates last heard them, and the one asking for them now.
 #[derive(Default)]
 struct FavouritesKept {
-    last: std::sync::Mutex<Option<Kept>>,
+    /// By whose favourites they are (`Kept::user`): one account's answer is no other's, and drops no other's.
+    last: std::sync::Mutex<HashMap<Option<String>, Kept>>,
     asking: Arc<tokio::sync::Mutex<()>>,
     /// Where what was heard is kept between runs (`favourites.json` in the data folder), so the first Crates after a
     /// start answers at once instead of waiting for the server (a minute or more for thousands of favourites).
     file: Option<std::path::PathBuf>,
-    /// Cratarr's own library, whose account asks (`asking_user`).
-    served: Option<Arc<cratarr_served::serve::Serve>>,
 }
 
 /// `favourites.json`: the last answer, by server and whose favourites they are.
@@ -738,12 +737,12 @@ struct Kept {
 
 impl FavouritesKept {
     /// What the last run heard, if kept: due to be asked again at once (in the background).
-    fn load(file: Option<std::path::PathBuf>, served: Option<Arc<cratarr_served::serve::Serve>>) -> Self {
+    fn load(file: Option<std::path::PathBuf>) -> Self {
         let last = file.as_ref().and_then(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice::<KeptFile>(&b).ok()).map(|k| {
             let now = std::time::Instant::now();
             Kept { at: now.checked_sub(FAVOURITES_KEEP).unwrap_or(now), source: k.source, user: k.user, upto: 0, lines: Some(Arc::new(k.lines.into_iter().collect())) }
         });
-        Self { last: std::sync::Mutex::new(last), asking: Arc::default(), file, served }
+        Self { last: std::sync::Mutex::new(last.map(|k| (k.user.clone(), k)).into_iter().collect()), asking: Arc::default(), file }
     }
 
     /// Keep an answer for the next run. A failure costs only the wait after the next start.
@@ -762,14 +761,14 @@ impl FavouritesKept {
     }
 
     fn kept(&self, source: &str, acting: &cratarr_core::serve::who::Acting) -> Option<Kept> {
-        let user = asking_user(self.served.as_deref(), acting);
-        self.last.lock().unwrap_or_else(|e| e.into_inner()).clone().filter(|k| k.source == source && k.user.as_deref() /* I2: playlists next */ == user.as_ref().map(AccountId::as_str))
+        let user = acting.account().map(|u| u.as_str().to_string() /* I2: playlists next */);
+        self.last.lock().unwrap_or_else(|e| e.into_inner()).get(&user).filter(|k| k.source == source).cloned()
     }
 
     /// Ask the server (the caller holds `asking`). When it does not answer, what was heard before is kept, for another
     /// minute before asking again.
     async fn ask(&self, c: Arc<cratarr_store::catalogue::Catalogue>, source: &str, from: &Arc<dyn cratarr_store::source::Source>, acting: &cratarr_core::serve::who::Acting) -> Kept {
-        let (upto, user) = (crates::favourite_changes_made(), asking_user(self.served.as_deref(), acting));
+        let (upto, user) = (crates::favourite_changes_made(), acting.account().cloned());
         let lines = match from.favorite_tracks(acting).await {
             Ok(ids) => {
                 let s = source.to_string();
@@ -801,17 +800,17 @@ impl FavouritesKept {
     fn heard(&self, source: &str, user: Option<String>, upto: u64, lines: Option<Arc<HashSet<String>>>) -> Kept {
         let now = std::time::Instant::now();
         let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
-        let before = last.clone().filter(|k| k.source == source && k.user.as_deref() /* I2: playlists next */ == user.as_deref() && k.lines.is_some());
+        let before = last.get(&user).filter(|k| k.source == source && k.lines.is_some()).cloned();
         let anew = lines.as_ref().is_some_and(|l| before.as_ref().and_then(|k| k.lines.as_ref()) != Some(l));
         let kept = match (lines, before) {
             (Some(lines), _) => {
-                crates::favourite_changes_held(source, upto);
+                crates::favourite_changes_held(user.as_deref().map(AccountId::from_raw) /* I2: playlists next */.as_ref(), source, upto);
                 Kept { at: now, source: source.to_string(), user: user.clone(), upto, lines: Some(lines) }
             }
             (None, Some(before)) => Kept { at: now, ..before },
             (None, None) => Kept { at: now, source: source.to_string(), user: user.clone(), upto, lines: None },
         };
-        *last = Some(kept.clone());
+        last.insert(user.clone(), kept.clone());
         if anew {
             // None listening is no failure: no page is open.
             favourites_channel().send(user).ok();
@@ -819,10 +818,10 @@ impl FavouritesKept {
         kept
     }
 
-    /// The kept lines with Cratarr's own changes made since applied.
+    /// The kept lines with the changes their account made through Cratarr since applied.
     async fn with_changes(kept: Kept, c: Arc<cratarr_store::catalogue::Catalogue>) -> Option<HashSet<String>> {
         let lines = kept.lines?;
-        let changes = crates::favourite_changes_since(&kept.source, kept.upto);
+        let changes = crates::favourite_changes_since(kept.user.as_deref().map(AccountId::from_raw) /* I2: playlists next */.as_ref(), &kept.source, kept.upto);
         if changes.is_empty() {
             return Some((*lines).clone());
         }
@@ -853,7 +852,7 @@ impl PlaylistService {
 
     pub fn new(lib: Arc<Library>, sync: Arc<cratarr_base::app::sync::SyncService>, journal: Arc<Journal>, served: Option<Arc<cratarr_served::serve::Serve>>, turns: cratarr_gate::turn::Turns) -> Self {
         let crate_stores = CrateStores::new(lib.data_dir(), served.clone());
-        let favourites = Arc::new(FavouritesKept::load(lib.data_dir().map(|d| std::path::PathBuf::from(d).join("favourites.json")), served.clone()));
+        let favourites = Arc::new(FavouritesKept::load(lib.data_dir().map(|d| std::path::PathBuf::from(d).join("favourites.json"))));
         let s = Self { lib, sync, crate_stores, journal, favourites, stats: StatsKept::default(), served, turns };
         s.moved_to_ids();
         s
@@ -2448,11 +2447,11 @@ mod favourites_tests {
         let dir = std::env::temp_dir().join(format!("cratarr-fav-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("favourites.json");
-        let first = FavouritesKept::load(Some(file.clone()), None);
+        let first = FavouritesKept::load(Some(file.clone()));
         assert!(first.kept("jellyfin", &cratarr_core::serve::who::Acting::Cratarr).is_none(), "nothing kept yet");
         first.save("jellyfin", None, &Arc::new(["A/1.flac".to_string(), "B/2.mp3".to_string()].into_iter().collect())).await;
 
-        let next = FavouritesKept::load(Some(file), None);
+        let next = FavouritesKept::load(Some(file));
         let k = next.kept("jellyfin", &cratarr_core::serve::who::Acting::Cratarr).expect("kept from the last run");
         assert_eq!(k.lines.as_deref().map(|l| l.len()), Some(2));
         assert!(k.at.elapsed() >= FAVOURITES_KEEP, "due to be asked again");

@@ -304,7 +304,8 @@ fn once(words: impl Iterator<Item = String>) -> Vec<String> {
 
 impl Library {
     /// From every record's inputs and each kind's aliases (the word, and the spellings that are it).
-    pub fn of(records: &[RecordIn], aliases: &HashMap<Kind, Vec<(String, Vec<String>)>>) -> Self {
+    /// The records one after another, none kept: what every one of them holds is every file's words again.
+    pub fn of<R: std::borrow::Borrow<RecordIn>>(records: impl IntoIterator<Item = R>, aliases: &HashMap<Kind, Vec<(String, Vec<String>)>>) -> Self {
         let aliases = aliases
             .iter()
             .map(|(kind, list)| {
@@ -315,7 +316,10 @@ impl Library {
         let mut lib = Self { aliases, ..Self::default() };
         // Who calls each word what, and who uses it, every word named first (an ID3v1 number, a genre alias).
         let (mut called, mut used) = (HashSet::new(), HashSet::new());
+        // Each word's spellings across the library, the most written shown everywhere.
+        let mut written: HashMap<String, HashMap<String, usize>> = HashMap::new();
         for r in records {
+            let r = r.borrow();
             for t in &r.tracks {
                 for w in &t.genre {
                     called.insert(lib.named_key(w));
@@ -338,16 +342,12 @@ impl Library {
             for w in r.hand.values().flatten() {
                 used.insert(lib.named_key(w));
             }
-        }
-        (lib.called, lib.used) = (called, used);
-        // Each word's spellings across the library, the most written shown everywhere.
-        let mut written: HashMap<String, HashMap<String, usize>> = HashMap::new();
-        for r in records {
             let tracks = r.tracks.iter().flat_map(|t| t.genre.iter().chain(&t.style).chain(&t.mood).chain(&t.tag).chain(t.heard_styles.iter().map(|(w, _)| w)).chain(&t.heard_moods)).cloned();
             for w in tracks.chain(r.said.iter().flat_map(said_words)) {
                 *written.entry(super::key(&w)).or_default().entry(w.trim().to_string()).or_default() += 1;
             }
         }
+        (lib.called, lib.used) = (called, used);
         // One with a capital first, else the most written capitalised (0.18.5: AudioMuse's lowercase labels, `genres::spelling`).
         lib.spellings = written.into_iter().filter_map(|(k, s)| genres::spelling(s.iter().map(|(w, n)| (w.as_str(), *n))).map(|w| (k, w))).collect();
         lib

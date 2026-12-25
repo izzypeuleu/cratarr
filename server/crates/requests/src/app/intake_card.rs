@@ -264,7 +264,8 @@ fn file_checks(tracks: &[Track], tags: &[cratarr_catalogue::tags::FileTags]) -> 
         tags.iter().filter_map(|t| t.items.iter().find(|(_, n, _)| *n == Some(name)).and_then(|(_, _, v)| cratarr_store::catalogue::fact_value(name, v))).filter(|v| !v.is_empty()).collect()
     };
     let folders: BTreeSet<String> = tracks.iter().filter_map(|t| t.path.parent().map(|p| p.display().to_string())).collect();
-    let years: BTreeSet<String> = field("date").into_iter().filter_map(|d| d.get(..4).map(str::to_string)).collect();
+    // A placeholder is no second year: a date's year by the one rule.
+    let years: BTreeSet<String> = field("date").into_iter().filter_map(|d| cratarr_rules::hygiene::year(&d).map(|y| y.to_string())).collect();
     let albums = field("album");
     let artists = field("albumartist");
     let off: Vec<String> = [one_of("folders", &folders), one_of("album names", &albums), one_of("album artists", &artists), one_of("years", &years)].into_iter().flatten().collect();
@@ -584,7 +585,7 @@ async fn card_on(app: &dyn RequestsHost, album: &str, at: Option<(i64, String)>,
     let name = |folder: i64| app.library_name(cratarr_base::source::cratarr::KIND.id, FolderKey::of_row(folder));
     checks.push(in_library(kept.as_ref().map(|(better, folder, why)| (*better, name(*folder), why.as_str())), edition.map(name)));
     let suggested = suggested(&checks);
-    let year = tags.iter().find_map(|t| t.items.iter().find(|(_, n, _)| *n == Some("date")).and_then(|(_, _, v)| v.get(..4)?.parse().ok()));
+    let year = tags.iter().find_map(|t| t.items.iter().find(|(_, n, _)| *n == Some("date")).and_then(|(_, _, v)| cratarr_rules::hygiene::year(v)));
     let card_tracks = tracks
         .iter()
         .zip(&waves)
@@ -923,6 +924,26 @@ mod tests {
         assert_eq!(c[0].state, CheckState::Amber);
         assert!(c[0].said.contains("2 album names"));
         assert_eq!(c[1].state, CheckState::Amber);
+    }
+
+    /// The year rule (0.19.10): a placeholder is no second year. A file dated 0000 beside files dated 1999 is one record of one year,
+    /// and one file that says none; two years written on purpose are still two.
+    #[test]
+    fn a_placeholder_date_is_no_second_year_of_one_record() {
+        let t = |path: &str| Track { id: "s".into(), path: path.into(), place: (0, path.into()), file: "f".into(), title: "t".into(), ms: 0, disc: None, no: None };
+        let tags = |date: &str| cratarr_catalogue::tags::FileTags {
+            items: vec![("ALBUM".into(), Some("album"), "Moon Safari".into()), ("DATE".into(), Some("date"), date.into())],
+            ..Default::default()
+        };
+        let tracks = [t("/in/Air - Moon Safari (1998)/1.flac"), t("/in/Air - Moon Safari (1998)/2.flac"), t("/in/Air - Moon Safari (1998)/3.flac")];
+        let one_record = |dates: [&str; 3]| {
+            let c = file_checks(&tracks, &dates.map(tags));
+            (c[0].state, c[0].said.clone())
+        };
+        let (state, said) = one_record(["1999", "1999", "2001"]);
+        assert_eq!(state, CheckState::Amber, "two years written on purpose are two: {said}");
+        let (state, said) = one_record(["1999", "0000", "1999-03-01"]);
+        assert_eq!(state, CheckState::Green, "a placeholder is no second year: {said}");
     }
 
     /// SK5.3 (the owner, 2026-11-19): what Soulseek's check let through as notes shows on its arrival's card, amber, in the gate's

@@ -16,6 +16,10 @@ impl FactsFrom for AppFacts {
         cratarr_records::app::classical::add_kind(serve, facts)
     }
 
+    fn classical_stands(&self, serve: &Serve, facts: &[cratarr_rules::crates::Facts]) -> Result<bool> {
+        cratarr_records::app::classical::kind_stands(serve, facts)
+    }
+
     fn add_words(&self, serve: &Serve, album_of: &HashMap<String, String>, facts: &mut [cratarr_rules::crates::Facts]) -> Result<()> {
         cratarr_base::app::words::build(serve, album_of, facts)
     }

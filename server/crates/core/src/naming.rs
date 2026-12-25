@@ -469,14 +469,9 @@ fn replace(c: char) -> Option<char> {
     }
 }
 
-/// The first four characters of a date when they are a year; `0000` is none.
+/// The year of the first of these tags with one, as the pure core reads a date (`hygiene::year`): a placeholder is none.
 fn year(tags: &Tags, names: &[&str]) -> Option<String> {
-    names.iter().find_map(|name| {
-        tags.values(name).into_iter().find_map(|v| {
-            let y: String = v.chars().take(4).collect();
-            (y.len() == 4 && y.bytes().all(|b| b.is_ascii_digit()) && y != "0000").then_some(y)
-        })
-    })
+    names.iter().find_map(|name| tags.values(name).into_iter().find_map(|v| cratarr_rules::hygiene::year(v).map(|y| y.to_string())))
 }
 
 /// `3`, `03/12` → the number; a vinyl side's `A1` stays as it is.
@@ -873,6 +868,24 @@ mod tests {
             Template::default().render(&album),
             Err(RenderError::Missing { token: "originalyear", track: None })
         );
+    }
+
+    /// S6, P4: a tagger's placeholder names no year, as 0000 does (the real library's 0001 gave a folder "(0001)" at a Keep), nor
+    /// does a year before 1000 or after 2100; a year somebody wrote on purpose, an opera's 1870, stays.
+    #[test]
+    fn a_placeholder_date_names_no_year_and_one_written_on_purpose_stays() {
+        let originally = |date: &str| {
+            let mut album = dark_side();
+            for tr in &mut album {
+                tr.tags.0.retain(|(n, _)| n != "originaldate");
+                tr.tags.0.push(("originaldate".into(), date.into()));
+            }
+            Template::default().render(&album).map(|names| names.folder)
+        };
+        for placeholder in ["0001-01-01", "0001", "0999", "2101"] {
+            assert_eq!(originally(placeholder).as_deref(), Ok("Pink Floyd - The Dark Side of the Moon (2011)"), "{placeholder}: the date's year");
+        }
+        assert_eq!(originally("1870").as_deref(), Ok("Pink Floyd - The Dark Side of the Moon (1870)"));
     }
 
     #[test]
