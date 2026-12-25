@@ -14,6 +14,12 @@ enum CratarrConfig {
         let address = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         // An unset build setting survives as the literal "$(CRATARR_SERVER_URL)".
         guard !address.isEmpty, !address.hasPrefix("$(") else { return nil }
-        return URL(string: address)
+        // Only a real http(s) URL may get through: "foo" would load an invalid page in WebShell
+        // instead of landing in `MissingAddressView`.
+        guard let url = URL(string: address),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              url.host != nil else { return nil }
+        return url
     }()
 }

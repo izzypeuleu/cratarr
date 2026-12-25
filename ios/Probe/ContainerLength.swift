@@ -146,6 +146,9 @@ enum ContainerLengthReader {
         var p = tag + 8
         var frames: Int64?
         if flags & 1 != 0 {
+            guard p + 4 <= b.count else {
+                throw ContainerLengthError.malformed("truncated Xing/Info header (no room for frame count)")
+            }
             frames = (Int64(b[p]) << 24) | (Int64(b[p + 1]) << 16) | (Int64(b[p + 2]) << 8) | Int64(b[p + 3])
             p += 4
         }

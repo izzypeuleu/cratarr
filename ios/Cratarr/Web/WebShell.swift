@@ -10,9 +10,12 @@ struct WebShell: UIViewRepresentable {
     /// repository carries no machine's address.
     let server: URL
 
-    /// The page asks `navigator.userAgent.includes('CratarrApp/')` — web/src/lib/app.svelte.ts and the settings
-    /// parts. Appending through this configuration property is the public way; reading `userAgent` off a web view
-    /// is not.
+    /// The page asks `navigator.userAgent.includes('CratarrApp/')` —
+    /// web/src/lib/settings/SpotifyPart.svelte and web/src/lib/settings/ListeningPart.svelte
+    /// (`web/src/lib/app.svelte.ts` only checks `window.CratarrApp`). Android appends
+    /// ` (name=<player>)` after `CratarrApp/<version>` (MainActivity.kt), so anything parsing
+    /// this string must not assume the version token ends it. Appending through this
+    /// configuration property is the public way; reading `userAgent` off a web view is not.
     private static let agentName = "CratarrApp/0.1"
 
     func makeUIView(context: Context) -> WKWebView {

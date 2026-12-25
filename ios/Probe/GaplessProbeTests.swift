@@ -275,14 +275,15 @@ final class GaplessProbeTests: XCTestCase {
     /// `AVAudioFile` is the API an `AVAudioEngine` pipeline reads through, so if its frame count matches the
     /// container, the architecture can stay on AVFoundation and needs no decoder of its own — which would be a
     /// materially cheaper answer than the one the AVAssetReader numbers give.
-    func testDecodeVariants() async {
+    func testDecodeVariants() async throws {
         struct FileRow: Decodable { let album: String; let format: String; let path: String }
         let manifest = root.appendingPathComponent("manifest_files.json")
         guard let data = try? Data(contentsOf: manifest),
               let rows = try? JSONDecoder().decode([FileRow].self, from: data) else {
-            print("VARIANTS FAIL no manifest_files.json")
+            try XCTSkip("manifest_files.json not provided")
             return
         }
+        XCTAssertFalse(rows.isEmpty, "manifest_files.json decodes to nothing")
 
         var lines: [[String: String]] = []
         for row in rows {
@@ -299,6 +300,10 @@ final class GaplessProbeTests: XCTestCase {
                           "reader16": String(reader16), "reader32": String(reader32),
                           "avfLength": String(audioFile.length), "avfRead": String(audioFile.read),
                           "file": file.lastPathComponent])
+            // A decode path that yields nothing is a failure, not a data point.
+            XCTAssertGreaterThan(reader16, 0, "AVAssetReader 16-bit read nothing for \(row.album)")
+            XCTAssertGreaterThan(audioFile.length, 0, "AVAudioFile reports no length for \(row.album)")
+            XCTAssertGreaterThan(audioFile.read, 0, "AVAudioFile read nothing for \(row.album)")
         }
         Self.emit("variants", lines)
     }
@@ -331,15 +336,16 @@ final class GaplessProbeTests: XCTestCase {
     /// `AVAudioEngine` in manual (offline) rendering mode, two `AVAudioFile`s scheduled back to back on one
     /// `AVAudioPlayerNode`, rendered as fast as the machine allows. Sample-exact by construction: whatever it
     /// delivers beyond the two containers' declared lengths is silence the join gained.
-    func testOfflineRender() async {
+    func testOfflineRender() async throws {
         var fixtures = (try? manifest("manifest_full.json")) ?? []
         fixtures += (try? manifest("manifest_synth.json")) ?? []
+        try XCTSkipIf(fixtures.isEmpty, "no manifest_full.json / manifest_synth.json provided")
         var lines: [[String: String]] = []
         for fixture in fixtures {
             let a = try? ContainerLengthReader.read(resolve(fixture.a))
             let b = try? ContainerLengthReader.read(resolve(fixture.b))
             guard let declaredA = a?.declaredSamples, let declaredB = b?.declaredSamples else {
-                print("PROBE offline \(fixture.album) unreadable container")
+                XCTFail("unreadable container for \(fixture.album)")
                 continue
             }
             let result = offlineJoin(resolve(fixture.a), resolve(fixture.b))
@@ -352,6 +358,16 @@ final class GaplessProbeTests: XCTestCase {
             lines.append(["album": fixture.album, "format": fixture.format,
                           "rendered": String(result.frames), "declared": String(declared),
                           "delta": String(delta), "ms": String(ms), "error": result.error ?? ""])
+            // The player consumed nothing, or the schedule broke: not a data point, a failure.
+            XCTAssertNil(result.error, "offline join failed for \(fixture.album)")
+            XCTAssertGreaterThan(result.frames, 0, "offline join rendered nothing for \(fixture.album)")
+            // The player's own sample position is quantised to render buffers (4096 frames here):
+            // every rendered total is a multiple of 4096, so the delta absorbs up to a few buffers
+            // of pure scheduling granularity (max observed across the fixtures: 16000). 16384 = 4
+            // buffers bounds that noise; the sample-exact claim itself is proven by
+            // `testSeamContent`, not here.
+            XCTAssertLessThanOrEqual(abs(delta), 16384,
+                "offline join off by \(delta) samples for \(fixture.album)")
         }
         Self.emit("offline", lines)
     }
@@ -362,31 +378,58 @@ final class GaplessProbeTests: XCTestCase {
     /// the render loop halves in 4096-frame blocks. The synthetic fixtures are loud right up to the split, so the
     /// rendered signal itself carries the answer: play the join offline and measure the run of silence around it.
     /// Anything at the seam that is not sound is, in the most literal sense, samples of silence at the join.
-    func testSeamContent() async {
+    func testSeamContent() async throws {
         let fixtures = (try? manifest("manifest_synth.json")) ?? []
+        try XCTSkipIf(fixtures.isEmpty, "manifest_synth.json not provided")
+        XCTAssertFalse(fixtures.isEmpty, "manifest_synth.json decodes to nothing")
         var lines: [[String: String]] = []
         for fixture in fixtures {
-            guard let a = try? ContainerLengthReader.read(resolve(fixture.a)) else { continue }
-            let declaredA = a.declaredSamples
-            let declaredB = ((try? ContainerLengthReader.read(resolve(fixture.b)))?.declaredSamples) ?? 0
-            let target = Int(declaredA + declaredB) + 8192
-            let result = renderOffline(resolve(fixture.a), resolve(fixture.b), target: target)
-            guard let error = result.error else {
-                let seam = Int(declaredA)
-                let window = 22050  // ±0.5 s around the join
-                let silence = longestSilence(result.samples, around: seam, window: window)
-                let lastLoud = result.samples.lastIndex { abs($0) > 1e-3 } ?? -1
-                let total = result.samples.count
-                print("PROBE seam \(fixture.format) \(fixture.album) seam=\(seam) "
-                    + "silenceAtSeam=\(silence) rendered=\(total) lastLoud=\(lastLoud) "
-                    + "trailingSilence=\(total - lastLoud - 1)")
-                lines.append(["album": fixture.album, "format": fixture.format,
-                              "seam": String(seam), "silenceAtSeam": String(silence),
-                              "rendered": String(total), "lastLoud": String(lastLoud)])
+            guard let a = try? ContainerLengthReader.read(resolve(fixture.a)) else {
+                XCTFail("unreadable container for \(fixture.a)")
                 continue
             }
-            print("PROBE seam \(fixture.format) \(fixture.album) error=\(error)")
-            lines.append(["album": fixture.album, "format": fixture.format, "error": error])
+            let declaredA = a.declaredSamples
+            guard let declaredB = ((try? ContainerLengthReader.read(resolve(fixture.b)))?.declaredSamples),
+                  declaredB > 0 else {
+                XCTFail("unreadable container for \(fixture.b)")
+                continue
+            }
+            let target = Int(declaredA + declaredB) + 8192
+            let result = renderOffline(resolve(fixture.a), resolve(fixture.b), target: target)
+            // Diagnostics stay on every path so a failure is readable without symbolication.
+            if let error = result.error {
+                print("PROBE seam \(fixture.format) \(fixture.album) error=\(error)")
+                lines.append(["album": fixture.album, "format": fixture.format, "error": error])
+                XCTFail("offline render failed for \(fixture.album): \(error)")
+                continue
+            }
+            let seam = Int(declaredA)
+            let window = 22050  // ±0.5 s around the join
+            let silence = longestSilence(result.samples, around: seam, window: window)
+            let lastLoud = result.samples.lastIndex { abs($0) > 1e-3 } ?? -1
+            let total = result.samples.count
+            let declaredEnd = Int(declaredA + declaredB)
+            print("PROBE seam \(fixture.format) \(fixture.album) seam=\(seam) "
+                + "silenceAtSeam=\(silence) rendered=\(total) lastLoud=\(lastLoud) "
+                + "trailingSilence=\(total - lastLoud - 1)")
+            lines.append(["album": fixture.album, "format": fixture.format,
+                          "seam": String(seam), "silenceAtSeam": String(silence),
+                          "rendered": String(total), "lastLoud": String(lastLoud)])
+
+            // The synthetic fixtures are loud up to the split and the join is sample-exact, so the
+            // rendered content itself must prove it:
+            XCTAssertNil(result.error, "offline render failed for \(fixture.album)")
+            XCTAssertGreaterThanOrEqual(total, declaredEnd,
+                "render \(total) shorter than declared \(declaredEnd) for \(fixture.album)")
+            // No silence at the seam at all: the fixtures are loud on both sides of the split.
+            XCTAssertLessThanOrEqual(silence, 2,
+                "\(silence) silent samples at the seam of \(fixture.album)")
+            // Last loud sample sits at the declared end of track B (±512 samples of slack for
+            // encoder delay/padding bookkeeping), and the 8192-frame over-render stays silent.
+            XCTAssertGreaterThanOrEqual(lastLoud, declaredEnd - 512,
+                "audio ends \(declaredEnd - lastLoud) samples before the declared end of \(fixture.album)")
+            XCTAssertLessThanOrEqual(lastLoud, declaredEnd + 512,
+                "audio runs \(lastLoud - declaredEnd) samples past the declared end of \(fixture.album)")
         }
         Self.emit("seam", lines)
     }
