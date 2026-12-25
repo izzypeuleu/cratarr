@@ -78,6 +78,36 @@ Two more, learned the hard way: a `Double → Int64` conversion **traps** on `Na
 that reason), and `JSONSerialization` **aborts the process** on a non-finite number — `try?` cannot catch it,
 so sanitise at the boundary.
 
+## The stand-in iPad (iOS 16.7)
+
+`build-and-install.sh` is the one-command device loop. The iPad's port is broken, so an iPad stands in
+for the phone until a new one arrives — and it runs **iOS 16.7**, while the product's deployment target
+is **18.0** (`project.yml`). Do not lower the committed target: the iPad is the stand-in, the product
+runs on a modern phone. Pass the target for one build instead — a command-line setting beats the
+generated project:
+
+```sh
+IPHONEOS_DEPLOYMENT_TARGET=16.7 CRATARR_SERVER_URL=http://your-server:8082 ios/build-and-install.sh
+```
+
+Measured here: with the target on the command line the device build **succeeds**
+(`xcodebuild … -destination 'generic/platform=iOS' IPHONEOS_DEPLOYMENT_TARGET=16.7
+CODE_SIGNING_ALLOWED=NO` → `BUILD SUCCEEDED`), and nothing in the app trips an availability error — so
+the code path does not secretly require a newer iOS.
+
+**What a 16.7 run can and cannot prove.** It proves the logic on hardware: the track boundary, a seek
+inside an MP3, the level, gapless transitions. It cannot prove the version-specific device rows —
+background survival, the lock screen tile, CarPlay, the local-network prompt — because those differ
+between 16.7 and 18. Those rows need a modern device, and saying so is cheaper than misreading a
+green run.
+
+Two prerequisites only a human can do, and the script checks for both:
+
+1. on the iPad: unlock, **Trust This Computer**, then Settings → Privacy & Security → **Developer
+   Mode** on, and restart;
+2. in Xcode: Settings → Accounts → `+` → **Apple ID**. A free Personal Team is enough. With no
+   identity at all the script stops early and says so (`security find-identity -p codesigning`).
+
 ## One lane at a time
 
 Two agents testing on the same simulator produce `Test crashed with signal kill before establishing
