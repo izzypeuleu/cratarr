@@ -12,6 +12,8 @@ import XCTest
 final class AudioSessionEventTests: XCTestCase {
 
     private final class FakeOutput: AudioOutput {
+        private(set) var level: Double = 1
+        func setLevel(_ factor: Double) { level = factor }
         func play(urls: [URL]) -> String? { return nil }
         func stop() {}
         func pause() {}

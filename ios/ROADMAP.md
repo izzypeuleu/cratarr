@@ -276,7 +276,32 @@ JSON serialization regression test, and the 30-minute cadence/conformance/round-
 integration gaps (still open for wiring): nothing calls `PlayerReporter` yet (`PlayerOps` → `TrackFetcher`
 → `GaplessQueuePlayer` → `PlayerReporter` → bridge), `durationMs` stays absent until the wiring layer
 supplies it, and real `AVFoundation` clock drift is not yet measured.
-P3.4–P3.6 remain open.
+**P3.4, P3.5 and P3.6 are implemented** (173 tests on the branch; 150 on `main` after S1 and S2):
+
+- **P3.4** — `ios/Cratarr/Audio/NotStarted.swift` holds the line Android's `NotStarted.kt` writes,
+  `{seq, reason, why, track, name, record}`, carried in the report beside `error`; the codes are the
+  page's own (`stream-refused`/`stream-unreached`/`player-error`/`app`). A failed fetch is a play
+  that did not start: the item holds (not skipped, the queue does not advance) and the report says
+  why. The fetch now starts at the item that plays, so a dead track can no longer wedge `next`.
+  A cancelled play says nothing (nothing was refused). `NotStarted.alone()` has no counterpart: this
+  app's controller always exists.
+- **P3.5** — `ios/Cratarr/Audio/Levelling.swift`: `RulesLevel` is the shared rule
+  (`server/rules/src/level.rs`) one for one and is held against `shared/rules.json`'s own rows L1–L11
+  and A1–A6; `HTTPGainSource` asks `/api/track/<source>/<id>/gain` (4 s, never blocks a play);
+  `Levelling` decides once per track (LV1) and applies the factor as the player node's volume, so it
+  can only lower. **P6.1 debt, said in the file:** the copy exists because the crate's Swift
+  bindings are S5's; `LevellingRules` is the single seam P6.1 replaces, and nothing else moves.
+- **P3.6** — `ios/Cratarr/Audio/SeekPlacement.swift`: a seek never starts BELOW the place asked
+  (the iPhone's negative-offset refusal, `ffe3f9d7`) and never at the item's end (a segment of no
+  length, which passes the track over). 25 seeks proven inside the asked window, on a real VBR MP3
+  (`CratarrTests/Fixtures/tone-vbr.mp3`, a 6 s sine; how it was made is in `SeekTests.swift`) and on
+  PCM where the length is exact.
+
+Still the owner's, because they are measurements and not code: the 25/25 ear-check in `ios/QA.md`,
+the A/B loudness check against the web player, and the device rows. Named follow-up: the level is
+decided when a schedule is rebuilt, so a gapless transition *inside* one schedule keeps the previous
+track's level until the next op rebuilds it — a boundary callback on `GaplessQueuePlayer` is what
+would close that, and it belongs with S5's crate work.
 
 **Lanes.** The engine is one object, so its core is one lane; the edges are not.
 
@@ -347,6 +372,19 @@ in `pause()` so cancelled attempts do not record a spurious `lastError`. P5.3–
 | P6.1 | `scripts/rules-ios.sh` mirrors `scripts/rules-android.sh` for `uniffi-bindgen --language swift` | P2.1 | Agent | `scripts/`, `ios/` | the bindings build for simulator and device |
 | P6.2 | Radio, repeat, autoplay, sleep and queue rules through the crate | P6.1 | Agent | `ios/Cratarr/Rules/` | Swift holds no musical decision; a grep for such logic finds none |
 | P6.3 | Parity: the same inputs through the Kotlin and Swift bindings agree | P6.2, P1.4 | Agent | both | identical decision output on the same fixtures |
+
+*Status (2026-12-26):* **P6.1 was measured on this machine and it builds** — the roadmap's "to be
+re-checked before it is written off" is answered, and P6.1 stays in scope. Measured, not quoted:
+`rustup target list --installed` has `aarch64-apple-ios-sim` (the device target still has to be
+added); `cd server/rules-ffi && CARGO_TARGET_DIR=/tmp/rulesffi cargo build --release --target
+aarch64-apple-ios-sim` finished in 37 s and wrote a 2.0 MB `libcratarr_rules_ffi.dylib`; and
+`cargo run --release --bin uniffi-bindgen -- generate --library <that dylib> --language swift
+--out-dir <dir>` (36 s) wrote `cratarr_rules_ffi.swift`, its `…FFI.h` and a modulemap. The generated
+signatures are the ones `LevellingRules` (S3) already mirrors, nearly verbatim:
+`level(trackDown:albumDown:albumWise:typical:) -> Level`, `levelAlbumWise(album:prev:next:shuffled:)`,
+`levelSwitchMs()`. So S5's ordering stands and its first step is `scripts/rules-ios.sh`, built the
+way `scripts/rules-android.sh` is (the Android one runs in Docker for the NDK; iOS needs no
+container, only the two Rust targets and Xcode).
 
 **Lanes.** Nearly serial, and that is the correct answer here.
 

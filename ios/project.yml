@@ -85,6 +85,10 @@ targets:
         buildPhase: resources
       - path: ../protocol/app.json
         buildPhase: resources
+      # P3.5: the shared levelling table. The Swift copy of the rule is held against the same rows
+      # the page, the app and the server check theirs against — the file as it is in the repository.
+      - path: ../shared/rules.json
+        buildPhase: resources
       # `type: folder` = folder reference: the directory is copied whole into the bundle so the
       # tests can list it and see which directory each fixture sits in (individual files would be
       # flattened into Resources and collide — player.json and app.json exist on both sides).
