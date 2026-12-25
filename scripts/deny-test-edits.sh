@@ -39,7 +39,8 @@ is_protected() {
 	case "$1" in
 	web/tests/* | android/app/src/test/* | server/tests/* | server/crates/*/tests/* | server/rules/tests/* | \
 		desktop/*.test.js | protocol/app.json | protocol/fixtures/* | .github/workflows/* | scripts/gate.sh | \
-		scripts/gate/* | complexity.txt)
+		scripts/gate/* | complexity.txt | \
+		scripts/deny-test-edits.sh | scripts/hooks/* | scripts/install-hooks.sh)
 		return 0
 		;;
 	*) return 1 ;;
@@ -107,6 +108,9 @@ fi
 # Merge commits are skipped: a merge transports work that was authorised where it was written, and counting it here made
 # every branch that brought main up to date fail on commits already on main. Each commit's own files are read, rather
 # than passing the list as a pathspec, so a path with a space cannot quietly match nothing.
+#
+# Git's own trailer parser, not a grep: `grep '^Test-Authored: '` also accepts a plain paragraph in the middle of a body,
+# so a commit that merely *discusses* the trailer would authorise itself.
 offending=""
 for c in $(git rev-list "$base..HEAD" --no-merges); do
 	mentions=0
@@ -117,7 +121,7 @@ for c in $(git rev-list "$base..HEAD" --no-merges); do
 $(git show --pretty=format: --name-only "$c")
 EOF
 	[ "$mentions" = "1" ] || continue
-	if ! git log -1 --format=%B "$c" | grep -q '^Test-Authored: .'; then
+	if [ -z "$(git log -1 --format='%(trailers:key=Test-Authored,valueonly)' "$c")" ]; then
 		offending="$offending
   $(git log -1 --format='%h %s' "$c")"
 	fi

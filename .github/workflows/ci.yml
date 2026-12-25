@@ -50,10 +50,11 @@ jobs:
   # checkout of the server, no docker: it reads the commits and answers in seconds, before the gate spends its minutes
   # building something a weakened test would have blessed. `fetch-depth: 0` because it reads the range's trailers.
   guard:
-    # It runs for every pull request, this repository's own included. It used to be skipped for those -- the idea being
-    # that the push event already covered them -- which meant the label could never be read (a push carries no pull
-    # request) and the range came from the previous tip, so a merge of main failed the guard on commits that were
-    # already on main.
+    # Pull requests only, and deliberately: the `test-authored` label exists only in a pull request's payload, so a job
+    # that also ran on push would go red on the push check for a label it cannot see. A push without a pull request is
+    # still covered -- the ruleset requires a pull request to reach main, and the local pre-push hook catches it before
+    # that.
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
