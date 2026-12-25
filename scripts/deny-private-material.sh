@@ -6,9 +6,13 @@
 # rather than authenticates us -- a LAN address, an absolute home path, an internal hostname. A secret scanner reports
 # none of those, and they are exactly what leaked into ios/project.yml before it was ever pushed.
 #
-# So this is the second layer, and it runs in both places it can:
+# So this is the second layer, and today it runs in exactly ONE place:
 #   scripts/hooks/pre-commit   fast feedback, before the commit exists -- and it fails closed: no script, no commit
-#   scripts/hooks/pre-push     the range about to leave the machine, for the clone whose hooks were never installed
+#
+# Not in `scripts/hooks/pre-push`, which only refuses a direct push to main, and not in CI, whose
+# `.github/workflows/ci.yml` runs `scripts/deny-test-edits.sh` and nothing else. So the pre-commit hook
+# is the whole gate: `--no-verify` walks past it, and a clone that never ran `scripts/install-hooks.sh`
+# has no check at all. Wiring it into pre-push or CI is a follow-up, not something this file may claim.
 #
 # Usage:
 #   deny-private-material.sh staged          what is staged right now
@@ -95,8 +99,8 @@ scan='BEGIN {
 	# IPv6, only the shapes that identify rather than incidental hex: ULA (fc00::/7, where a Tailscale address
 	# sits) and the link-local block. Two colon-separated groups after the prefix, so a run of hex in a compiled file
 	# does not match by accident.
-	p[n++] = "(^|[^0-9A-Fa-f:])f[cd][0-9A-Fa-f]{2}:[0-9A-Fa-f]{0,4}:[0-9A-Fa-f]{0,4}:"
-	p[n++] = "(^|[^0-9A-Fa-f:])fe80:[0-9A-Fa-f]{0,4}:"
+	p[n++] = "(^|[^0-9A-Fa-f:])[Ff][CcDd][0-9A-Fa-f]{2}:[0-9A-Fa-f]{0,4}:[0-9A-Fa-f]{0,4}:"
+	p[n++] = "(^|[^0-9A-Fa-f:])[Ff][Ee]80:[0-9A-Fa-f]{0,4}:"
 	# mDNS names carry the machine name; `cratarr.home` and `*.example` do not.
 	p[n++] = "(^|[^A-Za-z0-9.-])[A-Za-z0-9][A-Za-z0-9-]*\\.local([^A-Za-z0-9-]|$)"
 	# Absolute home directories -- at the end of a path as well as in the middle. A home path with nothing after the user
@@ -130,12 +134,22 @@ fi
 # product larger than that is not where a hand-typed address hides, and reading it would make the hook slow enough to
 # skip. Folded into 60 KB records so one regex never runs over a multi-megabyte line.
 # shellcheck disable=SC2086 # $diffarg is a flag word, deliberately split
-binaries=$(git diff --numstat --no-color --no-renames --diff-filter=AM $diffarg |
+# `core.quotepath=false` because git quotes a path holding a non-ASCII byte, and `git show` of a
+# quoted path fails silently -- which would skip that file's content without saying so.
+binaries=$(git -c core.quotepath=false diff --numstat --no-color --no-renames --diff-filter=AM $diffarg |
 	awk -F'\t' '$1 == "-" { print substr($0, length($1) + length($2) + 3) }')
 if [ -n "$binaries" ]; then
 	while IFS= read -r path; do
 		[ -n "$path" ] || continue
+		# Every record carries the last 256 bytes of the one before it: a shape longer than that is not
+		# one of the shapes here (the longest is an IPv6 address), and without the overlap one straddling
+		# a 60 KB seam was read as two halves and reported as nothing.
 		hit=$(git show "$rev$path" 2>/dev/null | head -c 8388608 | tr -d '\000' | fold -w 60000 |
+			awk -v overlap=256 '{
+				line = carry $0
+				print line
+				carry = length(line) > overlap ? substr(line, length(line) - overlap) : line
+			}' |
 			awk -v binary=1 -v onlyfile="$path${tab}(binary: read whole, there are no lines to quote)" "$scan") || true
 		if [ -n "$hit" ]; then
 			found="$found

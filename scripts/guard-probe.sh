@@ -76,6 +76,7 @@ stage() {
 v4() { printf '%s.%s.%s.%s' "$1" "$2" "$3" "$4"; }
 v6_ula() { printf 'fd%s:%s:%s:%s::1' "7a" "115c" "a1e0" "0000"; }
 v6_ll() { printf 'fe%s::%s' "80" "1c2b"; }
+v6_ula_upper() { printf 'FD%s:%s:%s:%s::1' "7A" "115C" "A1E0" "0000"; }
 mdns() { printf '%s.%s' "cratarr-mini" "local"; }
 home_posix() { printf '/%s/%s/Music' "Users" "someone"; }
 home_windows() { printf 'C:\\%s\\%s\\Music' "Users" "someone"; }
@@ -98,6 +99,9 @@ expect 1 "an IPv6 ULA address is refused" mat "$repo"
 
 stage "$repo" "notes/v6ll.md" "the neighbour answered on $(v6_ll)"
 expect 1 "an IPv6 link-local address is refused" mat "$repo"
+
+stage "$repo" "notes/v6ula-upper.md" "the tailnet address is $(v6_ula_upper)"
+expect 1 "an uppercase IPv6 ULA address is refused" mat "$repo"
 
 stage "$repo" "notes/mdns.md" "curl http://$(mdns):8082/api/health"
 expect 1 "a .local hostname is refused" mat "$repo"
@@ -131,6 +135,18 @@ printf '\000\001\002\003plain payload, no addresses here\000\001' >"$repo/assets
 git -C "$repo" add -- assets-clean.bin
 expect 0 "a binary file with nothing to find passes" mat "$repo"
 
+# The scan folds a binary into 60 KB records, and the NULs go before folding, so this file is laid out
+# to put its address across the seam (bytes 59 994 to 60 006 of the folded stream).
+git -C "$repo" reset -q
+{
+	printf '\000\000\000'
+	awk 'BEGIN { for (i = 0; i < 59994; i++) printf "x" }'
+	printf '%s' "$(v4 192 168 1 10)"
+	printf 'tail\000'
+} >"$repo/assets-seam.bin"
+git -C "$repo" add -- assets-seam.bin
+expect 1 "an address straddling the 60 KB fold seam is refused" mat "$repo"
+
 note "deny-private-material: the allow list still exempts its own fixtures"
 allow_repo=$(new_repo allow)
 printf 'web/tests/hosts.fixture.txt\n' >>"$allow_repo/scripts/private-material-allow.txt"
@@ -150,7 +166,7 @@ mv "$hook_repo/scripts/deny-private-material.sh" "$work/deny-private-material.sh
 printf 'another harmless line\n' >"$hook_repo/harmless.txt"
 git -C "$hook_repo" add harmless.txt
 expect 1 "a missing guard script refuses the commit instead of passing it" git -C "$hook_repo" commit -qm "unchecked"
-expect 0 "--no-verify still gets past the hook, which is why the pushed range is checked too" \
+expect 0 "--no-verify walks past the hook: it is not a boundary against its own author" \
 	sh -c "git -C '$hook_repo' commit -q --no-verify -m unchecked"
 mv "$work/deny-private-material.sh.parked" "$hook_repo/scripts/deny-private-material.sh"
 
