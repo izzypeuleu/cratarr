@@ -131,6 +131,9 @@ final class AudioSessionEventTests: XCTestCase {
         XCTAssertEqual(rig.session.activations, 1, "the first play activates the session once")
 
         await rig.model.handleSessionEvent(.mediaServicesReset)
+        // The reset's own stop must not activate anything: the session it invalidated is gone, and
+        // re-latching here is how the next play would skip activation entirely.
+        XCTAssertEqual(rig.session.activations, 1, "a reset does not activate a session on its stop")
 
         let state = rig.model.controller.state
         XCTAssertTrue(state.queue.isEmpty, "the page's stop clears the queue, as its own stop does")

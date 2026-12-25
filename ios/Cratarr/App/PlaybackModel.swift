@@ -232,7 +232,11 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
     /// One player message, already inside a turn: the session if it is not active yet, the state
     /// machine, and the tile — after the state, never during it.
     private func apply(_ message: [String: Any]) async {
-        if !sessionActivated, session.activatePlayback() {
+        // Only an op that can START sound needs the session. `pause` and `stop` never do — and the
+        // stop that follows a `.mediaServicesReset` must not re-activate the session the reset just
+        // invalidated, which would latch `sessionActivated` again and make the next play skip it.
+        let starts = (message["op"] as? String).map { $0 != "pause" && $0 != "stop" } ?? false
+        if starts, !sessionActivated, session.activatePlayback() {
             sessionActivated = true
         }
         await controller.handle(message)
