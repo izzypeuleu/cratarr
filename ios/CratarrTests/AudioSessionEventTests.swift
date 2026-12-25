@@ -22,7 +22,7 @@ final class AudioSessionEventTests: XCTestCase {
 
     private final class FakeSession: AudioSessioning {
         private(set) var activations = 0
-        func activatePlayback() { activations += 1 }
+        @discardableResult func activatePlayback() -> Bool { activations += 1; return true }
     }
 
     private func makeTempDir() -> URL {

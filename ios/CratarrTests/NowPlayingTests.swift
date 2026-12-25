@@ -42,7 +42,7 @@ final class NowPlayingTests: XCTestCase {
     }
 
     private final class FakeSession: AudioSessioning {
-        func activatePlayback() {}
+        @discardableResult func activatePlayback() -> Bool { return true }
     }
 
     private func makeTempDir(_ name: String) -> URL {
