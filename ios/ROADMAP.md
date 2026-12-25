@@ -260,6 +260,17 @@ from `NSNumber.boolValue` to `flag(_:)`; and **eleven `player` ops surfaced by #
 not yet implemented in `PlayerOps.swift` and return `.ignored`: `sleep`, `radio`, `repeat`, `mode`,
 `preview`, `preview-end`, `skip_favourites`, `upcoming`, `wind`, `direction`, `autoplay` (tracked as
 a dedicated follow-up lane; `sleep`, `radio`, `repeat`, and `autoplay` connect to P6.2's rules crate).
+**P3.2's last gap is closed** (the track boundary): the schedule knew the order and nothing knew the
+edge, so a three-track queue played track 2 while every report still said track 1 at its last frame.
+`GaplessQueuePlayer` now passes Apple's own `completionCallbackType: .dataPlayedBack` on the segment it
+already scheduled, with a schedule generation (`scheduleEpoch`) so a completion owed to a seeked,
+paused or stopped schedule cannot move the index out from under the one that replaced it; the
+controller turns that edge into one turn of its own — the state, the level (a level is decided at a
+track's START, LV1) and the report — and the tile follows it. The last item's boundary holds the
+player at its end instead of inventing a repeat (S5's) or a successor (there is none). Why P3.2 and not
+a new row: gapless playback is what a boundary is — the join was made in the schedule, and the state
+had simply never been told it happened.
+
 **P3.2 is merged** in #44 (`0fa5d8da`): `ios/Cratarr/Audio/TrackFetcher.swift` (ranged `/api/file/<source>/<id>`
 fetch with resume, `Store.fileURL` placement, validated `206 Content-Range` bounds, `416` already-complete
 handling, `CancellationError`/`URLError(.cancelled)` flush), `ios/Cratarr/Audio/GaplessQueuePlayer.swift`
@@ -323,6 +334,7 @@ grep -n "seeks:" ios/QA.md        # the 25/25 measurement, signed by the Owner
 | ID | Work | Depends on | Actor | Touch | Done when |
 |---|---|---|---|---|---|
 | P4.1 | Metadata, artwork, transport in Control Center and on the lock screen | P3.3, P0.8 | Agent | `ios/Cratarr/NowPlaying/` | the tile is correct while the app is backgrounded and the phone is locked |
+| P4.1 (follow-up, merged with P3.2's boundary) | The tile is published on a change it cannot extrapolate — item, pause, duration, artwork, seek — not on the 1 Hz clock; the page's own report stays at 1 Hz | P4.1 | Agent | `ios/Cratarr/App/PlaybackModel.swift` | five ticks that only move the position publish nothing; a pause, a seek and a track change each do |
 | P4.2 | Audio session: interruptions, route change, ducking | P3.1 | Agent | `ios/Cratarr/Audio/` | a call pauses and resumes; unplugging headphones pauses |
 | P4.3 | Sleep timer through the rules crate | P6.1 | Agent | `ios/Cratarr/Audio/` | playback stops at the end of the set |
 | P4.4 | QA matrix 1: lock screen, hardware buttons, interruption, Bluetooth adapter | P4.1 | Owner | `ios/QA.md` | the rows are signed |

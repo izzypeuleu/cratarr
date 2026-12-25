@@ -166,6 +166,7 @@ final class AudioControllerTests: XCTestCase {
         func play(urls: [URL]) -> String? {
             plays.append(urls)
             scheduleLive = true
+            cursor = 0
             return nil
         }
 
@@ -188,9 +189,25 @@ final class AudioControllerTests: XCTestCase {
             return true
         }
 
+        /// P3.7: the boundary, fired by a test as the node would, and the epoch this fake accepts as
+        /// the standing schedule — the same question the real player answers from its generation.
+        var onItemFinished: ((UInt64, Int) -> Void)?
+        var boundaryEpoch: UInt64 = 0
+        func acceptsBoundary(epoch: UInt64) -> Bool { epoch == boundaryEpoch }
+        /// Every index the boundary moved the output to, in order.
+        private(set) var movedTo: [Int] = []
+        /// The slice index the schedule is at — 0 after `play`, moved by the boundary. Durations are
+        /// keyed the way the real output keys them: by the item that plays now, not by queue index.
+        private var cursor = 0
+
+        func movedToItem(_ index: Int) {
+            movedTo.append(index)
+            cursor = index
+        }
+
         func currentDurationMs() -> Double? {
             guard scheduleLive, let played = plays.last, !played.isEmpty else { return nil }
-            return durations[0]
+            return durations[cursor]
         }
     }
 
@@ -300,6 +317,171 @@ final class AudioControllerTests: XCTestCase {
             "tracks": ids.map { ["source": source, "id": $0] },
             "play": true,
         ]
+    }
+
+    // MARK: - a0. the track boundary (P3.7)
+
+    /// The schedule announced the end of item 0: the report moves to item 1 — the page drives its
+    /// whole UI from `index` and `positionMs`, and until this existed a three-track queue played
+    /// track 2 while every report still said track 1 at its last frame.
+    func testATrackBoundaryMovesTheReportToTheNextItem() async {
+        let source = "testsrc"
+        let ids = ["track-one", "track-two"]
+        let (bodies, first) = makeBodies(source: source, ids: ids)
+        guard let rig = makeRig(bodies: bodies, durations: [0: first, 1: 90_000]) else { return }
+        defer { rig.cleanup() }
+        await rig.controller.handle(queueMessage(source: source, ids: ids))
+        XCTAssertEqual(rig.controller.state.index, 0, "the queue starts at the first item")
+
+        await rig.controller.finish(epoch: 0, sliceIndex: 0)
+
+        XCTAssertEqual(rig.controller.state.index, 1, "the boundary moved the state to item 1")
+        XCTAssertEqual(rig.controller.state.positionMs, 0, "item 1 starts at its own top")
+        XCTAssertFalse(rig.controller.state.paused, "and it plays: the sound never stopped")
+        XCTAssertEqual(rig.output.movedTo, [1], "the output's own index followed, once")
+        XCTAssertEqual(rig.output.plays.count, 1, "nothing was re-scheduled: the join is in the schedule")
+        guard let raw = rig.reports.last, let report = parsed(raw) else {
+            XCTFail("no report after the boundary"); return
+        }
+        XCTAssertEqual(report["index"] as? Int, 1, "the page hears item 1")
+        XCTAssertEqual(report["positionMs"] as? Double, 0, "at its own top")
+        XCTAssertEqual(report["durationMs"] as? Double, 90_000, "with item 1's duration")
+    }
+
+    /// The last item's boundary ends where it ends: the sound played its final frame, so the state
+    /// says stopped-at-the-end rather than inventing a repeat (that is S5's) or a next item (there is none).
+    func testTheLastItemsBoundaryHoldsThePlayerAtItsEnd() async {
+        let source = "testsrc"
+        let ids = ["track-one", "track-two"]
+        let (bodies, first) = makeBodies(source: source, ids: ids)
+        guard let rig = makeRig(bodies: bodies, durations: [0: first, 1: 90_000]) else { return }
+        defer { rig.cleanup() }
+        await rig.controller.handle(queueMessage(source: source, ids: ids))
+        await rig.controller.finish(epoch: 0, sliceIndex: 0)
+
+        await rig.controller.finish(epoch: 0, sliceIndex: 1)
+
+        XCTAssertEqual(rig.controller.state.index, 1, "still the last item")
+        XCTAssertTrue(rig.controller.state.paused, "held, not looping and not inventing a third")
+        XCTAssertEqual(rig.controller.state.positionMs, 90_000, "at its last frame")
+        XCTAssertEqual(rig.output.pauseCalls, 1, "the sound was held there")
+    }
+
+    /// A boundary from a schedule that no longer stands moves nothing: a seek, a pause or a stop
+    /// cancels segments, and a cancelled segment still reports — without the generation the index
+    /// would move out from under the schedule that replaced it.
+    func testABoundaryFromAScheduleThatNoLongerStandsMovesNothing() async {
+        let source = "testsrc"
+        let ids = ["track-one", "track-two"]
+        let (bodies, first) = makeBodies(source: source, ids: ids)
+        guard let rig = makeRig(bodies: bodies, durations: [0: first, 1: 90_000]) else { return }
+        defer { rig.cleanup() }
+        await rig.controller.handle(queueMessage(source: source, ids: ids))
+
+        // The schedule was replaced: the fake now stands at generation 7, and the stale completion
+        // carries the one before it.
+        rig.output.boundaryEpoch = 7
+        let before = rig.reports.items.count
+        await rig.controller.finish(epoch: 0, sliceIndex: 0)
+
+        XCTAssertEqual(rig.controller.state.index, 0, "the stale boundary did not move the queue")
+        XCTAssertEqual(rig.reports.items.count, before, "and it reported nothing")
+        XCTAssertEqual(rig.output.movedTo, [], "the output was not moved either")
+    }
+
+    /// A queue that started at a LATER item: the output was handed `[b, c]`, so its index 0 is queue 1.
+    /// The boundary has to map back, or the report and the level stay on `b` while `c` plays.
+    func testABoundaryFromALaterStartMovesToTheQueuesNextItem() async {
+        let source = "testsrc"
+        let ids = ["track-one", "track-two", "track-three"]
+        let (bodies, first) = makeBodies(source: source, ids: ids)
+        guard let rig = makeRig(bodies: bodies, durations: [0: first, 1: 90_000, 2: 45_000]) else { return }
+        defer { rig.cleanup() }
+        await rig.controller.handle(queueMessage(source: source, ids: ids))
+        await rig.controller.handle(["type": "player", "op": "jump", "index": 1])
+        // The jump re-scheduled from queue index 1: the output's slice 0 is the queue's item 1.
+        rig.output.durations = [0: 90_000, 1: 45_000]
+        XCTAssertEqual(rig.controller.state.index, 1, "playing the queue's item 1")
+
+        await rig.controller.finish(epoch: 0, sliceIndex: 0)
+
+        XCTAssertEqual(rig.controller.state.index, 2, "the boundary moved to the queue's item 2")
+        XCTAssertEqual(rig.output.movedTo, [1], "the output moved to its own slice 1 — the same item")
+        guard let raw = rig.reports.last, let report = parsed(raw) else {
+            XCTFail("no report after the boundary"); return
+        }
+        XCTAssertEqual(report["durationMs"] as? Double, 45_000, "item 2's duration, not the first item's")
+    }
+
+    /// A queue that started on its LAST item: its boundary has nothing behind it, so the player holds
+    /// at the end. The slice-index reading would have moved the state BACKWARDS (2 → 1).
+    func testABoundaryOnTheLastItemStartedOnItsOwnHoldsAtTheEnd() async {
+        let source = "testsrc"
+        let ids = ["track-one", "track-two", "track-three"]
+        let (bodies, first) = makeBodies(source: source, ids: ids)
+        guard let rig = makeRig(bodies: bodies, durations: [0: first, 1: 90_000, 2: 45_000]) else { return }
+        defer { rig.cleanup() }
+        await rig.controller.handle(queueMessage(source: source, ids: ids))
+        await rig.controller.handle(["type": "player", "op": "jump", "index": 2])
+        rig.output.durations = [0: 45_000]
+        XCTAssertEqual(rig.controller.state.index, 2, "playing the last item")
+
+        await rig.controller.finish(epoch: 0, sliceIndex: 0)
+
+        XCTAssertEqual(rig.controller.state.index, 2, "the state did not move backwards")
+        XCTAssertTrue(rig.controller.state.paused, "the last item ends held")
+        XCTAssertEqual(rig.controller.state.positionMs, 45_000, "at its last frame")
+        XCTAssertEqual(rig.output.movedTo, [], "and the output was not moved past the queue")
+    }
+
+    /// The real adapter answers the duration of the item that PLAYS — the report, the tile and the
+    /// end-of-queue hold all read it, and it used to be the first item's for the whole queue.
+    func testTheRealAdapterAnswersThePlayingItemsDuration() {
+        let dir = makeTempDir("adapter")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let a = dir.appendingPathComponent("a.wav")
+        let b = dir.appendingPathComponent("b.wav")
+        guard writeSweepWav(at: a, sampleRate: 8_000, frames: 8_000),
+              writeSweepWav(at: b, sampleRate: 8_000, frames: 16_000) else {
+            XCTFail("could not write the sweep files"); return
+        }
+        let output = GaplessAudioOutput()
+        defer { output.stop() }
+        guard output.play(urls: [a, b]) == nil else { XCTFail("the real output refused two files"); return }
+        XCTAssertEqual(output.currentDurationMs() ?? 0, 1_000, accuracy: 1.0, "the first item is one second")
+        output.movedToItem(1)
+        XCTAssertEqual(output.currentDurationMs() ?? 0, 2_000, accuracy: 1.0, "the second is two")
+    }
+
+    /// The real player's own generation, which is what the guard above is fed: a seek, a pause and a
+    /// stop all cancel the segments that were scheduled, so all three have to invalidate the
+    /// completions still owed to them.
+    func testTheRealPlayerInvalidatesTheScheduleItCancels() {
+        let dir = makeTempDir("epoch")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let a = dir.appendingPathComponent("a.wav")
+        let b = dir.appendingPathComponent("b.wav")
+        guard writeSweepWav(at: a, sampleRate: 8_000, frames: 4_000),
+              writeSweepWav(at: b, sampleRate: 8_000, frames: 4_000) else {
+            XCTFail("could not write the sweep files"); return
+        }
+        let player = GaplessQueuePlayer()
+        guard player.play(urls: [a, b]) == nil else { XCTFail("play refused two real files"); return }
+        defer { player.stop() }
+
+        let played = player.scheduleEpoch
+        XCTAssertTrue(player.acceptsBoundary(epoch: played), "the standing schedule's own generation")
+
+        XCTAssertTrue(player.seek(toMs: 100))
+        XCTAssertFalse(player.acceptsBoundary(epoch: played), "a seek closed the schedule it replaced")
+
+        let afterSeek = player.scheduleEpoch
+        XCTAssertTrue(player.pause())
+        XCTAssertFalse(player.acceptsBoundary(epoch: afterSeek), "a pause cancels the segments it holds")
+
+        let afterPause = player.scheduleEpoch
+        player.stop()
+        XCTAssertFalse(player.acceptsBoundary(epoch: afterPause), "and a stop ends the schedule altogether")
     }
 
     // MARK: - a. the queue op, end to end

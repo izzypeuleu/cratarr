@@ -269,6 +269,28 @@ final class LevellingTests: XCTestCase {
 
     /// A failed ask (LV5) plays the track as an unmeasured one — a typical level, so it does not
     /// stand out — and is not kept: the next start asks again.
+    /// A level is decided at a track's START (LV1), and a track boundary is a start: the next item's
+    /// gain is asked for and applied as the queue moves to it. Without it a three-track queue played
+    /// track 2 at track 1's gain, because no start was ever seen for track 2.
+    func testATrackBoundaryDecidesTheNextTracksLevel() async {
+        let gains = FakeGains()
+        gains.answers = ["src/a": Downs(track: 3.0), "src/b": Downs(track: -6.0)]
+        let tracks = [["source": "src", "id": "a"], ["source": "src", "id": "b"]]
+        let rig = makeRig(gains: gains, tracks: tracks)
+        defer { try? FileManager.default.removeItem(at: rig.root) }
+
+        await rig.controller.handle(queueOp(tracks))
+        XCTAssertEqual(gains.asked, ["src/a"], "the first start asks its own track")
+
+        await rig.controller.finish(epoch: 0, sliceIndex: 0)
+
+        XCTAssertEqual(rig.controller.state.index, 1, "the boundary moved the queue")
+        XCTAssertEqual(gains.asked, ["src/a", "src/b"], "and the new track's level was decided")
+        XCTAssertEqual(rig.reports.lastLevelDb ?? 0, -6.0, accuracy: 1e-9, "item 1's own level")
+        XCTAssertEqual(rig.output.level, pow(10.0, -6.0 / 20.0), accuracy: 1e-9,
+                       "and it is what the node's volume was set to")
+    }
+
     func testAFailedAskPlaysTheTrackAsTypicalAndIsAskedAgain() async {
         let gains = FakeGains()   // no answers: every ask fails
         let tracks = [["source": "src", "id": "a"], ["source": "src", "id": "b"]]

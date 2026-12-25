@@ -101,6 +101,13 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
         self.session = session
         self.playedMs = playedMs
         self.durationMs = durationMs
+        // P3.7: the track boundary takes the model's own turnstile — the same one a page message and
+        // the phone's session events take — because the index it moves is state that turn owns. Set
+        // here rather than in `wire`, so a model built any way at all hears the schedule's edge (and
+        // last, because the closure reaches `self`).
+        controller.onItemFinished = { [weak self] epoch, sliceIndex in
+            self?.boundary(epoch: epoch, sliceIndex: sliceIndex)
+        }
     }
 
     // MARK: - the real wiring
@@ -320,8 +327,23 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
         }
     }
 
+    /// P3.7 — the schedule announced a boundary. It arrives on the node's render thread, so it takes
+    /// a turn like a page message: the index moves here, the level is decided for the new track inside
+    /// the controller's turn, and the tile follows — an index the system cannot extrapolate.
+    private func boundary(epoch: UInt64, sliceIndex: Int) {
+        enqueueLater { [weak self] in
+            await self?.controller.finish(epoch: epoch, sliceIndex: sliceIndex)
+            self?.publishNowPlaying()
+        }
+    }
+
     /// The tile's payload, from the state and the same clock the report reads. Nothing playing clears the tile.
     private func publishNowPlaying() {
+        // Recorded even when there is no tile to show: the next tick must compare against what the
+        // last turn would have published, not against a stale key from an earlier launch.
+        publishedTile = TileKey(index: controller.state.index,
+                                paused: controller.state.paused,
+                                durationMs: durationMs())
         guard let nowPlaying else { return }
         nowPlaying.show(NowPlaying.item(for: controller.state,
                                         playedMs: playedMs(),
@@ -357,9 +379,35 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
     }
 
     /// One tick of the 1 Hz clock. The timer calls this; a test calls it by hand.
+    ///
+    /// The page gets its report every second — that is the protocol and the page needs it. The TILE
+    /// does not: the system extrapolates the position itself from the rate it was given ("it isn't
+    /// necessary to update this property frequently", Apple), so republishing the whole payload once
+    /// a second rewrote it for a number the lock screen never needed. It is published when something
+    /// the system CANNOT extrapolate changed — the item, the pause state, the duration — and after
+    /// every turn of its own (a seek, a pause from the page, a boundary).
     func tick() {
         reporter.tick(state: Self.tickState(controller.state, playedMs: playedMs()),
                       durationMs: durationMs())
+        publishNowPlayingIfChanged()
+    }
+
+    /// What the tile says that the system cannot work out for itself. The position is deliberately
+    /// absent: it moves every second by design, and a seek arrives as a turn (which publishes).
+    private struct TileKey: Equatable {
+        let index: Int
+        let paused: Bool
+        let durationMs: Double?
+    }
+
+    /// The key last published, so a tick can tell a real change from the clock moving.
+    private var publishedTile: TileKey?
+
+    private func publishNowPlayingIfChanged() {
+        let key = TileKey(index: controller.state.index,
+                          paused: controller.state.paused,
+                          durationMs: durationMs())
+        guard key != publishedTile else { return }
         publishNowPlaying()
     }
 

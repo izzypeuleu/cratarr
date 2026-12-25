@@ -45,6 +45,22 @@ public final class GaplessQueuePlayer {
     /// The seam: the frame every scheduling of the current item started from, in order. Tests read
     /// this instead of sleeping on the node's clock.
     public private(set) var scheduledOffsets: [AVAudioFramePosition] = []
+    /// The generation the schedule that stands belongs to. Every replaced schedule (a play, a seek, a
+    /// resume, a stop and the next play) bumps it: a completion callback that arrives for an older one
+    /// is not news any more. `AVAudioPlayerNode` fires a handler for segments a seek or a stop
+    /// CANCELLED too, so without this a cancelled segment would move the queue's index out from under
+    /// the schedule that replaced it.
+    private var epoch: UInt64 = 0
+    /// The seam tests read (and fire): the generation the standing schedule belongs to.
+    public private(set) var scheduleEpoch: UInt64 = 0
+    /// The boundary, told once per item that was heard to its END — carrying the generation it
+    /// belongs to and the index of the item that FINISHED, not of the one that follows it. This file
+    /// does not decide what happens next: the caller owns the queue's state, so it owns the move.
+    ///
+    /// It is called from the node's render thread, so it must not touch state here. `segmentFinished`
+    /// only hands the pair over; the hop into the caller's own turn is the caller's (`AudioController`
+    /// runs these in the same turnstile a page message takes, which is where the state lives).
+    public var onItemFinished: ((UInt64, Int) -> Void)?
 
     /// Read-only accessor for the wiring layer (S1): the played milliseconds of the CURRENT item,
     /// read off the node's own clock. The same `playerTime(forNodeTime:)` arithmetic `pause()`
@@ -120,13 +136,59 @@ public final class GaplessQueuePlayer {
         let start = max(0, min(frame, max(0, file.length - 1)))
         segmentStartFrame = start
         scheduledOffsets.append(start)
+        // A new schedule from here on: everything scheduled below is its own generation, and a
+        // completion still owed to the schedule this one replaced is stale from this line on.
+        epoch &+= 1
+        scheduleEpoch = epoch
+        let mine = epoch
         if start < file.length {
-            player.scheduleSegment(file, startingFrame: start,
-                                   frameCount: AVAudioFrameCount(file.length - start), at: nil)
+            schedule(file, from: start, count: AVAudioFrameCount(file.length - start),
+                     epoch: mine, index: index)
         }
-        for next in queue[(index + 1)...] {
-            player.scheduleSegment(next, startingFrame: 0, frameCount: AVAudioFrameCount(next.length), at: nil)
+        for (offset, next) in queue[(index + 1)...].enumerated() {
+            schedule(next, from: 0, count: AVAudioFrameCount(next.length),
+                     epoch: mine, index: index + 1 + offset)
         }
+    }
+
+    /// One segment with Apple's own boundary signal: `.dataPlayedBack` fires when the frames have
+    /// actually been HEARD, which is the first moment the queue may move on — and the one thing this
+    /// file was missing (the schedule knew the order, nothing knew the edge).
+    private func schedule(_ file: AVAudioFile, from frame: AVAudioFramePosition,
+                          count: AVAudioFrameCount, epoch: UInt64, index: Int) {
+        player.scheduleSegment(file, startingFrame: frame, frameCount: count, at: nil,
+                               completionCallbackType: .dataPlayedBack) { [weak self] _ in
+            self?.segmentFinished(epoch: epoch, index: index)
+        }
+    }
+
+    /// The seam the tests fire by hand, and what the node's handler calls: the item at `index` has
+    /// been played to its end, in schedule generation `epoch`. Nothing is checked or moved here — the
+    /// caller decides, in its own turn, whether this generation still stands (`acceptsBoundary`) and
+    /// what follows (repeat is S5's, not this file's).
+    public func segmentFinished(epoch: UInt64, index: Int) {
+        onItemFinished?(epoch, index)
+    }
+
+    /// Whether a boundary still belongs to the schedule that stands — asked by the caller inside its
+    /// turn, where reading the epoch cannot race a seek.
+    public func acceptsBoundary(epoch: UInt64) -> Bool { epoch == self.epoch }
+
+    /// The boundary moved the queue on: the player's own index follows, so its clock answers the new
+    /// item's position and duration. The schedule itself is untouched — everything after the finished
+    /// item was already queued, and re-scheduling it here is what would cost the gap.
+    /// A schedule that is about to be cancelled loses its right to report — bumped BEFORE the node is
+    /// stopped, because a handler delivered in between would otherwise still look like news.
+    private func cancelSchedule() {
+        epoch &+= 1
+        scheduleEpoch = epoch
+        player.stop()
+    }
+
+    public func movedToItem(_ index: Int) {
+        guard queue.indices.contains(index) else { return }
+        currentIndex = index
+        segmentStartFrame = 0
     }
 
     /// Seeks the current item to `toMs`: the scheduled stream is discarded and the item is
@@ -145,7 +207,7 @@ public final class GaplessQueuePlayer {
         // segment of no length, which passes the track over to the next one).
         let frame = SeekPlacement.frame(forMs: toMs, length: file.length, rate: rate)
         let wasPlaying = pausedFrame == nil && player.isPlaying
-        player.stop()
+        cancelSchedule()
         scheduleFrom(currentIndex, startingAt: frame)
         if wasPlaying {
             player.play()
@@ -174,7 +236,7 @@ public final class GaplessQueuePlayer {
         let held = max(0, played)
         pausedFrame = min(segmentStartFrame + AVAudioFramePosition(held), queue[currentIndex].length)
         heldFrame = pausedFrame
-        player.stop()
+        cancelSchedule()
         return true
     }
 
@@ -191,7 +253,7 @@ public final class GaplessQueuePlayer {
     }
 
     public func stop() {
-        player.stop()
+        cancelSchedule()
         engine.stop()
         openFiles.removeAll(keepingCapacity: true)
         queue.removeAll(keepingCapacity: true)

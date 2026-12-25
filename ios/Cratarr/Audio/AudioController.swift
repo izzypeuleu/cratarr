@@ -37,6 +37,28 @@ public protocol AudioOutput: AnyObject {
     /// P3.5 — the factor the playing item's sound is multiplied by (0…1, never above 1: the rule
     /// only ever lowers). Applied as the player's own volume, so it is not a second gain stage.
     func setLevel(_ factor: Double)
+
+    /// P3.7 — the track boundary, told once per item that was heard to its end: the generation of
+    /// the schedule it belongs to, and the index of the item that FINISHED. Called from the node's
+    /// render thread, so it only carries the pair to the caller's own turn — no state here.
+    var onItemFinished: ((UInt64, Int) -> Void)? { get set }
+    /// Whether that generation is still the schedule that stands (a seek, a pause or a stop cancels
+    /// segments, and a cancelled segment still reports).
+    func acceptsBoundary(epoch: UInt64) -> Bool
+    /// The boundary moved the queue on: the output's own index follows, so its clock answers the new
+    /// item. The schedule is NOT rebuilt — everything after the finished item is already queued.
+    func movedToItem(_ index: Int)
+}
+
+/// A double that does not model a schedule has no boundary and no generation to check: the defaults
+/// say so once, instead of in every fake. The real output implements all three.
+public extension AudioOutput {
+    var onItemFinished: ((UInt64, Int) -> Void)? {
+        get { nil }
+        set { }
+    }
+    func acceptsBoundary(epoch: UInt64) -> Bool { true }
+    func movedToItem(_ index: Int) { }
 }
 
 /// What the controller needs of a fetcher: one track's bytes into the Store. `TrackFetcher` is the
@@ -58,18 +80,23 @@ public final class GaplessAudioOutput: AudioOutput {
     private let player = GaplessQueuePlayer()
     private var urls: [URL] = []
     private var lengths: [Int: (frames: AVAudioFramePosition, sampleRate: Double)] = [:]
+    /// Which item of the schedule plays now — the index `currentDurationMs` answers for, moved by the
+    /// boundary. Slice indices, like everything the output is keyed by.
+    private var currentIndex = 0
 
     public init() {}
 
     public func play(urls: [URL]) -> String? {
         self.urls = urls
         lengths.removeAll()
+        currentIndex = 0
         return player.play(urls: urls)
     }
 
     public func stop() {
         urls.removeAll()
         lengths.removeAll()
+        currentIndex = 0
         player.stop()
     }
 
@@ -89,15 +116,32 @@ public final class GaplessAudioOutput: AudioOutput {
         player.setLevel(factor)
     }
 
+    public var onItemFinished: ((UInt64, Int) -> Void)? {
+        get { player.onItemFinished }
+        set { player.onItemFinished = newValue }
+    }
+
+    public func acceptsBoundary(epoch: UInt64) -> Bool { player.acceptsBoundary(epoch: epoch) }
+
+    public func movedToItem(_ index: Int) {
+        // The schedule's own index moves with the state, so the length this class answers is the
+        // playing item's — not the first item's for the rest of the queue (the durations the report
+        // and the tile carry, and the end-of-queue hold, all read this).
+        guard urls.indices.contains(index) else { return }
+        currentIndex = index
+        player.movedToItem(index)
+    }
+
     public func currentDurationMs() -> Double? {
-        guard let url = urls.first else { return nil }
-        if let known = lengths[0] {
+        guard urls.indices.contains(currentIndex) else { return nil }
+        let url = urls[currentIndex]
+        if let known = lengths[currentIndex] {
             return Double(known.frames) / known.sampleRate * 1000
         }
         guard let file = try? AVAudioFile(forReading: url) else { return nil }
         let frames = file.length
         let rate = file.processingFormat.sampleRate
-        lengths[0] = (frames, rate)
+        lengths[currentIndex] = (frames, rate)
         return Double(frames) / rate * 1000
     }
 
@@ -126,6 +170,11 @@ public final class AudioController {
     /// P3.5 — the shared rule, behind its seam (see Levelling.swift: `RulesLevel` is P6.1's debt).
     private let rules: LevellingRules
     private let levelling = Levelling()
+    /// The queue index the standing schedule starts at. The output indexes what `play(urls:)` was
+    /// handed from 0 (its own contract: slice indices, never queue indices), while the state indexes
+    /// the whole queue — so a boundary's index has to be mapped, or a queue started at a later item
+    /// names the wrong track for the rest of the queue.
+    private var scheduleBase = 0
 
     /// P3.5 — what a track nothing was measured of plays as: a typical one (decision 0035's
     /// "Typical"), or as it is ("Untouched"). Android reads this from `Prefs.levelUnknown`; the
@@ -149,6 +198,49 @@ public final class AudioController {
         self.reporter = reporter
         self.gains = gains
         self.rules = rules
+        // P3.7: the output's boundary is handed on, untouched. The caller (the app's model) puts it
+        // in the same turnstile a page message takes, because that is where the state it may change
+        // lives; a controller with nobody listening simply drops it.
+        output.onItemFinished = { [weak self] epoch, index in
+            self?.onItemFinished?(epoch, index)
+        }
+    }
+
+    /// The boundary door, filled by whoever owns the turns (the app's `PlaybackModel`): called from
+    /// the node's render thread with the schedule generation and the index that finished.
+    public var onItemFinished: ((UInt64, Int) -> Void)?
+
+    /// One track boundary, inside a turn of its own: the item at `index` was heard to its end, so the
+    /// queue moves to what already plays behind it — the state, the level (a level is decided at a
+    /// track's START, and this is one), and the report the page drives its whole UI from.
+    ///
+    /// Stale boundaries are dropped here, where reading the generation cannot race a seek: the node
+    /// fires a handler for segments a seek, a pause or a stop CANCELLED, and one of those landing after
+    /// the new schedule would move the index out from under it.
+    /// - Parameter sliceIndex: the index WITHIN the standing schedule — what the output was handed,
+    ///   not a queue index. The two differ whenever playback started at a later item.
+    public func finish(epoch: UInt64, sliceIndex: Int) async {
+        guard output.acceptsBoundary(epoch: epoch) else { return }
+        // The schedule's slice, mapped back to the queue: slice 0 is `scheduleBase`, whatever the
+        // queue did around it since (an insertion or a removal before the playing item).
+        let queueIndex = scheduleBase + sliceIndex
+        guard state.queue.indices.contains(queueIndex) else { return }
+        // The last item ends where it ends: the sound has played its final frame, so the state says
+        // stopped-at-the-end (repeat is S5's; nothing is invented here).
+        guard queueIndex + 1 < state.queue.count else {
+            if !state.paused {
+                state.paused = true
+                state.positionMs = output.currentDurationMs() ?? state.positionMs
+                output.pause()
+                report()
+            }
+            return
+        }
+        output.movedToItem(sliceIndex + 1)
+        state.index = queueIndex + 1
+        state.positionMs = 0
+        await decideLevel()
+        report()
     }
 
     /// One page message, end to end. Returns only after the audio acted, so a caller (or a test)
@@ -159,11 +251,16 @@ public final class AudioController {
         // very file keeps playing — only the report follows).
         let oldIndex = state.index
         let effect = PlayerOps.apply(message, to: &state)
+        // Whether this op replaced the audio. If it did not, the schedule still starts where it did,
+        // while the state's index may have moved (an insertion or a removal BEFORE the playing item):
+        // the schedule's base follows that distance, below, so a boundary's slice index still maps.
+        var rescheduled = false
         switch effect {
         // The queue item that plays changed (or the queue was replaced): whatever is scheduled is
         // stale — fetch what the moved-to queue needs and schedule from the current index.
         case .queued, .jumped, .added(_, _, true), .advanced(to: .some),
              .previous(_, to: .some):
+            rescheduled = true
             await scheduleFromCurrentAndReport()
 
         // A removal touches the audio only when the playing item went (or the queue went empty —
@@ -171,6 +268,7 @@ public final class AudioController {
         // non-playing item leaves the very file playing: like `.added`/`.moved`, only the report
         // follows. Rescheduling here would restart the playing track from frame 0.
         case .removed(let at, _, let emptied) where emptied || at == oldIndex:
+            rescheduled = true
             await scheduleFromCurrentAndReport()
         case .removed:
             report()
@@ -187,6 +285,7 @@ public final class AudioController {
             if output.resume() {
                 report()
             } else {
+                rescheduled = true
                 await scheduleFromCurrentAndReport()
             }
 
@@ -203,6 +302,7 @@ public final class AudioController {
             if output.resume() {
                 report()
             } else {
+                rescheduled = true
                 await scheduleFromCurrentAndReport()
             }
 
@@ -227,6 +327,11 @@ public final class AudioController {
         // last truth the page already has.
         case .advanced(to: nil), .previous(_, to: nil), .ignored:
             break
+        }
+        // The audio kept playing while the state's index moved: the schedule's base travels with it,
+        // so slice 0 is still the item the output was handed first, and a boundary maps back.
+        if !rescheduled {
+            scheduleBase += state.index - oldIndex
         }
     }
 
@@ -297,6 +402,8 @@ public final class AudioController {
             reporter.setError("audio output: \(failure)", state: state)
             return
         }
+        // This is the item the schedule now starts at: slice 0 of what the output holds.
+        scheduleBase = state.index
         // The schedule replaced the audio; now bring it in line with the state the ops decided:
         // a queue that arrived paused (or `next` while paused) must not sound, and a position the
         // state carried is where the item starts, not frame 0.
