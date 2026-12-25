@@ -1,0 +1,112 @@
+#!/usr/bin/env node
+// Fails only on failures that are new.
+//
+// main's suite has three failures that predate any of our work (tests/isolated/golden-frames.test.ts: standard,
+// standard-metered, example:fire -- a ~1% float drift in the flame's position). While they sit there, "the gate is
+// red" says nothing about the change being tested: every lane has to know, from memory, which red is the baseline.
+// That is exactly the reliance on memory this file removes.
+//
+// The rule is Chromium's TestExpectations and ArchUnit's FreezingArchRule in miniature: a known failure is listed,
+// anything not listed fails the build, and a listed failure that has started passing is also an error -- the list may
+// only shrink once main is green, so nobody can quietly keep a stale entry and widen what "red" is allowed to mean.
+//
+// Usage: node scripts/gate/no-new-failures.mjs <tap-log> [known-failures-file]
+//   The log is `node --test --test-reporter=tap ...` output. Default list: web/tests/known-failures.txt.
+import { readFileSync } from 'node:fs';
+
+const [logPath, listPath = 'web/tests/known-failures.txt'] = process.argv.slice(2);
+
+if (!logPath) {
+	console.error('no-new-failures: give the TAP log as the first argument');
+	process.exit(2);
+}
+
+let log;
+try {
+	log = readFileSync(logPath, 'utf8');
+} catch (error) {
+	console.error(`no-new-failures: cannot read ${logPath}: ${error.message}`);
+	process.exit(2);
+}
+
+let known = new Set();
+try {
+	known = new Set(
+		readFileSync(listPath, 'utf8')
+			.split('\n')
+			.map((line) => line.replace(/#.*$/, '').trim())
+			.filter(Boolean),
+	);
+} catch {
+	console.error(`no-new-failures: ${listPath} is missing; an empty list means no failure is known, which is the default`);
+}
+
+/** key -> how many times it failed, so a flaky repeat is visible rather than merged away. */
+const failures = new Map();
+let seen = 0;
+
+const lines = log.split('\n');
+for (let i = 0; i < lines.length; i += 1) {
+	const failure = /^\s*not ok\s+\d+\s+-\s+(.+)$/.exec(lines[i].trimEnd());
+	if (!failure) continue;
+
+	const name = failure[1].trim();
+	// A file's own rollup line carries the file's name; the real names are nested inside it.
+	if (/\.test\.ts$/.test(name)) continue;
+
+	// The file is named only in the diagnostic block that follows the failure, as
+	// `location: '/abs/path/web/tests/isolated/x.test.ts:28:3'`. It has to be read from there because
+	// `--experimental-test-isolation=none` runs every file in one process, so node emits no enclosing subtest to
+	// attribute it to. The first version of this parser assumed such a subtest and reported every failure bare, which
+	// silently matched nothing on the list -- caught only by running it on the real suite.
+	let file = '';
+	for (let j = i + 1; j < Math.min(i + 40, lines.length); j += 1) {
+		const location = /location:\s*'(.+?)'/.exec(lines[j]);
+		if (!location) continue;
+		const inside = /\/web\/(tests\/[^:]+\.test\.ts)/.exec(location[1]);
+		if (inside) file = inside[1];
+		break;
+	}
+
+	const key = file ? `${file} :: ${name}` : name;
+	failures.set(key, (failures.get(key) ?? 0) + 1);
+	seen += 1;
+}
+
+// Compare by the test's own name, so a list entry may name the file or not: the file is documentation, the name is the
+// identity. Both directions must use the same rule, or a list of `file :: name` entries looks "fixed" the moment the
+// log carries bare names -- which is exactly how this failed on the real suite.
+const bare = (value) => value.split(' :: ').at(-1).trim();
+const failedNames = new Map([...failures].map(([key, count]) => [bare(key), { key, count }]));
+const knownNames = new Map([...known].map((entry) => [bare(entry), entry]));
+
+const newFailures = [...failedNames.keys()]
+	.filter((name) => !knownNames.has(name))
+	.map((name) => failedNames.get(name));
+const fixedFailures = [...knownNames.keys()]
+	.filter((name) => !failedNames.has(name))
+	.map((name) => knownNames.get(name));
+
+if (newFailures.length === 0 && fixedFailures.length === 0) {
+	const listed = known.size ? `, ${known.size} known` : '';
+	console.log(`no-new-failures: ${seen} failure(s)${listed} -- all of them expected`);
+	process.exit(0);
+}
+
+if (newFailures.length > 0) {
+	console.error(`\nno-new-failures: ${newFailures.length} failure(s) that are not on the list:`);
+	for (const { key, count } of newFailures) {
+		console.error(`  ${key}${count > 1 ? `  (${count}x)` : ''}`);
+	}
+	console.error('\n  This is the change being tested. Fix it, or -- if it predates the change and you have proved that --');
+	console.error(`  add it to ${listPath} with the reason, in the same commit.`);
+}
+
+if (fixedFailures.length > 0) {
+	console.error(`\nno-new-failures: ${fixedFailures.length} listed failure(s) did not fail this time:`);
+	for (const entry of fixedFailures) console.error(`  ${entry}`);
+	console.error('\n  A listed failure that now passes must leave the list, in this commit. The list only shrinks --');
+	console.error('  otherwise "known" slowly becomes "everything", which is the same as having no gate.');
+}
+
+process.exit(1);

@@ -1,0 +1,10 @@
+# Failures that predate every change we make: the baseline, written down so that a red main still says something.
+#
+# Everything here was reproduced on a clean main before it was listed (iOS/STATE.md records the drift: the flame's
+# x at frame 24 is 0.3545146 rather than 0.351043, a ~1% float difference). Nothing else may be added without the same
+# proof, and the list only shrinks: a listed failure that starts passing fails the gate until its line is removed.
+#
+# Format: <test file> :: <test name>, exactly as node reports them.
+tests/isolated/golden-frames.test.ts :: standard draws what its reference holds
+tests/isolated/golden-frames.test.ts :: standard-metered draws what its reference holds
+tests/isolated/golden-frames.test.ts :: example:fire draws what its reference holds

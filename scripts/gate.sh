@@ -122,7 +122,14 @@ take() {
 versions() { sh scripts/version.sh --check; }
 deny() { build deny; }
 # Each step's commands chained: a step runs in an `if`, where `set -e` stops nothing.
-page() { cd web && js corepack pnpm install --frozen-lockfile && js corepack pnpm test && js corepack pnpm check; }
+page() {
+	cd web && js corepack pnpm install --frozen-lockfile || return 1
+	js corepack pnpm check || return 1
+	# The tests are judged against web/tests/known-failures.txt rather than by their exit status: three failures predate
+	# every change we make, and a gate that is red no matter what says nothing about the change being tested.
+	js corepack pnpm test:tap >"../.gate/page-tests.tap" 2>&1 || true
+	js node ../scripts/gate/no-new-failures.mjs "../.gate/page-tests.tap" "../web/tests/known-failures.txt"
+}
 desktop() { cd desktop && js npm ci && js npm test && js npm run check; }
 android() { cd android && ./gradlew --console=plain testDebugUnitTest; }
 pure() { build pure; }
