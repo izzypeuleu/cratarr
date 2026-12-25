@@ -86,21 +86,3 @@ struct WebShell: UIViewRepresentable {
         private static func attempted(_ url: URL?) -> String { url?.absoluteString ?? "the address" }
     }
 }
-
-/// Shown when the build was not told where the server is. A blank web view would be indistinguishable from a
-/// server that is down, and telling those two apart is what P0.9 is about.
-struct MissingAddressView: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("No server address")
-                .font(.title2.bold())
-            Text("This build has no `CRATARR_SERVER_URL`. Build it with the address of your own Cratarr:")
-                .font(.callout)
-            Text("xcodebuild … CRATARR_SERVER_URL=http://your-server:8082")
-                .font(.system(.caption, design: .monospaced))
-                .textSelection(.enabled)
-        }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-    }
-}

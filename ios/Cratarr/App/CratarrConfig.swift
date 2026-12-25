@@ -8,7 +8,7 @@ import Foundation
 /// a build that has not been told where to look, and it says so instead of showing a blank screen.
 enum CratarrConfig {
     /// The rule lives in `ServerAddress` so the address this reads, the one `Prefs` stores and the
-    /// one `WebShell` loads are validated the same way: "foo" must land in `MissingAddressView`
+    /// one `WebShell` loads are validated the same way: "foo" must land on the entry screen
     /// rather than load an invalid page.
     static let serverURL: URL? = {
         ServerAddress.url(Bundle.main.object(forInfoDictionaryKey: "CratarrServerURL") as? String)
