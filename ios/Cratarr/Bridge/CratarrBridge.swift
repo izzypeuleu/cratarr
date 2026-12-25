@@ -19,6 +19,20 @@ final class CratarrBridge: NSObject, WKScriptMessageHandler {
     /// Where the trusted server lives. Anything not from this origin is dropped.
     private let server: URL
 
+    /// The player messages' onward path, installed by the shell (S1). A `{type: "player", …}`
+    /// message that passes the trust gate goes here and nowhere else; every other kind keeps the
+    /// behaviour it had (the `hello` reply; anything else dropped). The raw body string travels,
+    /// not the parsed object: `String` is Sendable, a `[String: Any]` parsed in this handler is
+    /// not, and it must not cross into the router's task. nil = no audio behind this bridge, and
+    /// player messages are dropped exactly as before S1.
+    var playerRouter: ((String) async -> Void)?
+    /// The last player message handed to the router. The next one waits for it, so the page's
+    /// messages take their turn in the order it sent them: the router suspends while it fetches, and
+    /// a `pause`/`stop` overtaking a `queue` there is how stopped audio comes back (the `queue`'s own
+    /// `play` runs after the stop). WebKit calls this handler on the main thread, in order, so this
+    /// property is confined to it and the chain starts in the order the messages arrived.
+    private var pendingPlayerMessage: Task<Void, Never>?
+
     init(server: URL) {
         self.server = server
     }
@@ -168,12 +182,24 @@ final class CratarrBridge: NSObject, WKScriptMessageHandler {
         }
         guard let body = message.body as? String,
               let data = body.data(using: .utf8),
-              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              (object["type"] as? String) == "hello" else {
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
             return
         }
-        guard let webView = message.webView else { return }
-        webView.evaluateJavaScript("window.__cratarrDeliver(\(Self.jsStringLiteral(from: Self.appMessage())));")
+        if (object["type"] as? String) == "hello" {
+            guard let webView = message.webView else { return }
+            webView.evaluateJavaScript("window.__cratarrDeliver(\(Self.jsStringLiteral(from: Self.appMessage())));")
+            return
+        }
+        // S1: a player message goes to the audio. The gate above already named the origin; the
+        // router is async (`handle` fetches over the network), so it runs on its own task, and it
+        // re-parses the body there — the parsed dictionary must not cross the isolation boundary.
+        if (object["type"] as? String) == "player", let router = playerRouter {
+            let previous = pendingPlayerMessage
+            pendingPlayerMessage = Task {
+                await previous?.value
+                await router(body)
+            }
+        }
     }
 
     /// The reply travels as a JS *string literal* argument, because `__cratarrDeliver` hands the
@@ -181,6 +207,12 @@ final class CratarrBridge: NSObject, WKScriptMessageHandler {
     static func jsStringLiteral(from object: [String: Any]) -> String {
         guard let data = try? JSONSerialization.data(withJSONObject: object),
               let json = String(data: data, encoding: .utf8) else { return "''" }
+        return jsStringLiteral(fromJSON: json)
+    }
+
+    /// The same literal, around JSON the app already produced (the player report). Identical
+    /// rules: backslash and quote escaped, line endings dropped, JS string terminators escaped.
+    static func jsStringLiteral(fromJSON json: String) -> String {
         var literal = "'"
         for character in json {
             switch character {
@@ -188,7 +220,6 @@ final class CratarrBridge: NSObject, WKScriptMessageHandler {
             case "'": literal += "\\'"
             case "\n": literal += "\\n"
             case "\r": literal += "\\r"
-            // Valid inside a JSON string, but they terminate a JS string literal.
             case "\u{2028}": literal += "\\u2028"
             case "\u{2029}": literal += "\\u2029"
             default: literal.append(character)

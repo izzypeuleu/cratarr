@@ -46,6 +46,21 @@ public final class GaplessQueuePlayer {
     /// this instead of sleeping on the node's clock.
     public private(set) var scheduledOffsets: [AVAudioFramePosition] = []
 
+    /// Read-only accessor for the wiring layer (S1): the played milliseconds of the CURRENT item,
+    /// read off the node's own clock. The same `playerTime(forNodeTime:)` arithmetic `pause()`
+    /// uses: what the node has rendered since this segment began (a node just started answers one
+    /// buffer negative — clamped at zero, never a rewind), added to the frame the segment was
+    /// scheduled from, capped at the file's length, over the sample rate. nil when nothing is
+    /// playing (empty queue or a held node): a tick must not invent a position.
+    public var currentPositionMs: Double? {
+        guard queue.indices.contains(currentIndex), player.isPlaying else { return nil }
+        guard let renderTime = player.lastRenderTime,
+              let nodeTime = player.playerTime(forNodeTime: renderTime) else { return nil }
+        let played = max(0, nodeTime.sampleTime)
+        let frame = min(segmentStartFrame + AVAudioFramePosition(played), queue[currentIndex].length)
+        return Double(frame) / queue[currentIndex].processingFormat.sampleRate * 1000.0
+    }
+
     public init() {
         engine.attach(player)
     }

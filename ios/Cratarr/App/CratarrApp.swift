@@ -20,7 +20,7 @@ struct CratarrApp: App {
             switch resolution {
             case .use(let address):
                 if let url = ServerAddress.url(address) {
-                    WebShell(server: url)
+                    WebShell(server: url, playback: PlaybackModel.shared)
                 } else {
                     // Unreachable while the resolver only returns normalized addresses; kept so
                     // the shell never builds from an unvalidated string.
