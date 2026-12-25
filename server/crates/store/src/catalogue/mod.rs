@@ -18,6 +18,8 @@ mod adding_tests;
 mod an1_tests;
 #[cfg(test)]
 mod h1_tests;
+#[cfg(test)]
+mod held_tests;
 mod artists;
 pub mod covers;
 pub mod credits;
@@ -3866,6 +3868,23 @@ mod tests {
         assert_eq!(length(None, 7.2), (Some(61_500), Some(137)));
         cat.db().execute("UPDATE analysis SET mtime = mtime + 1 WHERE rel = ?1", params![one]).unwrap();
         assert_eq!(cat.file_rows("jellyfin", cratarr_domain::ids::FolderKey::of_row(0), &[one.clone()]).unwrap()[0].bpm, None, "a file changed since its analysis");
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// S6, P4: a playlist row's year is its file's date as a fact reads it: a tagger's placeholder (the real library's 0001) is
+    /// none, never the year 1; a year somebody wrote on purpose, an opera's 1870, stays.
+    #[test]
+    fn a_playlist_row_shows_no_year_for_a_placeholder_date() {
+        let d = music();
+        let cat = Catalogue::open(None, vec![d.clone()]).unwrap();
+        cat.walk_all();
+        let (one, two) = ("A - B (2020)/01 One.mp3".to_string(), "A - B (2020)/02 Two.flac".to_string());
+        let db = cat.db();
+        db.execute("INSERT INTO tags (folder, rel, n, raw, name, value) VALUES (0, ?1, 0, 'date', 'date', '0001-01-01')", params![one]).unwrap();
+        db.execute("INSERT INTO tags (folder, rel, n, raw, name, value) VALUES (0, ?1, 0, 'originaldate', 'originaldate', '1870')", params![two]).unwrap();
+        drop(db);
+        let rows = cat.file_rows("jellyfin", cratarr_domain::ids::FolderKey::of_row(0), &[one, two]).unwrap();
+        assert_eq!((rows[0].year, rows[1].year), (None, Some(1870)), "a placeholder is no year; 1870 is one");
         std::fs::remove_dir_all(&d).ok();
     }
 

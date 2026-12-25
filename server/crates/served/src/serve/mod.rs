@@ -79,9 +79,11 @@ pub struct Serve {
     rules: RwLock<FolderRules>,
     /// When the library was last built, epoch seconds (`getIndexes`' `lastModified`).
     built_at: RwLock<i64>,
-    /// When a build last built something (a folder, or the whole library): what the crate facts and the words read, as a build of
-    /// no folder changes nothing of them (issue #12).
+    /// When a build last built something (a folder, or the whole library).
     changed_at: RwLock<i64>,
+    /// The same, but for the builds for the words store's genres alone: what the crate facts and the words read, as neither those nor
+    /// a build of no folder (issue #12) change anything of them.
+    facts_changed_at: RwLock<i64>,
     /// Told each time the library is built (its time): views kept from the built-in source can read it again.
     built: tokio::sync::watch::Sender<i64>,
     /// What the last check was made from: (how many changes the catalogue had told, `Catalogue::told`; the rules and added
@@ -217,6 +219,7 @@ impl Serve {
             rules: RwLock::new(FolderRules::from(rules)),
             built_at: RwLock::new(now()),
             changed_at: RwLock::new(now()),
+            facts_changed_at: RwLock::new(now()),
             built: tokio::sync::watch::channel(0).0,
             checked: Default::default(),
             art_cache: art::Cache::new(data_dir.map(|d| d.join("cover-cache")), art::CACHE_BYTES),
@@ -477,12 +480,14 @@ impl Serve {
         out
     }
 
-    /// Track rows with their record's type (GOTO.S1), one read for them all (GOTO.S6). Blocking.
+    /// Track rows with their record's type (GOTO.S1) and its year as the record's page shows it (S6, P4: `album_years`, where the
+    /// library has the record), one read for them all (GOTO.S6). Blocking.
     pub fn with_types(&self, rows: &mut [playlists_row::PlaylistRow]) {
         let mut ids: Vec<String> = rows.iter().filter_map(|r| r.album_id.clone()).collect();
         ids.sort();
         ids.dedup();
         let types = self.record_types(&ids);
+        let years = self.library.album_years_of(&ids).unwrap_or_default();
         // NAMES.23: each track's artists by their id, as the served library credits them.
         let songs: Vec<String> = rows.iter().filter_map(|r| r.id.clone()).collect();
         let credited: std::collections::HashMap<String, Vec<playlists_row::TrackArtist>> = self
@@ -495,6 +500,9 @@ impl Serve {
         for r in rows {
             if let Some((kind, secondary)) = r.album_id.as_ref().and_then(|a| types.get(a)) {
                 (r.album_type, r.album_secondary) = (kind.clone(), secondary.clone());
+            }
+            if let Some(year) = r.album_id.as_ref().and_then(|a| years.get(a)).and_then(|y| y.shown) {
+                r.year = i32::try_from(year).ok();
             }
             // OBJ5: one picture field, the record's by the one resolver.
             if let Some(album) = r.album_id.as_deref().filter(|a| a.starts_with(cratarr_rules::ids::ALBUM)) {
@@ -608,6 +616,7 @@ impl Serve {
     pub fn build_passed_for_tests(&self) {
         *self.built_at.write().unwrap() += 1;
         *self.changed_at.write().unwrap() = self.built_at();
+        *self.facts_changed_at.write().unwrap() = self.built_at();
     }
 
     /// Who asked for what, as last read (`app::requests::requesters`).
@@ -635,11 +644,28 @@ impl Serve {
         *self.changed_at.read().unwrap_or_else(|p| p.into_inner())
     }
 
+    /// `changed_at`, the builds for the words store's genres alone left out.
+    pub fn facts_changed_at(&self) -> i64 {
+        *self.facts_changed_at.read().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Why a build of more than new analyses was made, for the log.
+    fn why_built(genres_alone: bool) -> &'static str {
+        if genres_alone { "the words' genres" } else { "files, tags or rules changed" }
+    }
+
     /// A build at `at` moves `changed_at` only where it built something, the whole library or a folder (issue #12: empty passes
-    /// rebuilt the crate facts back to back).
-    fn changed_by(&self, at: i64, whole: bool, folders: usize) {
+    /// rebuilt the crate facts back to back), and `facts_changed_at` only where more moved than the genres the facts' own build gave
+    /// (2026-12-24: every new album's facts were built twice, the second time the same).
+    fn changed_by(&self, at: i64, whole: bool, folders: usize, genres_alone: bool) {
+        if genres_alone {
+            self.library.built_for_genres();
+        }
         if whole || folders > 0 {
             *self.changed_at.write().unwrap_or_else(|p| p.into_inner()) = at;
+            if !genres_alone {
+                *self.facts_changed_at.write().unwrap_or_else(|p| p.into_inner()) = at;
+            }
         }
     }
 
@@ -1009,8 +1035,10 @@ impl Serve {
         if folders == 0 {
             tracing::info!(target: "library", whole, change = ?change, moved = %moved.join(", "), "a build of no folder: what moved since the last");
         }
-        let why = if change == library::Change::Analyses { "new analyses" } else { "files, tags or rules changed" };
-        self.built_now(why, whole, folders, change == library::Change::Songs)?;
+        // The words store's genres alone, and nothing that came while it built.
+        let genres_alone = moved == [library::GENRES_PART] && self.library.change(self.catalogue(), &rules)?.0 == library::Change::None;
+        let why = if change == library::Change::Analyses { "new analyses" } else { Self::why_built(genres_alone) };
+        self.built_now(why, whole, folders, change == library::Change::Songs, genres_alone)?;
         // The backup's list of shared copies anew (C41): what a Delete, a move or an emptied trash changed of the copies' originals,
         // the build has read.
         if let Err(e) = backup_list_write::write_for(self) {
@@ -1049,10 +1077,10 @@ impl Serve {
 
     /// After the library was built (whole, or `folders` of it): when, the plays and stars that follow songs to new ids, a
     /// line in the log; with changed songs, the catalogue links the built-in source's ids and those who keep its covers'
-    /// stamps are told; and those who wait on a build. Blocking.
-    fn built_now(&self, why: &str, whole: bool, folders: usize, songs_changed: bool) -> Result<()> {
+    /// stamps are told; and those who wait on a build. `genres_alone`: a build for the words store's genres and nothing else. Blocking.
+    fn built_now(&self, why: &str, whole: bool, folders: usize, songs_changed: bool, genres_alone: bool) -> Result<()> {
         let at = self.build_stamped();
-        self.changed_by(at, whole, folders);
+        self.changed_by(at, whole, folders, genres_alone);
         // Before the persistent ids: they would move what the merge means to add up. Failing, the next check goes over it.
         if let Err(e) = self.follow_taken() {
             tracing::warn!(target: "library", reason = %format!("{e:#}"), "what names taken tracks has not followed them yet");
@@ -1217,7 +1245,7 @@ impl Serve {
         match self.library.update_files(by, self.catalogue(), &self.rules(), paths) {
             Ok(0) => {}
             Ok(folders) => {
-                if let Err(e) = self.built_now("Cratarr wrote to them", false, folders, true) {
+                if let Err(e) = self.built_now("Cratarr wrote to them", false, folders, true, false) {
                     tracing::warn!(target: "library", reason = %format!("{e:#}"), "after building written albums again");
                 }
             }
@@ -1631,6 +1659,9 @@ impl view::ServeView for Serve {
     fn changed_at(&self) -> i64 {
         Serve::changed_at(self)
     }
+    fn facts_changed_at(&self) -> i64 {
+        Serve::facts_changed_at(self)
+    }
     fn has_catalogue(&self) -> bool {
         Serve::has_catalogue(self)
     }
@@ -1645,6 +1676,9 @@ impl view::ServeView for Serve {
     }
     fn add_classical(&self, facts: &mut [cratarr_rules::crates::Facts]) -> Result<()> {
         self.facts_from.get().map_or(Ok(()), |f| f.add_classical(self, facts))
+    }
+    fn classical_stands(&self, facts: &[cratarr_rules::crates::Facts]) -> Result<bool> {
+        self.facts_from.get().map_or(Ok(true), |f| f.classical_stands(self, facts))
     }
     fn add_words(&self, album_of: &std::collections::HashMap<String, String>, facts: &mut [cratarr_rules::crates::Facts]) -> Result<()> {
         self.facts_from.get().map_or(Ok(()), |f| f.add_words(self, album_of, facts))
@@ -1823,11 +1857,11 @@ mod tests {
         add(&cat, &roots[0], 0, &[("A/01 One.flac", "One")]);
         serve.refresh(cratarr_core::run::job::Builder::Job(cratarr_core::run::job::Job::for_tests())).unwrap();
         let before = cat.pokes_for_tests();
-        serve.built_now("files, tags or rules changed", false, 0, true).unwrap();
+        serve.built_now("files, tags or rules changed", false, 0, true, false).unwrap();
         assert_eq!(cat.pokes_for_tests(), before, "no folder built, nothing to link: no pass woken");
-        serve.built_now("files, tags or rules changed", false, 1, true).unwrap();
+        serve.built_now("files, tags or rules changed", false, 1, true, false).unwrap();
         assert_eq!(cat.pokes_for_tests(), before + 1, "a folder built: the pass links its ids");
-        serve.built_now("files, tags or rules changed", true, 0, true).unwrap();
+        serve.built_now("files, tags or rules changed", true, 0, true, false).unwrap();
         assert_eq!(cat.pokes_for_tests(), before + 2, "built whole: the pass links its ids");
         roots.iter().for_each(|r| drop(std::fs::remove_dir_all(r)));
     }
@@ -1841,10 +1875,10 @@ mod tests {
         add(&cat, &roots[0], 0, &[("A/01 One.flac", "One")]);
         serve.refresh(cratarr_core::run::job::Builder::Job(cratarr_core::run::job::Job::for_tests())).unwrap();
         let (before, built) = (cat.facts_stamps().unwrap(), serve.built_at());
-        serve.built_now("files, tags or rules changed", false, 0, true).unwrap();
+        serve.built_now("files, tags or rules changed", false, 0, true, false).unwrap();
         assert!(serve.built_at() > built, "the library's built stamp moves");
         assert_eq!(cat.facts_stamps().unwrap(), before, "a build of no folder: nothing the facts are read from changed");
-        serve.built_now("files, tags or rules changed", false, 1, true).unwrap();
+        serve.built_now("files, tags or rules changed", false, 1, true, false).unwrap();
         assert_ne!(cat.facts_stamps().unwrap().built, before.built, "a folder built: due at once");
         roots.iter().for_each(|r| drop(std::fs::remove_dir_all(r)));
     }
@@ -2044,6 +2078,36 @@ mod tests {
         let served = serve.library.songs_by_id(&song_ids).unwrap();
         assert!(served.iter().all(|s| s.artist == "Commodo & Alfa Mist"), "the credit by credit_text: {:?}", served.iter().map(|s| &s.artist).collect::<Vec<_>>());
         assert!(served.iter().all(|s| !s.artist.contains(" / ")), "never the raw slash text");
+        roots.iter().for_each(|r| drop(std::fs::remove_dir_all(r)));
+    }
+
+    /// S6, P4: a playlist row's year is its record's, as the record's own page shows it (`album_years`: its build's year by the
+    /// one rule), not its file's. Set by hand to 1999, its rows say 1999; before, Two, dated 2011 alone, says its record's 1973.
+    #[test]
+    fn a_playlist_row_s_year_is_its_record_s() {
+        use crate::serve::playlists_row::PlaylistRow;
+        let (roots, cat, serve) = on_two_folders("row-year");
+        add(&cat, &roots[0], 0, &[("A/01 One.flac", "One"), ("A/02 Two.flac", "Two")]);
+        for (rel, title, dates) in [("A/01 One.flac", "One", vec![("date", "2011"), ("originaldate", "1973-03-01")]), ("A/02 Two.flac", "Two", vec![("date", "2011")])] {
+            let mut tags = vec![("album", "Album"), ("albumartist", "Artist"), ("title", title)];
+            tags.extend(dates);
+            cat.tag_for_tests(cratarr_domain::ids::FolderKey::of_row(0), rel, &tags);
+        }
+        cat.identify().unwrap();
+        let built = || serve.refresh(cratarr_core::run::job::Builder::Job(cratarr_core::run::job::Job::for_tests())).unwrap();
+        built();
+        let album = ids::record(record_in(&serve, 0, "A"));
+        let shown = || serve.library.album_years(&album).unwrap().and_then(|y| y.shown);
+        let row_year = || {
+            let mut rows = vec![PlaylistRow { album_id: Some(album.clone()), year: Some(2011), ..Default::default() }];
+            serve.with_types(&mut rows);
+            rows[0].year
+        };
+        assert_eq!(shown(), Some(1973), "the record's page shows its original year");
+        assert_eq!(row_year(), Some(1973), "Two's row shows its record's year, as the page does, not its file's 2011");
+        serve.userdata.set_overrides(std::slice::from_ref(&album), &[("year".to_string(), Some(serde_json::json!(1999)))], 100).unwrap();
+        built();
+        assert_eq!((shown(), row_year()), (Some(1999), Some(1999)), "set by hand: the page and each row say the hand's year");
         roots.iter().for_each(|r| drop(std::fs::remove_dir_all(r)));
     }
 

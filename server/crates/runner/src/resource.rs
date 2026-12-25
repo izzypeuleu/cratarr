@@ -417,7 +417,7 @@ mod tests {
     #[test]
     fn every_work_limit_is_the_runners_or_named() {
         const TURNS: &str = "a service's turn (TN): the runner's resource for its calls (C.8)";
-        let inventory: [(&str, &str, &str); 23] = [
+        let inventory: [(&str, &str, &str); 24] = [
             ("crates/core/src/run/whole.rs", "TURN", "the whole-library turn: whole reads and the big builds one at a time (SCENARIOS-S4 S4.6)"),
             ("crates/records/src/app/references.rs", "READING", "a few records' own reads at once, the others in turn (SCENARIOS-S4 S4.4)"),
             ("crates/core/src/run/pace.rs", "one", "background reads of the music volume, one item at a time at their pace (SCENARIOS-AN1)"),
@@ -433,6 +433,7 @@ mod tests {
             ("crates/sources/src/jellyfin.rs", "turns", "Jellyfin's questions in flight (its client)"),
             ("crates/served/src/serve/ldap.rs", "hashing", "one password hashed at a time (sign-in)"),
             ("crates/served/src/serve/mod.rs", "resizing", "one cover resized at a time (OpenSubsonic; S4.17 two, speed-10 one again)"),
+            ("crates/playing/src/app/radio.rs", "MAKING", "the radio's index made once for all who ask at once (2026-12-24)"),
             ("crates/playing/src/app/device_covers.rs", "gate", "a device's covers sent at once (the player's)"),
             ("crates/records/src/app/discover.rs", "TURNS", "Discover's fair turn per source"),
             ("crates/playlists/src/app/playlists/ops.rs", "ONE_AT_A_TIME", "playlists' writes one at a time"),

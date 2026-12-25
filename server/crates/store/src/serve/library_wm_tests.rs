@@ -11,7 +11,7 @@ const STAMP: &str = "www.electronicfresh.com";
 /// What every reader of one file gives: the served song's own fields (`song`), and the pairing's (`TrackFacts::of`).
 fn read(r: &ServedRow, folder: i64) -> (String, String, bool, String, Vec<String>, Option<String>, Vec<String>, String) {
     let s = song(r, FolderKey::of_row(folder), &FolderRules::default());
-    let t = TrackFacts::of(&Tags(r.tags.clone()), &r.rel, r.duration_ms);
+    let t = TrackFacts::of(&Tags(r.tags.pairs()), &r.rel, r.duration_ms);
     (s.title, s.album, s.album_named, s.album_artist, s.files_credit.names, s.artist_credit, s.album_artists, t.shown().to_string())
 }
 
@@ -38,7 +38,7 @@ fn every_fact_field_reads_through_the_rule() {
     assert_eq!(album_artist, UNKNOWN_ARTIST);
     assert!(artists.is_empty() && credit.is_none() && album_artists == [UNKNOWN_ARTIST], "no artist named by a stamp: {album_artists:?}");
     assert_eq!(paired, "01 Drome", "the pairing reads its name's titles");
-    assert_eq!(TrackFacts::of(&Tags(first.tags.clone()), &first.rel, None).named, ["01 Drome", "Drome"]);
+    assert_eq!(TrackFacts::of(&Tags(first.tags.pairs()), &first.rel, None).named, ["01 Drome", "Drome"]);
     assert_eq!(read(&second, 1).0, "02", "its name, the stamp cut");
     assert_eq!(TrackFacts::of(&Tags(Vec::new()), &second.rel, None).named, ["02"]);
 

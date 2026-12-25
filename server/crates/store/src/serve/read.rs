@@ -1431,6 +1431,20 @@ impl Library {
         Ok(st.query_row([id], |r| Ok(cratarr_domain::year::Years { shown: r.get(0)?, edition: r.get(1)? })).optional()?)
     }
 
+    /// These albums' years (`album_years`), by id, one read for them all (a playlist's rows, GOTO.S6); an album not in the library
+    /// is left out.
+    pub fn album_years_of(&self, ids: &[String]) -> Result<HashMap<String, cratarr_domain::year::Years>> {
+        let db = self.reader()?;
+        let mut st = db.prepare_cached("SELECT year, edition_year FROM albums WHERE id = ?1")?;
+        let mut out = HashMap::new();
+        for id in ids {
+            if let Some(years) = st.query_row([id], |r| Ok(cratarr_domain::year::Years { shown: r.get(0)?, edition: r.get(1)? })).optional()? {
+                out.insert(id.clone(), years);
+            }
+        }
+        Ok(out)
+    }
+
     /// Every album's years (`album_years`), by its id.
     pub fn every_album_years(&self) -> Result<HashMap<String, cratarr_domain::year::Years>> {
         let db = self.reader()?;

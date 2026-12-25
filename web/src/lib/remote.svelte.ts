@@ -22,6 +22,8 @@ export const playing = () => port().playing();
 /** Actions on what plays wait: a server's player command is shown before it was confirmed, or the local track's
  *  playlists and favourite are still being asked for. */
 export const pending = () => port().pending();
+/** What plays has a favourite not read yet: its menu keeps the entry in its place, disabled. */
+export const favoriteUnread = () => port().favoriteUnread();
 /** A command to the server's player is not confirmed yet: what plays may still turn out otherwise. */
 export const moving = () => port().moving();
 

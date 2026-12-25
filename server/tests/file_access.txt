@@ -54,6 +54,7 @@ crates/gate/src/moves.rs | fs::rename( | 1 | music write: the gate's moves (copy
 crates/gate/src/moves.rs | fs::write( | 1 | music write: a 64 KB test file made and removed at once in a library folder (shares)
 crates/gate/src/retag.rs | ::read_from( | 2 | music read: the gate, a copy's tags read before writing
 crates/gate/src/retag.rs | File::open( | 3 | music read: the gate, a copy opened for its tags
+crates/gate/src/retag.rs | OpenOptions::new( | 1 | music write: the gate, a retag's copy flushed to the disk before it takes the track's place
 crates/gate/src/retag.rs | Probe::open( | 1 | music read: the gate, the track's kind
 crates/gate/src/retag.rs | fs::copy( | 1 | music write: the gate, a retag written to a copy and put in place
 crates/gate/src/retag.rs | fs::remove_file( | 1 | music write: the gate, a retag written to a copy and put in place

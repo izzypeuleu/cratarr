@@ -119,6 +119,36 @@ pub fn said_stamp<S: crate::serve::view::ServeView + ?Sized>(s: &impl std::ops::
 /// only at the next build.
 pub(super) const FACTS_TABLES: [&str; 6] = ["files", "tags", "tracks", "analysis", "beat_this", "audiomuse"];
 
+/// Where a row's file lies, its first two columns: the folder and the path in it.
+fn place_at(r: &rusqlite::Row) -> rusqlite::Result<Place> {
+    Ok((r.get(0)?, r.get(1)?))
+}
+
+/// A file's words pointed at the one copy of each that `one_copies` holds, as its facts are read: until the build's end (`share_words`,
+/// over what the steps after the read set too) every file held its own, 60 MB of the same words.
+fn point_at_one_copy(f: &mut cratarr_rules::crates::Facts, one_copies: &mut HashSet<Arc<str>>) {
+    for word in f.word_lists_mut().into_iter().flatten() {
+        match one_copies.get(&**word) {
+            Some(one) => *word = one.clone(),
+            None => {
+                one_copies.insert(word.clone());
+            }
+        }
+    }
+}
+
+/// What `rows` say of `file`: rows by path, read on as far as it, so files asked for by path have theirs one at a time.
+fn of_file<T>(rows: &mut std::iter::Peekable<impl Iterator<Item = rusqlite::Result<(Place, T)>>>, file: &Place) -> rusqlite::Result<Vec<T>> {
+    let mut said = Vec::new();
+    while let Some(row) = rows.next_if(|row| row.as_ref().map_or(true, |(at, _)| at <= file)) {
+        let (at, value) = row?;
+        if at == *file {
+            said.push(value);
+        }
+    }
+    Ok(said)
+}
+
 impl Catalogue {
 
     /// How many times the rows were told changed (a pass ended, or `changed_outside_pass`): a look that read a lower count has not
@@ -210,9 +240,10 @@ impl Catalogue {
         Ok(cratarr_domain::facts_due::Stamps {
             folders: stamp_of(&self.folders()),
             rules: stamp_of(&self.folder_rules()),
-            built: served.as_ref().map_or(0, |s| s.changed_at()),
+            built: served.as_ref().map_or(0, |s| s.facts_changed_at()),
             marks: served.as_ref().map_or(0, |s| s.userdata().marks_stamp().unwrap_or(0)),
-            credited: library.as_ref().map_or(0, |l| l.builds()),
+            credited: library.as_ref().map_or(0, |l| l.builds().saturating_sub(l.builds_for_genres())),
+            genres: library.as_ref().map_or(0, |l| l.builds_for_genres()),
             by_hand: library.as_ref().map_or(0, |l| l.builds_by_hand()),
             written: self.facts_written.load(Ordering::Relaxed),
             words: served.as_ref().map_or(0, |s| said_stamp(s)),
@@ -360,9 +391,29 @@ impl Catalogue {
         self.build_facts(why)
     }
 
+    /// The facts kept, where the library's genres are all that moved since and no file's Classical with them (`Why::Genres`): what a
+    /// build would make again, noted as read with those genres. None where they are to be built.
+    fn facts_as_they_stand(&self) -> Result<Option<Arc<Vec<cratarr_rules::crates::Facts>>>> {
+        let genres = self.facts_inputs()?.genres;
+        let Some(facts) = self.facts.lock().unwrap_or_else(|p| p.into_inner()).as_ref().map(|k| k.facts.clone()) else { return Ok(None) };
+        if !self.server()?.classical_stands(&facts)? {
+            return Ok(None);
+        }
+        if let Some(kept) = self.facts.lock().unwrap_or_else(|p| p.into_inner()).as_mut() {
+            kept.kept.stamps.genres = genres;
+        }
+        tracing::info!(target: "library", files = facts.len(), "the crate facts stand: of the library only the words' genres moved, and no file's Classical");
+        Ok(Some(facts))
+    }
+
     /// `build_crate_facts`' work: the job's, and a reader's where no job builds them (`facts_unwatched`).
     fn build_facts(&self, why: cratarr_domain::facts_due::Why) -> Result<Arc<Vec<cratarr_rules::crates::Facts>>> {
         let _one = self.facts_building.lock().unwrap_or_else(|p| p.into_inner());
+        if why == cratarr_domain::facts_due::Why::Genres
+            && let Some(facts) = self.facts_as_they_stand()?
+        {
+            return Ok(facts);
+        }
         let began = std::time::Instant::now();
         // Its memory part by part (S4.0 by phase, the owner 2026-11-29): said with its size at the end.
         let mut steps = cratarr_core::memwatch::Steps::begin();
@@ -563,22 +614,20 @@ impl Catalogue {
     /// library (none: the first by folder). The other files lend their lines and folders and are read no further, so a
     /// second copy costs no memory here: this read is what the 768 MB limit is tightest on.
     pub(crate) fn read_crate_facts(db: &Connection, folders: &InUse, rules: &FolderRules, several: &HashMap<i64, Option<Place>>) -> Result<Vec<cratarr_rules::crates::Facts>> {
-        // Every file present, newest first, with its track (the one similarity finds a file by it, heard or not), its
-        // length and its format and bitrate (the crates' Length and Quality).
-        type File = (i64, String, Option<i64>, Option<i64>, Option<i64>, Option<String>, Option<i64>);
-        let mut st = db.prepare(&format!(
-            "SELECT folder, rel, tracks.born, files.track, files.duration_ms, files.format, files.bitrate
-             FROM files LEFT JOIN tracks ON tracks.id = files.track WHERE {PRESENT} ORDER BY tracks.born DESC, folder, rel"
-        ))?;
-        let files: Vec<File> = st
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))?
-            .collect::<rusqlite::Result<_>>()?;
+        // The files of the tracks that have several, with their lines.
         let mut copies: HashMap<i64, Vec<(Place, String)>> = HashMap::new();
-        for (folder, rel, _, track, ..) in &files {
-            if let Some(t) = track.filter(|t| several.contains_key(t))
-                && let Some(line) = line_in(folders, FolderKey::of_row(*folder), rel)
-            {
-                copies.entry(t).or_default().push(((*folder, rel.clone()), line));
+        if !several.is_empty() {
+            let mut st = db.prepare(&format!("SELECT folder, rel, track FROM files WHERE track IS NOT NULL AND {PRESENT}"))?;
+            let mut rows = st.query([])?;
+            while let Some(r) = rows.next()? {
+                let track: i64 = r.get(2)?;
+                if !several.contains_key(&track) {
+                    continue;
+                }
+                let place: Place = (r.get(0)?, r.get(1)?);
+                if let Some(line) = line_in(folders, FolderKey::of_row(place.0), &place.1) {
+                    copies.entry(track).or_default().push((place, line));
+                }
             }
         }
         // What each such track's `Facts` takes from its other files, and those files, left out of every read below.
@@ -598,81 +647,61 @@ impl Catalogue {
             }
             lent.insert(track, (lines, in_folders));
         }
+        // Everything below is read by path, as the files are, a file's rows at a time (`of_file`): every file's at once were 60 MB
+        // beside the facts themselves (2026-12-24).
         // The key its tags say (ID3v2 TKEY, Vorbis INITIALKEY or KEY).
         let mut st = db.prepare("SELECT folder, rel, value FROM tags WHERE folder >= 0 AND raw IN ('TKEY', 'INITIALKEY', 'KEY') ORDER BY folder, rel, n")?;
-        let mut tag_keys: HashMap<Place, String> = HashMap::new();
-        for row in st.query_map([], |r| Ok(((r.get::<_, i64>(0)?, r.get::<_, String>(1)?), r.get::<_, String>(2)?)))? {
-            let (place, value) = row?;
-            if !left.contains(&place) {
-                tag_keys.entry(place).or_insert(value);
-            }
-        }
+        let mut tag_keys = st.query_map([], |r| Ok((place_at(r)?, r.get::<_, String>(2)?)))?.peekable();
         // Its labels (0.11, quick crates): Vorbis LABEL or ORGANIZATION and MP4's LABEL (read as "label"), ID3v2 TPUB and
         // Vorbis PUBLISHER (lofty reads those as the publisher: kept by their raw keys). Every tag is kept, so no file
         // needs reading again for them.
         let mut st = db.prepare("SELECT folder, rel, value FROM tags WHERE folder >= 0 AND (name = 'label' OR raw IN ('TPUB', 'PUBLISHER')) ORDER BY folder, rel, n")?;
-        let mut tag_labels: HashMap<Place, Vec<String>> = HashMap::new();
-        for row in st.query_map([], |r| Ok(((r.get::<_, i64>(0)?, r.get::<_, String>(1)?), r.get::<_, String>(2)?)))? {
-            let (place, value) = row?;
-            if left.contains(&place) {
-                continue;
-            }
-            let into = tag_labels.entry(place).or_default();
-            for l in cratarr_rules::crates::labels_of(&value) {
-                if !into.iter().any(|x| x.eq_ignore_ascii_case(&l)) {
-                    into.push(l);
-                }
-            }
-        }
+        let mut tag_labels = st.query_map([], |r| Ok((place_at(r)?, r.get::<_, String>(2)?)))?.peekable();
         let mut st = db.prepare(
             "SELECT folder, rel, name, value FROM tags WHERE folder >= 0 AND name IN ('genre', 'date', 'originaldate', 'bpm', 'artist', 'albumartist', 'mood', 'style', 'grouping') ORDER BY folder, rel, n",
         )?;
-        let mut by: HashMap<Place, Vec<(String, String)>> = HashMap::new();
-        for row in st.query_map([], |r| Ok(((r.get::<_, i64>(0)?, r.get::<_, String>(1)?), r.get::<_, String>(2)?, r.get::<_, String>(3)?)))? {
-            let (place, name, value) = row?;
-            if !left.contains(&place) {
-                by.entry(place).or_default().push((name, value));
-            }
-        }
+        let mut words = st.query_map([], |r| Ok((place_at(r)?, (r.get::<_, String>(2)?, r.get::<_, String>(3)?))))?.peekable();
         // The tempo where the file has no BPM tag: its analysis' when sure enough (decision 0035), while the file is as
         // it was then. The tag comes first. With it, four on the floor (0.15), measured in the same analysis.
         let mut st = db.prepare(
             "SELECT a.folder, a.rel, a.bpm, a.four FROM analysis a JOIN files f ON f.folder = a.folder AND f.rel = a.rel
              WHERE a.folder >= 0 AND (a.bpm IS NOT NULL OR a.four IS NOT NULL) AND a.size = f.size AND a.mtime = f.mtime
-               AND (a.complete IS NULL OR a.complete != 0)",
+               AND (a.complete IS NULL OR a.complete != 0) ORDER BY a.folder, a.rel",
         )?;
-        let analysed: HashMap<Place, (Option<f64>, Option<f64>)> = st
-            .query_map([], |r| Ok(((r.get::<_, i64>(0)?, r.get::<_, String>(1)?), (r.get::<_, Option<f64>>(2)?, r.get::<_, Option<f64>>(3)?))))?
-            .collect::<rusqlite::Result<_>>()?;
+        let mut analysed = st.query_map([], |r| Ok((place_at(r)?, (r.get::<_, Option<f64>>(2)?, r.get::<_, Option<f64>>(3)?))))?.peekable();
         // The time signature, where Beat this! heard the file as it is and was sure enough of one (0.15).
         let mut st = db.prepare(
             "SELECT b.folder, b.rel, b.meter FROM beat_this b JOIN files f ON f.folder = b.folder AND f.rel = b.rel
-             WHERE b.folder >= 0 AND b.meter > 0 AND b.size = f.size AND b.mtime = f.mtime",
+             WHERE b.folder >= 0 AND b.meter > 0 AND b.size = f.size AND b.mtime = f.mtime ORDER BY b.folder, b.rel",
         )?;
-        let mut meters: HashMap<Place, u8> = st
-            .query_map([], |r| Ok(((r.get::<_, i64>(0)?, r.get::<_, String>(1)?), r.get::<_, i64>(2)?.clamp(0, 255) as u8)))?
-            .collect::<rusqlite::Result<_>>()?;
+        let mut meters = st.query_map([], |r| Ok((place_at(r)?, r.get::<_, i64>(2)?.clamp(0, 255) as u8)))?.peekable();
         // AudioMuse's (decision 0054), where it heard the track: energy, style tags, CLAP's moods. By track: every file of
         // it is the one sound, and a track of two files must not weigh double in what stands out below.
         type Muse = (Option<f64>, Option<String>, Option<String>, Option<Vec<u8>>, Option<String>);
-        let mut st = db.prepare(&format!(
-            "SELECT a.track, a.energy, a.style, a.moods, a.embedding, a.key FROM audiomuse a WHERE EXISTS (SELECT 1 FROM files f WHERE f.track = a.track AND {PRESENT_F})"
-        ))?;
-        let mut muse: HashMap<i64, Muse> =
-            st.query_map([], |r| Ok((r.get::<_, i64>(0)?, (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))))?.collect::<rusqlite::Result<_>>()?;
+        let mut muse = db.prepare("SELECT energy, style, moods, embedding, key FROM audiomuse WHERE track = ?1")?;
         // A mood a file has: one that stands out against the library's (the owner, 2026-10-23: CLAP scores every mood
         // between about 0.5 and 0.65, so a fixed 0.3 gave every heard file all five, every mood pill the same count).
-        let stand_out = crate::app::audiomuse::stand_out(muse.values().filter_map(|m| crate::app::audiomuse::mood_scores(m.2.as_deref())));
-        Ok(files
-            .into_iter()
-            .filter_map(|(folder, rel, born, file_track, duration_ms, format, bitrate)| {
-                let place = (folder, rel);
+        let mut st = db.prepare(&format!("SELECT a.moods FROM audiomuse a WHERE EXISTS (SELECT 1 FROM files f WHERE f.track = a.track AND {PRESENT_F})"))?;
+        let scores = st.query_map([], |r| Ok(crate::app::audiomuse::mood_scores(r.get_ref(0)?.as_str_or_null()?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let stand_out = crate::app::audiomuse::stand_out(scores.into_iter().flatten());
+        // Every file present, with its track (the one similarity finds a file by it, heard or not), its length and its format and
+        // bitrate (the crates' Length and Quality).
+        type File = (Place, (Option<i64>, Option<i64>, Option<i64>, Option<String>, Option<i64>));
+        let mut st = db.prepare(&format!(
+            "SELECT folder, rel, tracks.born, files.track, files.duration_ms, files.format, files.bitrate
+             FROM files LEFT JOIN tracks ON tracks.id = files.track WHERE {PRESENT} ORDER BY folder, rel"
+        ))?;
+        let files = st.query_map([], |r| Ok((place_at(r)?, (r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))))?;
+        let mut one_copies = HashSet::new();
+        let mut facts = files
+            .map(|file| {
+                let (place, (born, file_track, duration_ms, format, bitrate)): File = file?;
                 if left.contains(&place) {
-                    return None;
+                    return Ok(None);
                 }
                 // A file no line can name (in a folder there is no way to from Music) is in no crate.
-                let line = line_in(folders, FolderKey::of_row(place.0), &place.1)?;
-                let tags = by.remove(&place).unwrap_or_default();
+                let Some(line) = line_in(folders, FolderKey::of_row(place.0), &place.1) else { return Ok(None) };
+                let tags = of_file(&mut words, &place)?;
                 let first: BTreeMap<&str, &str> =
                     tags.iter().rev().map(|(n, v)| (n.as_str(), v.as_str())).collect::<BTreeMap<_, _>>();
                 let (mut genres, mut artists): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
@@ -698,7 +727,8 @@ impl Catalogue {
                 }
                 let (mut energy, mut danceability, mut moods, mut styles, mut sound, mut clap_moods, mut muse_key) = (None, None, Vec::new(), Vec::new(), None, None, None);
                 let mut heard: Vec<(String, f32)> = Vec::new();
-                if let Some((e, style, clap, embedding, k)) = file_track.and_then(|t| muse.remove(&t)) {
+                let said: Option<Muse> = muse.query_row([file_track], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).optional()?;
+                if let Some((e, style, clap, embedding, k)) = said {
                     muse_key = k;
                     // Its "sounds like" (decision 0054), of unit length: what a Sounds like condition compares. Made so
                     // twice: `similarity::Library` shares this vector now, and made so again what it was handed when it
@@ -723,11 +753,18 @@ impl Catalogue {
                 // list stays its own (a list's profile).
                 let (credits, credit_names) = (Vec::new(), Vec::new());
                 let (lines, in_folders) = file_track.and_then(|t| lent.remove(&t)).unwrap_or_else(|| (Vec::new(), vec![place.0]));
-                Some(cratarr_rules::crates::Facts {
+                let (tempo, four) = of_file(&mut analysed, &place)?.pop().unwrap_or_default();
+                let mut into: Vec<String> = Vec::new();
+                for l in of_file(&mut tag_labels, &place)?.iter().flat_map(|said| cratarr_rules::crates::labels_of(said)) {
+                    if !into.iter().any(|x| x.eq_ignore_ascii_case(&l)) {
+                        into.push(l);
+                    }
+                }
+                let mut f = cratarr_rules::crates::Facts {
                     year: cratarr_rules::crates::year_of(&first),
-                    bpm: first.get("bpm").and_then(|b| cratarr_rules::crates::bpm_of(b)).or_else(|| analysed.get(&place).and_then(|a| a.0).map(f64::round)),
-                    four: analysed.get(&place).and_then(|a| a.1).map(|f| f as f32),
-                    meter: meters.remove(&place).map(cratarr_media::analysis::rhythm::meter_name),
+                    bpm: first.get("bpm").and_then(|b| cratarr_rules::crates::bpm_of(b)).or_else(|| tempo.map(f64::round)),
+                    four: four.map(|f| f as f32),
+                    meter: of_file(&mut meters, &place)?.pop().map(cratarr_media::analysis::rhythm::meter_name),
                     genres: cratarr_rules::crates::word_list(&genres),
                     rel: line,
                     lines,
@@ -746,20 +783,26 @@ impl Catalogue {
                     length: duration_ms.filter(|d| *d > 0).map(|d| d as f64 / 1000.0),
                     quality: cratarr_rules::crates::quality_of(format.as_deref(), bitrate),
                     // The key the tags say, else AudioMuse's; as one spelling ("D minor").
-                    key: tag_keys.remove(&place).and_then(|k| cratarr_rules::crates::key_name(&k)).or_else(|| muse_key.and_then(|k| cratarr_rules::crates::key_name(&k))),
+                    key: of_file(&mut tag_keys, &place)?.into_iter().next().and_then(|k| cratarr_rules::crates::key_name(&k)).or_else(|| muse_key.and_then(|k| cratarr_rules::crates::key_name(&k))),
                     release_types: Vec::new(),
                     tags: cratarr_rules::crates::word_list(&file_tags),
                     album: None,
-                    labels: cratarr_rules::crates::word_list(tag_labels.remove(&place).unwrap_or_default()),
+                    labels: cratarr_rules::crates::word_list(&into),
                     // Its record's (LBL.7), as the albums are read below.
                     label_ids: Vec::new(),
                     read_words,
                     // Its record's title and its own, as served (issue #5), set below.
                     record_title: None,
                     title: None,
-                })
+                };
+                point_at_one_copy(&mut f, &mut one_copies);
+                Ok(Some(f))
             })
-            .collect())
+            .filter_map(Result::transpose)
+            .collect::<Result<Vec<_>>>()?;
+        // Newest first, a day's by path.
+        facts.sort_by_key(|f| std::cmp::Reverse(f.born));
+        Ok(facts)
     }
 
     /// Whether a track in use has no record yet, or is back from retirement and not yet held against its album: only then,

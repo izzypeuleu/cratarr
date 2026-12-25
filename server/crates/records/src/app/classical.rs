@@ -1185,6 +1185,12 @@ pub fn add_kind(serve: &cratarr_served::serve::Serve, facts: &mut [cratarr_rules
     Ok(())
 }
 
+/// Whether each file has Classical among its album's release types, or not, as `add_kind` would give it now. Blocking.
+pub fn kind_stands(serve: &cratarr_served::serve::Serve, facts: &[cratarr_rules::crates::Facts]) -> Result<bool> {
+    let ix = index(serve)?;
+    Ok(facts.iter().all(|f| f.album.as_deref().is_some_and(|a| ix.is_classical(a)) == f.release_types.iter().any(|t| &**t == CLASSICAL)))
+}
+
 /// `add_kind` with the songs' albums (`album_of`: by song id).
 fn with_kind(ix: &Index, album_of: &HashMap<String, String>, facts: &mut [cratarr_rules::crates::Facts]) {
     for f in facts.iter_mut() {
