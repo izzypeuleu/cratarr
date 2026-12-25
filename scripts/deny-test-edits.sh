@@ -8,7 +8,8 @@
 #
 # So these paths are read-only to a lane by default:
 #
-#   web/tests/  android/app/src/test/  protocol/fixtures/  .github/workflows/  scripts/gate.sh
+#   web/tests/  android/app/src/test/  server/tests/  server/crates/*/tests/  server/rules/tests/  desktop/*.test.js
+#   protocol/app.json  protocol/fixtures/  .github/workflows/  scripts/gate.sh  scripts/gate/  complexity.txt
 #
 # Touching one is allowed only when a person says so, and the person says so from *outside* the lane:
 #
@@ -16,34 +17,42 @@
 #   * the pull request label `test-authored` -- a child agent can add a commit but cannot label a pull request, so the
 #     authorisation comes from the parent.
 #
-# Usage: sh scripts/deny-test-edits.sh <base-sha>
-#   CI passes the pull request's base or the commit the push came from; locally `origin/main` is the usual base.
+# Usage: sh scripts/deny-test-edits.sh [base-sha]
+#   No argument, an all-zero `before`, or a base that does not resolve all mean the same thing: use the merge-base with
+#   origin/main. A first push reports all zeros, and skipping the check there was a hole big enough to drive a lane
+#   through -- the one push with no history to compare against is exactly the push nobody has reviewed.
 #   GUARD_ALLOW=1 skips the check (the CI job sets it from the label, so a person's label reaches this script).
 set -eu
 
-base="${1:-origin/main}"
+base="${1:-}"
 allow="${GUARD_ALLOW:-0}"
 
-if [ "$base" = "0000000000000000000000000000000000000000" ]; then
-	echo "guard: nothing to compare against (this branch's first push)"
-	exit 0
-fi
-
-if ! git rev-parse --verify --quiet "$base^{commit}" >/dev/null; then
-	echo "guard: '$base' is not a commit in this clone; fetch it first (git fetch origin main)" >&2
+case "$base" in
+'' | 0000000000000000000000000000000000000000) base=$(git merge-base origin/main HEAD 2>/dev/null || true) ;;
+esac
+if [ -z "$base" ] || ! git rev-parse --verify --quiet "$base^{commit}" >/dev/null; then
+	echo "guard: no usable base commit (tried '$base'); fetch origin/main first" >&2
 	exit 2
 fi
 
 is_protected() {
 	case "$1" in
-	web/tests/* | android/app/src/test/* | protocol/fixtures/* | .github/workflows/* | scripts/gate.sh) return 0 ;;
+	web/tests/* | android/app/src/test/* | server/tests/* | server/crates/*/tests/* | server/rules/tests/* | \
+		desktop/*.test.js | protocol/app.json | protocol/fixtures/* | .github/workflows/* | scripts/gate.sh | \
+		scripts/gate/* | complexity.txt)
+		return 0
+		;;
 	*) return 1 ;;
 	esac
 }
 
+# Only the suites whose assertions can be counted this way; the gate's own tools and the workflows are protected but are
+# not tests, and counting `assert` in them says nothing.
 is_test() {
 	case "$1" in
-	web/tests/* | android/app/src/test/* | protocol/fixtures/*) return 0 ;;
+	web/tests/* | android/app/src/test/* | server/tests/* | server/crates/*/tests/* | server/rules/tests/* | desktop/*.test.js)
+		return 0
+		;;
 	*) return 1 ;;
 	esac
 }
@@ -53,22 +62,29 @@ assertions() {
 	git show "$1" 2>/dev/null | grep -cE '@Test|assert|test\(' || true
 }
 
-touched=""
-for f in $(git diff --name-only "$base...HEAD"); do
-	if is_protected "$f"; then touched="$touched $f"; fi
-done
+# A file, not a string: `touched="$touched $f"` splits on spaces, and a path with one would then be checked as two
+# paths that exist nowhere.
+touched=$(mktemp "${TMPDIR:-/tmp}/guard.XXXXXX")
+# shellcheck disable=SC2064 # the trap must expand now, while the name is still in scope
+trap "rm -f '$touched'" EXIT
+while IFS= read -r f; do
+	[ -n "$f" ] || continue
+	if is_protected "$f"; then printf '%s\n' "$f" >>"$touched"; fi
+done <<EOF
+$(git diff --name-only "$base...HEAD")
+EOF
 
-if [ -z "$touched" ]; then
+if [ ! -s "$touched" ]; then
 	echo "guard: no test, fixture or workflow change"
 	exit 0
 fi
 
 echo "guard: this change touches what the tests are made of:"
-for f in $touched; do echo "  $f"; done
+sed 's/^/  /' "$touched"
 
 # The evidence, whether or not this is allowed: assertions added and removed per test file.
 removed=0
-for f in $touched; do
+while IFS= read -r f; do
 	if is_test "$f"; then
 		before=$(assertions "$base:$f")
 		after=$(assertions "HEAD:$f")
@@ -77,7 +93,7 @@ for f in $touched; do
 		echo "  $f: $before -> $after assertions"
 		if [ "$after" -lt "$before" ]; then removed=$((removed + before - after)); fi
 	fi
-done
+done <"$touched"
 
 if [ "$allow" = "1" ]; then
 	echo "guard: allowed by the pull request's 'test-authored' label"
@@ -87,8 +103,20 @@ fi
 # The trailer is checked per commit, not once for the range. Checking the range as a whole lets one authorised commit
 # authorise every quiet change that follows it -- which is how the first version of this script passed a probe that had
 # deleted nine assertion lines.
+#
+# Merge commits are skipped: a merge transports work that was authorised where it was written, and counting it here made
+# every branch that brought main up to date fail on commits already on main. Each commit's own files are read, rather
+# than passing the list as a pathspec, so a path with a space cannot quietly match nothing.
 offending=""
-for c in $(git rev-list "$base..HEAD" -- $touched); do
+for c in $(git rev-list "$base..HEAD" --no-merges); do
+	mentions=0
+	while IFS= read -r f; do
+		[ -n "$f" ] || continue
+		if is_protected "$f"; then mentions=1; break; fi
+	done <<EOF
+$(git show --pretty=format: --name-only "$c")
+EOF
+	[ "$mentions" = "1" ] || continue
 	if ! git log -1 --format=%B "$c" | grep -q '^Test-Authored: .'; then
 		offending="$offending
   $(git log -1 --format='%h %s' "$c")"

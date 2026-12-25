@@ -9,7 +9,11 @@ name: CI
 on:
   push:
     branches: ["**"]
+  # `labeled`/`unlabeled` are here so that adding the `test-authored` label re-runs the guard: without them the label
+  # would only ever be read on the next push, and the pull request would keep failing on a check a person had just
+  # authorised.
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review]
 
 permissions:
   contents: read
@@ -46,19 +50,25 @@ jobs:
   # checkout of the server, no docker: it reads the commits and answers in seconds, before the gate spends its minutes
   # building something a weakened test would have blessed. `fetch-depth: 0` because it reads the range's trailers.
   guard:
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    # It runs for every pull request, this repository's own included. It used to be skipped for those -- the idea being
+    # that the push event already covered them -- which meant the label could never be read (a push carries no pull
+    # request) and the range came from the previous tip, so a merge of main failed the guard on commits that were
+    # already on main.
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+      # The script's base is the merge-base with main, not the event's `before`: `before` is all zeros on a branch's
+      # first push, and after a merge of main it holds commits this branch never wrote.
+      - name: Make main available as the base
+        run: git fetch --no-tags origin main:refs/remotes/origin/main
       - name: The tests change only when someone says so
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           # A child agent can write a commit but cannot label a pull request: the label is the parent's authorisation.
           GUARD_ALLOW: ${{ contains(github.event.pull_request.labels.*.name, 'test-authored') && '1' || '0' }}
-        run: sh scripts/deny-test-edits.sh "$BASE_SHA"
+        run: sh scripts/deny-test-edits.sh
 
   gate:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
