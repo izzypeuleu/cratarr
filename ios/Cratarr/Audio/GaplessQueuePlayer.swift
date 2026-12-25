@@ -15,6 +15,14 @@
 // No rendering loop here guesses an end: like the probe, it renders a *fixed* number of frames,
 // because a completion callback lands on a render-buffer boundary and a capture that stops on
 // "finished" is short by up to one buffer.
+//
+// Seek and pause-resume (P3.5): both act on the schedule, not on a report. `seek(toMs:)` stops the
+// scheduled stream and re-schedules the current item from the frame the milliseconds name, playing
+// on if it was playing. `pause()` remembers the played frame — `playerTime(forNodeTime:)` over the
+// node's `lastRenderTime`, added to the frame the current segment was scheduled from — and
+// `resume()` re-schedules from that frame, so the sound continues where it stopped instead of
+// restarting the item. `scheduledOffsets` is the seam the tests read: the frame every scheduling of
+// the current item started from, in order — the deterministic observable of what would sound.
 
 import AVFoundation
 
@@ -24,6 +32,19 @@ public final class GaplessQueuePlayer {
     /// Kept alive for as long as the queue plays: `scheduleFile` does not retain its file.
     private var openFiles: [AVAudioFile] = []
     private var connected = false
+    /// The open files as a queue, with the index of the item the schedule is at — seek, pause and
+    /// resume all re-schedule from here.
+    private var queue: [AVAudioFile] = []
+    private var currentIndex = 0
+    /// The frame within the current item its segment was scheduled from.
+    private var segmentStartFrame: AVAudioFramePosition = 0
+    /// The frame pause() remembered; resume() schedules from it. nil when not paused.
+    private var pausedFrame: AVAudioFramePosition?
+    /// The seam the tests read for pause: the frame a pause is holding. nil when not paused.
+    public private(set) var heldFrame: AVAudioFramePosition?
+    /// The seam: the frame every scheduling of the current item started from, in order. Tests read
+    /// this instead of sleeping on the node's clock.
+    public private(set) var scheduledOffsets: [AVAudioFramePosition] = []
 
     public init() {
         engine.attach(player)
@@ -56,17 +77,96 @@ public final class GaplessQueuePlayer {
             return "\(error)"
         }
         openFiles = files
-        for file in files {
-            player.scheduleFile(file, at: nil)
-        }
+        queue = files
+        currentIndex = 0
+        pausedFrame = nil
+        scheduledOffsets.removeAll(keepingCapacity: true)
+        scheduleFrom(0, startingAt: 0)
         player.play()
         return nil
+    }
+
+    /// Schedules the item at `index` from `startingAt` and the rest of the queue behind it — the
+    /// gapless join is remade in the schedule on every seek and resume.
+    private func scheduleFrom(_ index: Int, startingAt frame: AVAudioFramePosition) {
+        guard queue.indices.contains(index) else { return }
+        let file = queue[index]
+        let start = max(0, min(frame, file.length))
+        segmentStartFrame = start
+        scheduledOffsets.append(start)
+        if start < file.length {
+            player.scheduleSegment(file, startingFrame: start,
+                                   frameCount: AVAudioFrameCount(file.length - start), at: nil)
+        }
+        for next in queue[(index + 1)...] {
+            player.scheduleSegment(next, startingFrame: 0, frameCount: AVAudioFrameCount(next.length), at: nil)
+        }
+    }
+
+    /// Seeks the current item to `toMs`: the scheduled stream is discarded and the item is
+    /// re-scheduled from the matching frame. Playing on if it was playing, holding the new frame
+    /// if it was paused. False when there is nothing to seek in.
+    @discardableResult
+    public func seek(toMs: Double) -> Bool {
+        guard queue.indices.contains(currentIndex) else { return false }
+        let rate = queue[currentIndex].processingFormat.sampleRate
+        let frame = AVAudioFramePosition((toMs / 1000.0) * rate)
+        let wasPlaying = pausedFrame == nil && player.isPlaying
+        player.stop()
+        scheduleFrom(currentIndex, startingAt: frame)
+        if wasPlaying {
+            player.play()
+        } else {
+            pausedFrame = segmentStartFrame
+            heldFrame = pausedFrame
+        }
+        return true
+    }
+
+    /// Pauses: remembers the played frame — the frame this segment started from plus what the
+    /// node has rendered over its own clock — and stops the node. False when nothing plays.
+    @discardableResult
+    public func pause() -> Bool {
+        guard queue.indices.contains(currentIndex), player.isPlaying else { return false }
+        let played: AVAudioFramePosition
+        if let renderTime = player.lastRenderTime,
+           let nodeTime = player.playerTime(forNodeTime: renderTime) {
+            played = nodeTime.sampleTime
+        } else {
+            played = 0
+        }
+        // A node just started answers a played time one buffer negative (its timebase lags the
+        // render clock); a played time below 0 is an artefact, not a rewind — clamp at the frame
+        // the segment started from.
+        let held = max(0, played)
+        pausedFrame = min(segmentStartFrame + AVAudioFramePosition(held), queue[currentIndex].length)
+        heldFrame = pausedFrame
+        player.stop()
+        return true
+    }
+
+    /// Resumes from the frame pause() remembered. False when nothing is held, so the caller can
+    /// fall back to scheduling the queue afresh.
+    @discardableResult
+    public func resume() -> Bool {
+        guard let frame = pausedFrame, queue.indices.contains(currentIndex) else { return false }
+        pausedFrame = nil
+        heldFrame = nil
+        scheduleFrom(currentIndex, startingAt: frame)
+        player.play()
+        return true
     }
 
     public func stop() {
         player.stop()
         engine.stop()
         openFiles.removeAll(keepingCapacity: true)
+        queue.removeAll(keepingCapacity: true)
+        currentIndex = 0
+        segmentStartFrame = 0
+        pausedFrame = nil
+        heldFrame = nil
+        scheduledOffsets.removeAll(keepingCapacity: true)
         // Reset: the next play must reconnect the player with the new queue's format, not
         // silently reuse whatever format the previous queue was connected with.
         connected = false

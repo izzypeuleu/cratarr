@@ -718,4 +718,111 @@ final class AudioFetchTests: XCTestCase {
         guard renderError != nil else { XCTFail("renderOffline must report the missing file"); return }
         print("LIFECYCLE render error=\(renderError ?? "")")
     }
+
+    // MARK: - j: seek and pause-resume on the schedule
+
+    /// The 2000 ms fixture (88 200 frames at 44 100 Hz), and the frame offsets the player's
+    /// schedule started from — the deterministic observable of where the sound would come from.
+    func testSeekReschedulesTheCurrentItemFromTheRequestedFrame() {
+        let dir = makeTempDir("seek")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let rate = 44100.0
+        let url = dir.appendingPathComponent("long.wav")
+        guard writeSweepWav(at: url, sampleRate: rate, frames: 88_200) else {
+            XCTFail("could not write fixture"); return
+        }
+        let player = GaplessQueuePlayer()
+        defer { player.stop() }
+        guard player.play(urls: [url]) == nil else {
+            XCTFail("play failed"); return
+        }
+        guard player.seek(toMs: 1000) else {
+            XCTFail("seek was refused"); return
+        }
+        // The initial schedule started at frame 0; the seek re-scheduled the item at frame
+        // 44 100 (1000 ms over 44 100 Hz), keeping the queue playing.
+        XCTAssertEqual(player.scheduledOffsets, [0, 44_100],
+                       "seek must re-schedule the current item from the requested frame")
+        XCTAssertTrue(player.scheduledOffsets.count == 2, "exactly one re-schedule")
+    }
+
+    func testSeekWhilePausedHoldsTheNewFrame() {
+        let dir = makeTempDir("seekpaused")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let rate = 44100.0
+        let url = dir.appendingPathComponent("long.wav")
+        guard writeSweepWav(at: url, sampleRate: rate, frames: 88_200) else {
+            XCTFail("could not write fixture"); return
+        }
+        let player = GaplessQueuePlayer()
+        defer { player.stop() }
+        guard player.play(urls: [url]) == nil, player.pause(),
+              player.seek(toMs: 1000) else {
+            XCTFail("play, pause or seek failed"); return
+        }
+        XCTAssertEqual(player.scheduledOffsets, [0, 44_100],
+                       "a seek of a paused item re-schedules to the new frame")
+        // Resume must continue from the sought frame, not restart the item.
+        guard player.resume() else {
+            XCTFail("resume was refused"); return
+        }
+        XCTAssertEqual(player.scheduledOffsets.last, 44_100,
+                       "resume after a paused seek continues from the sought frame")
+    }
+
+    func testPauseRemembersTheFrameAndResumeContinuesFromIt() {
+        let dir = makeTempDir("pauseframe")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let rate = 44100.0
+        let url = dir.appendingPathComponent("long.wav")
+        guard writeSweepWav(at: url, sampleRate: rate, frames: 88_200) else {
+            XCTFail("could not write fixture"); return
+        }
+        let player = GaplessQueuePlayer()
+        defer { player.stop() }
+        guard player.play(urls: [url]) == nil else {
+            XCTFail("play failed"); return
+        }
+        print("PAUSE after play offsets=\(player.scheduledOffsets)")
+        // Park the schedule at 1000 ms first (the node's own clock only ticks while it renders,
+        // so a played-frame read straight after play is near 0; seeking makes the held frame
+        // known to the frame), then pause and resume.
+        guard player.seek(toMs: 1000) else {
+            XCTFail("seek failed"); return
+        }
+        print("PAUSE after seek offsets=\(player.scheduledOffsets)")
+        guard player.pause() else {
+            XCTFail("pause failed"); return
+        }
+        print("PAUSE after pause held=\(player.heldFrame ?? -1)")
+        // The held frame is where the item was scheduled from plus what the node rendered — at
+        // least the sought frame, well inside the item.
+        guard let held = player.heldFrame else {
+            XCTFail("pause held no frame"); return
+        }
+        XCTAssertTrue(held >= 44_100, "pause must remember the played frame (≥1000 ms), got \(held)")
+        guard player.resume() else {
+            XCTFail("resume was refused"); return
+        }
+        print("PAUSE after resume offsets=\(player.scheduledOffsets)")
+        XCTAssertEqual(player.scheduledOffsets.last, held,
+                       "resume must continue from the held frame, not restart at 0")
+        XCTAssertNil(player.heldFrame, "resume clears the held frame")
+    }
+
+    func testResumeWithNothingHeldIsRefused() {
+        let dir = makeTempDir("noheld")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("a.wav")
+        guard writeSweepWav(at: url, sampleRate: 44100.0, frames: 22_050) else {
+            XCTFail("could not write fixture"); return
+        }
+        let player = GaplessQueuePlayer()
+        defer { player.stop() }
+        guard player.play(urls: [url]) == nil else {
+            XCTFail("play failed"); return
+        }
+        XCTAssertFalse(player.resume(), "a resume with nothing paused must be refused, not restart")
+        XCTAssertEqual(player.scheduledOffsets, [0], "a refused resume must not touch the schedule")
+    }
 }

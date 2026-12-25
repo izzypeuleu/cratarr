@@ -142,8 +142,13 @@ final class AudioControllerTests: XCTestCase {
     private final class FakeOutput: AudioOutput {
         private(set) var plays: [[URL]] = []
         private(set) var stops = 0
+        private(set) var pauseCalls = 0
+        private(set) var resumeCalls = 0
+        private(set) var seeks: [Double] = []
         /// Per-index durations handed out by `durationMs(at:)`; an absent index answers nil.
         var durations: [Int: Double] = [:]
+        /// What the next `resume()` answers: true = a frame was held, false = nothing held.
+        var resumeAnswersHeld = false
 
         func play(urls: [URL]) -> String? {
             plays.append(urls)
@@ -152,6 +157,20 @@ final class AudioControllerTests: XCTestCase {
 
         func stop() {
             stops += 1
+        }
+
+        func pause() {
+            pauseCalls += 1
+        }
+
+        func resume() -> Bool {
+            resumeCalls += 1
+            return resumeAnswersHeld
+        }
+
+        @discardableResult func seek(toMs: Double) -> Bool {
+            seeks.append(toMs)
+            return true
         }
 
         func durationMs(at index: Int) -> Double? {
@@ -397,7 +416,7 @@ final class AudioControllerTests: XCTestCase {
         XCTAssertEqual(pos.doubleValue, 1_250.0, accuracy: 0.001, "report positionMs after seek")
     }
 
-    func testPauseFlipsPausedAndStopsTheOutput() async {
+    func testPauseHoldsTheOutputInsteadOfStoppingIt() async {
         let source = "src"
         let ids = ["a"]
         let (bodies, durationMs) = makeBodies(source: source, ids: ids)
@@ -408,10 +427,63 @@ final class AudioControllerTests: XCTestCase {
         await rig.controller.handle(["type": "player", "op": "pause"])
 
         XCTAssertEqual(rig.controller.state.paused, true, "pause flips the state's paused flag")
-        XCTAssertEqual(rig.output.stops, 1, "pause stops the audio output")
+        XCTAssertEqual(rig.output.pauseCalls, 1, "pause holds the audio output, played frame remembered")
+        XCTAssertEqual(rig.output.stops, 0, "pause is not a stop: the place is kept, not lost")
         XCTAssertEqual(rig.reports.items.count, before + 1, "one report for the pause")
         guard let report = rig.reports.last.flatMap(parsed(_:)) else { XCTFail("report not JSON"); return }
         XCTAssertEqual(report["paused"] as? Bool, true, "report paused after pause")
+    }
+
+    func testResumeAfterPauseContinuesFromTheHeldFrameWithoutRescheduling() async {
+        let source = "src"
+        let ids = ["a"]
+        let (bodies, durationMs) = makeBodies(source: source, ids: ids)
+        guard let rig = makeRig(bodies: bodies, durations: [0: durationMs]) else { return }
+        defer { rig.cleanup() }
+        await rig.controller.handle(queueMessage(source: source, ids: ids))
+        rig.output.resumeAnswersHeld = true
+        await rig.controller.handle(["type": "player", "op": "pause"])
+        await rig.controller.handle(["type": "player", "op": "play"])
+
+        XCTAssertEqual(rig.output.resumeCalls, 1, "play after pause resumes the held frame")
+        XCTAssertEqual(rig.output.plays.count, 1, "a resume must not reschedule the queue: it continues")
+        XCTAssertEqual(rig.controller.state.paused, false, "play clears the paused flag")
+        guard let report = rig.reports.last.flatMap(parsed(_:)) else { XCTFail("report not JSON"); return }
+        XCTAssertEqual(report["paused"] as? Bool, false, "the report agrees: playing again")
+    }
+
+    func testResumeWithNothingHeldStillSchedulesAfresh() async {
+        let source = "src"
+        let ids = ["a"]
+        let (bodies, durationMs) = makeBodies(source: source, ids: ids)
+        guard let rig = makeRig(bodies: bodies, durations: [0: durationMs]) else { return }
+        defer { rig.cleanup() }
+        await rig.controller.handle(queueMessage(source: source, ids: ids))
+        // Nothing was paused, so the output holds no frame: resume() answers false and the
+        // controller falls back to scheduling the queue from the current item.
+        await rig.controller.handle(["type": "player", "op": "play"])
+
+        XCTAssertEqual(rig.output.resumeCalls, 1, "the output was asked to resume")
+        XCTAssertEqual(rig.output.plays.count, 2, "with nothing held, the queue is scheduled afresh")
+    }
+
+    func testSeekActsOnTheAudioNotOnlyTheReport() async {
+        let source = "src"
+        let ids = ["a"]
+        let (bodies, durationMs) = makeBodies(source: source, ids: ids)
+        guard let rig = makeRig(bodies: bodies, durations: [0: durationMs]) else { return }
+        defer { rig.cleanup() }
+        await rig.controller.handle(queueMessage(source: source, ids: ids))
+        let before = rig.reports.items.count
+        await rig.controller.handle(["type": "player", "op": "seek", "positionMs": 1_250.0])
+
+        XCTAssertEqual(rig.controller.state.positionMs, 1_250.0, "state position after seek")
+        XCTAssertEqual(rig.output.seeks, [1_250.0], "the output was told to move the audio to 1250 ms")
+        XCTAssertEqual(rig.reports.items.count, before + 1, "one report for the seek")
+        XCTAssertEqual(rig.output.plays.count, 1, "a seek re-schedules inside the output, not a new play")
+        guard let report = rig.reports.last.flatMap(parsed(_:)) else { XCTFail("report not JSON"); return }
+        guard let pos = report["positionMs"] as? NSNumber else { XCTFail("report carries no positionMs"); return }
+        XCTAssertEqual(pos.doubleValue, 1_250.0, accuracy: 0.001, "report positionMs after seek")
     }
 
     func testStopClearsTheQueueAndStopsTheOutput() async {

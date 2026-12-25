@@ -23,6 +23,15 @@ public protocol AudioOutput: AnyObject {
     /// The duration of the item at `index` of the last `play`, in ms — from the file's length in
     /// frames over its sample rate. nil when there is no such file or it cannot be opened.
     func durationMs(at index: Int) -> Double?
+    /// Pauses: the sound stops, but the played frame is remembered so `resume` continues there —
+    /// not a stop that loses the place.
+    func pause()
+    /// Resumes from the frame a `pause` remembered. False when nothing is held: the caller then
+    /// schedules the queue afresh, as it did before a pause existed.
+    func resume() -> Bool
+    /// Moves the audio to `toMs` of the current item: the scheduled stream is discarded and the
+    /// item re-scheduled from that frame. False when there is nothing to seek in.
+    @discardableResult func seek(toMs: Double) -> Bool
 }
 
 /// The real output: `GaplessQueuePlayer` for the sound, `AVAudioFile` for the lengths. A file is
@@ -45,6 +54,18 @@ public final class GaplessAudioOutput: AudioOutput {
         urls.removeAll()
         lengths.removeAll()
         player.stop()
+    }
+
+    public func pause() {
+        player.pause()
+    }
+
+    public func resume() -> Bool {
+        player.resume()
+    }
+
+    public func seek(toMs: Double) -> Bool {
+        player.seek(toMs: toMs)
     }
 
     public func durationMs(at index: Int) -> Double? {
@@ -102,28 +123,36 @@ public final class AudioController {
         case .added, .moved:
             report()
 
-        // Resume: the queue is already scheduled from `index` — but after a pause the output was
-        // stopped, so it is scheduled again from the current item.
+        // Resume: continue from the frame a pause held. Only when nothing is held — a play of a
+        // queue that was never paused, or after a stop — is the queue scheduled afresh from the
+        // current item.
         case .resumed:
-            await scheduleFromCurrentAndReport()
+            if output.resume() {
+                report()
+            } else {
+                await scheduleFromCurrentAndReport()
+            }
 
-        // Hold where it is: the sound stops (the honest reading of paused — the deck's pause
-        // ramps are a layer this app does not have yet). The state keeps the position; resuming
-        // restarts the item, see the limits in the header of the tests.
+        // Pause: the output holds the played frame — the sound stops, the place is kept — and
+        // resuming continues there instead of restarting the item.
         case .pausedNow:
-            output.stop()
+            output.pause()
             report()
 
         case .toggled(toPaused: true):
-            output.stop()
+            output.pause()
             report()
         case .toggled(toPaused: false):
-            await scheduleFromCurrentAndReport()
+            if output.resume() {
+                report()
+            } else {
+                await scheduleFromCurrentAndReport()
+            }
 
-        // Seek: the state moved (that is the page's truth); GaplessQueuePlayer exposes no seek
-        // into a scheduled stream, so the audio itself is not moved — reported as a limit, not
-        // silently claimed as sound.
-        case .seeked:
+        // Seek: the state moved and the audio moves with it — the scheduled stream is discarded
+        // and the current item re-scheduled from the frame the milliseconds name, playing on.
+        case .seeked(toMs: let ms):
+            output.seek(toMs: ms)
             report()
 
         // Stop: the queue is gone from the state, the sound goes with it, and the duration with
