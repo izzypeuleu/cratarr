@@ -74,6 +74,10 @@ targets:
     platform: iOS
     sources:
       - path: CratarrTests
+      # P3.1: the one real page→app player fixture, read from the test bundle (a host-path read from the
+      # simulator hangs; bundled, the test decodes the file as it is in the repository).
+      - path: ../protocol/fixtures/page-to-app/player.json
+        buildPhase: resources
     dependencies:
       - target: Cratarr
     settings:
