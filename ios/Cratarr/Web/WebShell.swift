@@ -6,8 +6,9 @@ import WebKit
 /// one does neither on purpose. Its whole job is to answer P0.9 — does Cratarr's page load over plain http from a
 /// LAN address inside an app, and does the page notice it is in one.
 struct WebShell: UIViewRepresentable {
-    /// Where this Cratarr lives. Hard-coded for the spike; P2.6 replaces it with the stored preference.
-    private static let server = URL(string: "http://192.168.1.35:8082")!
+    /// Where this Cratarr lives, handed in by `CratarrApp` from `CratarrConfig` — never hard-coded here, so the
+    /// repository carries no machine's address.
+    let server: URL
 
     /// The page asks `navigator.userAgent.includes('CratarrApp/')` — web/src/lib/app.svelte.ts and the settings
     /// parts. Appending through this configuration property is the public way; reading `userAgent` off a web view
@@ -25,7 +26,7 @@ struct WebShell: UIViewRepresentable {
 
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = context.coordinator
-        view.load(URLRequest(url: Self.server))
+        view.load(URLRequest(url: server))
         return view
     }
 
@@ -49,5 +50,23 @@ struct WebShell: UIViewRepresentable {
 
         /// The provisional failure carries no URL on the web view, only what was attempted.
         private static func attempted(_ url: URL?) -> String { url?.absoluteString ?? "the address" }
+    }
+}
+
+/// Shown when the build was not told where the server is. A blank web view would be indistinguishable from a
+/// server that is down, and telling those two apart is what P0.9 is about.
+struct MissingAddressView: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("No server address")
+                .font(.title2.bold())
+            Text("This build has no `CRATARR_SERVER_URL`. Build it with the address of your own Cratarr:")
+                .font(.callout)
+            Text("xcodebuild … CRATARR_SERVER_URL=http://your-server:8082")
+                .font(.system(.caption, design: .monospaced))
+                .textSelection(.enabled)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
     }
 }

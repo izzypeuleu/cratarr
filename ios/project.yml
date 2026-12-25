@@ -39,12 +39,13 @@ targets:
           - audio
         # P0.9: the page is served over plain http from a LAN address.
         NSLocalNetworkUsageDescription: Cratarr plays music from your own server, on your own network.
+        # Where the server is: a build setting, substituted here, so no machine's address is committed. An
+        # unset setting leaves the literal "$(CRATARR_SERVER_URL)", which CratarrConfig treats as "not configured".
+        CratarrServerURL: $(CRATARR_SERVER_URL)
         NSAppTransportSecurity:
+          # Measured on iOS 27.3: this alone lets a WKWebView reach plain http on a private IPv4 address, so the
+          # spike needs no per-host exception domain (and therefore no address in the repository).
           NSAllowsLocalNetworking: true
-          NSExceptionDomains:
-            "192.168.1.35":
-              NSExceptionAllowsInsecureHTTPLoads: true
-              NSIncludesSubdomains: true
         ITSAppUsesNonExemptEncryption: false
 
   # P0.6: the gapless measurement. A test target, not a screen — it decodes fixture files with

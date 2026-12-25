@@ -4,7 +4,11 @@ import SwiftUI
 struct CratarrApp: App {
     var body: some Scene {
         WindowGroup {
-            WebShell()
+            if let server = CratarrConfig.serverURL {
+                WebShell(server: server)
+            } else {
+                MissingAddressView()
+            }
         }
     }
 }
