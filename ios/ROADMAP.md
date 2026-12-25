@@ -132,7 +132,7 @@ Everything after this phase is guesswork until these numbers exist. **No audio c
 | P0.6 | **Measure gapless**: MP3 with LAME headers and FLAC, across a track boundary | P0.5 | Both | `ios/SPIKE.md` | a number per format: samples of silence at the join, three albums each |
 | P0.7 | **Measure background survival**: play, lock, 30 minutes | P0.5 | Owner | `ios/SPIKE.md` | still playing at +30 min, no gap in the log |
 | P0.8 | **Measure Now Playing**: title, artist, artwork, transport on the lock screen and Control Center | P0.5 | Owner | `ios/SPIKE.md` | a screenshot with correct metadata |
-| P0.9 | **Measure LAN http**: page over `http://192.168.1.35:8082`, ATS exception, cookie shared with `URLSession` | P0.5 | Agent | `ios/SPIKE.md` | page loads, signs in, and a `URLSession` request is authenticated |
+| P0.9 | **Measure LAN http**: page over `http://cratarr.home:8082` (an example host — no real address in this repo), ATS exception, cookie shared with `URLSession` | P0.5 | Agent | `ios/SPIKE.md` | page loads, signs in, and a `URLSession` request is authenticated |
 | P0.10 | **Measure the car**: what the Bluetooth adapter displays, and its AVRCP version | P0.5 | Owner | `ios/SPIKE.md` | one line: adapter model, what its screen shows |
 
 **Gate P0**
