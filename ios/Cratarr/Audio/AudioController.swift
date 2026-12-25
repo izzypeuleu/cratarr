@@ -81,6 +81,10 @@ public final class GaplessAudioOutput: AudioOutput {
         lengths[0] = (frames, rate)
         return Double(frames) / rate * 1000
     }
+
+    /// Read-only accessor for the wiring layer (S1): the played milliseconds of the current item,
+    /// from the player's own clock. nil when nothing is playing. The model's 1 Hz tick reads this.
+    public var currentPositionMs: Double? { player.currentPositionMs }
 }
 
 /// P3.4 — the wiring. One message in: applied with `PlayerOps`, acted on with fetcher and output,

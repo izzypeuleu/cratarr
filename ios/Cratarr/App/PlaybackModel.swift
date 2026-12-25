@@ -1,0 +1,225 @@
+// S1 — the app-level playback owner: the one object that turns the tested audio pieces into an
+// app that plays. `AudioController` held the design (`handle` is async, the caller decides the
+// task); this file IS that caller, plus everything a controller must not know about:
+//
+//   - the real pieces: `GaplessAudioOutput` (over `GaplessQueuePlayer`), `TrackFetcher`, the
+//     server base from `Prefs`/`CratarrConfig`, the Store root from `Store`;
+//   - the audio session, activated once before the first play attempt. Without it the app is
+//     silent even when everything else is right. It sits behind `AudioSessioning` so no test
+//     ever touches the real `AVAudioSession`;
+//   - the reporter's sink, which sends each report to the page through the same
+//     `window.__cratarrDeliver` call the `hello` reply uses;
+//   - the 1 Hz tick that advances `positionMs` from the audio clock — never from wall time.
+//
+// The instance is a `static let`: created once per launch, surviving the view being recreated
+// (SwiftUI re-inits `CratarrApp` freely; a static does not care).
+
+import AVFoundation
+import Foundation
+import WebKit
+
+/// The audio session, as the model sees it. The real implementation owns the session outright —
+/// `.playback` WITHOUT `.mixWithOthers`, so the app is the one thing making sound — and activates
+/// it once, before the first play attempt.
+protocol AudioSessioning: AnyObject {
+    func activatePlayback()
+}
+
+/// The real session. Activation failure is logged, not thrown: a session the system refuses is a
+/// QA problem on the device, and throwing here would leave playback wired but never attempted.
+final class DeviceAudioSession: AudioSessioning {
+    func activatePlayback() {
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.playback, mode: .default)
+            try session.setActive(true)
+        } catch {
+            NSLog("[Cratarr audio] audio session activation failed: %@", String(describing: error))
+        }
+    }
+}
+
+/// A weak box so the reporter's sink can reach the model that does not exist yet when the sink is
+/// written (`wire` builds the reporter first, the model second).
+private final class WeakBox<T: AnyObject> {
+    weak var value: T?
+}
+
+// `@unchecked Sendable` on purpose, and honest about the cost: the model's own mutable state
+// (`sessionActivated`, `clock`, `page`) is only ever touched from the main thread — the bridge's
+// task hops to it — and everything shared (`AudioController`, `PlayerReporter`) is confined by
+// the model's own single-entry points. Without the annotation the compiler cannot prove the
+// non-Sendable `AudioController` stays put across the bridge hop, and it cannot be made Sendable
+// from here.
+final class PlaybackModel: ObservableObject, @unchecked Sendable {
+
+    /// The player state owner. Every page `player` message goes through its `handle`.
+    let controller: AudioController
+    /// The reporter, exposed so the shell can say when the page comes and goes.
+    let reporter: PlayerReporter
+
+    private let session: AudioSessioning
+    /// The played milliseconds of the current item, off the audio clock. Injected: the real
+    /// wiring reads `GaplessAudioOutput.currentPositionMs`, a test answers whatever it wants.
+    private let playedMs: () -> Double?
+    /// The current item's duration, same split: real wiring from the output, test fixed.
+    private let durationMs: () -> Double?
+    /// Activated exactly once, before the first play attempt; never re-activated per message.
+    private var sessionActivated = false
+    /// The real 1 Hz clock. Optional so tests call `tick()` by hand, no timer at all.
+    private var clock: Timer?
+
+    /// The page's web view, as the shell installed it. nil (or no page yet) means a report is
+    /// dropped on the floor — there is nobody to read it; the page asks for the truth again on
+    /// return and the visibility sync answers then.
+    private weak var page: WKWebView?
+
+    init(controller: AudioController,
+         reporter: PlayerReporter,
+         session: AudioSessioning,
+         playedMs: @escaping () -> Double?,
+         durationMs: @escaping () -> Double?) {
+        self.controller = controller
+        self.reporter = reporter
+        self.session = session
+        self.playedMs = playedMs
+        self.durationMs = durationMs
+    }
+
+    // MARK: - the real wiring
+
+    /// Builds the whole chain the way the app runs it. `session` is injected so tests never
+    /// touch `AVAudioSession`; `sink`, `now`, `playedMs` and `durationMs` are injected likewise.
+    /// The output is the model's own, and the clock closures read it — one owner, no second path.
+    static func wire(serverBase: URL,
+                     storeRoot: URL,
+                     session: AudioSessioning,
+                     sink: @escaping (String) -> Void,
+                     now: @escaping () -> TimeInterval) -> PlaybackModel {
+        let output = GaplessAudioOutput()
+        let box = WeakBox<PlaybackModel>()
+        // Two sinks, one report. The model's `deliverToPage` is the real delivery — the same
+        // `__cratarrDeliver` call the `hello` reply uses, through `CratarrBridge`'s literal
+        // escaping. The `sink` argument is a tap: the app passes a no-op, a test records the
+        // reports here to assert the shape the page would receive. Reports produced before the
+        // shell has attached a page find `page == nil` and are dropped, not crashed on.
+        let reporter = PlayerReporter(now: now, sink: { json in
+            sink(json)
+            box.value?.deliverToPage(json)
+        })
+        let controller = AudioController(
+            output: output,
+            fetcher: TrackFetcher(),
+            serverBase: serverBase,
+            storeRoot: storeRoot,
+            reporter: reporter)
+        let model = PlaybackModel(
+            controller: controller,
+            reporter: reporter,
+            session: session,
+            playedMs: { [weak output] in output?.currentPositionMs },
+            durationMs: { [weak output] in output?.currentDurationMs() })
+        box.value = model
+        return model
+    }
+
+    /// The app's one instance. Built once per launch from the addresses the shell already uses —
+    /// the resolver decides (`Prefs` stored wins, the build setting falls back), and a launch
+    /// with no address at all still gets a model: it plays nothing, but a later resolution needs
+    /// no rewiring. `Bundle.main.bundleURL` is only ever the "no server configured" placeholder.
+    static let shared: PlaybackModel = {
+        let resolution = AppAddress.resolve(
+            stored: Prefs.preferredAddress(),
+            buildSetting: CratarrConfig.serverURL?.absoluteString)
+        let base: URL
+        switch resolution {
+        case .use(let address):
+            base = ServerAddress.url(address) ?? CratarrConfig.serverURL ?? Bundle.main.bundleURL
+        case .askUser:
+            base = CratarrConfig.serverURL ?? Bundle.main.bundleURL
+        }
+        let root = (try? Store.rootURL()) ?? FileManager.default.temporaryDirectory
+        return wire(serverBase: base, storeRoot: root, session: DeviceAudioSession(),
+                    sink: { _ in }, now: { Date().timeIntervalSince1970 })
+    }()
+
+    // MARK: - the page's side
+
+    /// One message from the bridge. Only `player` messages reach the audio; anything else keeps
+    /// the behaviour it already had (the bridge drops or answers it itself). The session is
+    /// activated once, here, before the first play attempt — not per message, not per view.
+    func handlePageMessage(_ message: [String: Any]) async {
+        guard (message["type"] as? String) == "player" else { return }
+        if !sessionActivated {
+            sessionActivated = true
+            session.activatePlayback()
+        }
+        await controller.handle(message)
+    }
+
+    /// The raw bridge body: parsed here, on the model's actor, so no parsed dictionary crosses
+    /// an isolation boundary. Unparseable or non-player bodies are dropped, as before S1.
+    func handlePageJSON(_ json: String) async {
+        guard let data = json.data(using: .utf8),
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+        await handlePageMessage(object)
+    }
+
+    /// The shell's view appeared (the page loaded). Reporting switches on, and the page gets the
+    /// current truth immediately — the reporter's visibility sync, not a tick a second later.
+    func pageDidAppear(in webView: WKWebView) {
+        page = webView
+        reporter.isVisible = true
+    }
+
+    /// The page went away. Reporting stops; the model keeps playing.
+    func pageDidDisappear() {
+        page = nil
+        reporter.isVisible = false
+    }
+
+    /// A report goes to the page through the same deliver call the `hello` reply uses. The web
+    /// view and the bridge are main-actor territory, so the script is built and run there,
+    /// wherever the audio's task happens to be.
+    private func deliverToPage(_ json: String) {
+        guard let webView = page else { return }
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                webView.evaluateJavaScript(
+                    "window.__cratarrDeliver(\(CratarrBridge.jsStringLiteral(fromJSON: json)));")
+            }
+        }
+    }
+
+    // MARK: - the tick: position from the audio clock, never from wall time
+
+    /// The state a tick reports: the position replaced by what the audio clock says the current
+    /// item has played — ONLY when playing. A paused state keeps its position (a held file has
+    /// not advanced), and an empty queue has no clock to ask. Pure, so tests assert it directly.
+    static func tickState(_ state: PlayerState, playedMs: Double?) -> PlayerState {
+        var reported = state
+        if !reported.paused, reported.index >= 0, let playedMs {
+            reported.positionMs = playedMs
+        }
+        return reported
+    }
+
+    /// One tick of the 1 Hz clock. The timer calls this; a test calls it by hand.
+    func tick() {
+        reporter.tick(state: Self.tickState(controller.state, playedMs: playedMs()),
+                      durationMs: durationMs())
+    }
+
+    /// Starts the real 1 Hz timer on the main run loop. Idempotent: the shell may call it on
+    /// every view creation and the clock exists once per launch. The timer fires on the run loop
+    /// it is added to — the main one — so `tick` runs on the main thread, like every touch of the
+    /// model's own state.
+    func startClock() {
+        guard clock == nil else { return }
+        let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+            self?.tick()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        clock = timer
+    }
+}

@@ -10,6 +10,10 @@ struct WebShell: UIViewRepresentable {
     /// repository carries no machine's address.
     let server: URL
 
+    /// The app's playback owner (S1). nil keeps the old shell shape — a page that talks to no audio.
+    /// The model outlives this view; it is created once per launch and only *attached* here.
+    var playback: PlaybackModel? = nil
+
     /// The page asks `navigator.userAgent.includes('CratarrApp/')` —
     /// web/src/lib/settings/SpotifyPart.svelte and web/src/lib/settings/ListeningPart.svelte
     /// (`web/src/lib/app.svelte.ts` only checks `window.CratarrApp`). Android appends
@@ -31,17 +35,31 @@ struct WebShell: UIViewRepresentable {
         // controller holds its message handlers *weakly*, so the bridge must outlive the web view —
         // it lives on the coordinator, which is the representable's own strong reference holder.
         let bridge = CratarrBridge(server: server)
+        // S1: the page's player messages go to the model's audio. Weak on purpose — the model
+        // outlives this web view, not the other way round.
+        bridge.playerRouter = { [weak playback] body in
+            await playback?.handlePageJSON(body)
+        }
         configuration.userContentController.addUserScript(CratarrBridge.userScript(server: server))
         configuration.userContentController.add(bridge, name: CratarrBridge.handlerName)
         context.coordinator.bridge = bridge
+        context.coordinator.playback = playback
 
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = context.coordinator
+        playback?.pageDidAppear(in: view)
+        playback?.startClock()
         view.load(URLRequest(url: server))
         return view
     }
 
     func updateUIView(_ view: WKWebView, context: Context) {}
+
+    /// The view is gone (the shell was replaced or the scene closed): reporting stops, and the
+    /// page reference is dropped so no report is delivered into a dead web view.
+    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
+        coordinator.playback?.pageDidDisappear()
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -51,6 +69,10 @@ struct WebShell: UIViewRepresentable {
         /// The bridge lives here, not in a `makeUIView` local: `WKUserContentController` keeps its
         /// registered message handlers weakly, and a local variable is the classic no-op bug.
         var bridge: CratarrBridge?
+
+        /// The playback owner, held weakly: it is the app's (`PlaybackModel.shared`), created once
+        /// per launch — the coordinator only needs it while the view exists.
+        weak var playback: PlaybackModel?
 
         /// What the *page* sees as the user agent, read back out of the web view.
         ///
