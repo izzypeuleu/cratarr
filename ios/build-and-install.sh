@@ -12,6 +12,9 @@
 # Usage: ios/build-and-install.sh
 set -eu
 
+# The address is configuration, never a literal in the tree: name it on the command line.
+: "${CRATARR_SERVER_URL:?set CRATARR_SERVER_URL=http://your-server:8082 (the address of your own Cratarr)}"
+
 # git and /usr/bin/git are xcrun shims; the toolchain must be named per command rather than set globally, or git breaks.
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 cd "$(dirname "$0")"
@@ -35,7 +38,7 @@ echo "== building for the device =="
 # -allowProvisioningUpdates lets Xcode mint and refresh the free profile from the signed-in Apple ID.
 xcodebuild -project Cratarr.xcodeproj -scheme Cratarr \
 	-destination "id=$device" -configuration Debug \
-	-allowProvisioningUpdates build 2>&1 |
+	-allowProvisioningUpdates "CRATARR_SERVER_URL=$CRATARR_SERVER_URL" build 2>&1 |
 	grep -E "error:|warning:|BUILD (SUCCEEDED|FAILED)" | head -20
 
 app=$(find "$HOME/Library/Developer/Xcode/DerivedData" -path '*Debug-iphoneos/Cratarr.app' -newermt '-10 minutes' 2>/dev/null | head -1)
