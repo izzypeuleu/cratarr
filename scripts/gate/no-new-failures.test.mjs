@@ -1,0 +1,93 @@
+// Tests for the judge that decides whether a page-suite failure is new.
+//
+// The reviewer's point on the first round was fair: the parser's edge cases were found by hand, in a scratch directory,
+// against a real suite, and then thrown away. A check that decides whether the gate is green has to carry its own
+// proof, or the next edit to it is trusted on faith.
+//
+// Run: node --test scripts/gate/no-new-failures.test.mjs
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { test } from 'node:test';
+
+const judge = fileURLToPath(new URL('./no-new-failures.mjs', import.meta.url));
+
+/** Run the judge over a log and a list; return its status and streams. */
+function judgeLog(log, known = '') {
+	const dir = mkdtempSync(join(tmpdir(), 'no-new-failures-'));
+	const logPath = join(dir, 'suite.tap');
+	const listPath = join(dir, 'known.txt');
+	writeFileSync(logPath, log);
+	writeFileSync(listPath, known);
+	try {
+		const out = execFileSync(process.execPath, [judge, logPath, listPath], { encoding: 'utf8', stdio: 'pipe' });
+		return { status: 0, out, err: '' };
+	} catch (error) {
+		return { status: error.status, out: error.stdout ?? '', err: error.stderr ?? '' };
+	}
+}
+
+const failing = (name, file) => `# Subtest: ${file}
+    # Subtest: ${name}
+    not ok 1 - ${name}
+      ---
+      location: '/repo/web/${file}:10:3'
+      ...
+not ok 1 - ${file}
+`;
+
+const known = 'tests/x.test.ts :: a test that fails\n';
+
+test('a listed failure, and nothing else, passes', () => {
+	const { status, out } = judgeLog(`TAP version 13\n${failing('a test that fails', 'tests/x.test.ts')}`, known);
+	assert.equal(status, 0);
+	assert.match(out, /1 failure\(s\), 1 known/);
+});
+
+test('an unlisted failure fails and is named', () => {
+	const { status, err } = judgeLog(`TAP version 13\n${failing('a new break', 'tests/x.test.ts')}`, known);
+	assert.equal(status, 1);
+	assert.match(err, /a new break/);
+	assert.match(err, /not on the list/);
+});
+
+test('a listed failure that now passes fails, so the list can only shrink', () => {
+	const { status, err } = judgeLog('TAP version 13\nok 1 - tests/x.test.ts\n', known);
+	assert.equal(status, 1);
+	assert.match(err, /did not fail this time/);
+});
+
+test('a log with no TAP header is a suite that never ran, and never a pass', () => {
+	const { status, err } = judgeLog('ELIFECYCLE  Test failed. See above.\n', known);
+	assert.equal(status, 1);
+	assert.match(err, /no TAP header/);
+});
+
+test('a file that fails to load counts, even though it has no child failures', () => {
+	const log = `TAP version 13
+not ok 1 - tests/broken.test.ts
+  ---
+  error: 'SyntaxError: Unexpected token'
+  ...
+`;
+	const { status, err } = judgeLog(log, '');
+	assert.equal(status, 1);
+	assert.match(err, /tests\/broken\.test\.ts :: the file did not load/);
+});
+
+test("a file's own line is not counted twice beside its children", () => {
+	const { status, out } = judgeLog(`TAP version 13\n${failing('a test that fails', 'tests/x.test.ts')}`, known);
+	assert.equal(status, 0);
+	assert.match(out, /1 failure\(s\)/, 'the rollup line must not add a second failure');
+});
+
+test('entries are per platform, so an entry from another one neither passes nor fails here', () => {
+	const log = `TAP version 13\n${failing('a test that fails', 'tests/x.test.ts')}\n`;
+	const other = '    [linux] tests/x.test.ts :: a test that fails\n';
+	const { status, err } = judgeLog(log, other);
+	assert.equal(status, 1, 'an entry tagged for another platform must not suppress this failure');
+	assert.match(err, /not on the list/);
+});

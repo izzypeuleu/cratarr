@@ -14,7 +14,7 @@
 //   The log is `node --test --test-reporter=tap ...` output. Default list: web/tests/known-failures.txt.
 import { readFileSync } from 'node:fs';
 
-const [logPath, listPath = 'web/tests/known-failures.txt'] = process.argv.slice(2);
+const [logPath, listPath = 'web/tests/known-failures.txt', expectedSuites] = process.argv.slice(2);
 
 if (!logPath) {
 	console.error('no-new-failures: give the TAP log as the first argument');
@@ -41,8 +41,29 @@ try {
 	console.error(`no-new-failures: ${listPath} is missing; an empty list means no failure is known, which is the default`);
 }
 
+// A log with no TAP in it means the suite did not run: a crashed process, a missing dependency, a typo in the script.
+// Judging that as "no failures" turned a broken run into a green gate -- the one lie this check must never tell.
+if (!/^TAP version \d+/m.test(log)) {
+	console.error('no-new-failures: the log carries no TAP header -- the suite did not run, so there are no results to judge');
+	process.exit(1);
+}
+
+// The page step runs two suites. A run that dies between them leaves a log that looks like a clean pass to everything
+// below, so the expected count is stated rather than assumed: half a suite is not a green gate.
+const suites = (log.match(/^TAP version \d+/gm) ?? []).length;
+if (expectedSuites && suites < Number(expectedSuites)) {
+	console.error(
+		`no-new-failures: only ${suites} of ${expectedSuites} suites produced results -- the run did not finish, so its silence means nothing`,
+	);
+	process.exit(1);
+}
+
 /** key -> how many times it failed, so a flaky repeat is visible rather than merged away. */
 const failures = new Map();
+/** Files that reported a failure at file level: a load or syntax error, which has no children of its own. */
+const fileLevel = new Set();
+/** Files that did report child failures, so their file-level rollup is not counted a second time. */
+const withChildren = new Set();
 let seen = 0;
 
 const lines = log.split('\n');
@@ -51,8 +72,12 @@ for (let i = 0; i < lines.length; i += 1) {
 	if (!failure) continue;
 
 	const name = failure[1].trim();
-	// A file's own rollup line carries the file's name; the real names are nested inside it.
-	if (/\.test\.ts$/.test(name)) continue;
+	// A file's own line is either the rollup of failures counted below, or -- when it has no children at all -- the
+	// only evidence that the file never loaded. Skipping it made a broken import invisible: the suite looked clean.
+	if (/\.test\.ts$/.test(name)) {
+		fileLevel.add(name);
+		continue;
+	}
 
 	// The file is named only in the diagnostic block that follows the failure, as
 	// `location: '/abs/path/web/tests/isolated/x.test.ts:28:3'`. It has to be read from there because
@@ -63,13 +88,22 @@ for (let i = 0; i < lines.length; i += 1) {
 	for (let j = i + 1; j < Math.min(i + 40, lines.length); j += 1) {
 		const location = /location:\s*'(.+?)'/.exec(lines[j]);
 		if (!location) continue;
-		const inside = /\/web\/(tests\/[^:]+\.test\.ts)/.exec(location[1]);
+		const inside = /\/web\/(tests\/[^:]+\.test\.ts)/.exec(location[1].replace(/\\/g, '/'));
 		if (inside) file = inside[1];
 		break;
 	}
 
 	const key = file ? `${file} :: ${name}` : name;
 	failures.set(key, (failures.get(key) ?? 0) + 1);
+	if (file) withChildren.add(file);
+	seen += 1;
+}
+
+// A file that failed to load reports only its own line, without children. Those are failures and they count; a file
+// whose line merely rolls up failures already counted does not, or every failing file would count twice.
+for (const file of fileLevel) {
+	if (withChildren.has(file)) continue;
+	failures.set(`${file} :: the file did not load`, 1);
 	seen += 1;
 }
 
@@ -101,7 +135,7 @@ const fixedFailures = [...knownNames.keys()]
 	.map((name) => knownNames.get(name));
 
 if (newFailures.length === 0 && fixedFailures.length === 0) {
-	const listed = known.size ? `, ${known.size} known` : '';
+	const listed = here.length ? `, ${here.length} known` : '';
 	console.log(`no-new-failures: ${seen} failure(s)${listed} -- all of them expected`);
 	process.exit(0);
 }
