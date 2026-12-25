@@ -107,9 +107,9 @@ for (const file of fileLevel) {
 	seen += 1;
 }
 
-// Compare by the test's own name, so a list entry may name the file or not: the file is documentation, the name is the
-// identity. Both directions must use the same rule, or a list of `file :: name` entries looks "fixed" the moment the
-// log carries bare names -- which is exactly how this failed on the real suite.
+// Compare by the test's own name ONLY when one side has nothing better. Where both sides name a file, the file is part
+// of the identity: two files may hold a test of the same name, and matching on the name alone lets a failure in one be
+// silenced by a baseline entry for the other. The reviewer raised this twice; the first fix ignored it.
 //
 // An entry may also carry the platform it was seen on -- `[darwin] tests/... :: name` -- and is ignored anywhere else.
 // That is not a convenience: the three golden-frame failures reproduce on macOS arm64 and pass on Linux amd64 (the
@@ -124,15 +124,20 @@ const elsewhere = everyEntry.filter((entry) => {
 });
 const here = everyEntry.filter((entry) => !elsewhere.includes(entry)).map((entry) => entry.replace(/^\[\w+\]\s*/, ''));
 
-const failedNames = new Map([...failures].map(([key, count]) => [bare(key), { key, count }]));
-const knownNames = new Map(here.map((entry) => [bare(entry), entry]));
+/** Entries that name a file, keyed by the whole entry: these match only that file's test. */
+const knownExact = new Map(here.filter((entry) => entry.includes(' :: ')).map((entry) => [entry, entry]));
+/** Entries that name no file, keyed by the test's name alone: these are the only ones allowed to match any file. */
+const knownBare = new Map(here.filter((entry) => !entry.includes(' :: ')).map((entry) => [bare(entry), entry]));
 
-const newFailures = [...failedNames.keys()]
-	.filter((name) => !knownNames.has(name))
-	.map((name) => failedNames.get(name));
-const fixedFailures = [...knownNames.keys()]
-	.filter((name) => !failedNames.has(name))
-	.map((name) => knownNames.get(name));
+const failedKeys = [...failures.keys()];
+const matches = (key) => knownExact.has(key) || knownBare.has(bare(key));
+
+const newFailures = failedKeys
+	.filter((key) => !matches(key))
+	.map((key) => ({ key, count: failures.get(key) }));
+const fixedFailures = [...knownExact.keys(), ...knownBare.keys()].filter(
+	(entry) => !failedKeys.some((key) => key === entry || (knownBare.has(bare(entry)) && bare(key) === bare(entry))),
+);
 
 if (newFailures.length === 0 && fixedFailures.length === 0) {
 	const listed = here.length ? `, ${here.length} known` : '';

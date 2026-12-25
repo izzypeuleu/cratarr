@@ -84,6 +84,20 @@ test("a file's own line is not counted twice beside its children", () => {
 	assert.match(out, /1 failure\(s\)/, 'the rollup line must not add a second failure');
 });
 
+test('a baseline entry for one file does not silence the same test name in another', () => {
+	const log = `TAP version 13\n${failing('shares a name', 'tests/other.test.ts')}\n`;
+	const listedElsewhere = 'tests/x.test.ts :: shares a name\n';
+	const { status, err } = judgeLog(log, listedElsewhere);
+	assert.equal(status, 1, 'the file is part of the identity when both sides name one');
+	assert.match(err, /tests\/other\.test\.ts :: shares a name/);
+});
+
+test('a baseline entry with no file still matches that name in any file', () => {
+	const log = `TAP version 13\n${failing('shares a name', 'tests/other.test.ts')}\n`;
+	const { status } = judgeLog(log, 'shares a name\n');
+	assert.equal(status, 0, 'an entry that names no file is the only one allowed to match across files');
+});
+
 test('entries are per platform, so an entry from another one neither passes nor fails here', () => {
 	const log = `TAP version 13\n${failing('a test that fails', 'tests/x.test.ts')}\n`;
 	const other = '    [linux] tests/x.test.ts :: a test that fails\n';
