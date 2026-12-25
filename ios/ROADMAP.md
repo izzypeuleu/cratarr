@@ -7,9 +7,9 @@ next* and *when a phase is done*. It carries no calendar, no status, and no seco
 The spec for what an app must do is the repo's own: `docs/reference/spec/apps.md`, `docs/decisions/0055-android-auto.md`
 (the car's tabs) and `docs/decisions/0031-android-app-and-play-on.md`.
 
-**Branch dependency, stated so no one hunts a phantom:** P1.1 and the files it names — `protocol/app.json`,
-`protocol/README.md`, `web/tests/app-protocol.test.ts` — are built on branch `ios/protocol-spec` and do not exist on
-`main` until that merges. This roadmap is written to be read after it. Land `ios/protocol-spec` first.
+**All of P1's contract files are on `main`.** `protocol/app.json`, `protocol/README.md` and
+`web/tests/app-protocol.test.ts` landed with PR #19 (`6a735a72`), along with the top-level `ops` section, so no branch
+has to be landed before this roadmap can be read or worked.
 
 **Target, in the owner's words:** *"full cratarr functionality in an iphone app and it looks like cratarr 1:1."*
 
@@ -78,12 +78,12 @@ when a parked phase is skipped. A partial task is partial. A phase whose gate wa
 | the 3 pre-existing failures | `tests/isolated/golden-frames.test.ts` — `points.flame.1.x` drift | `standard`, `standard-metered`, `example:fire`; the other nine goldens pass |
 | wrong Node, for the record | Node 22 → ~30 fail + ~50 cancel; Node 26 → harness throws | `web/tests/harness/pageGlobals.ts` needs the pinned 24 (`.node-version`) |
 | the page↔app contract | 46 message types, 60 direction×type kinds (36 page→app, 24 app→page) | `protocol/app.json`; the drift gate is `web/tests/app-protocol.test.ts`, 7 tests, both directions |
-| the contract's known gaps | `address`, `open`, `settings`, `tape` carry a `needs-review` reason; 10 `op` values live in a separate `ops` object | `protocol/README.md` |
+| the contract's known gaps | `address`, `open`, `settings`, `tape` carry a `needs-review` reason | `protocol/app.json`, its own top-level `needs-review` key — not `README.md`, which covers the D1–D5 decisions |
 | `android/` for comparison | 130 Kotlin files, 25,622 lines, of which 3,453 are generated UniFFI bindings | the port target is the other 22,169 |
-| `CI gate` on `main` | **red before any of our work** | run 51767313444 (the PR #18 merge): `cratarr-domain::artist_ids no_crate_names_an_artist_as_a_number` fails after 3 tries (835/836 pass), and the complexity ratchet names four worsened entries — `localPlayer.svelte.ts` `appendSlice` 20 (listed 17), `appendTrack` 139 (listed 118), `=>` 24 (listed 23), `prefs.svelte.ts` `parse` 304 (listed 302). A branch whose gate fails on exactly these is not the cause; compare the failure lines, not the colour |
+| `CI gate` on `main` | **green as of `aa396df5`**, and a red step now means a *new* failure | PR #21 pinned Node 24 and listed the three macOS-arm64 golden-frame failures in `web/tests/known-failures.txt` (CI on Linux passes them); PR #22 fixed `Standing::artist`, which was our own PR #7 regression and not upstream's, left `server/tests/known-failures.txt` empty and set the complexity floor from the tools' own scores. `scripts/gate/no-new-failures.mjs` and `no-new-rust-failures.mjs` fail on anything not listed, and on a listed failure that stops failing |
 
-The gate for iOS work compares against this baseline, not against "green": the 3 goldens are red on `main` and are
-not ours.
+The gate for iOS work compares against `main`, which is green: a red step is red because of the change under test, not
+because of a baseline nobody has fixed.
 
 ---
 
@@ -122,9 +122,7 @@ The contract is the product's definition of done; it must be machine-checkable b
 
 | ID | Work | Depends on | Actor | Touch | Done when |
 |---|---|---|---|---|---|
-| P1.1 | The page's drift gate (page sends ⊆ spec) | — | Agent | `web/tests/app-protocol.test.ts` | the gate is green on the tree, and red under a probe type |
-| P1.2 | Move the 10 `op` values out of `types` into an `ops` section | P1.1 | Agent | `protocol/app.json` | `types` holds only message kinds; the gate stays green |
-| P1.3 | One request and one reply fixture per live kind | P1.2 | Agent | `protocol/fixtures/` | every live kind has both; each parses as JSON |
+| P1.3 | One request and one reply fixture per live kind | — (the contract is on `main`) | Agent | `protocol/fixtures/` | every live kind has both; each parses as JSON |
 | P1.4 | Kotlin conformance against the same fixtures | P1.3 | Agent | `android/app/src/test` | `./gradlew testDebugUnitTest` green, fixtures decoded |
 | P1.5 | Swift conformance against the same fixtures | P1.3, P0.4 | Agent | `ios/CratarrTests/` | `xcodebuild test` green on the same files |
 
@@ -142,7 +140,7 @@ The contract is the product's definition of done; it must be machine-checkable b
 ```
 cd web && PATH=/opt/homebrew/opt/node@24/bin:$PATH node --test tests/app-protocol.test.ts
 cd android && ./gradlew --console=plain testDebugUnitTest
-cd ios && xcodebuild test -scheme Cratarr -destination 'platform=iOS Simulator,name=iPhone 17'
+cd ios && xcodebuild test -scheme Cratarr -destination 'platform=iOS Simulator,name=iPhone 17' -derivedDataPath build/<lane>
 ```
 
 A single fixture edited by hand must break both the Kotlin and the Swift test. Prove that once, record it in the PR.
