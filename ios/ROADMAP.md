@@ -234,9 +234,15 @@ grep -n "seeks:" ios/QA.md        # the 25/25 measurement, signed by the Owner
 | P5.5 | `export-save` via `UIDocumentPickerViewController` | P5.1 | Agent | `ios/Cratarr/Store/` | an export lands in Files |
 | P5.6 | Refuse rather than fill the phone | P5.2 | Agent | `ios/Cratarr/Store/` | a full disk is reported, not crashed |
 
+*Status (2026-12-25):* **P5.1 is merged** in #33 (`4f42bc84`): `ios/Cratarr/Store/Store.swift`
+(Application Support root, `isExcludedFromBackupKey` read back after setting with cache cleared,
+pure `tracks/<source>/<id>` path builder refusing separators, `.`/`..`, empty segments and `\0`)
+and 5 tests in `ios/CratarrTests/StoreTests.swift` (using a throwaway base directory via
+`rootURL(base:)`). P5.2–P5.6 remain open.
+
 **Lanes.** The store splits by file, which makes this the most parallel phase in the roadmap.
 
-- **Wave 1 — Lane A: P5.1** (`Store/Container.swift`). Everything else needs the layout to exist.
+- **Wave 1 — Lane A: P5.1** (`Store/Store.swift`). Everything else needs the layout to exist.
 - **Wave 2, three lanes with disjoint files — B: P5.2** (`Store/Downloads.swift`); **C: P5.4**
   (`Store/DeviceIndex.swift`); **D: P5.5** (`Store/ExportSave.swift`).
 - **Wave 3, two lanes — E: P5.3** (the bridge messages, needs P5.2's behaviour) alongside **F: P5.6** (the space
