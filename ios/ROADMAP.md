@@ -27,6 +27,44 @@ message it waits for must arrive, every feature that depends on the device must 
 - IDs are stable. Every dependency must resolve to an ID in this file.
 - **A phase opens only when the previous phase's gate command was actually run.** Not when its tasks "look done".
 
+## How a phase runs: waves, not a swarm
+
+A phase is one **wave**: up to four lanes, one review, one merge, then the next phase opens on a clean base. This is
+not a standing team — a swarm needs a fleet, a hosted scheduler and depth-2 spawning, none of which exist here.
+
+The evidence behind the shape, so nobody re-litigates it: the cost-performance leaders on SWE-bench Lite are
+pipelines, not conversations (Agentless, 32.0% at $0.70/issue; MASAI, 28.33% with five *modular* subagents and no peer
+chat). Simulated companies pay 20× the tokens for ~4 points (RTADev: 37.23% single vs 41.02% ChatDev). MAST
+(NeurIPS'25) found inter-agent misalignment the largest multi-agent-specific failure bucket. What fan-out buys is
+wall clock and breadth-first reading. What it never buys is listed below as the parent's own work.
+
+| role | who | writes | may touch |
+|---|---|---|---|
+| **Surveyor** ×1–2 | read-only children (`free`) | no | anything, read-only; returns `file:line` and exact error strings |
+| **Builder** ×1–3 | `glm` children | yes | only the files in its manifest, plus a written don't-touch list |
+| **Fixer** | one `glm` child per review round | yes | only the files the blockers name |
+| **Verifier, Integrator** | the parent | no | re-runs every gate; the one serial integration build |
+| **Reviewer** | agy | no | the PR; never merges |
+
+Rails, each mechanical rather than advisory:
+
+1. **≥3 genuinely file-disjoint lanes, or one lane.** If a phase cannot be split that way, fan-out buys nothing
+   measured: run one builder and spend the slots on a surveyor and a second candidate patch (parallel generation with
+   serial selection is the one place extra lanes are measured to help).
+2. **Tests are read-only to children.** A lane whose diff touches `web/tests`, `android/app/src/test`,
+   `protocol/fixtures` or `.github/workflows` is rejected on sight — with one exception, below. The measurement is
+   blunt: with write access to tests, agents pass *impossible* tasks by editing them (GPT-5 54–76%, Claude-family
+   >79% via test-file edits); read-only access drops cheating to 1–11% with legitimate performance intact.
+3. **The test-authored exception.** Where the test *is* the deliverable (P1.4, P1.5, P3.6, P6.3), the lane may create
+   test files. The rule becomes **append-only**: the parent rejects any diff that changes or removes an assertion in a
+   file the lane did not author.
+4. **Nothing waits on another lane.** If B needs A's output, that is one lane, second. A blocked lane is a deadlock.
+5. **A child returns a patch, a command and an exit code** — never the word "verified". The parent re-runs it.
+6. **One PR open at a time.** The merge gate requires every open PR to carry an approval at its current head, so two
+   open PRs must both be reviewed before either lands, and a push to one invalidates the other's marker.
+7. **Give every lane its own DerivedData** (`-derivedDataPath build/<lane>`). Xcode serialises on a shared one exactly
+   as cargo serialises on a shared target dir.
+
 ## Report progress by verified tasks
 
 Count only tasks whose `Done when` you ran. Report `completed / total`, and separately `completed / applicable`
@@ -84,11 +122,20 @@ The contract is the product's definition of done; it must be machine-checkable b
 
 | ID | Work | Depends on | Actor | Touch | Done when |
 |---|---|---|---|---|---|
-| P1.1 | The page's drift gate (page sends ⊆ spec) | — | Agent | `web/tests/app-protocol.test.ts` | **done** — green, and red under a probe type |
+| P1.1 | The page's drift gate (page sends ⊆ spec) | — | Agent | `web/tests/app-protocol.test.ts` | the gate is green on the tree, and red under a probe type |
 | P1.2 | Move the 10 `op` values out of `types` into an `ops` section | P1.1 | Agent | `protocol/app.json` | `types` holds only message kinds; the gate stays green |
 | P1.3 | One request and one reply fixture per live kind | P1.2 | Agent | `protocol/fixtures/` | every live kind has both; each parses as JSON |
 | P1.4 | Kotlin conformance against the same fixtures | P1.3 | Agent | `android/app/src/test` | `./gradlew testDebugUnitTest` green, fixtures decoded |
 | P1.5 | Swift conformance against the same fixtures | P1.3, P0.4 | Agent | `ios/CratarrTests/` | `xcodebuild test` green on the same files |
+
+**Lanes.** One lane first, then two in parallel.
+
+- **Lane A, solo and first — P1.3.** `protocol/fixtures/`. No conformance test can be written before the fixtures
+  exist, so this cannot be one of three; it is the wave.
+- **Wave 2, two lanes with disjoint files — B: P1.4** in `android/app/src/test/java/app/cratarr/`; **C: P1.5** in
+  `ios/CratarrTests/`. Neither may touch `protocol/app.json` or the other's tree.
+- Both lanes are tests, so the read-only-tests rail applies as the **append-only** exception: create files, never
+  change or remove an existing assertion.
 
 **Gate P1**
 
@@ -111,6 +158,14 @@ A single fixture edited by hand must break both the Kotlin and the Swift test. P
 | P2.5 | Origin trust gate on the bridge | P2.2 | Agent | `ios/Cratarr/Bridge/` | a page from another origin gets no port |
 | P2.6 | Both addresses (public, local), switched as `Reach.kt` does | P2.1 | Agent | `ios/Cratarr/Prefs/` | both work; the preference survives relaunch |
 
+**Lanes.** The shell interlinks through one bridge object, so most of this is serial.
+
+- **Lane A — P2.1, P2.2** (`ios/project.yml`, `ios/Cratarr/Web/`).
+- **Surveyor beside it, read-only:** map each page→app kind in `protocol/app.json` to the Android call site that
+  answers it, so P2.4's brief is a list rather than an investigation.
+- **Wave 2, two lanes with disjoint files — B: P2.3** (`ios/Cratarr/Web/Cookies.swift`); **C: P2.4, P2.5**
+  (`ios/Cratarr/Bridge/`). P2.6 (`Prefs/`) joins whichever lands first: it is small and shares no file.
+
 **Gate P2:** on the owner's phone, the real Cratarr page runs signed in, `hello` is answered, and a `URLSession`
 byte-range fetch of a track authenticates. Recorded as the first signed row of `ios/QA.md`.
 
@@ -127,6 +182,14 @@ rest is unchanged.
 | P3.4 | `NotStarted` codes and holding on a failed item | P3.1 | Agent | `ios/Cratarr/Audio/` | a dead track is reported, not silently skipped |
 | P3.5 | Levelling gain from `/api/track/<source>/<id>/gain`, album vs track, never above full | P3.2 | Agent | `ios/Cratarr/Audio/` | A/B against the web player's loudness |
 | P3.6 | Seeks inside an MP3 do not pass the track over (the PR #15 lesson) | P3.1 | Agent | `ios/Cratarr/Audio/` | 25 seeks, 25 play |
+
+**Lanes.** The engine is one object, so its core is one lane; the edges are not.
+
+- **Wave 1 — Lane A: P3.1, P3.2, P3.3** (`ios/Cratarr/Audio/` core: queue, range fetch, reports). P0's verdict binds
+  this lane, and it is the largest single package in the roadmap.
+- **Wave 2, three lanes with disjoint files — B: P3.4** (`Audio/NotStarted.swift`); **C: P3.5**
+  (`Audio/Levelling.swift`); **D: P3.6** (`CratarrTests/SeekTests.swift`, under the append-only test exception).
+- Each lane gets its own `-derivedDataPath`; a shared one serialises every lane behind the first.
 
 **Gate P3**
 
@@ -157,6 +220,14 @@ grep -n "seeks:" ios/QA.md        # the 25/25 measurement, signed by the Owner
 | P5.5 | `export-save` via `UIDocumentPickerViewController` | P5.1 | Agent | `ios/Cratarr/Store/` | an export lands in Files |
 | P5.6 | Refuse rather than fill the phone | P5.2 | Agent | `ios/Cratarr/Store/` | a full disk is reported, not crashed |
 
+**Lanes.** The store splits by file, which makes this the most parallel phase in the roadmap.
+
+- **Wave 1 — Lane A: P5.1** (`Store/Container.swift`). Everything else needs the layout to exist.
+- **Wave 2, three lanes with disjoint files — B: P5.2** (`Store/Downloads.swift`); **C: P5.4**
+  (`Store/DeviceIndex.swift`); **D: P5.5** (`Store/ExportSave.swift`).
+- **Wave 3, two lanes — E: P5.3** (the bridge messages, needs P5.2's behaviour) alongside **F: P5.6** (the space
+  budget, also after P5.2). Both wait on P5.2, so neither may be pulled into wave 2.
+
 **Gate P5:** aeroplane mode, cold start — kept tracks play and the page browses offline. Signed in `ios/QA.md`.
 
 ## P6 — The rules crate in Swift
@@ -166,6 +237,12 @@ grep -n "seeks:" ios/QA.md        # the 25/25 measurement, signed by the Owner
 | P6.1 | `scripts/rules-ios.sh` mirrors `scripts/rules-android.sh` for `uniffi-bindgen --language swift` | P2.1 | Agent | `scripts/`, `ios/` | the bindings build for simulator and device |
 | P6.2 | Radio, repeat, autoplay, sleep and queue rules through the crate | P6.1 | Agent | `ios/Cratarr/Rules/` | Swift holds no musical decision; a grep for such logic finds none |
 | P6.3 | Parity: the same inputs through the Kotlin and Swift bindings agree | P6.2, P1.4 | Agent | both | identical decision output on the same fixtures |
+
+**Lanes.** Nearly serial, and that is the correct answer here.
+
+- **Lane A — P6.1** (`scripts/rules-ios.sh` and the generated bindings): nothing can start before the bindings build.
+- **Wave 2, two lanes with disjoint files — B: P6.2** (`ios/Cratarr/Rules/Rules.swift`) alongside **C: P6.3**
+  (`CratarrTests/RulesParityTests.swift`, append-only test exception).
 
 **Gate P6:** `xcodebuild test -only-testing:CratarrTests/RulesParityTests` green, and P6.3's parity fixture set
 recorded in the PR.
