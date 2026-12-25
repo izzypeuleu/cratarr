@@ -150,7 +150,9 @@ against the same 55 bundled fixtures (folder references in `ios/project.yml`, ke
 `location` (`ask`), and `player` (23 ops, `shuffle` excluded because nothing sends or handles it) — and
 `protocol/fixtures/README.md` records the one-fixture-per-live-`(kind, direction)` rule. Remaining minor
 follow-up: mirror the `ops` check in `web/tests/app-fixtures.test.ts` and fail instead of silently
-skipping missing `ops` entries in `ProtocolConformanceTests.swift`. **P1.4** remains open.
+skipping missing `ops` entries in `ProtocolConformanceTests.swift`. **P1.4 is merged** in #46
+(`01b520a2`): `android/app/src/test/java/app/cratarr/ProtocolConformanceTest.kt` mirrors the TypeScript
+and Swift conformance suites over the same 55 fixtures and passes the CI `gate` job.
 
 
 **Lanes.** One lane first, then two in parallel.
@@ -235,7 +237,15 @@ handling, `CancellationError`/`URLError(.cancelled)` flush), `ios/Cratarr/Audio/
 `silenceAtSeam=1`, `interiorSilence=1`). Named follow-ups: `If-Range`/`ETag` on resume (P5.2), chunked
 reads for large FLACs, fail-closed `206 Content-Range` parsing (and trimming `spec` before `dropFirst`),
 removing unused `connected` in `GaplessQueuePlayer`, and a sample-rate-switching play test.
-P3.3–P3.6 remain open.
+**P3.3 is merged** (as a unit) in #47 (`16439a0a`): `ios/Cratarr/Audio/PlayerReporter.swift` (injected
+clock/sink, visibility gating with immediate sync restarting the 1 Hz tick clock, non-finite `positionMs`
+sanitized to `0`, non-finite/non-positive `durationMs` omitted, strict `types.player.fields` key set)
+and `ios/CratarrTests/PlayerReportTests.swift` (90/90 total, covering all 12 `PlayerOps`, non-finite
+JSON serialization regression test, and the 30-minute cadence/conformance/round-trip test). Remaining
+integration gaps (still open for wiring): nothing calls `PlayerReporter` yet (`PlayerOps` → `TrackFetcher`
+→ `GaplessQueuePlayer` → `PlayerReporter` → bridge), `durationMs` stays absent until the wiring layer
+supplies it, and real `AVFoundation` clock drift is not yet measured.
+P3.4–P3.6 remain open.
 
 **Lanes.** The engine is one object, so its core is one lane; the edges are not.
 
