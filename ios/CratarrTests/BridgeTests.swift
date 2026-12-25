@@ -119,9 +119,17 @@ final class BridgeTests: XCTestCase {
         let html = """
         <!doctype html><html><body><script>
         window.__alive = false;
-        CratarrApp.postMessage('{"type":"hello"}');
+        window.__flushed = null;
+        // `postMessage` crosses WebKit IPC asynchronously, so a reply sent from the native side is
+        // NOT in `pending` yet on the next statement — a test written that way would pass against
+        // the old spinning shim. Deliver straight into the queue, synchronously, instead: this is
+        // exactly the state (`pending` non-empty, no handler) that used to loop forever.
+        window.__cratarrDeliver('{"type":"app","version":"0","player":"p","stayReady":false}');
         CratarrApp.onmessage = null;
-        setTimeout(function () { window.__alive = true; }, 120);
+        setTimeout(function () {
+          CratarrApp.onmessage = function (m) { window.__flushed = m.data; };
+          window.__alive = true;
+        }, 120);
         </script></body></html>
         """
         guard let alive = run(page: html, probe: "window.__alive") else {
@@ -130,6 +138,12 @@ final class BridgeTests: XCTestCase {
         }
         guard alive == "true" else {
             XCTFail("page should still be running after being handed null, got \(alive)")
+            return
+        }
+        // Being handed null must not destroy a queued reply: the later handler still gets it.
+        guard let flushed = evaluate("window.__flushed", in: requireWebView(), untilSet: true),
+              flushed.contains("app") else {
+            XCTFail("the queued reply was lost when onmessage was set to null")
             return
         }
     }
@@ -208,7 +222,7 @@ final class BridgeTests: XCTestCase {
     private func waitForPort(_ server: LoopbackServer) {
         var attempts = 0
         while server.port == 0 && attempts < 40 {
-            Thread.sleep(forTimeInterval: 0.05)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
             attempts += 1
         }
     }
@@ -227,7 +241,7 @@ final class BridgeTests: XCTestCase {
             }
             wait(for: [read], timeout: 2)
             if !untilSet || (value != nil && value != "null" && value != "false") { break }
-            Thread.sleep(forTimeInterval: 0.05)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
         }
         return value
     }
@@ -357,12 +371,28 @@ final class BridgeTests: XCTestCase {
     }
 
     private var roundTrip: RoundTrip?
+
+    /// Nothing outlives its test: the web view, the bridge and the expectations are per-test.
+    override func tearDown() {
+        roundTrip = nil
+        webView = nil
+        bridge = nil
+        server = nil
+        super.tearDown()
+    }
+
+    private func requireWebView() -> WKWebView {
+        guard let webView else { fatalError("no web view in this test") }
+        return webView
+    }
 }
 
 extension BridgeTests: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         roundTrip?.loaded.fulfill()
-        pollForReply(attempt: 0)
+        // Only the round-trip tests wait for a reply; polling from every test fired 50 useless
+        // evaluates on tests that never read `window.__reply`.
+        if roundTrip?.navigated != nil { pollForReply(attempt: 0) }
     }
 
     /// The reply lands asynchronously after `hello`; poll the parked value on the main queue,

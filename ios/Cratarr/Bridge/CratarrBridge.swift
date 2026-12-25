@@ -38,7 +38,7 @@ final class CratarrBridge: NSObject, WKScriptMessageHandler {
         // P2.5, taken literally: a page from another origin gets no port at all. Installing one
         // whose messages the native side then drops would also make `inApp` true on a page that is
         // not the app's page (the page decides by `window.CratarrApp`), which is a lie.
-        if (location.origin !== '\(Self.origin(of: server))') { return; }
+        if (location.origin !== '\(Self.jsEscaped(Self.origin(of: server)))') { return; }
         if (window.CratarrApp) { return; }
         var handler = null;
         var pending = [];
@@ -80,12 +80,23 @@ final class CratarrBridge: NSObject, WKScriptMessageHandler {
                      forMainFrameOnly: true)
     }
 
+    /// The origin goes into a JS string literal, so a quote or a backslash in it must not close it.
+    static func jsEscaped(_ text: String) -> String {
+        text.replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "'", with: "\\'")
+            .replacingOccurrences(of: "\n", with: "")
+            .replacingOccurrences(of: "\r", with: "")
+    }
+
     /// What a browser calls the origin: `scheme://host`, plus the port only when it is not the
     /// scheme's default (`location.origin` omits `:80` and `:443`, so comparing anything else
     /// would never match).
     static func origin(of url: URL) -> String {
         let scheme = (url.scheme ?? "").lowercased()
-        var origin = "\(scheme)://\((url.host ?? "").lowercased())"
+        // `URL.host` strips the brackets an IPv6 literal needs in a URL and in location.origin.
+        var host = (url.host ?? "").lowercased()
+        if host.contains(":"), !host.hasPrefix("[") { host = "[\(host)]" }
+        var origin = "\(scheme)://\(host)"
         if let port = url.port, port != Self.effectivePort(scheme: scheme, port: 0) {
             origin += ":\(port)"
         }
