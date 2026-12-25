@@ -68,6 +68,24 @@ targets:
         # (`xcodebuild ... GAPLESS_FIXTURES=/path`) so no machine path is committed.
         GaplessFixtures: $(GAPLESS_FIXTURES)
 
+  # P2.4/P2.5: app-hosted unit tests for the CratarrApp bridge and the origin gate.
+  CratarrTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: CratarrTests
+    dependencies:
+      - target: Cratarr
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.cratarr.ios.tests
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Cratarr.app/Cratarr
+        BUNDLE_LOADER: $(TEST_HOST)
+    info:
+      path: CratarrTests/Info.plist
+      properties:
+        CFBundleName: CratarrTests
+
 schemes:
   Cratarr:
     build:
@@ -84,3 +102,12 @@ schemes:
       config: Debug
       targets:
         - GaplessProbe
+  CratarrTests:
+    build:
+      targets:
+        Cratarr: all
+        CratarrTests: [test]
+    test:
+      config: Debug
+      targets:
+        - CratarrTests
