@@ -101,7 +101,7 @@ const OWN_SEEDS: usize = 25;
 /// The own seeds below which the look is filled from ListenBrainz at all: its recommendations asked, its top artists
 /// topping the seeds up. A handful is enough for the look to be the account's own taste — an account that plays five
 /// artists it holds is better served by them than by a model of its old history — and below it, a fresh account is not
-/// left with nothing (the owner, 2026-12-20: "die is van Ilse").
+/// left with nothing (the owner, 2026-12-20: "die is van Rose").
 const OWN_SEEDS_ENOUGH: usize = 5;
 /// The masonry's artists (0.9.2; the owner: more tiles should come from the related artists): of each seed
 /// (`app::around`, 0.9.7), this many of its related artists new to the library, an album each; sixteen run a group past
@@ -1489,7 +1489,7 @@ fn its_own_taste_leads(own_seeds: usize) -> bool {
 /// own cannot fill them: the library artists it plays and has a MusicBrainz id for (`played_seeds`), up to `OWN_SEEDS`. Only
 /// where those are short of `OWN_SEEDS` does the ListenBrainz user's top artists (`theirs`) top the list up, each once by
 /// id, and never past `OWN_SEEDS`: another service's taste fills the gaps the account's own leaves, and neither outnumbers
-/// nor outranks it (the owner, 2026-12-20: "niet de pop kant want die is van Ilse. Ik wil dat mijn kanten gevolgd worden").
+/// nor outranks it (the owner, 2026-12-20: "niet de pop kant want die is van Rose. Ik wil dat mijn kanten gevolgd worden").
 pub fn similar_seeds(artists: &[OwnArtist], theirs: &[(String, String)]) -> Vec<(String, String)> {
     let mut out = played_seeds(artists);
     // Another service's only here: what its own taste is short of, never above it, never past the cap.
@@ -2671,7 +2671,7 @@ fn mine(copies: &[i64], shelves: Option<&HashSet<i64>>) -> bool {
 /// The library's artists, the account's most played first (its own plays, 0064, `artist_plays`), and what the library
 /// has. Only the account's own taste is gathered: the household's music's albums and its own music's (`shelves_of`), never
 /// another account's own music's nor Incoming's — those are theirs or still arriving, and neither seeds its Discover nor
-/// is one of the gaps it is shown (the owner, 2026-12-20: "die is van Ilse"). What `have` says of the library stays whole on
+/// is one of the gaps it is shown (the owner, 2026-12-20: "die is van Rose"). What `have` says of the library stays whole on
 /// purpose — its `release_groups`, `Matcher::library_albums` and the `known` names of every track's artists: what already
 /// sits on the server anywhere is not suggested back, and an artist heard anywhere is no "new to you". `artists` and
 /// `have.artists`, which seed the look and the gaps it is shown, are the account's shelves alone.
@@ -5599,7 +5599,7 @@ mod tests {
         assert_eq!(look.matches(["from_related(serve, &similar", "_seeds("].concat().as_str()).count(), 1, "the look asks it");
     }
 
-    /// The owner's complaint (2026-12-20: "niet de pop kant want die is van Ilse. Ik wil dat mijn kanten gevolgd worden"):
+    /// The owner's complaint (2026-12-20: "niet de pop kant want die is van Rose. Ik wil dat mijn kanten gevolgd worden"):
     /// Discover followed the pop history of a stale ListenBrainz account past the techno it plays. The account's own seeds
     /// fill the list and only what it is short of is topped up, so a pop-heavy `theirs` neither outnumbers nor outranks them,
     /// and once the account has `OWN_SEEDS` of its own, none of `theirs` is a seed at all.
@@ -5670,7 +5670,7 @@ mod tests {
         assert!(!seeds.iter().any(|(_, m)| *m == seed_id(21)), "the fullest shelf is no seed either");
     }
 
-    /// The other half of the owner's complaint ("die is van Ilse"): ListenBrainz's own recommendations
+    /// The other half of the owner's complaint ("die is van Rose"): ListenBrainz's own recommendations
     /// (`/cf/recommendation/user/{user}/recording`, a model of the linked account's old history) led the look with pop while
     /// the account had techno of its own. Once it has `OWN_SEEDS_ENOUGH` played seeds, the look is its own: the
     /// recommendations are not asked at all, and its top artists top no seeds up.
@@ -5707,29 +5707,29 @@ mod tests {
         assert_eq!(similar_seeds(&[], &pop).len(), OWN_SEEDS, "an account with none of its own is left nothing: no look at all");
     }
 
-    /// The owner's complaint's other half ("die is van Ilse"): the household's music and the account's own music are what its
+    /// The owner's complaint's other half ("die is van Rose"): the household's music and the account's own music are what its
     /// Discover follows; another account's own music and Incoming's are not — not even where the account has no folder of its
     /// own among the kinds known (then it has nothing there, rather than the filter letting everyone's through).
     #[test]
     fn another_persons_own_music_is_not_the_accounts_own_taste() {
         use cratarr_store::settings::LibraryKind::{Incoming, Main, Own};
-        // The household's, Incoming, Ilse's own, and Ismael's.
+        // The household's, Incoming, Rose's own, and Marius's.
         let kinds = [(0, Main), (1, Incoming), (2, Own), (3, Own)];
-        let roots = [(0, "/music"), (1, "/incoming"), (2, "/music-ilse/ilse"), (3, "/music-ilse/Ismael")].map(|(f, p)| (FolderKey::of_row(f), p.to_string()));
-        let shelves = shelves_of(&kinds, &roots, Some(Path::new("/music-ilse")), "Ismael");
+        let roots = [(0, "/music"), (1, "/incoming"), (2, "/music-rose/rose"), (3, "/music-rose/Marius")].map(|(f, p)| (FolderKey::of_row(f), p.to_string()));
+        let shelves = shelves_of(&kinds, &roots, Some(Path::new("/music-rose")), "Marius");
         assert_eq!(shelves, Some([0, 3].into()), "the household's and its own music's");
         assert!(mine(&[0], shelves.as_ref()), "in the household's music: everyone's");
         assert!(mine(&[3, 2], shelves.as_ref()), "also in its own: the account's");
-        assert!(!mine(&[2], shelves.as_ref()), "only in Ilse's own music: not Ismael's");
+        assert!(!mine(&[2], shelves.as_ref()), "only in Rose's own music: not Marius's");
         assert!(!mine(&[1], shelves.as_ref()), "only in Incoming: not heard yet");
         assert!(mine(&[], shelves.as_ref()), "no copy row to say otherwise: kept, as the library holds it");
         // Kinds known, and none of the account's: no household library, no folder named after it. Empty is not "unknown".
-        let theirs = shelves_of(&[(1, Incoming), (2, Own)], &roots, Some(Path::new("/music-ilse")), "Ismael");
+        let theirs = shelves_of(&[(1, Incoming), (2, Own)], &roots, Some(Path::new("/music-rose")), "Marius");
         assert_eq!(theirs, Some(HashSet::new()), "some, though no folder of its own");
         assert!(!mine(&[1], theirs.as_ref()), "Incoming's is none of its own, with nothing of its to compare");
-        assert!(!mine(&[2], theirs.as_ref()), "nor Ilse's, however well it holds it");
+        assert!(!mine(&[2], theirs.as_ref()), "nor Rose's, however well it holds it");
         assert!(mine(&[], theirs.as_ref()), "no copy row: still kept, as the library holds it");
-        assert_eq!(shelves_of(&[], &roots, Some(Path::new("/music-ilse")), "Ismael"), None, "kinds unknown: nothing said");
+        assert_eq!(shelves_of(&[], &roots, Some(Path::new("/music-rose")), "Marius"), None, "kinds unknown: nothing said");
         assert!(mine(&[2], None), "kinds unknown: nothing left out, as before");
     }
 

@@ -20,7 +20,7 @@ export function freeName(base: string, players: { name: string }[]): string {
 }
 
 /** A name as the device it is about: without the account suffixes a page added and without the numbers ("Safari on iOS
- *  (ilse) (Ismael) (ilse) 2" is "Safari on iOS"; the owner's iPhone, 2026-12-22: every account that took the device
+ *  (rose) (Marius) (rose) 2" is "Safari on iOS"; the owner's iPhone, 2026-12-22: every account that took the device
  *  added one, and they stay). A name that is nothing but suffixes is kept as it is, trimmed. */
 export function rootName(name: string): string {
   const root = unnumbered(name).replace(/(\s+\([^()]*\))+$/, '').trim();

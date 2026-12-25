@@ -374,7 +374,7 @@ git push -u origin ios/p3-audio
 gh pr create --base main --head ios/p3-audio --title "…" --body "…"
 
 # 2. one review round
-~/.hermes/skills/software-development/gemini-review/scripts/agy-pr-review.sh --pr <n> --post
+./agy-pr-review.sh --pr <n> --post   # a local harness you supply
 
 # 3. blockers come from the COMMENT BODY, not the summary table
 sha=$(gh pr view <n> --json headRefOid --jq .headRefOid)
@@ -383,7 +383,7 @@ gh pr view <n> --json comments --jq ".comments[] | select(.body|contains(\"agy-p
 # 4. hand that text verbatim to ONE glm builder, push, re-review
 
 # 5. merge only through the gate, and only when every open PR is Approved at its head
-~/.hermes/skills/software-development/gemini-review/scripts/agy-auto-merge.sh --execute --conversation "$(cat $SCRATCH/agy-review-<n>.conv)"
+./agy-auto-merge.sh --execute --conversation "$(cat $SCRATCH/agy-review-<n>.conv)"   # ditto
 ```
 
 Rules that keep it safe, from the skill and from this repo:
