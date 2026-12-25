@@ -1,0 +1,36 @@
+#!/bin/sh
+# Nothing commits on main. main carries one commit per release, and a lane's work reaches it only through the review
+# gate. A commit made on main is the one mistake no later check can undo: it is already the history.
+#
+# This is the cheap half of the enforcement (the CI job `guard` is the half that cannot be bypassed).
+set -eu
+
+branch=$(git symbolic-ref --short HEAD 2>/dev/null || echo "")
+
+# An unborn HEAD (a repository's first commit) and a detached HEAD both have no branch name, and both are a way to
+# write straight onto main. `rev-parse --abbrev-ref` answers neither, which is how the first version of this hook let
+# a commit through on main: the name came back empty, and empty matched no case below.
+if [ -z "$branch" ]; then
+	echo "pre-commit: no branch is checked out (detached HEAD, or a repository with no commits yet)." >&2
+	echo "  Make a branch first:  git switch -c <topic>" >&2
+	exit 1
+fi
+
+case "$branch" in
+main | master)
+	echo "pre-commit: refusing to commit on '$branch'." >&2
+	echo "" >&2
+	echo "  Make a branch first:  git switch -c <topic>" >&2
+	echo "  A branch reaches main through the review gate only." >&2
+	exit 1
+	;;
+esac
+
+# The repository is public. GitHub's push protection catches credentials it recognises; this catches what identifies
+# this machine or this person (LAN addresses, home paths). It reads only the lines being added.
+guard="$(git rev-parse --show-toplevel)/scripts/deny-private-material.sh"
+if [ -f "$guard" ]; then
+	sh "$guard" staged || exit 1
+fi
+
+exit 0

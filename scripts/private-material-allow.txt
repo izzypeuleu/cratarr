@@ -1,0 +1,14 @@
+# Paths where a LAN address, a home path or a credential shape is legitimately upstream's own material.
+#
+# A glob per line, and each entry has to earn its place: this file is the only way past
+# scripts/deny-private-material.sh, and an entry switches off EVERY pattern for that path -- credentials and home paths
+# too, not only the address it was written for. An over-broad entry is how a checker becomes decoration.
+#
+# Upstream's own Android tests name an RFC 1918 address as the example server. Those lines predate us, and changing them
+# would be an upstream PR rather than a local edit. Written as the two files it is, never as `*Test.kt`: a wildcard would
+# silently exempt the next test anyone adds, which is exactly where a real address would be typed. README and docs are
+# deliberately absent for the same reason -- they are ours to edit, so they can be fixed instead of exempted. Written
+# without the literal address, because this file is published too -- and a checker that publishes what it forbids is the
+# joke it deserves to be.
+android/app/src/test/java/app/cratarr/OriginsTest.kt
+android/app/src/test/java/app/cratarr/PageTrustTest.kt

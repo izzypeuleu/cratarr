@@ -466,7 +466,7 @@ pub(super) fn by_reference_in(tx: &Connection, r: &super::records::Ref, name: &s
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Beside {
     /// The artist standing beside one of the asked ones, by their id here.
-    pub artist: i64,
+    pub artist: ArtistId,
     /// Their name, as the catalogue keeps it.
     pub name: String,
     /// Their MusicBrainz id, where they hold one (a reference, never a name's guess).
@@ -793,7 +793,7 @@ impl Catalogue {
             ))?;
             let rows = st.query_map(rusqlite::params_from_iter(asked.iter()), |r| {
                 Ok(Beside {
-                    artist: r.get(0)?,
+                    artist: ArtistId::from_raw(r.get::<_, i64>(0)?),
                     name: r.get(1)?,
                     mbid: r.get(2)?,
                     seed: r.get(3)?,

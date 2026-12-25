@@ -1,0 +1,363 @@
+# Cratarr for iPhone — execution roadmap
+
+**Order and proof only.** What the product is and why it is cheap: `docs/decisions/0031-android-app-and-play-on.md`
+(the thin client) and the working brief at `~/.hermes/notes/cratarr/ios-app-plan.md`. This file decides *what to do
+next* and *when a phase is done*. It carries no calendar, no status, and no second copy of the design reasoning.
+
+The spec for what an app must do is the repo's own: `docs/reference/spec/apps.md`, `docs/decisions/0055-android-auto.md`
+(the car's tabs) and `docs/decisions/0031-android-app-and-play-on.md`.
+
+**All of P1's contract files are on `main`.** `protocol/app.json`, `protocol/README.md` and
+`web/tests/app-protocol.test.ts` landed with PR #19 (`6a735a72`), along with the top-level `ops` section, so no branch
+has to be landed before this roadmap can be read or worked.
+
+**Target, in the owner's words:** *"full cratarr functionality in an iphone app and it looks like cratarr 1:1."*
+
+The "1:1" half is a property of the design, not a task: the app shows Cratarr's own page. The "full functionality"
+half is countable, and `protocol/app.json` is the count — every message the page sends must be answered, every
+message it waits for must arrive, every feature that depends on the device must work on the device.
+
+## How to read the task tables
+
+`ID | Work | Depends on | Actor | Touch | Done when`
+
+- **Actor** is `Agent`, `Owner`, or `Both`. `Owner` means a hand: Apple ID, a phone, a cable, ears.
+- **Done when** is observable from the repo or a command. If it cannot be verified from the repo or a command,
+  it is a QA row (below), not a task.
+- IDs are stable. Every dependency must resolve to an ID in this file.
+- **A phase opens only when the previous phase's gate command was actually run.** Not when its tasks "look done".
+
+## How a phase runs: waves, not a swarm
+
+A phase is one **wave**: up to four lanes, one review, one merge, then the next phase opens on a clean base. This is
+not a standing team — a swarm needs a fleet, a hosted scheduler and depth-2 spawning, none of which exist here.
+
+The evidence behind the shape, so nobody re-litigates it: the cost-performance leaders on SWE-bench Lite are
+pipelines, not conversations (Agentless, 32.0% at $0.70/issue; MASAI, 28.33% with five *modular* subagents and no peer
+chat). Simulated companies pay 20× the tokens for ~4 points (RTADev: 37.23% single vs 41.02% ChatDev). MAST
+(NeurIPS'25) found inter-agent misalignment the largest multi-agent-specific failure bucket. What fan-out buys is
+wall clock and breadth-first reading. What it never buys is listed below as the parent's own work.
+
+| role | who | writes | may touch |
+|---|---|---|---|
+| **Surveyor** ×1–2 | read-only children (`free`) | no | anything, read-only; returns `file:line` and exact error strings |
+| **Builder** ×1–3 | `glm` children | yes | only the files in its manifest, plus a written don't-touch list |
+| **Fixer** | one `glm` child per review round | yes | only the files the blockers name |
+| **Verifier, Integrator** | the parent | no | re-runs every gate; the one serial integration build |
+| **Reviewer** | agy | no | the PR; never merges |
+
+Rails, each mechanical rather than advisory:
+
+1. **≥3 genuinely file-disjoint lanes, or one lane.** If a phase cannot be split that way, fan-out buys nothing
+   measured: run one builder and spend the slots on a surveyor and a second candidate patch (parallel generation with
+   serial selection is the one place extra lanes are measured to help).
+2. **Tests are read-only to children.** A lane whose diff touches `web/tests`, `android/app/src/test`,
+   `protocol/fixtures` or `.github/workflows` is rejected on sight — with one exception, below. The measurement is
+   blunt: with write access to tests, agents pass *impossible* tasks by editing them (GPT-5 54–76%, Claude-family
+   >79% via test-file edits); read-only access drops cheating to 1–11% with legitimate performance intact.
+3. **The test-authored exception.** Where the test *is* the deliverable (P1.4, P1.5, P3.6, P6.3), the lane may create
+   test files. The rule becomes **append-only**: the parent rejects any diff that changes or removes an assertion in a
+   file the lane did not author.
+4. **Nothing waits on another lane.** If B needs A's output, that is one lane, second. A blocked lane is a deadlock.
+5. **A child returns a patch, a command and an exit code** — never the word "verified". The parent re-runs it.
+6. **One PR open at a time.** The merge gate requires every open PR to carry an approval at its current head, so two
+   open PRs must both be reviewed before either lands, and a push to one invalidates the other's marker.
+7. **Give every lane its own DerivedData** (`-derivedDataPath build/<lane>`). Xcode serialises on a shared one exactly
+   as cargo serialises on a shared target dir.
+
+## Report progress by verified tasks
+
+Count only tasks whose `Done when` you ran. Report `completed / total`, and separately `completed / applicable`
+when a parked phase is skipped. A partial task is partial. A phase whose gate was not run is not complete.
+
+## Baseline, measured (re-measure, do not trust this table forever)
+
+| fact | value | how it was measured |
+|---|---|---|
+| `web` suite, correct Node | 1837 pass, 0 fail; isolated 793 tests, 790 pass, **3 fail** | `PATH=/opt/homebrew/opt/node@24/bin:$PATH pnpm test` in the main checkout |
+| the 3 pre-existing failures | `tests/isolated/golden-frames.test.ts` — `points.flame.1.x` drift | `standard`, `standard-metered`, `example:fire`; the other nine goldens pass |
+| wrong Node, for the record | Node 22 → ~30 fail + ~50 cancel; Node 26 → harness throws | `web/tests/harness/pageGlobals.ts` needs the pinned 24 (`.node-version`) |
+| the page↔app contract | 46 message types, 60 direction×type kinds (36 page→app, 24 app→page) | `protocol/app.json`; the drift gate is `web/tests/app-protocol.test.ts`, 7 tests, both directions |
+| the contract's known gaps | `address`, `open`, `settings`, `tape` carry a `needs-review` reason | `protocol/app.json`, its own top-level `needs-review` key — not `README.md`, which covers the D1–D5 decisions |
+| `android/` for comparison | 130 Kotlin files, 25,622 lines, of which 3,453 are generated UniFFI bindings | the port target is the other 22,169 |
+| `CI gate` on `main` | **green as of `aa396df5`**, and a red step now means a *new* failure | PR #21 pinned Node 24 and listed the three macOS-arm64 golden-frame failures in `web/tests/known-failures.txt` (CI on Linux passes them); PR #22 fixed `Standing::artist`, which was our own PR #7 regression and not upstream's, left `server/tests/known-failures.txt` empty and set the complexity floor from the tools' own scores. `scripts/gate/no-new-failures.mjs` and `no-new-rust-failures.mjs` fail on anything not listed, and on a listed failure that stops failing |
+
+The gate for iOS work compares against `main`, which is green: a red step is red because of the change under test, not
+because of a baseline nobody has fixed.
+
+---
+
+## P0 — Toolchain, and the five measurements that outrank any architecture
+
+Everything after this phase is guesswork until these numbers exist. **No audio code is written before P0.6.**
+
+| ID | Work | Depends on | Actor | Touch | Done when |
+|---|---|---|---|---|---|
+| P0.1 | Xcode 27.3 installed (App Store, Apple ID) | — | Owner | `/Applications` | `xcodebuild -version` prints 27.x |
+| P0.2 | One iOS simulator runtime | P0.1 | Agent | Xcode | `xcrun simctl list devices available` lists an iPhone |
+| P0.3 | `xcodegen` installed; `ios/project.yml` is the only project source | P0.1 | Agent | `ios/`, `brew` | `xcodegen generate` writes `ios/Cratarr.xcodeproj` |
+| P0.4 | `mobilebuildmcp` registered with Hermes (stdio) | P0.1, P0.3 | Agent | Hermes config | its `list_schemes` returns the Cratarr scheme |
+| P0.5 | Hello app: one `WKWebView` showing the server's page | P0.3, P0.4 | Agent | `ios/` | builds in the simulator and installs on the owner's iPhone |
+| P0.6 | **Measure gapless**: MP3 with LAME headers and FLAC, across a track boundary | P0.5 | Both | `ios/SPIKE.md` | a number per format: samples of silence at the join, three albums each |
+| P0.7 | **Measure background survival**: play, lock, 30 minutes | P0.5 | Owner | `ios/SPIKE.md` | still playing at +30 min, no gap in the log |
+| P0.8 | **Measure Now Playing**: title, artist, artwork, transport on the lock screen and Control Center | P0.5 | Owner | `ios/SPIKE.md` | a screenshot with correct metadata |
+| P0.9 | **Measure LAN http**: page over `http://192.168.1.35:8082`, ATS exception, cookie shared with `URLSession` | P0.5 | Agent | `ios/SPIKE.md` | page loads, signs in, and a `URLSession` request is authenticated |
+| P0.10 | **Measure the car**: what the Bluetooth adapter displays, and its AVRCP version | P0.5 | Owner | `ios/SPIKE.md` | one line: adapter model, what its screen shows |
+
+**Gate P0**
+
+```
+xcodebuild -version | head -1            # prints Xcode 27.x
+xcrun simctl list devices available | grep -c iPhone
+test -f ios/SPIKE.md
+grep -c "verdict:" ios/SPIKE.md          # 5 measurements, each with a verdict line
+```
+
+and `ios/SPIKE.md` states one decision in one line: **`AVQueuePlayer`** or **`AVAudioEngine` + own decoder**.
+That decision binds P3. If the measurement is ambiguous, the phase is not done.
+
+## P1 — The contract, executable
+
+The contract is the product's definition of done; it must be machine-checkable before a Swift line exists.
+
+| ID | Work | Depends on | Actor | Touch | Done when |
+|---|---|---|---|---|---|
+| P1.3 | One request and one reply fixture per live kind | — (the contract is on `main`) | Agent | `protocol/fixtures/` | every live kind has both; each parses as JSON |
+| P1.4 | Kotlin conformance against the same fixtures | P1.3 | Agent | `android/app/src/test` | `./gradlew testDebugUnitTest` green, fixtures decoded |
+| P1.5 | Swift conformance against the same fixtures | P1.3, P0.4 | Agent | `ios/CratarrTests/` | `xcodebuild test` green on the same files |
+
+**Lanes.** One lane first, then two in parallel.
+
+- **Lane A, solo and first — P1.3.** `protocol/fixtures/`. No conformance test can be written before the fixtures
+  exist, so this cannot be one of three; it is the wave.
+- **Wave 2, two lanes with disjoint files — B: P1.4** in `android/app/src/test/java/app/cratarr/`; **C: P1.5** in
+  `ios/CratarrTests/`. Neither may touch `protocol/app.json` or the other's tree.
+- Both lanes are tests, so the read-only-tests rail applies as the **append-only** exception: create files, never
+  change or remove an existing assertion.
+
+**Gate P1**
+
+```
+cd web && PATH=/opt/homebrew/opt/node@24/bin:$PATH node --test tests/app-protocol.test.ts
+cd android && ./gradlew --console=plain testDebugUnitTest
+cd ios && xcodebuild test -scheme Cratarr -destination 'platform=iOS Simulator,name=iPhone 17' -derivedDataPath build/<lane>
+```
+
+A single fixture edited by hand must break both the Kotlin and the Swift test. Prove that once, record it in the PR.
+
+## P2 — The shell and the bridge
+
+| ID | Work | Depends on | Actor | Touch | Done when |
+|---|---|---|---|---|---|
+| P2.1 | App target, bundle id, team, `project.yml` | P0.3 | Agent | `ios/project.yml` | `xcodegen generate` then build succeeds |
+| P2.2 | `WebShell`: the server's page, LAN http, UA carries `CratarrApp/<version>` | P2.1 | Agent | `ios/Cratarr/Web/` | page renders on device, and its Diagnostics names the app |
+| P2.3 | Cookie mirror both ways per domain | P2.2 | Agent | `ios/Cratarr/Web/` | sign in once; `URLSession` request authenticates; survives relaunch |
+| P2.4 | `window.CratarrApp` port: `hello` answered with `{type: app, version, player, stayReady}` | P2.2 | Agent | `ios/Cratarr/Bridge/` | `hello` round-trips; P1.5 tests cover the reply's fields |
+| P2.5 | Origin trust gate on the bridge | P2.2 | Agent | `ios/Cratarr/Bridge/` | a page from another origin gets no port |
+| P2.6 | Both addresses (public, local), switched as `Reach.kt` does | P2.1 | Agent | `ios/Cratarr/Prefs/` | both work; the preference survives relaunch |
+
+**Lanes.** The shell interlinks through one bridge object, so most of this is serial.
+
+- **Lane A — P2.1, P2.2** (`ios/project.yml`, `ios/Cratarr/Web/`).
+- **Surveyor beside it, read-only:** map each page→app kind in `protocol/app.json` to the Android call site that
+  answers it, so P2.4's brief is a list rather than an investigation.
+- **Wave 2, two lanes with disjoint files — B: P2.3** (`ios/Cratarr/Web/Cookies.swift`); **C: P2.4, P2.5**
+  (`ios/Cratarr/Bridge/`). P2.6 (`Prefs/`) joins whichever lands first: it is small and shares no file.
+
+**Gate P2:** on the owner's phone, the real Cratarr page runs signed in, `hello` is answered, and a `URLSession`
+byte-range fetch of a track authenticates. Recorded as the first signed row of `ios/QA.md`.
+
+## P3 — The audio engine
+
+Binding decision from P0. If P0 chose `AVAudioEngine`, P3.1 and P3.2 are a decoder and a PCM ring instead, and the
+rest is unchanged.
+
+| ID | Work | Depends on | Actor | Touch | Done when |
+|---|---|---|---|---|---|
+| P3.1 | Player ops: `queue`, `add`, `move`, `remove`, `jump`, `next`, `previous`, `seek`, `play`, `pause`, `toggle`, `stop` | P2.4 | Agent | `ios/Cratarr/Audio/` | the P1.3 fixtures for each op pass |
+| P3.2 | Fetch `/api/file/<source>/<id>` with byte ranges; gapless across items | P3.1 | Agent | `ios/Cratarr/Audio/` | P0.6's measurement holds inside the app |
+| P3.3 | Reports: index, position, duration, paused, error, queue; once a second while visible, on every change | P3.1 | Agent | `ios/Cratarr/Audio/` | the page's own player UI tracks the audio with no divergence over 30 minutes |
+| P3.4 | `NotStarted` codes and holding on a failed item | P3.1 | Agent | `ios/Cratarr/Audio/` | a dead track is reported, not silently skipped |
+| P3.5 | Levelling gain from `/api/track/<source>/<id>/gain`, album vs track, never above full | P3.2 | Agent | `ios/Cratarr/Audio/` | A/B against the web player's loudness |
+| P3.6 | Seeks inside an MP3 do not pass the track over (the PR #15 lesson) | P3.1 | Agent | `ios/Cratarr/Audio/` | 25 seeks, 25 play |
+
+**Lanes.** The engine is one object, so its core is one lane; the edges are not.
+
+- **Wave 1 — Lane A: P3.1, P3.2, P3.3** (`ios/Cratarr/Audio/` core: queue, range fetch, reports). P0's verdict binds
+  this lane, and it is the largest single package in the roadmap.
+- **Wave 2, three lanes with disjoint files — B: P3.4** (`Audio/NotStarted.swift`); **C: P3.5**
+  (`Audio/Levelling.swift`); **D: P3.6** (`CratarrTests/SeekTests.swift`, under the append-only test exception).
+- Each lane gets its own `-derivedDataPath`; a shared one serialises every lane behind the first.
+
+**Gate P3**
+
+```
+cd ios && xcodebuild test -only-testing:CratarrTests/PlayerOpTests
+grep -n "seeks:" ios/QA.md        # the 25/25 measurement, signed by the Owner
+```
+
+## P4 — Now Playing and the phone's own edges
+
+| ID | Work | Depends on | Actor | Touch | Done when |
+|---|---|---|---|---|---|
+| P4.1 | Metadata, artwork, transport in Control Center and on the lock screen | P3.3, P0.8 | Agent | `ios/Cratarr/NowPlaying/` | the tile is correct while the app is backgrounded and the phone is locked |
+| P4.2 | Audio session: interruptions, route change, ducking | P3.1 | Agent | `ios/Cratarr/Audio/` | a call pauses and resumes; unplugging headphones pauses |
+| P4.3 | Sleep timer through the rules crate | P6.1 | Agent | `ios/Cratarr/Audio/` | playback stops at the end of the set |
+| P4.4 | QA matrix 1: lock screen, hardware buttons, interruption, Bluetooth adapter | P4.1 | Owner | `ios/QA.md` | the rows are signed |
+
+**Gate P4:** the tile behaves with the app backgrounded and the phone locked, and matrix 1 is signed.
+
+## P5 — Storage
+
+| ID | Work | Depends on | Actor | Touch | Done when |
+|---|---|---|---|---|---|
+| P5.1 | Container layout: `Application Support`, excluded from backup, never `Caches` | P2.1 | Agent | `ios/Cratarr/Store/` | files survive a relaunch and are not purged |
+| P5.2 | Background `URLSession` downloads that resume after suspension | P5.1 | Agent | `ios/Cratarr/Store/` | a two-hour pause mid-download resumes |
+| P5.3 | `kept-set`, `kept-sync`, `kept-start-again`, `download`, `download-remove`, `downloads`, `account-downloads-remove` | P5.2, P1.3 | Agent | `ios/Cratarr/Store/` | the page's Downloads screen drives the app end to end |
+| P5.4 | Device index on disk, served to the page through `WKURLSchemeHandler` | P5.1 | Agent | `ios/Cratarr/Store/` | `index-look` answers; search works offline |
+| P5.5 | `export-save` via `UIDocumentPickerViewController` | P5.1 | Agent | `ios/Cratarr/Store/` | an export lands in Files |
+| P5.6 | Refuse rather than fill the phone | P5.2 | Agent | `ios/Cratarr/Store/` | a full disk is reported, not crashed |
+
+**Lanes.** The store splits by file, which makes this the most parallel phase in the roadmap.
+
+- **Wave 1 — Lane A: P5.1** (`Store/Container.swift`). Everything else needs the layout to exist.
+- **Wave 2, three lanes with disjoint files — B: P5.2** (`Store/Downloads.swift`); **C: P5.4**
+  (`Store/DeviceIndex.swift`); **D: P5.5** (`Store/ExportSave.swift`).
+- **Wave 3, two lanes — E: P5.3** (the bridge messages, needs P5.2's behaviour) alongside **F: P5.6** (the space
+  budget, also after P5.2). Both wait on P5.2, so neither may be pulled into wave 2.
+
+**Gate P5:** aeroplane mode, cold start — kept tracks play and the page browses offline. Signed in `ios/QA.md`.
+
+## P6 — The rules crate in Swift
+
+| ID | Work | Depends on | Actor | Touch | Done when |
+|---|---|---|---|---|---|
+| P6.1 | `scripts/rules-ios.sh` mirrors `scripts/rules-android.sh` for `uniffi-bindgen --language swift` | P2.1 | Agent | `scripts/`, `ios/` | the bindings build for simulator and device |
+| P6.2 | Radio, repeat, autoplay, sleep and queue rules through the crate | P6.1 | Agent | `ios/Cratarr/Rules/` | Swift holds no musical decision; a grep for such logic finds none |
+| P6.3 | Parity: the same inputs through the Kotlin and Swift bindings agree | P6.2, P1.4 | Agent | both | identical decision output on the same fixtures |
+
+**Lanes.** Nearly serial, and that is the correct answer here.
+
+- **Lane A — P6.1** (`scripts/rules-ios.sh` and the generated bindings): nothing can start before the bindings build.
+- **Wave 2, two lanes with disjoint files — B: P6.2** (`ios/Cratarr/Rules/Rules.swift`) alongside **C: P6.3**
+  (`CratarrTests/RulesParityTests.swift`, append-only test exception).
+
+**Gate P6:** `xcodebuild test -only-testing:CratarrTests/RulesParityTests` green, and P6.3's parity fixture set
+recorded in the PR.
+
+## P7 — The full-functionality sweep (this is the "1:1" proof)
+
+P2–P6 build the machinery. This phase proves nothing is missing, mechanically.
+
+| ID | Work | Depends on | Actor | Touch | Done when |
+|---|---|---|---|---|---|
+| P7.1 | `protocol/app.json` grows an `ios` flag per kind | P1.3 | Agent | `protocol/app.json` | every live kind is `true` or has a `parked` reason |
+| P7.2 | A test fails while any live kind is not implemented | P7.1 | Agent | `ios/CratarrTests/` | the test is red today for the unimplemented set, green at the end of P7 |
+| P7.3 | Walk the page's own feature list on the device: library, records, crates, playlists, radio, autoplay, discover, requests, settings, accounts, visuals, tempo, health | P7.2 | Both | `ios/QA.md` | each row signed, or logged as a defect with the page's own diagnostics |
+| P7.4 | Every defect found in P7.3 is fixed or parked with a reason | P7.3 | Agent | `ios/` | the sweep table has no open row |
+
+**Gate P7**
+
+```
+cd ios && xcodebuild test -only-testing:CratarrTests/ContractCoverageTests
+grep -c "signed" ios/QA.md
+```
+
+This is the phase that answers the owner's actual request. Nothing in P7 is "looks like"; each row is either
+`signed` or `parked with a reason`.
+
+## P8 — Release and proof
+
+| ID | Work | Depends on | Actor | Touch | Done when |
+|---|---|---|---|---|---|
+| P8.1 | `scripts/gate.sh ios`: xcodegen, build, unit tests, contract suites, in one command | all | Agent | `scripts/` | exits 0 locally |
+| P8.2 | CI on a Linux runner with `xtool` (no Mac runner needed) | P8.1 | Agent | `.github/` | builds on push |
+| P8.3 | TestFlight (needs the paid programme) — optional while a cable works | P8.1 | Owner | App Store Connect | a build installs without a cable |
+| P8.4 | `ios/README.md`: build, run, test, the bridge, as `android/README.md` does | all | Agent | `ios/` | a person who is not us can follow it |
+| P8.5 | The full QA matrix signed | P4.4, P7.3 | Owner | `ios/QA.md` | every row signed, every `parked` row names why |
+
+**Gate P8:** `scripts/gate.sh ios` exits 0; a stranger builds from the README; the matrix is signed.
+
+---
+
+## The agy review loop — how every phase lands
+
+One PR per phase, and only this loop merges. **Never merge by hand. Never let a builder child run the close.**
+
+```bash
+# 0. quota first: under ~20% weekly Gemini, stop and say so
+agy usage
+
+# 1. push everything you intend to land BEFORE reviewing (the squash takes the reviewed head)
+git push -u origin ios/p3-audio
+gh pr create --base main --head ios/p3-audio --title "…" --body "…"
+
+# 2. one review round
+~/.hermes/skills/software-development/gemini-review/scripts/agy-pr-review.sh --pr <n> --post
+
+# 3. blockers come from the COMMENT BODY, not the summary table
+sha=$(gh pr view <n> --json headRefOid --jq .headRefOid)
+gh pr view <n> --json comments --jq ".comments[] | select(.body|contains(\"agy-pr-review: $sha\")) | .body"
+
+# 4. hand that text verbatim to ONE glm builder, push, re-review
+
+# 5. merge only through the gate, and only when every open PR is Approved at its head
+~/.hermes/skills/software-development/gemini-review/scripts/agy-auto-merge.sh --execute --conversation "$(cat $SCRATCH/agy-review-<n>.conv)"
+```
+
+Rules that keep it safe, from the skill and from this repo:
+
+| rule | why it bites here |
+|---|---|
+| The merge gate needs **every** open PR approved, none a draft | a second in-flight PR silently blocks the merge of the first. Keep PRs **file-disjoint**; land one phase before opening the next |
+| Verdict is a marker on the **head sha**, never prose | the gate re-reads `Review: **Approved (LGTM)**` at the current head |
+| Fixes go in the review's order, **cheap gate only** (`xcodebuild test -only-testing:…` near the change) | the full suite is the phase gate, not a per-round gate |
+| Stop on a round that changes nothing (stalemate), hard cap 6 rounds | then hand to the Owner |
+| One bare `--post` at the phase end, not per PR | a bare run reviews every open PR and yields merge order |
+| PRs target `origin/main` in the fork, **never `upstream`** | `AGENTS.md`: nothing to ozdeboz without per-item yes |
+| agy is a **defect finder, not the design veto** | the design came from the same model family; independence is not claimed |
+
+**What the loop cannot do for this project:** it reviews diffs. It cannot hear gapless playback, measure background
+survival, or see a lock-screen tile. Those are the QA rows, and they are the Owner's.
+
+## What runs unattended, and what cannot
+
+| work | unattended? | the constraint |
+|---|---|---|
+| P1 (contract, fixtures, conformance), P3–P6 code | **yes**, in phase-sized lanes | each lane needs a disjoint file set; parent verifies, never trusts a child's "green" |
+| P0.1, P0.5 install, P0.7, P0.8, P0.10, P4.4, P5 gate, P7.3, P8.3, P8.5 | **no** | Apple ID, a cable, ears, a car |
+| the review loop and every merge | **no — the parent turn runs it** | a builder child never owns the close; nothing resumes the loop after the turn ends |
+| Apple's own clocks (entitlement, review) | **no** | parked with CarPlay; TestFlight only at P8.3 |
+
+## Risks and kill criteria
+
+| ID | risk | trigger | response |
+|---|---|---|---|
+| R1 | gapless fails on AVFoundation | P0.6 shows audible gaps | switch to `AVAudioEngine` + decoder; P3 becomes two phases; re-plan before continuing |
+| R2 | the page freezes in the background and takes the audio with it | P0.7 music stops | the native player owns the queue, the page is a view only (as Android's `PagePlayer` does) |
+| R3 | WKWebView cookies drift from `URLSession` | P2.3 session lost | mirror both ways per domain; test relaunch and both addresses |
+| R4 | WebKit evicts page storage | kept or index lost | the app's container is the source of truth; the page reads through `WKURLSchemeHandler` |
+| R5 | the protocol drifts while iOS is being built | any message change | P1's gate is the only door; it runs on every web change |
+| R6 | iOS 27 replaces `MP*` mid-project | build warnings, missing tile | P0.8 records which API reports correctly; never mix the two |
+| R7 | a phase's gate cannot be run | any | the phase is not done; say so; do not substitute "looks finished" |
+
+## Parked backlog (deliberately not in P0–P8)
+
+| what | why parked |
+|---|---|
+| CarPlay | owner's car has no CarPlay; needs Apple's entitlement. Nothing in P0–P8 waits on it |
+| Play On / Home Assistant control | iOS has no foreground service; only APNs, which Apple documents as droppable |
+| choosing the audio output, setting system volume | no public iOS API |
+| Sync Play / Snapcast groups | iOS forbids spawning bundled binaries |
+| Announce, Live sound for visuals, device music | not part of "full functionality" as the page offers it; each is a large native rewrite |
+| the phone's own files as a library (0052) | a mode of its own; revisit only after P7 |
+
+## Open decisions
+
+| ID | question | default if unanswered | owner | trigger |
+|---|---|---|---|---|
+| D1 | bundle id and app name | `app.cratarr.ios` | Owner | P2.1 |
+| D2 | ship the `PageRoutes` refactor upstream as a question? | **no** — park it as a note | Owner | after P1.4 passes |
+| D3 | native Settings screen, or the page's own Settings? | the page's Settings | Owner | P2.5 |
+| D4 | TestFlight now, or cable-only until P7? | cable-only; buy the programme at P8.3 | Owner | P8.3 |
+| D5 | local mode (the phone's own files) | out of scope | Owner | after P7 |
