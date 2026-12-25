@@ -46,3 +46,40 @@ targets:
               NSExceptionAllowsInsecureHTTPLoads: true
               NSIncludesSubdomains: true
         ITSAppUsesNonExemptEncryption: false
+
+  # P0.6: the gapless measurement. A test target, not a screen — it decodes fixture files with
+  # AVFoundation and prints numbers, so the measurement is one command and never an ear.
+  GaplessProbe:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Probe
+    dependencies:
+      - target: Cratarr
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.cratarr.ios.gaplessprobe
+    info:
+      path: Probe/Info.plist
+      properties:
+        CFBundleName: GaplessProbe
+        # Where the fixture albums live. Supplied per run as a build setting
+        # (`xcodebuild ... GAPLESS_FIXTURES=/path`) so no machine path is committed.
+        GaplessFixtures: $(GAPLESS_FIXTURES)
+
+schemes:
+  Cratarr:
+    build:
+      targets:
+        Cratarr: all
+    run:
+      config: Debug
+  GaplessProbe:
+    build:
+      targets:
+        Cratarr: all
+        GaplessProbe: [test]
+    test:
+      config: Debug
+      targets:
+        - GaplessProbe

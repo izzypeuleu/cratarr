@@ -1,0 +1,396 @@
+import AVFoundation
+import MediaToolbox
+import XCTest
+
+/// P0.6 — how many samples of silence a track join gains on iOS.
+///
+/// Two measurements per album join:
+///
+/// 1. **Decode** (the number the decision uses) — decode one file with `AVAssetReader` and compare
+///    the frames it emits with the length the container declares (LAME header, FLAC STREAMINFO).
+///    Anything above the declared length is audio the encoder did not put there: silence at a join.
+///    The RMS of exactly those extra samples is reported next to the RMS of the music before them,
+///    so "silence" is measured, not assumed.
+/// 2. **Playback** (a smoke test, not an instrument) — play the clips through `AVQueuePlayer` with
+///    an `MTAudioProcessingTap` on the audio mix. The tap counts frames per render buffer, which
+///    are 4096 frames long, so it cannot resolve a difference of a few hundred samples; it is kept
+///    because it proves both items of a join really reach the renderer.
+///
+/// Fixtures are generated outside the repo (see `ios/SPIKE.md`); their directory arrives as the
+/// `GAPLESS_FIXTURES` build setting baked into this bundle's Info.plist, because `TEST_RUNNER_`
+/// environment variables do not reach an app-hosted unit test.
+final class GaplessProbeTests: XCTestCase {
+
+    private struct Fixture: Decodable {
+        let album: String
+        let format: String
+        let a: String
+        let b: String
+    }
+
+    private struct FileResult: Encodable {
+        let file: String
+        let declared: Int64
+        let decoded: Int64
+        let pcmFrames: Int64
+        /// Positive: the decoder emitted samples the container says are not part of the track.
+        let excess: Int64
+        /// RMS of those extra samples, and of the music immediately before them. A join is silent
+        /// when `tailRMS` is far below `musicRMS`.
+        let tailRMSdBFS: Double?
+        let musicRMSdBFS: Double?
+        let sampleRate: Double
+        let source: String
+        let assetDuration: Double?
+    }
+
+    private struct JoinResult: Encodable {
+        let album: String
+        let format: String
+        let excessSamples: Int64
+        let excessMilliseconds: Double
+        let a: FileResult
+        let b: FileResult
+    }
+
+    private struct PlaybackResult: Encodable {
+        let album: String
+        let format: String
+        let renderedA: Int64
+        let renderedB: Int64
+        let error: String?
+    }
+
+    private enum ProbeError: Error, CustomStringConvertible {
+        case fixtures(String)
+        case noAudioTrack(String)
+        case reader(String)
+
+        var description: String {
+            switch self {
+            case .fixtures(let m): return "fixtures: \(m)"
+            case .noAudioTrack(let f): return "no audio track in \(f)"
+            case .reader(let m): return "AVAssetReader: \(m)"
+            }
+        }
+    }
+
+    // MARK: - Fixtures
+
+    private var root: URL {
+        if let p = ProcessInfo.processInfo.environment["GAPLESS_FIXTURES"], !p.isEmpty {
+            return URL(fileURLWithPath: p, isDirectory: true)
+        }
+        if let p = Bundle(for: Self.self).object(forInfoDictionaryKey: "GaplessFixtures") as? String,
+           !p.isEmpty, !p.hasPrefix("$(") {
+            return URL(fileURLWithPath: p, isDirectory: true)
+        }
+        return URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+    }
+
+    private func manifest(_ name: String) throws -> [Fixture] {
+        let url = root.appendingPathComponent(name)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            throw ProbeError.fixtures("missing \(url.path)")
+        }
+        return try JSONDecoder().decode([Fixture].self, from: Data(contentsOf: url))
+    }
+
+    private func resolve(_ path: String) -> URL {
+        path.hasPrefix("/") ? URL(fileURLWithPath: path) : root.appendingPathComponent(path)
+    }
+
+    // MARK: - Decode
+
+    private struct Decoded {
+        let frames: Int64
+        /// Frames counted from the PCM bytes actually delivered, not from the buffer headers.
+        let pcmFrames: Int64
+        let sampleRate: Double
+        let channels: Int
+        let duration: Double?
+        /// The last frames of the stream, interleaved, kept so the extra samples can be measured.
+        let tail: [Int16]
+    }
+
+    /// Frames of history kept for the RMS comparison: enough for any encoder padding.
+    private static let tailFrames = 16384
+
+    private func decoded(_ url: URL) async throws -> Decoded {
+        let asset = AVURLAsset(url: url)
+        guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
+            throw ProbeError.noAudioTrack(url.lastPathComponent)
+        }
+        let duration = try await asset.load(.duration)
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsNonInterleaved: false,
+            AVLinearPCMIsBigEndianKey: false,
+        ])
+        output.alwaysCopiesSampleData = false
+        guard reader.canAdd(output) else { throw ProbeError.reader("cannot add track output") }
+        reader.add(output)
+        guard reader.startReading() else {
+            throw ProbeError.reader((reader.error as NSError?)?.description ?? "startReading failed")
+        }
+
+        var frames: Int64 = 0
+        var pcmBytes: Int64 = 0
+        var rate = 0.0
+        var channels = 0
+        var tail: [Int16] = []
+        while let sample = output.copyNextSampleBuffer() {
+            frames += Int64(CMSampleBufferGetNumSamples(sample))
+            if rate == 0, let fmt = CMSampleBufferGetFormatDescription(sample),
+               let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(fmt)?.pointee {
+                rate = asbd.mSampleRate
+                channels = Int(asbd.mChannelsPerFrame)
+            }
+            if let block = CMSampleBufferGetDataBuffer(sample) {
+                let length = CMBlockBufferGetDataLength(block)
+                var bytes = [UInt8](repeating: 0, count: length)
+                let status = CMBlockBufferCopyDataBytes(
+                    block, atOffset: 0, dataLength: length, destination: &bytes)
+                if status == noErr {
+                    pcmBytes += Int64(length)
+                    tail.append(contentsOf: bytes.withUnsafeBytes { raw in
+                        Array(raw.bindMemory(to: Int16.self))
+                    })
+                    let keep = Self.tailFrames * max(channels, 1)
+                    if tail.count > keep { tail.removeFirst(tail.count - keep) }
+                }
+            }
+        }
+        if reader.status == .failed {
+            throw ProbeError.reader((reader.error as NSError?)?.description ?? "unknown")
+        }
+        let pcmFrames = channels > 0 ? pcmBytes / Int64(2 * channels) : 0
+        return Decoded(frames: frames, pcmFrames: pcmFrames, sampleRate: rate, channels: channels,
+                       duration: duration.isNumeric ? duration.seconds : nil, tail: tail)
+    }
+
+    /// RMS in dBFS of a run of interleaved 16-bit samples.
+    private func rms(_ samples: ArraySlice<Int16>) -> Double? {
+        guard !samples.isEmpty else { return nil }
+        var sum = 0.0
+        for value in samples {
+            let f = Double(value) / 32768.0
+            sum += f * f
+        }
+        let level = sqrt(sum / Double(samples.count))
+        return 20 * log10(max(level, 1e-9))
+    }
+
+    private func measure(_ url: URL) async throws -> FileResult {
+        let declared = try? ContainerLengthReader.read(url)
+        let got = try await decoded(url)
+
+        var tailRMS: Double?
+        var musicRMS: Double?
+        if let declared, got.frames > declared.declaredSamples, got.channels > 0 {
+            let excess = Int(got.frames - declared.declaredSamples)
+            let perFrame = got.channels
+            let tailCount = min(excess * perFrame, got.tail.count)
+            if tailCount > 0 {
+                tailRMS = rms(got.tail.suffix(tailCount))
+                let musicCount = min(2000 * perFrame, got.tail.count - tailCount)
+                if musicCount > 0 {
+                    musicRMS = rms(got.tail.dropLast(tailCount).suffix(musicCount))
+                }
+            }
+        }
+
+        return FileResult(
+            file: url.lastPathComponent,
+            declared: declared?.declaredSamples ?? 0,
+            decoded: got.frames,
+            pcmFrames: got.pcmFrames,
+            excess: got.frames - (declared?.declaredSamples ?? got.frames),
+            tailRMSdBFS: tailRMS.map { ($0 * 10).rounded() / 10 },
+            musicRMSdBFS: musicRMS.map { ($0 * 10).rounded() / 10 },
+            sampleRate: declared?.sampleRate ?? got.sampleRate,
+            source: declared?.source ?? "unreadable",
+            assetDuration: got.duration)
+    }
+
+    func testDecodeLength() async throws {
+        var fixtures = try manifest("manifest_full.json")
+        fixtures += try manifest("manifest_synth.json")
+        fixtures += try manifest("manifest_notag.json")
+        var results: [JoinResult] = []
+        for fixture in fixtures {
+            let a = try await measure(resolve(fixture.a))
+            let b = try await measure(resolve(fixture.b))
+            let excess = a.excess + b.excess
+            let rate = a.sampleRate == 0 ? 44100 : a.sampleRate
+            results.append(JoinResult(
+                album: fixture.album, format: fixture.format,
+                excessSamples: excess,
+                excessMilliseconds: (Double(excess) / rate * 1000 * 10).rounded() / 10,
+                a: a, b: b))
+        }
+        XCTAssertFalse(results.isEmpty, "no fixtures measured")
+        for r in results {
+            let tailA = r.a.tailRMSdBFS.map { String($0) } ?? "-"
+            let tailB = r.b.tailRMSdBFS.map { String($0) } ?? "-"
+            let musicA = r.a.musicRMSdBFS.map { String($0) } ?? "-"
+            let musicB = r.b.musicRMSdBFS.map { String($0) } ?? "-"
+            print("PROBE decode \(r.format) \(r.album) excess=\(r.excessSamples) pcmExcess=\(r.a.pcmFrames - r.a.declared)/\(r.b.pcmFrames - r.b.declared) "
+                + "tailRMS=\(tailA)/\(tailB) musicRMS=\(musicA)/\(musicB)")
+        }
+        Self.emit("decode", results)
+    }
+
+    /// One row per file, no join arithmetic: how many samples does the decoder add to each real
+    /// library file? Run over every track of several albums to see whether the excess is the norm.
+    func testFileLengths() async throws {
+        struct FileRow: Decodable { let album: String; let format: String; let path: String }
+        let url = root.appendingPathComponent("manifest_files.json")
+        guard let data = try? Data(contentsOf: url),
+              let rows = try? JSONDecoder().decode([FileRow].self, from: data) else {
+            throw ProbeError.fixtures("missing or unreadable manifest_files.json")
+        }
+        var out: [[String: String]] = []
+        for row in rows {
+            let file = try await measure(URL(fileURLWithPath: row.path))
+            let rate = file.sampleRate == 0 ? 44100 : file.sampleRate
+            let ms = (Double(file.excess) / rate * 1000 * 10).rounded() / 10
+            print("PROBE file \(row.album) excess=\(file.excess) ms=\(ms) \(row.path.split(separator: "/").last ?? "")")
+            out.append(["album": row.album, "excess": String(file.excess),
+                        "ms": String(ms), "file": file.file])
+        }
+        Self.emit("files", out)
+    }
+
+    // MARK: - Playback through AVQueuePlayer
+
+    /// Written from the audio thread inside the tap, read from the test thread afterwards.
+    private final class Counter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var counted: Int64 = 0
+
+        func add(_ frames: Int64) {
+            lock.lock()
+            counted += frames
+            lock.unlock()
+        }
+
+        var frames: Int64 {
+            lock.lock()
+            defer { lock.unlock() }
+            return counted
+        }
+    }
+
+    private static func makeTap(_ counter: Counter) throws -> MTAudioProcessingTap {
+        let clientInfo = Unmanaged.passRetained(counter).toOpaque()
+        var callbacks = MTAudioProcessingTapCallbacks(
+            version: kMTAudioProcessingTapCallbacksVersion_0,
+            clientInfo: clientInfo,
+            init: { _, clientInfo, storageOut in
+                storageOut.pointee = clientInfo
+            },
+            finalize: { tap in
+                Unmanaged<Counter>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).release()
+            },
+            prepare: { _, _, _ in },
+            unprepare: { _ in },
+            process: { tap, numberFrames, _, bufferList, numberFramesOut, flagsOut in
+                var flags = MTAudioProcessingTapFlags(0)
+                var timeRange = CMTimeRange(start: .zero, duration: .zero)
+                var count: CMItemCount = 0
+                let status = MTAudioProcessingTapGetSourceAudio(
+                    tap, numberFrames, bufferList, &flags, &timeRange, &count)
+                guard status == noErr else { return }
+                Unmanaged<Counter>.fromOpaque(MTAudioProcessingTapGetStorage(tap))
+                    .takeUnretainedValue().add(Int64(count))
+                flagsOut.pointee = flags
+                numberFramesOut.pointee = count
+            })
+        var tap: MTAudioProcessingTap?
+        let status = MTAudioProcessingTapCreate(
+            kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PostEffects, &tap)
+        guard status == noErr, let tap else {
+            throw ProbeError.reader("MTAudioProcessingTapCreate returned \(status)")
+        }
+        return tap
+    }
+
+    /// Builds an item whose audio runs through a counting tap. This stays on the main actor
+    /// because `audioMix` is; the test itself must not, or `fulfillment` blocks the very queue the
+    /// player uses to report that it finished.
+    /// Static so nothing of the test case itself is sent to the main actor.
+    @MainActor
+    private static func playingItem(_ url: URL, counter: Counter) async throws -> AVPlayerItem {
+        let asset = AVURLAsset(url: url)
+        guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
+            throw ProbeError.noAudioTrack(url.lastPathComponent)
+        }
+        let item = AVPlayerItem(asset: asset)
+        let parameters = AVMutableAudioMixInputParameters(track: track)
+        parameters.audioTapProcessor = try makeTap(counter)
+        let mix = AVMutableAudioMix()
+        mix.inputParameters = [parameters]
+        item.audioMix = mix
+        return item
+    }
+
+    func testPlaybackJoins() async throws {
+        var results: [PlaybackResult] = []
+        for fixture in try manifest("manifest_clips.json") {
+            let counterA = Counter()
+            let counterB = Counter()
+            do {
+                let itemA = try await Self.playingItem(resolve(fixture.a), counter: counterA)
+                let itemB = try await Self.playingItem(resolve(fixture.b), counter: counterB)
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(.playback, mode: .default)
+                try session.setActive(true)
+
+                let player = AVQueuePlayer(items: [itemA, itemB])
+                player.volume = 0  // the tap sees the rendered frames; nothing has to be audible
+                let finished = expectation(description: "queue finished \(fixture.album)")
+                let token = NotificationCenter.default.addObserver(
+                    forName: AVPlayerItem.didPlayToEndTimeNotification, object: itemB,
+                    queue: .main) { _ in finished.fulfill() }
+                player.play()
+                await fulfillment(of: [finished], timeout: 30)
+                NotificationCenter.default.removeObserver(token)
+                player.pause()
+
+                results.append(PlaybackResult(album: fixture.album, format: fixture.format,
+                                              renderedA: counterA.frames,
+                                              renderedB: counterB.frames, error: nil))
+            } catch {
+                results.append(PlaybackResult(album: fixture.album, format: fixture.format,
+                                              renderedA: counterA.frames,
+                                              renderedB: counterB.frames, error: "\(error)"))
+            }
+        }
+        // Both items of every join must reach the renderer; frame counts are buffer-quantised and
+        // are reported, not asserted.
+        for r in results {
+            print("PROBE playback \(r.format) \(r.album) renderedA=\(r.renderedA) "
+                + "renderedB=\(r.renderedB) \(r.error ?? "")")
+            XCTAssertNil(r.error, "playback failed for \(r.album)")
+            XCTAssertGreaterThan(r.renderedA, 0, "item A rendered nothing for \(r.album)")
+            XCTAssertGreaterThan(r.renderedB, 0, "item B rendered nothing for \(r.album)")
+        }
+        Self.emit("playback", results)
+    }
+
+    // MARK: - Report
+
+    /// One JSON line per stage, so the numbers can be collected without reading logs.
+    private static func emit<T: Encodable>(_ stage: String, _ value: T) {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(value),
+              let json = String(data: data, encoding: .utf8) else { return }
+        print("PROBE_RESULT \(stage) \(json)")
+    }
+}
