@@ -1,0 +1,82 @@
+{
+  "kind": {
+    "type": "app",
+    "direction": "app→page"
+  },
+  "message": {
+    "type": "app",
+    "refused": "",
+    "version": "0.12.3",
+    "turnsRound": true,
+    "player": "Pixel Tablet",
+    "outputs": [
+      {
+        "id": "local",
+        "name": "This device",
+        "kind": "local"
+      },
+      {
+        "id": "cast-abc",
+        "name": "Living room",
+        "kind": "cast"
+      }
+    ],
+    "output": null,
+    "ordered": true,
+    "known": [
+      {
+        "id": "cast-abc",
+        "name": "Living room"
+      },
+      {
+        "id": "local",
+        "name": "This device"
+      }
+    ],
+    "stayReady": false,
+    "server": "https://cratarr.home",
+    "public": "https://cratarr.home",
+    "local": "http://cratarr.home:8787",
+    "localRefused": false,
+    "preferLocal": true,
+    "inUse": "https://cratarr.home",
+    "batteryAllowed": true,
+    "downloadQuality": "opus",
+    "downloadOverMobile": false,
+    "syncBudgetGb": 4,
+    "syncOnlyCharging": false,
+    "levelling": true,
+    "levelUnknown": "typical",
+    "startStop": {
+      "mode": "fade",
+      "ms": 800,
+      "stopMs": 600,
+      "skips": false,
+      "rewind": true,
+      "edges": "stop",
+      "tape": {
+        "attackMs": 800,
+        "brakeMs": 800,
+        "gainDb": -6
+      },
+      "motions": {
+        "toStart": 1,
+        "seekBack": 1,
+        "holdBack": 4.5,
+        "toEnd": 1,
+        "seekFwd": 1,
+        "holdFwd": 4.5
+      }
+    },
+    "mode": "cratarr",
+    "target": "cast-abc",
+    "deviceMusic": {
+      "on": true,
+      "granted": true,
+      "folders": [
+        "/storage/emulated/0/Music"
+      ]
+    },
+    "localMode": false
+  }
+}

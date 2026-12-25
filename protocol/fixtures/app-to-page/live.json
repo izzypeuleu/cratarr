@@ -1,0 +1,30 @@
+{
+  "kind": {
+    "type": "live",
+    "direction": "app→page"
+  },
+  "message": {
+    "type": "live",
+    "at": 1798286400000,
+    "tickMs": 50,
+    "channels": 2,
+    "meanSquare": 0.0314,
+    "ticks": [
+      {
+        "energy": [
+          0.42,
+          0.71,
+          0.23,
+          0.05
+        ],
+        "flux": [
+          0.11,
+          0.32,
+          0.04,
+          0.01
+        ]
+      }
+    ],
+    "wave": "AAAA//8AAAD//wAA"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "kind": {
+    "type": "network",
+    "direction": "app→page"
+  },
+  "message": {
+    "type": "network",
+    "online": true,
+    "validated": true,
+    "kind": "wifi"
+  }
+}

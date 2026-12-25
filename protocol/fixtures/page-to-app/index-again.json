@@ -1,0 +1,9 @@
+{
+  "kind": {
+    "type": "index-again",
+    "direction": "page→app"
+  },
+  "message": {
+    "type": "index-again"
+  }
+}

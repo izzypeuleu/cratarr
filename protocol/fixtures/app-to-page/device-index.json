@@ -1,0 +1,27 @@
+{
+  "kind": {
+    "type": "device-index",
+    "direction": "app→page"
+  },
+  "message": {
+    "type": "device-index",
+    "at": 1777248000000,
+    "rev": 118,
+    "covers": 7,
+    "metered": false,
+    "parts": [
+      {
+        "whole": "rows",
+        "stopped": false,
+        "paused": false,
+        "asks": false
+      },
+      {
+        "whole": "sounds",
+        "stopped": true,
+        "paused": false,
+        "asks": true
+      }
+    ]
+  }
+}

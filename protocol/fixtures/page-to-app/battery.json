@@ -1,0 +1,9 @@
+{
+  "kind": {
+    "type": "battery",
+    "direction": "page→app"
+  },
+  "message": {
+    "type": "battery"
+  }
+}

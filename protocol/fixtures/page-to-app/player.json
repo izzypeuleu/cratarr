@@ -1,0 +1,11 @@
+{
+  "kind": {
+    "type": "player",
+    "direction": "page→app"
+  },
+  "message": {
+    "type": "player",
+    "op": "seek",
+    "positionMs": 42000
+  }
+}

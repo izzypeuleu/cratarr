@@ -1,0 +1,9 @@
+{
+  "kind": {
+    "type": "device-plays",
+    "direction": "page→app"
+  },
+  "message": {
+    "type": "device-plays"
+  }
+}

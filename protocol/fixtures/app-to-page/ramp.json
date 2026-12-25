@@ -1,0 +1,14 @@
+{
+  "kind": {
+    "type": "ramp",
+    "direction": "app→page"
+  },
+  "message": {
+    "type": "ramp",
+    "dir": "out",
+    "ms": 800,
+    "full": 800,
+    "from": 1.0,
+    "effect": true
+  }
+}

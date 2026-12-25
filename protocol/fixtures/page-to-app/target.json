@@ -1,0 +1,10 @@
+{
+  "kind": {
+    "type": "target",
+    "direction": "page→app"
+  },
+  "message": {
+    "type": "target",
+    "to": "self"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "kind": {
+    "type": "network-test",
+    "direction": "page→app"
+  },
+  "message": {
+    "type": "network-test"
+  }
+}

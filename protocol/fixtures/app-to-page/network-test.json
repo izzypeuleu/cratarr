@@ -1,0 +1,12 @@
+{
+  "kind": {
+    "type": "network-test",
+    "direction": "app→page"
+  },
+  "message": {
+    "type": "network-test",
+    "local": true,
+    "public": false,
+    "signedOut": false
+  }
+}

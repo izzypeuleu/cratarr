@@ -1,0 +1,10 @@
+{
+  "kind": {
+    "type": "back",
+    "direction": "app→page"
+  },
+  "message": {
+    "type": "back",
+    "id": 7
+  }
+}

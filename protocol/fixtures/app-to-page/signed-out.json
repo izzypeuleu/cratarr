@@ -1,0 +1,9 @@
+{
+  "kind": {
+    "type": "signed-out",
+    "direction": "app→page"
+  },
+  "message": {
+    "type": "signed-out"
+  }
+}

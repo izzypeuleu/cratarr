@@ -1,0 +1,12 @@
+{
+  "kind": {
+    "type": "page-prefs",
+    "direction": "page→app"
+  },
+  "message": {
+    "type": "page-prefs",
+    "prefs": "{\"theme\":\"dark\",\"volume\":0.8,\"snippetsInMenus\":true}",
+    "mine": "{\"moreFrom\":{\"libraries\":null,\"bandcamp\":false},\"tracking\":true}",
+    "who": "a1b2c3"
+  }
+}

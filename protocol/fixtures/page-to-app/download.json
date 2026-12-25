@@ -1,0 +1,19 @@
+{
+  "kind": {
+    "type": "download",
+    "direction": "page→app"
+  },
+  "message": {
+    "type": "download",
+    "tracks": [
+      {
+        "source": "library",
+        "id": "1234",
+        "name": "Window Seat",
+        "artist": "Odd Nosdam",
+        "album": "Burner",
+        "album_id": "99"
+      }
+    ]
+  }
+}

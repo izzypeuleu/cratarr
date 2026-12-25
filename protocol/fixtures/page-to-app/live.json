@@ -1,0 +1,10 @@
+{
+  "kind": {
+    "type": "live",
+    "direction": "page→app"
+  },
+  "message": {
+    "type": "live",
+    "on": true
+  }
+}

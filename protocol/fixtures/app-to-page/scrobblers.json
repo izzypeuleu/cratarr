@@ -1,0 +1,17 @@
+{
+  "kind": {
+    "type": "scrobblers",
+    "direction": "app→page"
+  },
+  "message": {
+    "type": "scrobblers",
+    "here": {
+      "listenbrainz": {
+        "name": "demo",
+        "broken": null
+      },
+      "lastfm": null
+    },
+    "queued": 2
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "kind": {
+    "type": "servers",
+    "direction": "app→page"
+  },
+  "message": {
+    "type": "servers",
+    "servers": [
+      {
+        "id": "srv1",
+        "kind": "jellyfin",
+        "name": "Home",
+        "url": "http://cratarr.home:8096",
+        "user": "demo",
+        "userId": "u-9",
+        "secret": "s3cret",
+        "apiKey": true
+      }
+    ]
+  }
+}

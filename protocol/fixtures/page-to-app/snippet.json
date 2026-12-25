@@ -1,0 +1,17 @@
+{
+  "kind": {
+    "type": "snippet",
+    "direction": "page→app"
+  },
+  "message": {
+    "type": "snippet",
+    "play": {
+      "source": "library",
+      "id": "1234",
+      "from_ms": 90000,
+      "to_ms": 120000,
+      "fade_ms": 300,
+      "duck": 0.2
+    }
+  }
+}

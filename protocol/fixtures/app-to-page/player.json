@@ -1,0 +1,55 @@
+{
+  "kind": {
+    "type": "player",
+    "direction": "app→page"
+  },
+  "message": {
+    "type": "player",
+    "mode": "cratarr",
+    "index": 0,
+    "positionMs": 42500,
+    "speedX": 1.0,
+    "accelX": 0.0,
+    "deckAtMs": 1798286401234,
+    "rewinding": false,
+    "landing": null,
+    "direction": "R",
+    "durationMs": 214000,
+    "paused": false,
+    "starting": false,
+    "error": null,
+    "repeat": "off",
+    "sleep": null,
+    "radio": true,
+    "radioBy": "artist",
+    "radioCount": 20,
+    "skipFavourites": false,
+    "autoplay": {
+      "mode": "similar",
+      "albums": 30,
+      "restart": false,
+      "seed": [
+        "artist:26"
+      ],
+      "within": null
+    },
+    "notice": null,
+    "notStarted": null,
+    "levelDb": 0.0,
+    "queue": [
+      {
+        "entry": "q",
+        "lane": "library",
+        "n": 0,
+        "source": "library",
+        "id": "1234",
+        "asked_by": null,
+        "from": "original",
+        "name": "Aurora",
+        "artist": "Nils",
+        "album": "North",
+        "duration": 214000
+      }
+    ]
+  }
+}

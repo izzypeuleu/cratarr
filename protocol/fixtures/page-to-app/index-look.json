@@ -1,0 +1,10 @@
+{
+  "kind": {
+    "type": "index-look",
+    "direction": "page→app"
+  },
+  "message": {
+    "type": "index-look",
+    "told": true
+  }
+}

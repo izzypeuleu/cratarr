@@ -1,0 +1,16 @@
+{
+  "kind": {
+    "type": "server-fetch",
+    "direction": "page→app"
+  },
+  "message": {
+    "type": "server-fetch",
+    "id": "f1",
+    "url": "http://cratarr.home:4533/rest/ping?u=demo&v=1.16.1&c=Cratarr&f=json",
+    "method": "GET",
+    "headers": {
+      "Accept": "application/json"
+    },
+    "body": null
+  }
+}

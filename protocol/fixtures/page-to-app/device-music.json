@@ -1,0 +1,12 @@
+{
+  "kind": {
+    "type": "device-music",
+    "direction": "page→app"
+  },
+  "message": {
+    "type": "device-music",
+    "op": "folder",
+    "path": "/storage/emulated/0/Music",
+    "on": true
+  }
+}

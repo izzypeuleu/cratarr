@@ -1,0 +1,26 @@
+{
+  "kind": {
+    "type": "downloads",
+    "direction": "app→page"
+  },
+  "message": {
+    "type": "downloads",
+    "tracks": [
+      {
+        "id": "tr-17",
+        "name": "Slow Coast",
+        "album_id": "al-42",
+        "added": 1777000000000,
+        "manual": true,
+        "download": {
+          "id": "tr-17",
+          "state": "completed",
+          "bytes": 4210123,
+          "percent": 100.0
+        }
+      }
+    ],
+    "bytes": 4210123,
+    "who": "demo"
+  }
+}
