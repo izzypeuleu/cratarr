@@ -141,8 +141,12 @@ The contract is the product's definition of done; it must be machine-checkable b
 | P1.5 | Swift conformance against the same fixtures | P1.3 | Agent | `ios/CratarrTests/` | `xcodebuild test` green on the same files |
 
 *Status (2026-12-25):* **P1.3 is merged** in #28 (`cd5711b4`): 55 fixtures (32 `page→app`, 23 `app→page`,
-none for the 5 dead kinds) plus `web/tests/app-fixtures.test.ts` (top-level keys only). **P1.4** and
-**P1.5** are now unblocked.
+none for the 5 dead kinds) plus `web/tests/app-fixtures.test.ts` (top-level keys only). **P1.5 is merged**
+in #40 (`624092d1`): `ios/CratarrTests/ProtocolConformanceTests.swift` mirrors the TypeScript guardrail
+against the same 55 bundled fixtures (folder references in `ios/project.yml`, keeping the standalone root
+`player.json` entry for `PlayerTests`), checking population, filing, `message.type`, direction, top-level
+`fields`, and `ops` (71/71 tests green). Reported follow-up: `page→app` `player` and `location` carry an
+`op` while `protocol/app.json` has no `ops` list for those kinds. **P1.4** remains open.
 
 
 **Lanes.** One lane first, then two in parallel.
