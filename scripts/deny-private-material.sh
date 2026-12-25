@@ -57,8 +57,11 @@ added=$(printf '%s\n' "$diff" | awk '
 
 [ -n "$added" ] || exit 0
 
-# awk because Extended_regexp_interval_expressions are not in every grep on macOS.
-found=$(printf '%s\n' "$added" | awk -F'\t' '
+# awk because Extended_regexp_interval_expressions are not in every grep on macOS. The line and the file are split on the
+# FIRST tab only: `awk -F'	'` with `$2` would read only the field after the first tab, so a tab-indented line (a Makefile
+# recipe, a Go or TypeScript block) puts its real content in `$3` and everything past the first tab was never scanned at
+# all -- a checker that reports nothing about exactly the lines most likely to hold a host address.
+found=$(printf '%s\n' "$added" | awk -v OFS='	' '
 	BEGIN {
 		n = 0
 		# A credential, in the shapes GitHub also watches for -- cheap to repeat here, so the pre-commit hook catches
@@ -74,8 +77,12 @@ found=$(printf '%s\n' "$added" | awk -F'\t' '
 		p[n++] = "/home/[A-Za-z0-9._-]+/"
 	}
 	{
+		tab = index($0, "	")
+		if (tab == 0) next
+		file = substr($0, 1, tab - 1)
+		line = substr($0, tab + 1)
 		for (i = 0; i < n; i++) {
-			if ($2 ~ p[i]) { printf "%s\t%s\n", $1, $2; next }
+			if (line ~ p[i]) { print file, line; next }
 		}
 	}
 ')

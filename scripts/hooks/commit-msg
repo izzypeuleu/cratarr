@@ -18,25 +18,36 @@ if git rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1; then
 	exit 0
 fi
 
-touched=""
-for f in $(git diff --cached --name-only); do
+# A file, not a string: `touched="$touched $f"` then `for f in $touched` splits on spaces, so a path with one is
+# reported as two — and the same splitting would let the case below miss it.
+touched=$(mktemp "${TMPDIR:-/tmp}/commit-msg.XXXXXX")
+# Read line by line, never `for f in $(...)`: that splits on spaces, so a path with one would slip past the case below.
+while IFS= read -r f; do
 	case "$f" in
-	web/tests/* | android/app/src/test/* | protocol/fixtures/* | .github/workflows/* | scripts/gate.sh)
-		touched="$touched $f"
+	# Every suite, not only the page's: the server's tests and fixtures, the desktop app's, the gate's own tools, and the
+	# protocol description the app and the page both have to follow. A list that covers half the tests is a list that
+	# teaches people the rule is decorative.
+	web/tests/* | android/app/src/test/* | server/tests/* | server/crates/*/tests/* | server/rules/tests/* | desktop/*.test.js | protocol/app.json | .github/workflows/* | scripts/gate.sh | scripts/gate/* | complexity.txt)
+		printf '%s\n' "$f" >>"$touched"
 		;;
 	esac
-done
+done <<EOF
+$(git diff --cached --name-only)
+EOF
 
-if [ -z "$touched" ]; then
+if [ ! -s "$touched" ]; then
+	rm -f "$touched"
 	exit 0
 fi
 
 if grep -q '^Test-Authored: .' "$message"; then
+	rm -f "$touched"
 	exit 0
 fi
 
 echo "commit-msg: this commit touches what the tests are made of:" >&2
-for f in $touched; do echo "  $f" >&2; done
+sed 's/^/  /' "$touched" >&2
+rm -f "$touched"
 echo "" >&2
 echo "  Add this line to the message:" >&2
 echo "    Test-Authored: <what this changes about the tests, and why>" >&2
