@@ -28,6 +28,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
+/// The directory a direction's fixtures live in. File-level so the nested `Fixture` can use it:
+/// a nested class cannot reach an outer instance member.
+private fun folderOf(direction: String): String =
+    if (direction == "page→app") "page-to-app" else "app-to-page"
+
 class ProtocolConformanceTest {
 
     companion object {
@@ -47,9 +52,6 @@ class ProtocolConformanceTest {
     private data class Fixture(val name: String, val direction: String, val json: JSONObject) {
         val path: String get() = "${folderOf(direction)}/$name.json"
     }
-
-    private fun folderOf(direction: String): String =
-        if (direction == PAGE_TO_APP) "page-to-app" else "app-to-page"
 
     private val spec: JSONObject by lazy { JSONObject(File("../../protocol/app.json").readText()) }
 
@@ -125,7 +127,8 @@ class ProtocolConformanceTest {
                 )
             }
         }
-        for (key in (live - seen).sorted()) {
+        val missing = (live - seen).sortedWith(compareBy({ it.first }, { it.second }))
+        for (key in missing) {
             assertTrue(
                 "live kind ${key.first} (${key.second}) has no fixture — add " +
                     "protocol/fixtures/${folderOf(key.second)}/${key.first}.json " +
