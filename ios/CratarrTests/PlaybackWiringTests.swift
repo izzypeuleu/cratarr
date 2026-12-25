@@ -28,17 +28,22 @@ final class PlaybackWiringTests: XCTestCase {
     }
 
     /// Records what the controller asked of the audio, so routing is observable without
-    /// any AVAudioEngine.
+    /// any AVAudioEngine. It also answers a duration, because the real `GaplessAudioOutput`
+    /// always does once a file is scheduled (`AVAudioFile.length` over the sample rate) — a fake
+    /// that answered nil here would let the controller's report and the model's tick read two
+    /// different duration sources, a divergence the real wiring cannot have.
     private final class FakeOutput: AudioOutput {
         private(set) var stops = 0
         private(set) var pauseCalls = 0
         var resumeAnswersHeld = false
+        /// The current item's duration as the real output would read it off the file.
+        var durationMs: Double? = 500.0
         func play(urls: [URL]) -> String? { return nil }
         func stop() { stops += 1 }
         func pause() { pauseCalls += 1 }
         func resume() -> Bool { return resumeAnswersHeld }
         @discardableResult func seek(toMs: Double) -> Bool { return true }
-        func currentDurationMs() -> Double? { return nil }
+        func currentDurationMs() -> Double? { return durationMs }
     }
 
     /// The reports, in a class box (a captured local would leave the test reading a stale value).
@@ -212,7 +217,7 @@ final class PlaybackWiringTests: XCTestCase {
             storeRoot: root, reporter: reporter)
         let model = PlaybackModel(
             controller: controller, reporter: reporter, session: session,
-            playedMs: { 4_321.0 }, durationMs: { 500.0 })
+            playedMs: { 4_321.0 }, durationMs: { output.durationMs })
         reporter.isVisible = true
         return (controller: controller, output: output, reports: reports, time: time, model: model)
     }

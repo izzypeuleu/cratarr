@@ -47,6 +47,10 @@ mobilebuildmcp simulator build --scheme CratarrTests --project-path Cratarr.xcod
 mobilebuildmcp simulator test --test-products-path build/tests.xctestproducts --simulator-name "iPhone 17"
 ```
 
+**Give every rebuild its own products path** (`build/t2.xctestproducts`, …), or delete the old one first.
+Reusing a path keeps the bundle that was already there, so a test you just edited still runs as the old
+binary and fails with the old message — ten minutes lost to a "regression" that was a stale artefact.
+
 The plain route:
 
 ```sh
