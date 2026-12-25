@@ -282,7 +282,7 @@ final class LevellingTests: XCTestCase {
         await rig.controller.handle(queueOp(tracks))
         XCTAssertEqual(gains.asked, ["src/a"], "the first start asks its own track")
 
-        await rig.controller.finish(epoch: 0, index: 0)
+        await rig.controller.finish(epoch: 0, sliceIndex: 0)
 
         XCTAssertEqual(rig.controller.state.index, 1, "the boundary moved the queue")
         XCTAssertEqual(gains.asked, ["src/a", "src/b"], "and the new track's level was decided")

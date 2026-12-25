@@ -105,8 +105,8 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
         // the phone's session events take — because the index it moves is state that turn owns. Set
         // here rather than in `wire`, so a model built any way at all hears the schedule's edge (and
         // last, because the closure reaches `self`).
-        controller.onItemFinished = { [weak self] epoch, index in
-            self?.boundary(epoch: epoch, index: index)
+        controller.onItemFinished = { [weak self] epoch, sliceIndex in
+            self?.boundary(epoch: epoch, sliceIndex: sliceIndex)
         }
     }
 
@@ -330,9 +330,9 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
     /// P3.7 — the schedule announced a boundary. It arrives on the node's render thread, so it takes
     /// a turn like a page message: the index moves here, the level is decided for the new track inside
     /// the controller's turn, and the tile follows — an index the system cannot extrapolate.
-    private func boundary(epoch: UInt64, index: Int) {
+    private func boundary(epoch: UInt64, sliceIndex: Int) {
         enqueueLater { [weak self] in
-            await self?.controller.finish(epoch: epoch, index: index)
+            await self?.controller.finish(epoch: epoch, sliceIndex: sliceIndex)
             self?.publishNowPlaying()
         }
     }
