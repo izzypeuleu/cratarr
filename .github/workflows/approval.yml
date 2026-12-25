@@ -24,7 +24,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  approval-gate:
+  # Deliberately NOT named `approval-gate`: a job's own check run carries the job's name, and one sharing the name would
+  # report success from the job's exit status rather than from the reviewer's marker. The check that counts is the one
+  # scripts/gate/approval-gate.sh records.
+  record:
     # The event payload differs per trigger; both kinds carry a pull request, a plain issue comment does not.
     if: github.event_name == 'pull_request' || github.event.issue.pull_request != null
     runs-on: ubuntu-24.04
