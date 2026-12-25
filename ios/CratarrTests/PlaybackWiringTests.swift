@@ -294,10 +294,17 @@ final class PlaybackWiringTests: XCTestCase {
         }
         XCTAssertEqual(report["type"] as? String, "player", "report type")
         XCTAssertEqual(report["index"] as? Int, -1, "stop on an empty queue reports index -1")
-        XCTAssertEqual(session.activations, 1, "the first player message activated the session once")
+        // A stop is not a play attempt: it needs no session, and activating one here is how the
+        // reset's own stop used to re-latch the session it had just invalidated (S2's review).
+        XCTAssertEqual(session.activations, 0, "a stop activates nothing")
+
+        // A play does — that is the moment the session is for.
+        time.t = 2
+        await model.handlePageMessage(["type": "player", "op": "play"])
+        XCTAssertEqual(session.activations, 1, "the first play activates the session once")
 
         // A non-player message reaches nothing.
-        time.t = 2
+        time.t = 3
         let before = reports.items.count
         await model.handlePageMessage(["type": "prefs", "op": "set"])
         XCTAssertEqual(reports.items.count, before, "a non-player message produces no report")

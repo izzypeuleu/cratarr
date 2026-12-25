@@ -6,15 +6,49 @@
 
 import Foundation
 
-/// A queue item's identity, as the page names its tracks (`source`, `id`).
+/// A queue item: its identity as the page names it (`source`, `id`), plus the names it sent with it.
+///
+/// The page's own queue items are `LocalTrack`s (`web/src/lib/localPlayer.svelte.ts`) and carry `name`, `artist`,
+/// `album`, `album_id` and `duration_secs`; `hand('queue', …)` sends those objects whole. They are kept here because the
+/// lock screen has nothing else to show a title with -- and deliberately NOT added to the report: the page sent them, so
+/// echoing them back would be traffic for a fact its sender already holds (P3.3's rule: report what we can honestly
+/// fill, nothing else).
+///
+/// Where a title is *supposed* to come from, per decision 0033 ("`POST /api/tracks/describe` … The browser's own player
+/// and the app's notification and lock screen use it, since they need titles before or without the server's state"):
+/// the page has already run that describe over its own queue (`web/src/lib/described.svelte.ts`) and a `LocalTrack`'s
+/// name is required, so the same answer travels inside the message. Named follow-up, not a gap to paper over: a queue
+/// that reaches the app unnamed (another sender, or a track the page never described) shows `source/id`, and asking
+/// describe from the app is the step that would fix it -- Android does exactly that (`Describe.fill`, PlayerService.kt
+/// :636-642).
 public struct PlayerTrack: Equatable {
     public let source: String
     public let id: String
+    public let name: String?
+    public let artist: String?
+    public let album: String?
+    public let albumID: String?
+    /// The length the page knew (its `duration_secs`), in milliseconds. nil when the list it came from said nothing.
+    public let durationMs: Double?
 
-    public init(source: String, id: String) {
+    public init(source: String,
+                id: String,
+                name: String? = nil,
+                artist: String? = nil,
+                album: String? = nil,
+                albumID: String? = nil,
+                durationMs: Double? = nil) {
         self.source = source
         self.id = id
+        self.name = name
+        self.artist = artist
+        self.album = album
+        self.albumID = albumID
+        self.durationMs = durationMs
     }
+
+    /// What to call this item when only its identity is known (`source/id`): a title nothing sent, said honestly.
+    public var title: String { name ?? "\(source)/\(id)" }
 }
 
 /// The player's state the ops move: the queue, what plays, how far in, and whether it is paused.
@@ -31,6 +65,17 @@ public struct PlayerState: Equatable {
         self.index = index
         self.positionMs = positionMs
         self.paused = paused
+    }
+
+    /// The state as a report (or a lock screen) should show it: the position replaced by what the audio clock answered,
+    /// ONLY when playing. A paused state keeps its position -- a held file has not advanced -- and an empty queue has no
+    /// clock to ask. One rule, two readers (the page's report and the Now Playing tile), so they cannot disagree.
+    public func withPosition(playedMs: Double?) -> PlayerState {
+        var reported = self
+        if !reported.paused, reported.index >= 0, let playedMs {
+            reported.positionMs = playedMs
+        }
+        return reported
     }
 }
 
@@ -290,7 +335,19 @@ public enum PlayerOps {
         guard let list = m["tracks"] as? [[String: Any]] else { return [] }
         return list.compactMap { item in
             guard let source = item["source"] as? String, let id = item["id"] as? String else { return nil }
-            return PlayerTrack(source: source, id: id)
+            // The page's own queue items are LocalTracks and carry these; a sender that names none still gets a track
+            // (`source/id` is its title then), so an older page cannot break the queue.
+            let seconds = number(item["duration_secs"])?.doubleValue
+            return PlayerTrack(
+                source: source,
+                id: id,
+                name: item["name"] as? String,
+                artist: item["artist"] as? String,
+                album: item["album"] as? String,
+                albumID: item["album_id"] as? String,
+                // Non-finite and non-positive lengths are "not known" -- the same rule the reporter applies, so a
+                // duration that cannot be honoured is never shown on the lock screen as 0:00.
+                durationMs: seconds.flatMap { $0.isFinite && $0 > 0 ? $0 * 1000.0 : nil })
         }
     }
 }
