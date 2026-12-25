@@ -70,4 +70,5 @@ What is *not* proven: that a user never notices. D1 and D2 are settled from sour
   thirty-branch `when` inside an `Activity`, executed by **no test today**. It becomes
   `PageRoutes.of(JSONObject): Route?` — pure, JVM-testable — with `perform` left as the platform half.
 
-The plan is `~/.hermes/notes/cratarr/ios-app-plan.md`, sprint S1.
+The phase plan is the repository's own `ios/ROADMAP.md`; the earlier sprint note lived outside the
+tree and is no longer the reference.
