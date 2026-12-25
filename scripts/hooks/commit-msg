@@ -1,0 +1,37 @@
+#!/bin/sh
+# A commit that touches the tests, the fixtures or the workflows says so in its own message.
+#
+# Same rule as scripts/deny-test-edits.sh, caught earlier and cheaper: here the commit is still being written, so the
+# message can gain the trailer instead of the push being refused. `$1` is the file git wrote the message into.
+set -eu
+
+message="${1:-}"
+if [ -z "$message" ] || [ ! -f "$message" ]; then
+	echo "commit-msg: no message file given" >&2
+	exit 1
+fi
+
+touched=""
+for f in $(git diff --cached --name-only); do
+	case "$f" in
+	web/tests/* | android/app/src/test/* | protocol/fixtures/* | .github/workflows/* | scripts/gate.sh)
+		touched="$touched $f"
+		;;
+	esac
+done
+
+if [ -z "$touched" ]; then
+	exit 0
+fi
+
+if grep -q '^Test-Authored: .' "$message"; then
+	exit 0
+fi
+
+echo "commit-msg: this commit touches what the tests are made of:" >&2
+for f in $touched; do echo "  $f" >&2; done
+echo "" >&2
+echo "  Add this line to the message:" >&2
+echo "    Test-Authored: <what this changes about the tests, and why>" >&2
+echo "  A lane never does this by accident; if it cannot explain it in one line, it is not the change to make." >&2
+exit 1

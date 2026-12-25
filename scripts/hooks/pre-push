@@ -1,0 +1,25 @@
+#!/bin/sh
+# Nothing pushes main directly. main is merged by the review gate once every open pull request carries an approval at
+# its head; a hand push to main is exactly the step that makes the gate's guarantee meaningless.
+#
+# `ALLOW_MAIN_PUSH=1` exists for the owner alone, and for the merge tooling if it ever needs a local push.
+set -eu
+
+if [ "${ALLOW_MAIN_PUSH:-0}" = "1" ]; then
+	exit 0
+fi
+
+refused=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+	case "$remote_ref" in
+	refs/heads/main)
+		echo "pre-push: refusing to push $local_ref to main." >&2
+		echo "" >&2
+		echo "  Open a pull request instead: the gate merges main after review." >&2
+		echo "  ALLOW_MAIN_PUSH=1 is the owner's override." >&2
+		refused=1
+		;;
+	esac
+done
+
+exit "$refused"
