@@ -347,7 +347,7 @@ async fn show_all_past_two_hundred_results_answers() {
     let cloud = |n: i64| crate::catalogue::ServedRow {
         rel: format!("The Orb/Adventures (1991)/{n:03} Cloud.flac"),
         track: Some(n),
-        tags: vec![("title".into(), format!("Cloud {n}")), ("artist".into(), "The Orb".into()), ("album".into(), "Adventures".into()), ("tracknumber".into(), n.to_string())],
+        tags: [("title".into(), format!("Cloud {n}")), ("artist".into(), "The Orb".into()), ("album".into(), "Adventures".into()), ("tracknumber".into(), n.to_string())].into_iter().collect(),
         ..Default::default()
     };
     let rows = (1..=260).map(cloud).collect();
@@ -366,7 +366,7 @@ async fn show_all_gives_every_track_once_where_the_ranking_is_not_the_index_s_or
     let row = |n: i64, title: String, artist: &str| crate::catalogue::ServedRow {
         rel: format!("Various/Adventures (1991)/{n:03} Track.flac"),
         track: Some(n),
-        tags: vec![("title".into(), title), ("artist".into(), artist.into()), ("album".into(), "Adventures".into()), ("tracknumber".into(), n.to_string())],
+        tags: [("title".into(), title), ("artist".into(), artist.into()), ("album".into(), "Adventures".into()), ("tracknumber".into(), n.to_string())].into_iter().collect(),
         ..Default::default()
     };
     let by_the_artist = (1..=230).map(|n| row(n, format!("Track {n}"), "Cloud Cloud Cloud Cloud Cloud Cloud Cloud Cloud"));

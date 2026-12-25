@@ -1,7 +1,7 @@
 {
   "name": "cratarr-web",
   "private": true,
-  "version": "0.19.9",
+  "version": "0.19.10",
   "type": "module",
   "packageManager": "pnpm@11.17.0",
   "engines": {

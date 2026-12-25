@@ -756,24 +756,10 @@ fn group_listings(groups: Vec<Group>) -> Vec<cratarr_store::catalogue::records::
         .collect()
 }
 
-/// Whether an artist's id is a MusicBrainz id at all: 36 characters, 8-4-4-4-12 apart from its hyphens, ASCII hex either
-/// case. The library's row holds what a tag or a lookup left in it — a Discogs artist id (`370175`), a Discogs id
-/// (`4065073`), a Bandcamp page — and MusicBrainz asked by one of those is a 400 or a 404 at every look: a question spent
-/// from the look's budget, and a line in the log for an artist that can never get its discography. An id that is no
-/// MusicBrainz id is no id, and is treated as one with none.
-fn a_musicbrainz_id(id: &str) -> bool {
-    let b = id.as_bytes();
-    b.len() == 36
-        && b.iter().enumerate().all(|(at, c)| match at {
-            8 | 13 | 18 | 23 => *c == b'-',
-            _ => c.is_ascii_hexdigit(),
-        })
-}
-
 /// An artist the library has, with how much the account plays them and how many of their albums it holds: `plays` settles
 /// the order of the account's seeds behind a MusicBrainz id (`similar_seeds`, the most played first); `albums` says what the
 /// shelf holds and is no seed's claim, a full shelf having been played never. `mbid` is a MusicBrainz id or nothing: a row
-/// that holds a Discogs id or a Bandcamp page there holds no id this is asked by.
+/// that holds a Discogs id or a Bandcamp page there holds no id this is asked by (`cratarr_store::userdata::is_mbid`).
 #[derive(Debug, Clone)]
 pub struct OwnArtist {
     pub name: String,
@@ -1000,6 +986,11 @@ pub(super) async fn mb_label_releases(label: &str, offset: usize, by: cratarr_ou
     Ok((label_listings(&v), next_offset(&v, "release")))
 }
 
+/// The artists a look may ask MusicBrainz about, in the order it takes them.
+fn askable(artists: &[OwnArtist]) -> Vec<&OwnArtist> {
+    artists.iter().filter(|a| a.mbid.as_deref().is_some_and(cratarr_store::userdata::is_mbid)).collect()
+}
+
 /// Gaps in the library's artists' discographies (0069 amended, 0.9: "first"): each artist's albums and EPs, as
 /// MusicBrainz lists them, ranked by how much the account plays the artist (`artists`, the most played first); the
 /// library's own are left out later, as every source's are. MusicBrainz is asked for `DISCOGRAPHIES_PER_LOOK` artists a
@@ -1032,7 +1023,7 @@ async fn from_discographies_of(
 /// The discographies the account's store keeps of these artists (`UserData::discography`), by MusicBrainz id, each with
 /// when it was read: what a look reads a kept and fresh one from, and asks MusicBrainz only for the rest.
 async fn discographies_kept(serve: &Arc<cratarr_served::serve::Serve>, artists: &[OwnArtist]) -> Result<HashMap<String, (i64, Vec<Group>)>> {
-    let ids: Vec<String> = artists.iter().filter_map(|a| a.mbid.clone()).collect();
+    let ids: Vec<String> = askable(artists).into_iter().filter_map(|a| a.mbid.clone()).collect();
     let ud = serve.userdata.clone();
     cratarr_core::run::spawn_blocking(move || -> Result<_> {
         let mut out = HashMap::new();
@@ -1053,7 +1044,7 @@ async fn discographies_kept(serve: &Arc<cratarr_served::serve::Serve>, artists: 
 fn discographies_due<'a>(artists: &'a [OwnArtist], kept: &HashMap<String, (i64, Vec<Group>)>, now: i64, most: usize) -> Vec<&'a OwnArtist> {
     let mut due: Vec<&OwnArtist> = artists
         .iter()
-        .filter(|a| a.mbid.as_deref().is_some_and(|m| a_musicbrainz_id(m) && kept.get(m).is_none_or(|k| now - k.0 > DISCOGRAPHY_FRESH_SECS)))
+        .filter(|a| a.mbid.as_deref().is_some_and(|m| cratarr_store::userdata::is_mbid(m) && kept.get(m).is_none_or(|k| now - k.0 > DISCOGRAPHY_FRESH_SECS)))
         .collect();
     due.sort_by_key(|a| a.mbid.as_ref().and_then(|m| kept.get(m)).map_or(i64::MIN, |k| k.0));
     due.truncate(most);
@@ -1467,7 +1458,7 @@ pub async fn from_related(serve: &Arc<cratarr_served::serve::Serve>, seeds: &[(S
 /// or a Bandcamp page, and a seed is asked by MusicBrainz and ListenBrainz both. Few played artists mean few seeds, and that
 /// is the honest list.
 fn played_seeds(artists: &[OwnArtist]) -> Vec<(String, String)> {
-    let mut played: Vec<&OwnArtist> = artists.iter().filter(|a| a.plays > 0 && a.mbid.as_deref().is_some_and(a_musicbrainz_id)).collect();
+    let mut played: Vec<&OwnArtist> = artists.iter().filter(|a| a.plays > 0 && a.mbid.as_deref().is_some_and(cratarr_store::userdata::is_mbid)).collect();
     // The most played first, equals by name, so the list never turns on the order artists came in. `albums` settles nothing:
     // the shelf's size is not the account's taste.
     played.sort_by(|a, b| b.plays.cmp(&a.plays).then_with(|| a.name.cmp(&b.name)));
@@ -1477,7 +1468,7 @@ fn played_seeds(artists: &[OwnArtist]) -> Vec<(String, String)> {
             break;
         }
         // An id empty, or no MusicBrainz id, is no id, whatever the caller did not filter.
-        let Some(mbid) = a.mbid.as_deref().filter(|m| a_musicbrainz_id(m)).map(str::to_ascii_lowercase) else { continue };
+        let Some(mbid) = a.mbid.as_deref().filter(|m| cratarr_store::userdata::is_mbid(m)).map(str::to_ascii_lowercase) else { continue };
         if !out.iter().any(|(_, m)| *m == mbid) {
             out.push((a.name.clone(), mbid));
         }
@@ -1507,7 +1498,7 @@ pub fn similar_seeds(artists: &[OwnArtist], theirs: &[(String, String)]) -> Vec<
             break;
         }
         // The same shape, whichever service answered: an id no MusicBrainz id is no seed to be looked for by.
-        if !a_musicbrainz_id(mbid) {
+        if !cratarr_store::userdata::is_mbid(mbid) {
             continue;
         }
         let mbid = mbid.to_ascii_lowercase();
@@ -2696,8 +2687,8 @@ pub async fn own(serve: &Arc<cratarr_served::serve::Serve>, cat: Arc<cratarr_sto
             let held = by_id.entry(id.as_str()).or_insert_with(|| OwnArtist {
                 name: name.clone(),
                 // The library's row holds what a tag or a lookup left in it, so a MusicBrainz id alone is asked by: a Discogs
-                // id or a Bandcamp page there is no id at all (`a_musicbrainz_id`), and Various Artists is no artist to suggest from.
-                mbid: mbid.clone().filter(|m| m != VARIOUS_ARTISTS && a_musicbrainz_id(m)),
+                // id or a Bandcamp page there is no id at all (`cratarr_store::userdata::is_mbid`), and Various Artists is no artist to suggest from.
+                mbid: mbid.clone().filter(|m| m != VARIOUS_ARTISTS && cratarr_store::userdata::is_mbid(m)),
                 plays: plays.get(id).copied().unwrap_or(0),
                 albums: 0,
             });
@@ -5577,26 +5568,8 @@ mod tests {
         assert_eq!(lastfm_note(&anyhow::anyhow!("Last.fm did not answer")).as_deref(), Some("Last.fm could not be asked: Last.fm did not answer"));
     }
 
-    /// The shape alone is asked by, and a library's rows hold ids of every other kind: a Discogs artist id (`370175`), a
-    /// Discogs id (`4065073`), a Bandcamp page, an empty string, a 36-character string one character short of hex. A real
-    /// MusicBrainz id, of either case, is the one that goes into an address.
-    #[test]
-    fn a_musicbrainz_id_has_its_own_shape() {
-        assert!(a_musicbrainz_id("5c4a6d1e-9f8b-4c3a-8d2e-1a7b3c9d5e6f"), "lower case");
-        assert!(a_musicbrainz_id("5C4A6D1E-9F8B-4C3A-8D2E-1A7B3C9D5E6F"), "and upper");
-        assert!(a_musicbrainz_id(VARIOUS_ARTISTS), "the id the library spells for Various Artists");
-        assert!(!a_musicbrainz_id("370175"), "a Discogs artist id");
-        assert!(!a_musicbrainz_id("4065073"), "a Discogs id");
-        assert!(!a_musicbrainz_id("https://bobbydonny-aceseries.bandcamp.com"), "a Bandcamp page");
-        assert!(!a_musicbrainz_id(""), "no id at all");
-        assert!(!a_musicbrainz_id("5c4a6d1e-9f8b-4c3a-8d2e-1a7b3c9d5e6z"), "36 characters of the right shape, one not hex");
-        assert!(!a_musicbrainz_id("5c4a6d1e9f8b4c3a8d2e1a7b3c9d5e6f0a1b"), "36 characters, no hyphens");
-        assert!(!a_musicbrainz_id("5c4a6d1e9-f8b4-c3a8-d2e1-a7b3c9d5e6f"), "and the hyphens not where they go");
-    }
-
     /// A MusicBrainz id of `n`'s shape (36 characters, 8-4-4-4-12), so a fixture's ids are the ones Discover asks by
-    /// (`a_musicbrainz_id`): these tests are about which artists seed, and `a_musicbrainz_id_has_its_own_shape` holds the
-    /// shape.
+    /// (`cratarr_store::userdata::is_mbid`): these tests are about which artists seed.
     fn seed_id(n: u32) -> String {
         format!("00000000-0000-4000-8000-{n:012}")
     }
@@ -5758,6 +5731,45 @@ mod tests {
         assert!(mine(&[], theirs.as_ref()), "no copy row: still kept, as the library holds it");
         assert_eq!(shelves_of(&[], &roots, Some(Path::new("/music-ilse")), "Ismael"), None, "kinds unknown: nothing said");
         assert!(mine(&[2], None), "kinds unknown: nothing left out, as before");
+    }
+
+    /// A look asks MusicBrainz by a MusicBrainz id alone: an artist row's `mbid` is filled from the album's artist credit,
+    /// whatever source that was, so it can hold a Discogs artist id, a Discogs number or a Bandcamp page. MusicBrainz answers
+    /// those with 400, they are never kept, and each sorts first every look and spends one of its twenty-five again.
+    #[test]
+    fn a_look_asks_musicbrainz_by_a_musicbrainz_id_alone() {
+        let own = |name: &str, mbid: Option<&str>, plays: u32| OwnArtist { name: name.into(), mbid: mbid.map(Into::into), plays, albums: 1 };
+        let artists = vec![
+            own("Bobby Donny", Some("370175"), 9),
+            own("Ace Series", Some("4065073"), 8),
+            own("Bobby Donny & Ace Series", Some("https://bobbydonny-aceseries.bandcamp.com"), 7),
+            own("No id", None, 6),
+            own("A real one", Some("5c4a6d1e-9f8b-4c3a-8d2e-1a7b3c9d5e6f"), 1),
+        ];
+        let asked: Vec<&str> = askable(&artists).iter().filter_map(|a| a.mbid.as_deref()).collect();
+        assert!(!asked.contains(&"370175"), "a Discogs artist id is no id MusicBrainz answers by");
+        assert!(!asked.contains(&"4065073"), "a Discogs number is no id MusicBrainz answers by");
+        assert!(!asked.iter().any(|m| m.starts_with("https://")), "a Bandcamp page is no id MusicBrainz answers by");
+        assert_eq!(asked, ["5c4a6d1e-9f8b-4c3a-8d2e-1a7b3c9d5e6f"], "the one real id, asked; the most played are not asked by what they hold");
+    }
+
+    /// A seed is a MusicBrainz id alone (LF.5): `similar_seeds` hands ListenBrainz the most played artists' ids, and one that is
+    /// a Discogs artist id, a Discogs number or a Bandcamp page is answered with 400 there too.
+    #[test]
+    fn a_seed_is_a_musicbrainz_id_alone() {
+        let own = |name: &str, mbid: Option<&str>| OwnArtist { name: name.into(), mbid: mbid.map(Into::into), plays: 1, albums: 1 };
+        let artists = vec![
+            own("Bobby Donny", Some("370175")),
+            own("Ace Series", Some("4065073")),
+            own("Bobby Donny & Ace Series", Some("https://bobbydonny-aceseries.bandcamp.com")),
+            own("No id", None),
+            own("A real one", Some("5c4a6d1e-9f8b-4c3a-8d2e-1a7b3c9d5e6f")),
+        ];
+        assert_eq!(
+            similar_seeds(&artists, &[]),
+            [("A real one".to_string(), "5c4a6d1e-9f8b-4c3a-8d2e-1a7b3c9d5e6f".to_string())],
+            "a seed is a MusicBrainz id alone: a Discogs artist id, a Discogs number and a Bandcamp page seed nothing"
+        );
     }
 
     /// LF.5: a ListenBrainz user's top artists read by their MusicBrainz ids; one without an id is no seed.

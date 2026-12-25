@@ -42,6 +42,8 @@ pub mod import_files;
 mod every_copy;
 #[cfg(test)]
 mod file_words_tests;
+#[cfg(test)]
+mod facts_build_tests;
 // GEN's tests on the whole app (lane C's run 2): Bandcamp's tags from a record's own page.
 #[cfg(test)]
 mod gen_words_tests;
@@ -67,6 +69,8 @@ mod playing_tests_top;
 #[cfg(test)]
 mod radio_proof;
 #[cfg(test)]
+mod radio_index_tests;
+#[cfg(test)]
 mod library_ids_tests;
 #[cfg(test)]
 mod crate_rows_tests;
@@ -78,6 +82,9 @@ mod acting_guards_tests;
 mod tag_rules_tests;
 #[cfg(test)]
 mod credit_rule_tests;
+// A record's card (requests' intake card) on the whole app, its one host.
+#[cfg(test)]
+mod intake_card_tests;
 pub mod tracks;
 
 use std::sync::Arc;

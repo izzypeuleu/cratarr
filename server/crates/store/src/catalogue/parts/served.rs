@@ -6,7 +6,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use super::super::FolderRules;
 use super::super::{Catalogue, PENDING, PRESENT, PRESENT_F, Place, READ, identity, provenance};
 use cratarr_catalogue::dir_of;
-use super::analyses::{ANALYSIS_COLS, SHAPE_JOIN, analysis_row_at};
+use cratarr_media::analysis::AlbumGain;
+use super::analyses::{SHAPE_JOIN, blocks_from};
 use super::folders::{InUse, line_in};
 use super::identify::taken_by;
 
@@ -222,7 +223,7 @@ pub struct ServedRow {
     pub size: u64,
     pub mtime: i64,
     /// (name, raw value), only the names in `TAGS`, in the file's order.
-    pub tags: Vec<(String, String)>,
+    pub tags: RowTags,
     /// Its analysis (decision 0035), while the file is as it was then.
     pub analysis: Option<RowAnalysis>,
     /// Bit depth and sample rate (Hz), once reader 9 has read the file.
@@ -244,6 +245,73 @@ pub struct ServedRow {
     /// Its track's place in its record (`tracks.disc`, `tracks.number`; COU.5, T-COU-4, T-COU-11): what every surface orders by and
     /// the served song's `track` and `discNumber` are.
     pub place: Option<(Option<u32>, Option<u32>)>,
+}
+
+/// A row's tags in the file's order: the values one after the other in one text, each with its name's place in `ServedRow::TAGS`
+/// and where it ends; any other name stands before its value with a "=". A whole read holds every file's at once and a build two reads
+/// (2026-12-24): as pairs of strings, 38,000 files' took 72 MB for 9 MB of text, the names said again for each file. They read and print
+/// as those pairs did: a file's print is made of its row (`serve::library::row_src`), and another print builds the file again.
+#[derive(Clone, Default, PartialEq)]
+pub struct RowTags {
+    text: String,
+    ends: Vec<(u8, u32)>,
+}
+
+impl RowTags {
+    /// A name not in `ServedRow::TAGS`.
+    const OTHER: u8 = u8::MAX;
+
+    /// These tags, no room kept for more.
+    fn of(tags: &[(String, String)]) -> Self {
+        let place = |name: &str| ServedRow::TAGS.iter().position(|t| *t == name);
+        let other = |name: &str| if place(name).is_none() { name.len() + 1 } else { 0 };
+        let mut held = RowTags { text: String::with_capacity(tags.iter().map(|(n, v)| other(n) + v.len()).sum()), ends: Vec::with_capacity(tags.len()) };
+        for (name, value) in tags {
+            let at = place(name);
+            if at.is_none() {
+                held.text.push_str(name);
+                held.text.push('=');
+            }
+            held.text.push_str(value);
+            held.ends.push((at.map_or(Self::OTHER, |at| at as u8), held.text.len() as u32));
+        }
+        held
+    }
+
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = (&str, &str)> + '_ {
+        (0..self.ends.len()).map(|i| {
+            let (name, end) = self.ends[i];
+            let said = &self.text[i.checked_sub(1).map_or(0, |before| self.ends[before].1 as usize)..end as usize];
+            ServedRow::TAGS.get(usize::from(name)).map_or_else(|| said.split_once('=').unwrap_or((said, "")), |name| (*name, said))
+        })
+    }
+
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn pairs(&self) -> Vec<(String, String)> {
+        self.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect()
+    }
+
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn push(&mut self, tag: (String, String)) {
+        *self = self.pairs().into_iter().chain([tag]).collect();
+    }
+
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn retain(&mut self, keep: impl FnMut(&(String, String)) -> bool) {
+        *self = self.pairs().into_iter().filter(keep).collect();
+    }
+}
+
+impl std::fmt::Debug for RowTags {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
+}
+
+impl FromIterator<(String, String)> for RowTags {
+    fn from_iter<T: IntoIterator<Item = (String, String)>>(tags: T) -> Self {
+        RowTags::of(&tags.into_iter().collect::<Vec<_>>())
+    }
 }
 
 /// What the served library takes from a file's analysis: its gain and peak, its tempo when confident, and its album's
@@ -293,12 +361,12 @@ impl ServedRow {
 
     /// The first value of a tag, trimmed; `None` when missing or blank.
     pub fn first(&self, name: &str) -> Option<&str> {
-        self.tags.iter().filter(|(n, _)| n == name).map(|(_, v)| v.trim()).find(|v| !v.is_empty())
+        self.tags.iter().filter(|(n, _)| *n == name).map(|(_, v)| v.trim()).find(|v| !v.is_empty())
     }
 
     /// Every raw value of a tag.
     pub fn all<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> + 'a {
-        self.tags.iter().filter(move |(n, _)| n == name).map(|(_, v)| v.as_str())
+        self.tags.iter().filter(move |(n, _)| *n == name).map(|(_, v)| v)
     }
 }
 
@@ -414,7 +482,7 @@ pub(crate) fn rows_in(db: &Connection, folder: FolderKey, dir: Option<&str>, whi
             duration_ms: r.get::<_, Option<i64>>(5)?.filter(|d| *d > 0).map(|d| d as u64),
             size: r.get::<_, i64>(6)?.max(0) as u64,
             mtime: r.get(7)?,
-            tags: Vec::new(),
+            tags: RowTags::default(),
             analysis: None,
             bits: r.get(8)?,
             rate: r.get(9)?,
@@ -479,23 +547,36 @@ pub(crate) fn rows_in(db: &Connection, folder: FolderKey, dir: Option<&str>, whi
     }
     let names = ServedRow::TAGS.map(|n| format!("'{n}'")).join(", ");
     let mut st = db.prepare(&format!("SELECT rel, name, value, raw FROM tags WHERE folder = ?1 AND name IN ({names}){} ORDER BY rel, n", within("rel")))?;
-    let tags = st.query_map(params![folder.number(), lo, hi], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))?;
-    // Each file's album-artist values with the keys they were written under: its album-artist id stands only beside its own name.
-    let mut album_artists: HashMap<usize, Vec<(String, String)>> = HashMap::new();
-    for t in tags {
-        let (rel, name, value, raw) = t?;
-        if let Some(&i) = index.get(&rel) {
-            if name == "albumartist" {
-                album_artists.entry(i).or_default().push((raw, value.clone()));
-            }
-            rows[i].tags.push((name, value));
+    let mut tags = st.query(params![folder.number(), lo, hi])?;
+    // A file at a time, as they come by path: its tags, and its album-artist values with the keys they were written under, as its
+    // album-artist id stands only beside its own name.
+    let (mut at, mut file, mut album_artists) = (None, Vec::new(), Vec::new());
+    let mut keep = |at: Option<usize>, file: &mut Vec<(String, String)>, album_artists: &mut Vec<(String, String)>| {
+        if !album_artist_id_stands(album_artists) {
+            file.retain(|(n, _)| n != "musicbrainz_albumartistid");
         }
-    }
-    for (i, said) in album_artists {
-        if !album_artist_id_stands(&said) {
-            rows[i].tags.retain(|(n, _)| n != "musicbrainz_albumartistid");
+        if let Some(i) = at {
+            rows[i].tags = RowTags::of(file);
         }
+        file.clear();
+        album_artists.clear();
+    };
+    while let Some(t) = tags.next()? {
+        let of = index.get(t.get_ref(0)?.as_str()?).copied();
+        if of != at {
+            keep(at, &mut file, &mut album_artists);
+            at = of;
+        }
+        if at.is_none() {
+            continue;
+        }
+        let (name, value): (String, String) = (t.get(1)?, t.get(2)?);
+        if name == "albumartist" {
+            album_artists.push((t.get(3)?, value.clone()));
+        }
+        file.push((name, value));
     }
+    keep(at, &mut file, &mut album_artists);
     Ok(rows)
 }
 
@@ -516,7 +597,7 @@ pub(crate) fn album_artist_id_stands(said: &[(String, String)]) -> bool {
 }
 
 /// The albums' gain and peak in a folder, by album directory (an album is a folder of files, as the served library
-/// counts it), from their tracks' analyses (`analysis::album_gain` over their loudness blocks): only where every track
+/// counts it), from their tracks' analyses (`analysis::AlbumGain` over their loudness blocks): only where every track
 /// of the directory has one, so a half-analysed album has none yet. Any connection to the catalogue's file.
 #[cfg(any(test, feature = "test-utils"))]
 pub fn album_gains(db: &Connection, folder: FolderKey) -> Result<HashMap<String, (f32, f32)>> {
@@ -528,44 +609,48 @@ fn album_gains_in(db: &Connection, folder: FolderKey, dir: Option<&str>) -> Resu
     let range = rel_range(dir);
     let (lo, hi) = range.clone().unzip();
     let within = if range.is_some() { " AND f.rel >= ?2 AND f.rel < ?3" } else { " AND ?2 IS NULL AND ?3 IS NULL" };
+    // By path, so between a folder's files come its own subfolders' alone: an album adds up while the walk is inside its folder, and what
+    // is held is the few albums the walk is in, never every track's analysis.
     let mut st = db.prepare(&format!(
-        "SELECT f.rel, {ANALYSIS_COLS} FROM files f
+        "SELECT f.rel, a.version, a.complete, a.track_peak, s.blocks FROM files f
            LEFT JOIN analysis a ON a.folder = f.folder AND a.rel = f.rel AND a.size = f.size AND a.mtime = f.mtime
            {SHAPE_JOIN}
-         WHERE {PRESENT_F} AND f.folder = ?1 AND {}{within}",
+         WHERE {PRESENT_F} AND f.folder = ?1 AND {}{within}
+         ORDER BY f.rel",
         served("f.")
     ))?;
-    let mut dirs: HashMap<String, Option<Vec<cratarr_media::analysis::Analysis>>> = HashMap::new();
-    let rows = st.query_map(params![folder.number(), lo, hi], |r| {
-        let rel: String = r.get(0)?;
-        // The version: NULL where the file has no analysis (the LEFT JOIN).
-        let has: Option<i64> = r.get(1)?;
-        Ok((rel, if has.is_some() { Some(analysis_row_at(r, 1)?) } else { None }))
-    })?;
-    for row in rows {
-        let (rel, a) = row?;
-        let in_dir = dir_of(&rel);
+    let mut gains = HashMap::new();
+    let mut open: Vec<(String, Option<AlbumGain>)> = Vec::new();
+    let mut close = |(dir, album): (String, Option<AlbumGain>)| {
+        if let Some(gain) = album.and_then(|a| a.of()) {
+            gains.insert(dir, gain);
+        }
+    };
+    let mut rows = st.query(params![folder.number(), lo, hi])?;
+    while let Some(r) = rows.next()? {
+        let rel = r.get_ref(0)?.as_str()?;
+        let in_dir = dir_of(rel);
         if dir.is_some_and(|d| in_dir != d) {
             continue;
         }
-        let entry = dirs.entry(in_dir.to_string()).or_insert_with(|| Some(Vec::new()));
-        match (entry.as_mut(), a) {
-            // A track whose analysis covers only part of it: as a track without one (decision 0035, 2026-10-17).
-            (Some(_), Some(a)) if a.complete == Some(false) => *entry = None,
-            (Some(list), Some(a)) => list.push(a),
-            // A track without one: the album waits.
-            (Some(_), None) => *entry = None,
-            (None, _) => {}
+        let inside = |d: &str| d.is_empty() || rel.strip_prefix(d).is_some_and(|rest| rest.starts_with('/'));
+        while let Some(done) = open.pop_if(|(d, _)| !inside(d)) {
+            close(done);
+        }
+        if open.last().is_none_or(|(d, _)| d != in_dir) {
+            open.push((in_dir.to_string(), Some(AlbumGain::default())));
+        }
+        let Some((_, album)) = open.last_mut() else { continue };
+        // A track without an analysis (the version: NULL, the LEFT JOIN): the album waits. One whose analysis covers only part of it: as a
+        // track without one (decision 0035, 2026-10-17).
+        let whole = r.get::<_, Option<i64>>(1)?.is_some() && r.get::<_, Option<bool>>(2)? != Some(false);
+        match album {
+            Some(a) if whole => a.add(&blocks_from(r.get_ref(4)?), r.get::<_, Option<f64>>(3)?.unwrap_or(0.0) as f32),
+            _ => *album = None,
         }
     }
-    Ok(dirs
-        .into_iter()
-        .filter_map(|(dir, list)| {
-            let list = list?;
-            let refs: Vec<&cratarr_media::analysis::Analysis> = list.iter().collect();
-            cratarr_media::analysis::album_gain(&refs).map(|g| (dir, g))
-        })
-        .collect())
+    open.into_iter().for_each(close);
+    Ok(gains)
 }
 
 /// See `Catalogue::track_of_source`; on the catalogue's connection, held (`files_of_sources` asks for many at once).
@@ -934,8 +1019,8 @@ impl Catalogue {
         )?;
         // "3", "3/12": the number before a slash.
         let number = |v: &str| v.split('/').next().and_then(|n| n.trim().parse::<u32>().ok());
-        // "1994", "1994-05-01": its first four digits.
-        let year = |v: &str| v.get(..4).and_then(|y| y.parse::<i32>().ok());
+        // "1994", "1994-05-01": the year as the pure core reads a date (`hygiene::year`), a placeholder none.
+        let year = |v: &str| cratarr_rules::hygiene::year(v).and_then(|y| i32::try_from(y).ok());
         places
             .iter()
             .map(|place| {
@@ -1371,7 +1456,7 @@ impl Catalogue {
     }
 
     /// The albums' gain and peak in a folder, by album directory (an album is a folder of files, as the served library
-    /// counts it), from their tracks' analyses (`analysis::album_gain` over their loudness blocks): only where every
+    /// counts it), from their tracks' analyses (`analysis::AlbumGain` over their loudness blocks): only where every
     /// track of the directory has one, so a half-analysed album has none yet. Blocking. (The served library reads them
     /// through its own connection, `album_gains`; this one is the tests'.)
     #[cfg(any(test, feature = "test-utils"))]

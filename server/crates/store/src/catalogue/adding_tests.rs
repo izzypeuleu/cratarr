@@ -27,6 +27,11 @@ fn library(folder: i64) -> Library {
 /// TRACKNUMBER, named in another order than the list's, each its track's title and length; and, `x9`, a sixth file with no tags
 /// whose length pairs with no track. Read and passed. The record.
 fn low_tide(f: &Folders, discogs: bool, x9: bool) -> i64 {
+    low_tide_dated(f, discogs, x9, None)
+}
+
+/// [`low_tide`], each of its five files' DATE `date` where one is given.
+fn low_tide_dated(f: &Folders, discogs: bool, x9: bool, date: Option<&str>) -> i64 {
     let r = record(&f.cat, "Low Tide", "Glass Harbour");
     keep(&f.cat, r, "R305", &list(&L));
     f.cat.said(r, "year", "musicbrainz", "release:R305", Some("2016"), 1).unwrap();
@@ -38,7 +43,9 @@ fn low_tide(f: &Folders, discogs: bool, x9: bool) -> i64 {
     let mut lengths = Vec::new();
     for ((title, ms), name) in L.iter().zip(names) {
         let rel = format!("{LOW_TIDE}/{name}.flac");
-        f.add(IN, &[(rel.as_str(), vec![("album", "www.flacsite.net"), ("artist", "Glass Harbour"), ("title", title)])]);
+        let mut tags = vec![("album", "www.flacsite.net"), ("artist", "Glass Harbour"), ("title", *title)];
+        tags.extend(date.map(|d| ("date", d)));
+        f.add(IN, &[(rel.as_str(), tags)]);
         lengths.push((rel, *ms));
     }
     f.lengths(IN, &lengths.iter().map(|(rel, ms)| (rel.as_str(), *ms)).collect::<Vec<_>>());
@@ -129,6 +136,18 @@ fn adding_names_the_files_from_the_record() {
     assert_eq!(to, want, "(c) each file its track's place and title");
     assert_eq!(plan.takes_over.len(), 4, "(c) every old track taken over");
     assert!(!matches!(plan_replace(&template(), &old, &new, &named(&f, IN, MUMIA_DIR, None), &[], None), Err(ReplaceRefusal::Names(_))));
+}
+
+/// The year rule (0.19.10): a placeholder date is no year of an arrival's own. Low Tide's arrival dated 0001-01-01, its sources'
+/// years differing and none chosen, as COU.15 (b): the year is asked, and the year given names the folder, not the placeholder.
+#[test]
+fn a_placeholder_date_is_no_year_of_an_arrival_s_own() {
+    let f = Folders::new("cou15-year");
+    low_tide_dated(&f, true, false, Some("0001-01-01"));
+    let names = named(&f, IN, LOW_TIDE, None);
+    assert_eq!(plan_keep(&template(), &names, &[], None).map(|p| p.folder), Err(KeepRefusal::NeedsYear), "no year of its own: asked");
+    let given = plan_keep(&template(), &names, &[], Some("2016")).map(|p| p.folder);
+    assert_eq!(given, Ok("Glass Harbour/Low Tide (2016)".to_string()), "the year given names the folder");
 }
 
 /// T-COU-14's catalogue half: the records whose files lie under a folder, so adding a copy into a folder another copy of its record

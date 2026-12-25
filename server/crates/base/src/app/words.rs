@@ -150,37 +150,36 @@ pub fn build(serve: &cratarr_served::serve::Serve, album_of: &HashMap<String, St
             own.entry(track).or_default().insert(k, words);
         }
     }
-    let records: Vec<RecordIn> = order
-        .iter()
-        .map(|id| {
-            let tracks = files[id]
-                .iter()
-                .map(|&i| {
-                    let f = &facts[i];
-                    let read = f.read_words.as_deref().cloned().unwrap_or_default();
-                    TrackIn {
-                        id: track_id(f),
-                        genre: f.genres.iter().map(|w| w.to_string()).collect(),
-                        style: read.style,
-                        mood: read.mood,
-                        tag: f.tags.iter().map(|w| w.to_string()).collect(),
-                        heard: f.clap_moods.is_some(),
-                        heard_styles: read.heard,
-                        heard_moods: f.moods.iter().map(|w| w.to_string()).collect(),
-                        hand: own.get(&track_id(f)).cloned().unwrap_or_default(),
-                    }
-                })
-                .collect();
-            let hand = overrides.get(id).map(hand_of).unwrap_or_default();
-            RecordIn { id: id.clone(), tracks, said: said.remove(id).unwrap_or_default(), hand }
-        })
-        .collect();
-    let lib = store::Library::of(&records, &aliases).with_off(off);
+    // A record as the store reads it, made as it is asked for: every one at once held each file's words a second time.
+    let record_in = |id: &String, facts: &[cratarr_rules::crates::Facts]| {
+        let tracks = files[id]
+            .iter()
+            .map(|&i| {
+                let f = &facts[i];
+                let read = f.read_words.as_deref().cloned().unwrap_or_default();
+                TrackIn {
+                    id: track_id(f),
+                    genre: f.genres.iter().map(|w| w.to_string()).collect(),
+                    style: read.style,
+                    mood: read.mood,
+                    tag: f.tags.iter().map(|w| w.to_string()).collect(),
+                    heard: f.clap_moods.is_some(),
+                    heard_styles: read.heard,
+                    heard_moods: f.moods.iter().map(|w| w.to_string()).collect(),
+                    hand: own.get(&track_id(f)).cloned().unwrap_or_default(),
+                }
+            })
+            .collect();
+        let hand = overrides.get(id).map(hand_of).unwrap_or_default();
+        RecordIn { id: id.clone(), tracks, said: said.get(id).cloned().unwrap_or_default(), hand }
+    };
+    let lib = store::Library::of(order.iter().map(|id| record_in(id, facts)), &aliases).with_off(off);
     let mut out = Stored::default();
     // Each album's and song's genres, as the library shows them (FINDINGS-SF, Q-SF-c: the store the only answer).
     let mut shown = cratarr_store::serve::library::StoreGenres::default();
-    for r in &records {
-        let w = store::record(&lib, r);
+    for id in &order {
+        let r = record_in(id, facts);
+        let w = store::record(&lib, &r);
         let held = !r.id.starts_with("line:");
         let mut album = held.then(|| cratarr_store::serve::library::AlbumGenres {
             genres: w.kinds.iter().filter(|k| k.kind == Kind::Genre).flat_map(|k| k.words.iter().map(|x| x.word.clone())).collect(),
@@ -382,7 +381,7 @@ mod tests {
 
     fn track(id: i64, record: i64, title: &str) -> ServedRow {
         let tags = [("title", title), ("album", title), ("albumartist", "Artist"), ("artist", "Artist")].map(|(n, v)| (n.to_string(), v.to_string()));
-        ServedRow { rel: format!("{title}/01 {title}.flac"), track: Some(id), record: Some(record), format: Some("FLAC".to_string()), tags: tags.to_vec(), ..ServedRow::default() }
+        ServedRow { rel: format!("{title}/01 {title}.flac"), track: Some(id), record: Some(record), format: Some("FLAC".to_string()), tags: tags.into_iter().collect(), ..ServedRow::default() }
     }
 
     /// SCENARIOS-DC1b TK14 (T-DC1b-21), the words layer's half. Given `tr-423`'s file GENRE read as Dub, Dub Techno and Electronic

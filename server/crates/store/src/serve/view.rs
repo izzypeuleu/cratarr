@@ -19,9 +19,11 @@ pub trait ServeView: Send + Sync {
     fn data_dir(&self) -> Option<PathBuf>;
     /// When the library was last built, epoch seconds.
     fn built_at(&self) -> i64;
-    /// When a build last built something (a folder, or the whole library), epoch seconds: what the crate facts read, as a
-    /// build of no folder changes nothing of them (issue #12).
+    /// When a build last built something (a folder, or the whole library), epoch seconds.
     fn changed_at(&self) -> i64;
+    /// `changed_at` as the crate facts read it: a build of no folder changes nothing of them (issue #12), nor does one for the words
+    /// store's genres alone, but for Classical (`Library::builds_for_genres`).
+    fn facts_changed_at(&self) -> i64;
     fn has_catalogue(&self) -> bool;
     fn catalogue(&self) -> &Arc<Catalogue>;
     /// What the library's words are made from, cheaply (`app::words::stamp`).
@@ -30,6 +32,8 @@ pub trait ServeView: Send + Sync {
     fn classical_stamp(&self) -> i64;
     /// Classical where its album is one (`app::classical::add_kind`).
     fn add_classical(&self, facts: &mut [cratarr_rules::crates::Facts]) -> Result<()>;
+    /// Whether each of these files is Classical, or not, as its album is now: nothing of `add_classical`'s to change.
+    fn classical_stands(&self, facts: &[cratarr_rules::crates::Facts]) -> Result<bool>;
     /// Each file with its record's words and its own (`app::words::build`).
     fn add_words(&self, album_of: &HashMap<String, String>, facts: &mut [cratarr_rules::crates::Facts]) -> Result<()>;
     /// Every album's labels as kept from Discogs, by its id (`app::discogs_facts::kept_labels`).
@@ -77,6 +81,9 @@ impl ServeView for StandInForTests {
     fn changed_at(&self) -> i64 {
         0
     }
+    fn facts_changed_at(&self) -> i64 {
+        0
+    }
     fn has_catalogue(&self) -> bool {
         false
     }
@@ -91,6 +98,9 @@ impl ServeView for StandInForTests {
     }
     fn add_classical(&self, _facts: &mut [cratarr_rules::crates::Facts]) -> Result<()> {
         Ok(())
+    }
+    fn classical_stands(&self, _facts: &[cratarr_rules::crates::Facts]) -> Result<bool> {
+        Ok(true)
     }
     fn add_words(&self, _album_of: &HashMap<String, String>, _facts: &mut [cratarr_rules::crates::Facts]) -> Result<()> {
         Ok(())

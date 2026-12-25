@@ -923,6 +923,23 @@ mod tests {
         assert_eq!(cat.forget_quiet_artists(NOW, &protected_artists(&served, served.library.artists_credited().unwrap()).unwrap()).unwrap(), [other]);
     }
 
+    /// LBL.9 (T-DC3-33, P7): a label somebody put Out is never forgotten, though no record is tied to it: kept, it keeps its id, so
+    /// its Out entry still names it when its music comes back. The quiet label beside it goes.
+    #[tokio::test]
+    async fn a_label_put_out_is_never_forgotten() {
+        use cratarr_store::catalogue::identity::Ref;
+        let served = served(None, 96_000);
+        let cat = served.catalogue().clone();
+        let warp = Ref::new("discogs", "label", "500");
+        let out = cat.open_label(&warp, "Warp Films", true).unwrap();
+        let quiet = cat.open_label(&Ref::new("discogs", "label", "4"), "Leaving Records", true).unwrap();
+        cat.db_for_tests().execute("UPDATE labels SET born = ?1", [NOW - MONTH]).unwrap();
+        served.userdata.set_label_out(&AccountId::from_raw("ann"), &ids::label(out), true).unwrap();
+        let done = quiet_pass(&served, NOW).await.expect("due");
+        assert_eq!(done.labels, [quiet], "a month without a record: the quiet label goes, the one put Out stays");
+        assert_eq!(cat.open_label(&warp, "Warp Films", true).unwrap(), out, "the same id: its Out entry still names it");
+    }
+
     /// RT01b: an artist a crate is seeded by (Sounds like them), in any account's crates, is never forgotten.
     #[tokio::test]
     async fn a_crate_seed_keeps_its_artist() {

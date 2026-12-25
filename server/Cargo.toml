@@ -17,7 +17,7 @@ exclude = ["rules-ffi"]
 
 # One version for every package of the server (scripts/version.sh writes it).
 [workspace.package]
-version = "0.19.9"
+version = "0.19.10"
 edition = "2024"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/ozdeboz/cratarr"

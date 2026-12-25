@@ -147,6 +147,14 @@ impl Cache {
 
 static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
 
+/// Held while the index is made, so who asks meanwhile waits for that one: ten at once made ten, 230 MB more (2026-12-24).
+static MAKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// The index kept, while it still answers.
+fn kept(built_from: &str) -> Option<Arc<Index>> {
+    CACHE.lock().unwrap_or_else(|p| p.into_inner()).as_ref().filter(|c| c.stands(built_from)).map(|c| c.index.clone())
+}
+
 /// The index let go as a new version of the facts is swapped in (the catalogue's `on_facts_swapped`): it shares that version's
 /// sounds, so kept it would hold them until it was asked again, ten minutes or more.
 fn let_go() {
@@ -374,14 +382,18 @@ fn track(s: &Song, lane: cratarr_rules::QueueLane) -> QueueTrack {
 /// The index, built again when the library was or it is ten minutes old.
 async fn index(served: &Arc<cratarr_served::serve::Serve>, dir: &Path) -> Result<Arc<Index>> {
     let library = dir.join("library.sqlite");
-    let built_from = {
+    let library_now = || async {
         let library = library.clone();
-        cratarr_core::run::spawn_blocking(move || built_from(&library)).await.map_err(|e| anyhow::anyhow!("{e}"))??
+        cratarr_core::run::spawn_blocking(move || built_from(&library)).await.map_err(|e| anyhow::anyhow!("{e}"))?
     };
-    if let Some(c) = CACHE.lock().unwrap_or_else(|p| p.into_inner()).as_ref()
-        && c.stands(&built_from)
-    {
-        return Ok(c.index.clone());
+    if let Some(index) = kept(&library_now().await?) {
+        return Ok(index);
+    }
+    let _making = MAKING.lock().await;
+    // The one made while this waited, if the library is still as it was built from.
+    let built_from = library_now().await?;
+    if let Some(index) = kept(&built_from) {
+        return Ok(index);
     }
     // The playlists' songs: every account's playlists' lines through the catalogue (what people put together).
     let lines = match cratarr_crates::app::crates::CrateService::held_by(served).map(|c| c.playlists().clone()) {

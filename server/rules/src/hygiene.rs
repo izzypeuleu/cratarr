@@ -6,7 +6,7 @@
 //!
 //! One rule for the server, the page and the device (WM.7): the store's readers call [`clean`], and nothing else keeps a list of
 //! domains. Also here, beside it, a file's titles from its name where it has no title of its own ([`file_titles`], WM.25), each
-//! cleaned the same way, and the place a name gives ([`file_place`]).
+//! cleaned the same way, the place a name gives ([`file_place`]), and a date's year ([`year`], S6).
 
 use std::sync::OnceLock;
 
@@ -352,6 +352,18 @@ pub fn file_place(file: &str) -> (Option<u32>, Option<u32>) {
     (disc.or(folder_disc), number)
 }
 
+/// The years a date may give (S6, P4): what somebody wrote on purpose, an opera's 1870 among them. Below 1000 lie a tagger's
+/// placeholders (0000; 0001, as 0001-01-01), above 2100 nothing real. A chart's own span (Insights', a crate's Year) stands beside
+/// this, never in its place.
+pub const YEARS: std::ops::RangeInclusive<u32> = 1000..=2100;
+
+/// A date tag's year as a fact reads it (S6, P4; `tests/vectors/years.json`): its first four characters, when all are digits and
+/// the year is one of `YEARS`. "1870-06-26" is 1870; "0001", "19" and "abcd" are none.
+pub fn year(date: &str) -> Option<u32> {
+    let digits = date.trim().get(..4).filter(|y| y.bytes().all(|b| b.is_ascii_digit()))?;
+    digits.parse().ok().filter(|y| YEARS.contains(y))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -425,6 +437,19 @@ mod tests {
             let title = c.get("title").and_then(json::Value::as_str);
             let titles: Vec<&str> = c.get("titles").and_then(json::Value::as_arr).expect("titles").iter().filter_map(json::Value::as_str).collect();
             assert_eq!(file_titles(title, file), titles, "{file} (TITLE {title:?})");
+        }
+    }
+
+    /// S6, P4 (`tests/vectors/years.json`): a date's year, from 1000 to 2100, a placeholder none.
+    #[test]
+    fn a_dates_year() {
+        let v = json::parse(include_str!("../tests/vectors/years.json").as_bytes()).expect("years.json");
+        let cases = v.get("cases").and_then(json::Value::as_arr).expect("cases");
+        assert!(cases.len() >= 10);
+        for c in cases {
+            let date = c.get("date").and_then(json::Value::as_str).expect("date");
+            let expected = c.get("year").and_then(json::Value::as_f64).map(|y| y as u32);
+            assert_eq!(year(date), expected, "{date}");
         }
     }
 
