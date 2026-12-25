@@ -119,7 +119,8 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
                      storeRoot: URL,
                      session: AudioSessioning,
                      sink: @escaping (String) -> Void,
-                     now: @escaping () -> TimeInterval) -> PlaybackModel {
+                     now: @escaping () -> TimeInterval,
+                     cookies: CookieProviding? = nil) -> PlaybackModel {
         let output = GaplessAudioOutput()
         let box = WeakBox<PlaybackModel>()
         // Two sinks, one report. The model's `deliverToPage` is the real delivery — the same
@@ -133,13 +134,13 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
         })
         let controller = AudioController(
             output: output,
-            fetcher: TrackFetcher(),
+            fetcher: TrackFetcher(cookies: cookies),
             serverBase: serverBase,
             storeRoot: storeRoot,
             reporter: reporter,
             // P3.5: the app is the one place levelling is switched on — every level comes from
             // Cratarr's own answer, and a test that passes no source keeps it off.
-            gains: HTTPGainSource())
+            gains: HTTPGainSource(cookies: cookies))
         let model = PlaybackModel(
             controller: controller,
             reporter: reporter,
@@ -166,11 +167,14 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
             base = CratarrConfig.serverURL ?? Bundle.main.bundleURL
         }
         let root = (try? Store.rootURL()) ?? FileManager.default.temporaryDirectory
+        // P2.3: the one sign-in this app has is the page's, in the web view's own cookie store; every request the app
+        // makes on its own (a track's bytes, its level, its cover) asks there first.
+        let cookies = WebViewCookies()
         let model = wire(serverBase: base, storeRoot: root, session: DeviceAudioSession(),
-                         sink: { _ in }, now: { Date().timeIntervalSince1970 })
-        // S2: the phone's own edges. Its artwork is fetched from the same server base the page is loaded from, and
-        // the transport buttons send the page's own messages.
-        model.attachNowPlaying(DeviceNowPlaying(base: base))
+                         sink: { _ in }, now: { Date().timeIntervalSince1970 }, cookies: cookies)
+        // S2: the phone's own edges. Its artwork is fetched from the same server base the page is loaded from, and the
+        // transport buttons send the page's own messages.
+        model.attachNowPlaying(DeviceNowPlaying(base: base, cookies: cookies))
         model.attach(remoteCommands: DeviceRemoteCommands())
         model.listen(to: DeviceSessionEvents())
         return model

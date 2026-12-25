@@ -109,15 +109,19 @@ public final class DeviceNowPlaying: NowPlayingPublishing, @unchecked Sendable {
     private let centre = MPNowPlayingInfoCenter.default()
     private let base: URL
     private let session: URLSession
+    /// P2.3: the page's sign-in. `/api/cover/<source>/<id>` answers `401` to an anonymous request, and a tile without
+    /// its picture is a tile that looks like a different track.
+    private let cookies: CookieProviding?
     /// The last item shown, so a late artwork answer can be applied to the same track and no other.
     private var last: NowPlayingItem?
     /// The artwork already loaded, with the key it belongs to.
     private var artwork: (key: String, image: MPMediaItemArtwork)?
     private var coverTask: URLSessionDataTask?
 
-    public init(base: URL, session: URLSession = .shared) {
+    public init(base: URL, session: URLSession = .shared, cookies: CookieProviding? = nil) {
         self.base = base
         self.session = session
+        self.cookies = cookies
     }
 
     public func show(_ item: NowPlayingItem?) {
@@ -174,7 +178,20 @@ public final class DeviceNowPlaying: NowPlayingPublishing, @unchecked Sendable {
             .appendingPathComponent(item.coverSource)
             .appendingPathComponent(item.coverID)
         let key = item.playingKey
-        coverTask = session.dataTask(with: url) { [weak self] data, response, _ in
+        // The sign-in is read off the page's own store, which is asynchronous: the tile keeps showing what it has and
+        // the picture arrives when it arrives. Both hops below re-check that the track is still the one asked for.
+        Task { [weak self] in
+            guard let self else { return }
+            let header = await self.cookies?.cookieHeader(for: url)
+            await MainActor.run { self.startCover(url: url, cookie: header, key: key) }
+        }
+    }
+
+    /// One cover request, with the page's sign-in attached when there is one (P2.3).
+    private func startCover(url: URL, cookie: String?, key: String) {
+        var request = URLRequest(url: url)
+        if let cookie, !cookie.isEmpty { request.setValue(cookie, forHTTPHeaderField: "Cookie") }
+        coverTask = session.dataTask(with: request) { [weak self] data, response, _ in
             guard let data, !data.isEmpty,
                   let http = response as? HTTPURLResponse, http.statusCode == 200 else { return }
             // The picture is decoded and painted on the main queue, where the tile's own state lives; what travels
