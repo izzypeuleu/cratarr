@@ -54,10 +54,17 @@ It counted frames from `AVAssetReader`, which is not what a player does. Three t
 So the number that stands is 0, and the earlier one was measuring the harness.
 
 **One residual anomaly, stated rather than explained.** On 3 of the 23 library MP3s (all from one
-album) AVFoundation reports and delivers one frame more than the LAME header declares — 1152
-samples, 26 ms. It is not the padding value: synthetic files with larger padding than those three
-are exact. Cause unidentified. A player therefore cannot assume the file API is exact for every
-MP3; P3 should count what it delivers rather than trust a declared length.
+album) AVFoundation reports and delivers exactly one frame more than the LAME header declares — 1152
+samples, 26 ms. Two explanations were tested and both are refuted:
+
+- **Not the padding value.** Files in the same sample with *larger* padding (1521, 1404, 1312, 1153)
+  are exact; the three that overflow carry 1326, 1632 and 1527. No threshold separates them.
+- **Not truncation.** Every one of the 23 files has exactly `frames + 1` physical MPEG frames, the
+  extra one being the Xing/Info tag frame itself.
+
+So the cause is inside AVFoundation and unidentified. A player therefore cannot assume the file API
+is exact for every MP3: P3 must count the frames it actually receives rather than trust a declared
+length, and treat "one frame extra" as ordinary rather than as a bug to chase.
 
 **What is *not* measured:** `AVQueuePlayer`. The audio tap cannot resolve it (see the traps), so the
 decision above rests on the engine path being measured exact — not on the player path being broken.
