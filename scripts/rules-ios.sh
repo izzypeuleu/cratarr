@@ -40,8 +40,13 @@ for target in aarch64-apple-ios-sim aarch64-apple-ios; do
   cp "$CARGO_TARGET_DIR/$target/release/libcratarr_rules_ffi.a" "$out/$target/"
 done
 
-# The bindings come from the crate's metadata, read out of an unstripped HOST build (the iOS
-# libraries are the same metadata, but a host build needs no simulator to exist).
+# The bindings come from the crate's metadata, read out of a HOST build — the same command the iOS targets
+# above run, minus `--target`, so it needs no simulator and no device SDK to exist. `--release` (not a debug
+# build) is enough, and it is not an accident: uniffi's metadata is a set of exported statics
+# (`_UNIFFI_META_<CRATE>_ENUM_*`, `_UNIFFI_META_<CRATE>_FUNC_*`) in the library's own symbol table, which
+# optimisation keeps — it is not debug information, and nothing here reads a `.dSYM`. Measured on the artifact
+# this script produces: `nm -gU build/rules/target/release/libcratarr_rules_ffi.dylib | grep -c UNIFFI_META`
+# answers with the definitions, not with nothing.
 cargo build --release --lib
 cargo run --release --bin uniffi-bindgen -- generate \
   --library "$CARGO_TARGET_DIR/release/libcratarr_rules_ffi.dylib" \

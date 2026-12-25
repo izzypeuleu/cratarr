@@ -223,8 +223,19 @@ address entry is merged** in #37 (`8f18a201`): pure `AppAddress.resolve(stored:b
 (`ios/Cratarr/App/AppAddress.swift`), `ServerAddressEntryView` (`ios/Cratarr/App/ServerAddressEntryView.swift`),
 `MissingAddressView` removed, `CRATARR_SERVER_URL` kept as a read-only fallback without seeding, and 7 tests
 in `ios/CratarrTests/AppAddressTests.swift`. Local trust stays in-memory and pair-bound (`preferredAddress`
-returns public until proven); editing a saved address, the `Reach.kt` challenge/proof half, reading
-`Prefs.playerName` from `Bridge`, and P2.3 (cookie mirror) remain open.
+returns public until proven); editing a saved address, the `Reach.kt` challenge/proof half, and reading
+`Prefs.playerName` from `Bridge` remain open.
+
+**P2.3's read side is merged** in #61 (`a5d8ad7e`): `ios/Cratarr/Web/Cookies.swift` (`CookieProviding`,
+`WebViewCookies` over `WKWebsiteDataStore.default().httpCookieStore` — the store `WebShell` gives its web view —
+and the pure `CookieHeader.value(of:for:)` with RFC 6265's own domain/path/expiry/`Secure` rules and §5.4's
+longer-path-first order). The three requests the app makes on its own carry it: a track's bytes
+(`TrackFetcher`), a track's level (`HTTPGainSource`) and the tile's cover (`DeviceNowPlaying`). Why it was needed
+at all: an ephemeral `URLSession` keeps a private cookie jar, so the page signed in and `/api/file/...` answered
+`401 Sign in to Cratarr.` — the app fetched nothing and there was nothing to play. The other direction (a
+`Set-Cookie` from one of our requests, written back into the web view's store) still has nothing to carry: none of
+those three endpoints sets a cookie, and `Cookies.swift` says so. `DownloadManager`'s background
+`/api/file/<source>/<id>` request has no sign-in seam yet and is S4's to wire.
 
 **Lanes.** The shell interlinks through one bridge object, so most of this is serial.
 
@@ -300,13 +311,29 @@ supplies it, and real `AVFoundation` clock drift is not yet measured.
   (`server/rules/src/level.rs`) one for one and is held against `shared/rules.json`'s own rows L1–L11
   and A1–A6; `HTTPGainSource` asks `/api/track/<source>/<id>/gain` (4 s, never blocks a play);
   `Levelling` decides once per track (LV1) and applies the factor as the player node's volume, so it
-  can only lower. **P6.1 debt, said in the file:** the copy exists because the crate's Swift
-  bindings are S5's; `LevellingRules` is the single seam P6.1 replaces, and nothing else moves.
+  can only lower. **The P6.1 debt this file was written with is paid** (see P6 below): the Swift copy is
+  gone, and `RulesLevel` asks `server/rules-ffi` through the committed bindings.
 - **P3.6** — `ios/Cratarr/Audio/SeekPlacement.swift`: a seek never starts BELOW the place asked
   (the iPhone's negative-offset refusal, `ffe3f9d7`) and never at the item's end (a segment of no
   length, which passes the track over). 25 seeks proven inside the asked window, on a real VBR MP3
   (`CratarrTests/Fixtures/tone-vbr.mp3`, a 6 s sine; how it was made is in `SeekTests.swift`) and on
   PCM where the length is exact.
+
+**S3 is merged** in #57 (`d2880144`) — P3.4, P3.5 and P3.6 above, plus the `NotStarted` report a refused play
+carries. The slices around it, in the order they landed:
+
+| slice / row | merge | what it closed |
+|---|---|---|
+| S1 | #54 (`0d9f3d0c`) | the page's `player` messages play, serialised one turn at a time, with the audio session activated once |
+| S2 | #56 (`b529abc0`) | the lock screen's tile and the phone's own session events, through the same turnstile |
+| S3 | #57 (`d2880144`) | an MP3 seek lands where asked, a track plays at Cratarr's level, a play that does not start says so |
+| P6.1 | #58 (`c51ca5c2`) | levelling asks the shared rules crate instead of a second Swift copy |
+| P0.x build path | #59 (`72015e58`) | the stand-in iPad can be built for without lowering the product's floor |
+| P3.2 | #60 (`c16ace87`) | the track boundary, and a tile published on change instead of every second |
+| P2.3 | #61 (`a5d8ad7e`) | the page's sign-in, carried on the app's own three requests |
+
+197 tests on `main`, all green. What is left of the engine is not code: the ear checks in `ios/QA.md` and the
+device rows.
 
 Still the owner's, because they are measurements and not code: the 25/25 ear-check in `ios/QA.md`,
 the A/B loudness check against the web player, and the device rows. Named follow-up: the level is

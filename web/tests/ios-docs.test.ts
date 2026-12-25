@@ -1,0 +1,75 @@
+// Drift gate: the iOS docs may not claim something the code contradicts.
+//
+// Why this lives here and not in the iOS suite: `ios/CratarrTests` runs inside the app on a simulator and has no path
+// to the repository (fixtures are bundled, and a host path read from there hangs). This runner is the one that already
+// reads the repository from disk — `app-protocol.test.ts` does the same for `protocol/app.json` — so the docs are held
+// against the tree here.
+//
+// Each case is a claim that was WRONG on `main` once, and the point of writing them down is that none of them can go
+// wrong again quietly:
+//   1. `ios/README.md` said "the app does not play audio" for two slices after it did (S1, S2).
+//   2. `ios/ROADMAP.md` greps `ios/QA.md` in its own P3 gate, and the file did not exist.
+//   3. `scripts/rules-ios.sh` said "unstripped HOST build" over a `cargo build --release`.
+//   4. A merge SHA written into the roadmap is a fact; a typo in one is a lie nobody checks by hand.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const repo = join(here, '..', '..');
+const read = (path) => readFileSync(join(repo, path), 'utf8');
+
+test('the README does not say the app plays nothing while the app wires the audio', () => {
+	// The claim is checked against the code, not against a phrase list: while `PlaybackModel` builds the real output
+	// and holds the app's one instance, "the app does not play audio" is false by construction.
+	const model = read('ios/Cratarr/App/PlaybackModel.swift');
+	const wires = model.includes('GaplessAudioOutput()') && model.includes('static let shared');
+	assert.ok(wires, 'PlaybackModel must still be the wiring; if it moved, update this guard rather than deleting it');
+
+	const readme = read('ios/README.md');
+	const stale = /does not play audio|does not work yet \| the app does not/i.test(readme);
+	assert.ok(!stale, 'ios/README.md still says the app does not play audio, while PlaybackModel wires it');
+});
+
+test('ios/QA.md exists, because the roadmap gates on it', () => {
+	const roadmap = read('ios/ROADMAP.md');
+	// `grep -n "seeks:" ios/QA.md` is one of the roadmap's own gate commands; a gate naming a file that is not there
+	// is a check nobody can run.
+	assert.ok(roadmap.includes('ios/QA.md'), 'the roadmap should still name ios/QA.md; if it no longer does, drop this case');
+	assert.ok(existsSync(join(repo, 'ios', 'QA.md')), 'ios/ROADMAP.md gates on ios/QA.md, which does not exist');
+});
+
+test('scripts/rules-ios.sh describes the build it actually runs', () => {
+	const script = read('scripts/rules-ios.sh').split('\n');
+	const build = script.findIndex((line) => /^\s*cargo build --release --lib\s*$/.test(line));
+	assert.ok(build > 0, 'the bindings build (`cargo build --release --lib`) is gone; update this guard');
+
+	// The comment block directly above the command, up to the last blank line.
+	let from = build - 1;
+	while (from > 0 && script[from - 1].trim().startsWith('#')) from -= 1;
+	const comment = script.slice(from, build).join('\n');
+	assert.ok(
+		!/unstripped/i.test(comment),
+		'scripts/rules-ios.sh calls a `cargo build --release` "unstripped": release is what runs, so the comment is wrong',
+	);
+});
+
+test('every merge SHA written into ios/ROADMAP.md is a commit in this repository', () => {
+	const roadmap = read('ios/ROADMAP.md');
+	// The shape the roadmap writes them in: a PR number and its merge commit, `#57 (`d2880144`)`.
+	const pairs = [...roadmap.matchAll(/#(\d+) \(`([0-9a-f]{7,40})`\)/g)].map((m) => ({ pr: m[1], sha: m[2] }));
+	assert.ok(pairs.length > 0, 'the roadmap should name its merges with (pr, sha) pairs; none were found');
+
+	const wrong = [];
+	for (const { pr, sha } of pairs) {
+		try {
+			execFileSync('git', ['cat-file', '-e', `${sha}^{commit}`], { cwd: repo, stdio: 'ignore' });
+		} catch {
+			wrong.push(`#${pr} -> ${sha}`);
+		}
+	}
+	assert.deepEqual(wrong, [], `these merge SHAs do not resolve: ${wrong.join(', ')}`);
+});
