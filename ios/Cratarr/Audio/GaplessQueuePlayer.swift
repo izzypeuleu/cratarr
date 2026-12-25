@@ -33,37 +33,43 @@ public final class GaplessQueuePlayer {
     /// Returns nil on success, else what went wrong (as text: nothing here is recoverable).
     @discardableResult
     public func play(urls: [URL]) -> String? {
-        guard let first = urls.first else { return "no files to play" }
+        guard !urls.isEmpty else { return "no files to play" }
+        // Open every file BEFORE touching any state or the engine: a missing file anywhere in
+        // the queue must leave no half-started engine and no half-scheduled queue behind.
+        var files: [AVAudioFile] = []
+        for url in urls {
+            guard let file = try? AVAudioFile(forReading: url) else {
+                return "cannot open \(url.lastPathComponent)"
+            }
+            files.append(file)
+        }
+        // Replace, never append onto: a previous queue may still be scheduled or playing, and
+        // its files must be released before the new schedule goes on. stop() also clears
+        // openFiles and resets `connected`, so the player is reconnected with THIS queue's
+        // format — a queue at a different sample rate must not reuse the previous one's.
+        stop()
         do {
-            guard let head = try? AVAudioFile(forReading: first) else {
-                return "cannot open \(first.lastPathComponent)"
-            }
-            if !connected {
-                engine.connect(player, to: engine.mainMixerNode, format: head.processingFormat)
-                connected = true
-            }
+            engine.connect(player, to: engine.mainMixerNode, format: files[0].processingFormat)
+            connected = true
             try engine.start()
-            openFiles.removeAll(keepingCapacity: true)
-            openFiles.append(head)
-            player.scheduleFile(head, at: nil)
-            for url in urls.dropFirst() {
-                guard let file = try? AVAudioFile(forReading: url) else {
-                    return "cannot open \(url.lastPathComponent)"
-                }
-                openFiles.append(file)
-                player.scheduleFile(file, at: nil)
-            }
-            player.play()
-            return nil
         } catch {
             return "\(error)"
         }
+        openFiles = files
+        for file in files {
+            player.scheduleFile(file, at: nil)
+        }
+        player.play()
+        return nil
     }
 
     public func stop() {
         player.stop()
         engine.stop()
         openFiles.removeAll(keepingCapacity: true)
+        // Reset: the next play must reconnect the player with the new queue's format, not
+        // silently reuse whatever format the previous queue was connected with.
+        connected = false
     }
 
     /// The offline seam: render exactly `maxFrames` of the queue into memory and return the first
@@ -84,14 +90,17 @@ public final class GaplessQueuePlayer {
             try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 4096)
             try engine.start()
 
-            openFiles = [head]
+            // Local, deliberately: the offline render builds its own engine and player, so its
+            // files belong to this call. Assigning the instance's openFiles here would clobber
+            // the files a live play() session still has scheduled and leak handles past return.
+            var files: [AVAudioFile] = [head]
             player.scheduleFile(head, at: nil)
             for url in urls.dropFirst() {
                 guard let file = try? AVAudioFile(forReading: url) else {
                     engine.stop()
                     return ([], 0, "cannot open \(url.lastPathComponent)")
                 }
-                openFiles.append(file)
+                files.append(file)
                 player.scheduleFile(file, at: nil)
             }
             player.play()

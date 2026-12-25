@@ -44,8 +44,11 @@ public enum TrackFetchError: Error, CustomStringConvertible {
     case cannotResume(Int)
     /// The stream ended before the declared length: the file is short and must not pass as whole.
     case truncated(expected: Int64, got: Int64)
-    /// The server's declared length could not be understood from its headers.
+    /// The server declared no length the fetcher can hold the stream to.
     case undeclaredLength
+    /// The server's `206` Content-Range does not line up with the resume: appending would
+    /// splice mismatched bytes into the file, so it is refused instead.
+    case badContentRange(String)
 
     public var description: String {
         switch self {
@@ -57,6 +60,8 @@ public enum TrackFetchError: Error, CustomStringConvertible {
             return "stream cut short: expected \(expected) bytes, got \(got)"
         case .undeclaredLength:
             return "server declared no length the fetcher can hold the stream to"
+        case .badContentRange(let range):
+            return "server's Content-Range \"\(range)\" does not match the resume offset"
         }
     }
 }
@@ -89,7 +94,14 @@ public final class TrackFetcher: @unchecked Sendable {
         let resumedFrom: Int64 = (try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? Int64) ?? 0
         let resumed = resumedFrom > 0
 
-        var request = URLRequest(url: serverBase.appendingPathComponent("api/file/\(source)/\(id)"))
+        // TODO(P5.2): carry the previous response's ETag in an `If-Range` header so a resume
+        // cannot splice two different recordings when `/api/file/<source>/<id>` has come to
+        // resolve to a different file. Deliberately not this PR.
+        var request = URLRequest(url: serverBase
+            .appendingPathComponent("api")
+            .appendingPathComponent("file")
+            .appendingPathComponent(source)
+            .appendingPathComponent(id))
         // A Range header always goes out — `bytes=0-` on a fresh file, `bytes=<existing>-` on a
         // partial one — so a range-capable server is asked on every call, not only on resumes.
         request.setValue("bytes=\(resumedFrom)-", forHTTPHeaderField: "Range")
@@ -104,6 +116,20 @@ public final class TrackFetcher: @unchecked Sendable {
         case 200:
             break
         case 416:
+            // `bytes=<existing>-` past the end means the server considers the file complete
+            // (`Content-Range: bytes */<total>`). When the on-disk size equals that declared
+            // total, the re-fetch of a finished file is a success with nothing to write.
+            let size = (try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? Int64) ?? 0
+            if let range = http.value(forHTTPHeaderField: "Content-Range"),
+               let declared = range.split(separator: "/").last, let total = Int64(declared),
+               size == total {
+                return TrackFetchResult(
+                    fileURL: fileURL,
+                    bytesOnDisk: size,
+                    bytesWrittenThisCall: 0,
+                    ranged: true,
+                    resumed: true)
+            }
             throw TrackFetchError.cannotResume(416)
         case let code:
             throw TrackFetchError.badStatus(code)
@@ -112,14 +138,30 @@ public final class TrackFetcher: @unchecked Sendable {
         // The declared length of the *rest of the stream*, from whichever header the status gives.
         let expectedStreamBytes: Int64 = {
             if ranged, let range = http.value(forHTTPHeaderField: "Content-Range") {
-                // "bytes <start>-<end>/<total>": the total names the whole resource.
-                if let total = range.split(separator: "/").last, let n = Int64(total) { return n - resumedFrom }
+                // "bytes <start>-<end>/<total>": validated below — a shifted `<start>` means the
+                // body does not continue the file, and appending it would corrupt it silently.
+                let parts = range.split(separator: "/")
+                if let spec = parts.first, let total = parts.last.flatMap({ Int64($0) }) {
+                    let bounds = spec.trimmingCharacters(in: .whitespaces)
+                        .hasPrefix("bytes ") ? spec.dropFirst("bytes ".count) : spec[...]
+                    let halves = bounds.split(separator: "-")
+                    if halves.count == 2, let start = Int64(halves[0]), let end = Int64(halves[1]) {
+                        if start != resumedFrom || end < start || total < resumedFrom {
+                            return -2  // invalid: signalled, not guessed
+                        }
+                        // The body runs from `start` (= resumedFrom) through `end`.
+                        return end - start + 1
+                    }
+                }
             }
             if let length = http.value(forHTTPHeaderField: "Content-Length"), let n = Int64(length) {
                 return n
             }
             return -1
         }()
+        if expectedStreamBytes == -2, let range = http.value(forHTTPHeaderField: "Content-Range") {
+            throw TrackFetchError.badContentRange(range)
+        }
         guard expectedStreamBytes >= 0 else { throw TrackFetchError.undeclaredLength }
 
         // Only create when absent: createFile truncates, and the bytes already on disk are the
@@ -145,12 +187,23 @@ public final class TrackFetcher: @unchecked Sendable {
             pending.removeAll(keepingCapacity: true)
         }
         do {
+            // Follow-up, not this PR: this loop processes one byte at a time through the async
+            // sequence machinery; chunked reads (URLSessionDataDelegate / download(for:)) are
+            // the planned throughput fix for 30–100 MB FLACs on device.
             for try await byte in stream {
                 pending.append(byte)
                 if pending.count >= flushAt { try flush() }
             }
             try flush()
         } catch is CancellationError {
+            try? flush()
+            try? handle.close()
+            throw CancellationError()
+        } catch let error as URLError where error.code == .cancelled {
+            // Both are needed: the structured-concurrency contract names CancellationError, but
+            // URLSession.AsyncBytes in practice surfaces task cancellation as URLError(.cancelled).
+            // Catching only one would skip the final flush above and silently discard up to the
+            // 256 KB still sitting in `pending` — bytes the resume on the next call needs.
             try? flush()
             try? handle.close()
             throw CancellationError()

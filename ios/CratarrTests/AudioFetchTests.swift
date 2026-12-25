@@ -32,6 +32,14 @@ final class AudioFetchTests: XCTestCase {
         private let ready = DispatchSemaphore(value: 0)
         var honoursRanges = true
         var chunkDelayMs: UInt32 = 0
+        /// When set, the `206` Content-Range header names THIS start instead of the real one —
+        /// simulating a server/proxy that answers ranged with a shifted offset.
+        var forceRangeStart: Int64?
+        /// Added to the `end` the `206` Content-Range declares, without sending more bytes —
+        /// the header then promises a longer stream than Content-Length actually delivers,
+        /// which is exactly the shape the fetcher's truncated check exists for (URLSession
+        /// enforces Content-Length itself, so a short body alone never reaches the fetcher).
+        var inflateRangeEnd: Int64 = 0
         private(set) var port: UInt16 = 0
 
         init(bodies: [String: Data]) throws {
@@ -122,11 +130,18 @@ final class AudioFetchTests: XCTestCase {
             let total = Int64(body.count)
             if let start = rangeStart, honoursRanges {
                 guard start >= 0, start < total else {
-                    sendSimple(connection, status: "416 Range Not Satisfiable", body: Data())
+                    // A range past the end: `416` with the shape the real server sends, so the
+                    // "already complete" case is distinguishable from a genuine refusal.
+                    let head = "HTTP/1.1 416 Range Not Satisfiable\r\n"
+                        + "Content-Range: bytes */\(total)\r\n"
+                        + "Content-Length: 0\r\n"
+                        + "Connection: close\r\n\r\n"
+                    send(connection, head: Data(head.utf8), body: Data())
                     return
                 }
-                let slice = body.subdata(in: Int(start)..<body.count)
-                let contentRange = "Content-Range: bytes \(start)-\(total - 1)/\(total)\r\n"
+                let servedFrom = forceRangeStart ?? start
+                let slice = body.subdata(in: Int(servedFrom)..<body.count)
+                let contentRange = "Content-Range: bytes \(servedFrom)-\(total - 1 + inflateRangeEnd)/\(total + inflateRangeEnd)\r\n"
                 let head = "HTTP/1.1 206 Partial Content\r\n"
                     + "Content-Type: application/octet-stream\r\n"
                     + "Content-Length: \(slice.count)\r\n"
@@ -135,11 +150,12 @@ final class AudioFetchTests: XCTestCase {
                 send(connection, head: Data(head.utf8), body: slice)
             } else {
                 // Either no Range was asked, or the server ignores ranges: the whole body, `200`.
+                let served = body[...]
                 let head = "HTTP/1.1 200 OK\r\n"
                     + "Content-Type: application/octet-stream\r\n"
                     + "Content-Length: \(body.count)\r\n"
                     + "Connection: close\r\n\r\n"
-                send(connection, head: Data(head.utf8), body: body)
+                send(connection, head: Data(head.utf8), body: Data(served))
             }
         }
 
@@ -366,18 +382,29 @@ final class AudioFetchTests: XCTestCase {
         let fetcher = TrackFetcher()
         let root = dir
         // A partial file sits there from a "previous" run: the server ignores the Range header,
-        // so the fetcher must start over and report that the answer was not ranged.
+        // so the fetcher must start over and report that the answer was not ranged. The seed
+        // write is part of what this test verifies: it must land, or nothing below is honest.
         guard let partialURL = Store.fileURL(root: root, source: "fetchtest", id: "c1") else {
             XCTFail("store refused source/id"); return
         }
-        try? Data(full[0..<1000]).write(to: partialURL)
+        guard (try? FileManager.default.createDirectory(
+            at: partialURL.deletingLastPathComponent(), withIntermediateDirectories: true)) != nil else {
+            XCTFail("could not create the seed directory"); return
+        }
+        guard (try? Data(full[0..<1000]).write(to: partialURL)) != nil else {
+            XCTFail("the 1000-byte seed write failed"); return
+        }
+        guard fileSize(partialURL) == 1000 else {
+            XCTFail("the seed file is \(fileSize(partialURL)) bytes, not 1000"); return
+        }
 
         guard let result = try? await fetcher.fetch(source: "fetchtest", id: "c1",
                                                     serverBase: server.baseURL, storeRoot: root) else {
             XCTFail("the fetch failed"); return
         }
-        print("FETCH norange ranged=\(result.ranged) onDisk=\(result.bytesOnDisk)")
+        print("FETCH norange ranged=\(result.ranged) resumed=\(result.resumed) onDisk=\(result.bytesOnDisk)")
         XCTAssertFalse(result.ranged, "a 200 answer must be reported as not ranged")
+        XCTAssertTrue(result.resumed, "the call started from the 1000-byte seed and must say resumed")
         XCTAssertEqual(result.bytesOnDisk, Int64(full.count))
         guard let landed = try? Data(contentsOf: result.fileURL) else {
             XCTFail("fetched file unreadable"); return
@@ -453,5 +480,242 @@ final class AudioFetchTests: XCTestCase {
         // than the content carries inside a track.
         XCTAssertLessThanOrEqual(silence, max(2, interior),
             "\(silence) silent samples at the join of the fetched queue, versus \(interior) inside a track")
+    }
+
+    // MARK: - helpers for the error and lifecycle paths
+
+    /// Runs one fetch and captures its outcome, so failure paths can be asserted without a
+    /// `try` escaping a test body (house rule: a thrown error here stalls CoreSymbolication).
+    private func runFetch(_ fetcher: TrackFetcher, source: String, id: String,
+                          base: URL, root: URL) async -> (result: TrackFetchResult?, error: Error?) {
+        do {
+            return (try await fetcher.fetch(source: source, id: id, serverBase: base, storeRoot: root), nil)
+        } catch {
+            return (nil, error)
+        }
+    }
+
+    /// Seeds a file at the Store's own path for `source`/`id`, creating the parent directory,
+    /// and reports the bytes actually on disk (0 when the write failed).
+    private func seedStoreFile(_ data: Data, root: URL, source: String, id: String) -> URL? {
+        guard let url = Store.fileURL(root: root, source: source, id: id) else { return nil }
+        guard (try? FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)) != nil else { return nil }
+        guard (try? data.write(to: url)) != nil else { return nil }
+        return url
+    }
+
+    // MARK: - d: a 416 on a complete file is "already complete", not an error
+
+    func testRefetchOfCompleteFileAnswers416AsAlreadyComplete() async {
+        let dir = makeTempDir("done416")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let full = syntheticData(120_000)
+        guard let server = try? LoopbackHTTPServer(bodies: ["/api/file/fetchtest/d1": full]) else {
+            XCTFail("loopback server failed to construct"); return
+        }
+        server.honoursRanges = true
+        guard server.start() else { XCTFail("loopback server failed to start"); server.stop(); return }
+        defer { server.stop() }
+
+        let fetcher = TrackFetcher()
+        // The whole file is already on disk, so the fetcher asks `bytes=<len>-`: past the end,
+        // and the loopback answers `416` with `Content-Range: bytes */<len>`.
+        guard seedStoreFile(full, root: dir, source: "fetchtest", id: "d1") != nil else {
+            XCTFail("could not seed the complete file"); return
+        }
+        let (result, error) = await runFetch(fetcher, source: "fetchtest", id: "d1",
+                                             base: server.baseURL, root: dir)
+        guard error == nil else { XCTFail("re-fetch of a complete file errored: \(String(describing: error))"); return }
+        guard let result else { XCTFail("no result"); return }
+        print("FETCH done416 written=\(result.bytesWrittenThisCall) resumed=\(result.resumed) onDisk=\(result.bytesOnDisk)")
+        XCTAssertTrue(result.resumed, "the complete file counts as resumed")
+        XCTAssertEqual(result.bytesWrittenThisCall, 0, "nothing needed writing")
+        XCTAssertEqual(result.bytesOnDisk, Int64(full.count))
+    }
+
+    // MARK: - e: a 416 whose declared total does not match the disk is a genuine refusal
+
+    func testCannotResumeWhen416TotalDoesNotMatchDisk() async {
+        let dir = makeTempDir("refuse416")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let full = syntheticData(120_000)
+        guard let server = try? LoopbackHTTPServer(bodies: ["/api/file/fetchtest/e1": full]) else {
+            XCTFail("loopback server failed to construct"); return
+        }
+        server.honoursRanges = true
+        guard server.start() else { XCTFail("loopback server failed to start"); server.stop(); return }
+        defer { server.stop() }
+
+        let fetcher = TrackFetcher()
+        // Larger than what the server serves: the range is past the end, but the on-disk size
+        // does not equal the declared total, so "already complete" does not apply.
+        guard seedStoreFile(full + syntheticData(500), root: dir, source: "fetchtest", id: "e1") != nil else {
+            XCTFail("could not seed the oversized file"); return
+        }
+        let (result, error) = await runFetch(fetcher, source: "fetchtest", id: "e1",
+                                             base: server.baseURL, root: dir)
+        guard result == nil else { XCTFail("a mismatched 416 must not succeed"); return }
+        let text = String(describing: error)
+        print("FETCH refuse416 error=\(text)")
+        XCTAssertTrue(text.contains("refused the resume range"), "expected cannotResume, got: \(text)")
+    }
+
+    // MARK: - f: a 206 whose Content-Range starts elsewhere is rejected, not appended
+
+    func testMismatchedContentRangeIsRejected() async {
+        let dir = makeTempDir("shifted")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let full = syntheticData(120_000)
+        guard let server = try? LoopbackHTTPServer(bodies: ["/api/file/fetchtest/f1": full]) else {
+            XCTFail("loopback server failed to construct"); return
+        }
+        server.honoursRanges = true
+        // The fetcher resumes from 1000, but the server claims the body starts at 0: appending
+        // would splice 1000 mismatched bytes in. The fetcher must refuse.
+        server.forceRangeStart = 0
+        guard server.start() else { XCTFail("loopback server failed to start"); server.stop(); return }
+        defer { server.stop() }
+
+        let fetcher = TrackFetcher()
+        guard seedStoreFile(full[0..<1000], root: dir, source: "fetchtest", id: "f1") != nil else {
+            XCTFail("could not seed the partial file"); return
+        }
+        let (result, error) = await runFetch(fetcher, source: "fetchtest", id: "f1",
+                                             base: server.baseURL, root: dir)
+        guard result == nil else { XCTFail("a shifted Content-Range must not be appended"); return }
+        let text = String(describing: error)
+        print("FETCH shifted error=\(text)")
+        XCTAssertTrue(text.contains("Content-Range"), "expected badContentRange, got: \(text)")
+        guard let url = Store.fileURL(root: dir, source: "fetchtest", id: "f1") else {
+            XCTFail("store refused source/id"); return
+        }
+        XCTAssertEqual(fileSize(url), 1000, "the partial file must be untouched by the refusal")
+    }
+
+    // MARK: - g: a stream short of its declared length throws truncated
+
+    func testShortStreamThrowsTruncated() async {
+        let dir = makeTempDir("short")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let full = syntheticData(120_000)
+        guard let server = try? LoopbackHTTPServer(bodies: ["/api/file/fetchtest/g1": full]) else {
+            XCTFail("loopback server failed to construct"); return
+        }
+        server.honoursRanges = true
+        // The Content-Range header promises 20_000 more bytes than the body delivers. (A body
+        // merely short of its Content-Length never reaches the fetcher: URLSession enforces
+        // that itself and fails the task, so the header-side overstatement is the honest way
+        // to drive the truncated path.)
+        server.inflateRangeEnd = 20_000
+        guard server.start() else { XCTFail("loopback server failed to start"); server.stop(); return }
+        defer { server.stop() }
+
+        let fetcher = TrackFetcher()
+        let (result, error) = await runFetch(fetcher, source: "fetchtest", id: "g1",
+                                             base: server.baseURL, root: dir)
+        guard result == nil else { XCTFail("a short stream must not pass as whole"); return }
+        let text = String(describing: error)
+        print("FETCH short error=\(text)")
+        XCTAssertTrue(text.contains("cut short"), "expected truncated, got: \(text)")
+    }
+
+    // MARK: - h: a missing track is badStatus, a separator in source/id is Store's refusal
+
+    func testMissingTrackThrowsBadStatus() async {
+        let dir = makeTempDir("missing")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        guard let server = try? LoopbackHTTPServer(bodies: [:]) else {
+            XCTFail("loopback server failed to construct"); return
+        }
+        guard server.start() else { XCTFail("loopback server failed to start"); server.stop(); return }
+        defer { server.stop() }
+
+        let fetcher = TrackFetcher()
+        let (result, error) = await runFetch(fetcher, source: "fetchtest", id: "h1",
+                                             base: server.baseURL, root: dir)
+        guard result == nil else { XCTFail("a 404 must not succeed"); return }
+        let text = String(describing: error)
+        print("FETCH missing error=\(text)")
+        XCTAssertTrue(text.contains("answered 404"), "expected badStatus(404), got: \(text)")
+    }
+
+    func testSourceWithSeparatorIsRefusedByStore() async {
+        let dir = makeTempDir("separator")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fetcher = TrackFetcher()
+        // No server: Store's own rule must refuse the path before any request goes out.
+        let (result, error) = await runFetch(fetcher, source: "a/b", id: "c",
+                                             base: URL(string: "http://127.0.0.1:1")!, root: dir)
+        guard result == nil else { XCTFail("a separator in source must be refused"); return }
+        let text = String(describing: error)
+        print("FETCH separator error=\(text)")
+        XCTAssertTrue(text.contains("cannot name a path"), "expected cannotPlaceInStore, got: \(text)")
+    }
+
+    // MARK: - i: lifecycle — consecutive play and renderOffline on one instance
+
+    func testConsecutivePlayCallsReplaceTheQueue() async {
+        let dir = makeTempDir("lifeplay")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let rate = 44100.0
+        let urlA = dir.appendingPathComponent("a.wav")
+        let urlB = dir.appendingPathComponent("b.wav")
+        guard writeSweepWav(at: urlA, sampleRate: rate, frames: 22_050),
+              writeSweepWav(at: urlB, sampleRate: rate, frames: 22_050) else {
+            XCTFail("could not write fixtures"); return
+        }
+        let player = GaplessQueuePlayer()
+        defer { player.stop() }
+        guard player.play(urls: [urlA, urlB]) == nil else {
+            XCTFail("first play failed"); return
+        }
+        // The second call must stop the first queue, not append onto it.
+        guard player.play(urls: [urlA]) == nil else {
+            XCTFail("second play failed"); return
+        }
+    }
+
+    func testConsecutiveRenderOfflineCallsOnOneInstance() async {
+        let dir = makeTempDir("liferender")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let rate = 44100.0
+        let urlA = dir.appendingPathComponent("a.wav")
+        let urlB = dir.appendingPathComponent("b.wav")
+        guard writeSweepWav(at: urlA, sampleRate: rate, frames: 22_050),
+              writeSweepWav(at: urlB, sampleRate: rate, frames: 22_050) else {
+            XCTFail("could not write fixtures"); return
+        }
+        let player = GaplessQueuePlayer()
+        let first = player.renderOffline(urls: [urlA, urlB], maxFrames: 44_100)
+        guard first.error == nil else { XCTFail("first render failed: \(first.error ?? "")"); return }
+        let second = player.renderOffline(urls: [urlA, urlB], maxFrames: 44_100)
+        guard second.error == nil else { XCTFail("second render failed: \(second.error ?? "")"); return }
+        print("LIFECYCLE render1=\(first.rendered) render2=\(second.rendered)")
+        XCTAssertEqual(first.rendered, 44_100)
+        XCTAssertEqual(second.rendered, 44_100)
+    }
+
+    func testMissingSecondFileIsReportedBeforeStart() async {
+        let dir = makeTempDir("lifemissing")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let urlA = dir.appendingPathComponent("a.wav")
+        guard writeSweepWav(at: urlA, sampleRate: 44100.0, frames: 22_050) else {
+            XCTFail("could not write fixture"); return
+        }
+        let missing = dir.appendingPathComponent("not-there.wav")
+        let player = GaplessQueuePlayer()
+        defer { player.stop() }
+        // play(): every file is opened before state is touched, so the failure is reported and
+        // no engine is left half-started; a later play still works.
+        let playError = player.play(urls: [urlA, missing])
+        guard playError != nil else { XCTFail("the missing file must be reported"); return }
+        print("LIFECYCLE play error=\(playError ?? "")")
+        guard player.play(urls: [urlA]) == nil else {
+            XCTFail("a play after the failed one failed"); return
+        }
+        let renderError = player.renderOffline(urls: [urlA, missing], maxFrames: 4096).error
+        guard renderError != nil else { XCTFail("renderOffline must report the missing file"); return }
+        print("LIFECYCLE render error=\(renderError ?? "")")
     }
 }
