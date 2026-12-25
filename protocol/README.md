@@ -63,8 +63,9 @@ What is *not* proven: that a user never notices. D1 and D2 are settled from sour
 
 ## What is not here yet
 
-- `protocol/fixtures/<type>.json` — one request and one reply per kind (S1.2).
-- The Android and iOS conformance suites (S1.4–S1.5). The web side has its gate: `web/tests/app-protocol.test.ts`.
+- The Android and iOS conformance suites (P1.4–P1.5). `protocol/fixtures/` (55 live kinds: 32 `page→app`,
+  23 `app→page`) and the top-level key gate `web/tests/app-fixtures.test.ts` landed in #28 (`cd5711b4`);
+  the page↔spec drift gate is `web/tests/app-protocol.test.ts`.
 - The Kotlin seam that makes the page→app side testable at all: `MainActivity.onPageMessage` is a private
   thirty-branch `when` inside an `Activity`, executed by **no test today**. It becomes
   `PageRoutes.of(JSONObject): Route?` — pure, JVM-testable — with `perform` left as the platform half.

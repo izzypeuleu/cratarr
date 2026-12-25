@@ -116,6 +116,12 @@ grep -c "verdict:" ios/SPIKE.md          # 5 measurements, each with a verdict l
 and `ios/SPIKE.md` states one decision in one line: **`AVQueuePlayer`** or **`AVAudioEngine` + own decoder**.
 That decision binds P3. If the measurement is ambiguous, the phase is not done.
 
+*Status (2026-12-25):* #27 (`36d4242a`) landed the spike shell (`ios/Cratarr/`), `ios/SPIKE.md`, and the
+gapless probe (`ios/Probe/`): **P0.6 is answered in simulator** (**0 samples** of silence on both FLAC and
+LAME-header MP3 via `AVAudioEngine` + `AVAudioFile`, no own decoder). **P0.9's user-agent half** and plain
+HTTP LAN loading via `NSAllowsLocalNetworking` are verified in simulator. Hardware measurements (**P0.6
+on device, P0.7, P0.8, P0.10**) remain open.
+
 ## P1 — The contract, executable
 
 The contract is the product's definition of done; it must be machine-checkable before a Swift line exists.
@@ -125,6 +131,10 @@ The contract is the product's definition of done; it must be machine-checkable b
 | P1.3 | One request and one reply fixture per live kind | — (the contract is on `main`) | Agent | `protocol/fixtures/` | every live kind has both; each parses as JSON |
 | P1.4 | Kotlin conformance against the same fixtures | P1.3 | Agent | `android/app/src/test` | `./gradlew testDebugUnitTest` green, fixtures decoded |
 | P1.5 | Swift conformance against the same fixtures | P1.3, P0.4 | Agent | `ios/CratarrTests/` | `xcodebuild test` green on the same files |
+
+*Status (2026-12-25):* **P1.3 is merged** in #28 (`cd5711b4`): 55 fixtures (32 `page→app`, 23 `app→page`,
+none for the 5 dead kinds) plus `web/tests/app-fixtures.test.ts` (top-level keys only). **P1.4** and
+**P1.5** are now unblocked.
 
 **Lanes.** One lane first, then two in parallel.
 
