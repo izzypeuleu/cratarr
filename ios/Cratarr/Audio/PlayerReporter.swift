@@ -17,7 +17,9 @@ import Foundation
 public final class PlayerReporter {
 
     /// The player state as it stood at the last report — the baseline the next one
-    /// moves from. Kept public read-only so a caller can diff instead of re-reporting.
+    /// moves from. Kept public read-only as the hook the wiring layer (P3.4) reads
+    /// to diff against the live state instead of re-reporting; nothing inside this
+    /// file consumes it yet.
     public private(set) var lastReported: PlayerState?
 
     /// The page's visibility, as the app observes it. While false nothing is emitted:
@@ -29,7 +31,9 @@ public final class PlayerReporter {
     public var isVisible: Bool = false {
         didSet {
             if isVisible, !oldValue, let state = current {
-                // A page that just arrived gets the truth immediately, not one second late.
+                // A page that just arrived gets the truth immediately, not one second
+                // late — and the sync restarts the tick clock with it, so the next
+                // tick is due a full second after this report.
                 emit(state, durationMs: currentDurationMs)
             }
         }
@@ -43,9 +47,15 @@ public final class PlayerReporter {
     public private(set) var error: String?
 
     private var current: PlayerState?
+    /// The duration the audio layer last handed us. A `tick` called without a
+    /// `durationMs` clears it — the caller passes the current duration every time
+    /// (or none, when none is known), so an absent argument means "no duration now",
+    /// not "leave the old one standing".
     private var currentDurationMs: Double?
-    /// The clock reading of the last second a tick spoke on. Starts at -infinity so
-    /// the very first tick of a visible session speaks rather than waiting two seconds.
+    /// The clock reading of the last second this reporter spoke on — ticks AND
+    /// out-of-band emissions (visibility sync, `change`). Both restart the 1 Hz
+    /// tick clock, so a state change now does not double up with a tick 0.1 s
+    /// later: the next tick is due a full second after whatever spoke last.
     private var lastTickSecond: TimeInterval = -.infinity
 
     private let now: () -> TimeInterval
@@ -106,11 +116,19 @@ public final class PlayerReporter {
     /// (P1.5's rule runs the other way too: what the spec lists but we cannot fill,
     /// we omit rather than guess).
     private func emit(_ state: PlayerState, durationMs: Double?) {
+        // Whatever spoke — tick, change, visibility sync — restarts the 1 Hz tick
+        // clock: the page just heard the truth, so the next tick is due a full
+        // second from here, not from some earlier speaking tick.
+        lastTickSecond = now()
         lastReported = state
         var message: [String: Any] = [
             "type": "player",
             "index": state.index,
-            "positionMs": state.positionMs,
+            // CMTimeGetSeconds answers NaN or ±Infinity for an unready, live or
+            // indefinite item; JSONSerialization raises NSInvalidArgumentException
+            // (an ObjC exception, not a Swift error — `try?` cannot catch it) on
+            // either. Sanitize: an unknown position reports 0, never a crash.
+            "positionMs": state.positionMs.isFinite ? max(0, state.positionMs) : 0,
             "paused": state.paused,
             "error": error ?? NSNull(),
             "queue": state.queue.map { item in
@@ -121,8 +139,10 @@ public final class PlayerReporter {
             },
         ]
         // A track with no known duration reports no durationMs rather than a guess
-        // (the state machine keeps no durations; the audio layer knows, when it knows).
-        if let durationMs = durationMs {
+        // (the state machine keeps no durations; the audio layer knows, when it
+        // knows). Non-finite or non-positive durations are the same unknown — the
+        // page ignores them (web/src/lib/localPlayer.svelte.ts) — so they stay out.
+        if let durationMs = durationMs, durationMs.isFinite && durationMs > 0 {
             message["durationMs"] = durationMs
         }
         guard let data = try? JSONSerialization.data(withJSONObject: message),

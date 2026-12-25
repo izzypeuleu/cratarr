@@ -65,6 +65,22 @@ final class PlayerReportTests: XCTestCase {
 
     // MARK: 1 — a report on every state change
 
+    /// Applies one op to a fresh copy of `playing` and reports it, asserting the
+    /// emission count grew by exactly one and returning the emitted object.
+    private func opAndReport(_ message: [String: Any], state: PlayerState,
+                             reporter: PlayerReporter, emissions: Emissions,
+                             label: String) -> [String: Any]? {
+        var state = state
+        let before = emissions.count
+        PlayerOps.apply(message, to: &state)
+        reporter.change(to: state)
+        guard emissions.count == before + 1 else {
+            XCTFail("\(label): emissions grew by \(emissions.count - before), expected 1")
+            return nil
+        }
+        return emissions.last
+    }
+
     func testEmitOnChangeForEveryOp() {
         let clock = Clock()
         let emissions = Emissions()
@@ -83,7 +99,12 @@ final class PlayerReportTests: XCTestCase {
         guard let report = emissions.last else { return XCTFail("queue emitted nothing") }
         XCTAssertEqual(report["type"] as? String, "player")
         XCTAssertEqual(report["index"] as? Int, 1)
-        XCTAssertEqual((report["queue"] as? [[String: Any]])?.count, 2)
+        // The queue items carry their identities, not just the right count.
+        let queueItems = report["queue"] as? [[String: Any]]
+        XCTAssertEqual(queueItems?[0]["source"] as? String, "library")
+        XCTAssertEqual(queueItems?[0]["id"] as? String, "1")
+        XCTAssertEqual(queueItems?[1]["source"] as? String, "library")
+        XCTAssertEqual(queueItems?[1]["id"] as? String, "2")
         XCTAssertEqual(report["paused"] as? Bool, false)
 
         // add (playNow): the new track at the end jumps to playing.
@@ -93,69 +114,92 @@ final class PlayerReportTests: XCTestCase {
             "tracks": [["source": "library", "id": "9"]],
         ]
         addMessage["now"] = true
-        PlayerOps.apply(addMessage, to: &state)
-        reporter.change(to: state)
-        guard let add = emissions.last else { return XCTFail("add emitted nothing") }
+        guard let add = opAndReport(addMessage, state: state, reporter: reporter,
+                                    emissions: emissions, label: "add") else { return }
         XCTAssertEqual(add["index"] as? Int, 3)
         XCTAssertEqual((add["queue"] as? [[String: Any]])?.count, 4)
+        XCTAssertEqual((add["queue"] as? [[String: Any]])?[3]["id"] as? String, "9")
         XCTAssertEqual(add["paused"] as? Bool, false)
+
+        // move: the playing item's index follows it (0 → 2, item 1 stays playing).
+        state = playing
+        guard let move = opAndReport(["type": "player", "op": "move", "from": 0, "to": 2],
+                                     state: state, reporter: reporter,
+                                     emissions: emissions, label: "move") else { return }
+        XCTAssertEqual(move["index"] as? Int, 2)
+        XCTAssertEqual((move["queue"] as? [[String: Any]])?[2]["id"] as? String, "1")
 
         // remove: the index moves with the removal.
         state = playing
-        let removeMessage: [String: Any] = ["type": "player", "op": "remove", "index": 0]
-        PlayerOps.apply(removeMessage, to: &state)
-        reporter.change(to: state)
-        guard let remove = emissions.last else { return XCTFail("remove emitted nothing") }
+        guard let remove = opAndReport(["type": "player", "op": "remove", "index": 0],
+                                       state: state, reporter: reporter,
+                                       emissions: emissions, label: "remove") else { return }
         XCTAssertEqual(remove["index"] as? Int, 0)
         XCTAssertEqual((remove["queue"] as? [[String: Any]])?.count, 2)
 
         // jump: index moves, position back to 0, playing.
         state = playing
-        let jumpMessage: [String: Any] = ["type": "player", "op": "jump", "index": 2]
-        PlayerOps.apply(jumpMessage, to: &state)
-        reporter.change(to: state)
-        guard let jump = emissions.last else { return XCTFail("jump emitted nothing") }
+        guard let jump = opAndReport(["type": "player", "op": "jump", "index": 2],
+                                     state: state, reporter: reporter,
+                                     emissions: emissions, label: "jump") else { return }
         XCTAssertEqual(jump["index"] as? Int, 2)
         XCTAssertEqual(jump["positionMs"] as? Double, 0)
 
-        // seek: the position the op asked for.
+        // next: on to the track after, at its start.
         state = playing
-        state.positionMs = 42_000
-        let seekMessage: [String: Any] = ["type": "player", "op": "seek", "positionMs": 42_000]
-        PlayerOps.apply(seekMessage, to: &state)
-        reporter.change(to: state)
-        guard let seek = emissions.last else { return XCTFail("seek emitted nothing") }
+        guard let next = opAndReport(["type": "player", "op": "next"],
+                                     state: state, reporter: reporter,
+                                     emissions: emissions, label: "next") else { return }
+        XCTAssertEqual(next["index"] as? Int, 1)
+        XCTAssertEqual(next["positionMs"] as? Double, 0)
+
+        // previous: from track 1 back to track 0, at its start.
+        state = playing
+        state.index = 1
+        guard let previous = opAndReport(["type": "player", "op": "previous"],
+                                         state: state, reporter: reporter,
+                                         emissions: emissions, label: "previous") else { return }
+        XCTAssertEqual(previous["index"] as? Int, 0)
+        XCTAssertEqual(previous["positionMs"] as? Double, 0)
+
+        // seek: the position the op asked for. The state starts at 0 so the report
+        // can only carry 42_000 if the seek actually moved it.
+        state = playing
+        state.positionMs = 0
+        guard let seek = opAndReport(["type": "player", "op": "seek", "positionMs": 42_000],
+                                     state: state, reporter: reporter,
+                                     emissions: emissions, label: "seek") else { return }
         XCTAssertEqual(seek["positionMs"] as? Double, 42_000)
 
         // play: unpaused.
         state = playing
         state.paused = true
-        PlayerOps.apply(["type": "player", "op": "play"], to: &state)
-        reporter.change(to: state)
-        guard let play = emissions.last else { return XCTFail("play emitted nothing") }
+        guard let play = opAndReport(["type": "player", "op": "play"],
+                                     state: state, reporter: reporter,
+                                     emissions: emissions, label: "play") else { return }
         XCTAssertEqual(play["paused"] as? Bool, false)
 
         // pause: paused where it stands.
         state = playing
         state.positionMs = 5_000
-        PlayerOps.apply(["type": "player", "op": "pause"], to: &state)
-        reporter.change(to: state)
-        guard let pause = emissions.last else { return XCTFail("pause emitted nothing") }
+        guard let pause = opAndReport(["type": "player", "op": "pause"],
+                                      state: state, reporter: reporter,
+                                      emissions: emissions, label: "pause") else { return }
         XCTAssertEqual(pause["paused"] as? Bool, true)
         XCTAssertEqual(pause["positionMs"] as? Double, 5_000)
 
         // toggle: paused flips, and the report says to what.
         state = playing
-        PlayerOps.apply(["type": "player", "op": "toggle"], to: &state)
-        reporter.change(to: state)
-        guard let toggle = emissions.last else { return XCTFail("toggle emitted nothing") }
+        guard let toggle = opAndReport(["type": "player", "op": "toggle"],
+                                       state: state, reporter: reporter,
+                                       emissions: emissions, label: "toggle") else { return }
         XCTAssertEqual(toggle["paused"] as? Bool, true)
 
         // stop: empty queue, nothing playing.
         state = playing
-        PlayerOps.apply(["type": "player", "op": "stop"], to: &state)
-        reporter.change(to: state)
-        guard let stop = emissions.last else { return XCTFail("stop emitted nothing") }
+        guard let stop = opAndReport(["type": "player", "op": "stop"],
+                                     state: state, reporter: reporter,
+                                     emissions: emissions, label: "stop") else { return }
         XCTAssertEqual(stop["index"] as? Int, -1)
         XCTAssertEqual((stop["queue"] as? [[String: Any]])?.count, 0)
         XCTAssertEqual(stop["paused"] as? Bool, true)
@@ -163,10 +207,13 @@ final class PlayerReportTests: XCTestCase {
         // Errors travel: set the audio layer's error and it is on the report; clear it
         // and the report is back to the fixture's healthy null.
         state = playing
+        let beforeError = emissions.count
         reporter.setError("cannot open track.flac", state: state)
+        XCTAssertEqual(emissions.count, beforeError + 1, "setError speaks once")
         guard let errored = emissions.last else { return XCTFail("error emitted nothing") }
         XCTAssertEqual(errored["error"] as? String, "cannot open track.flac")
         reporter.clearError(state: state)
+        XCTAssertEqual(emissions.count, beforeError + 2, "clearError speaks once")
         guard let healthy = emissions.last else { return XCTFail("clear emitted nothing") }
         if healthy["error"] is NSNull {
             // the healthy shape
@@ -270,10 +317,61 @@ final class PlayerReportTests: XCTestCase {
         reporter.isVisible = true
         guard let sync = emissions.last else { return XCTFail("gaining visibility emitted nothing") }
         XCTAssertEqual(sync["index"] as? Int, 2, "the sync on return carries the current state")
+        // The sync restarted the tick clock: a tick 0.1 s after it must stay silent,
+        // so a returning page does not hear the same truth twice in quick succession.
+        clock.advance(0.1)
+        reporter.tick(state: moved, durationMs: 214_000)
+        XCTAssertEqual(emissions.count, 1, "a tick right after the visibility sync must not speak again")
     }
 
-    // MARK: 4 — THE GATE: thirty simulated minutes, no divergence
+    // MARK: 3b — non-finite numbers report as their honest floor, never crash
 
+    /// `CMTimeGetSeconds` answers NaN or ±Infinity for an unready, live or
+    /// indefinite item, and `JSONSerialization` raises an ObjC exception (not a
+    /// Swift error, so `try?` cannot catch it) on either — a crash of the whole
+    /// process, not a failing test. The report must carry 0 for an unknown
+    /// position and omit an unknown duration instead.
+    func testNonFinitePositionAndDurationSerializeCleanly() {
+        let clock = Clock()
+        let emissions = Emissions()
+        let reporter = makeReporter(clock: clock, emissions: emissions)
+        reporter.isVisible = true
+
+        // NaN position, infinite duration.
+        var state = playing
+        state.positionMs = .nan
+        reporter.change(to: state, durationMs: .infinity)
+        XCTAssertEqual(emissions.count, 1, "a NaN position must still report, not crash")
+        var report = emissions.last ?? [String: Any]()
+        XCTAssertEqual(report["positionMs"] as? Double, 0, "an unknown position reports 0")
+        XCTAssertNil(report["durationMs"], "an infinite duration is an unknown duration: omitted")
+
+        // Infinite position, NaN duration.
+        emissions.strings.removeAll()
+        emissions.objects.removeAll()
+        state.positionMs = .infinity
+        reporter.change(to: state, durationMs: .nan)
+        XCTAssertEqual(emissions.count, 1, "an infinite position must still report, not crash")
+        report = emissions.last ?? [String: Any]()
+        XCTAssertEqual(report["positionMs"] as? Double, 0, "an unknown position reports 0")
+        XCTAssertNil(report["durationMs"], "a NaN duration is an unknown duration: omitted")
+
+        // The emitted JSON itself is clean: no NaN/Infinity token anywhere in it.
+        for json in emissions.strings {
+            XCTAssertFalse(json.contains("NaN") || json.contains("Infinity"),
+                           "emitted JSON carries a non-finite token: \(json)")
+        }
+    }
+
+    // MARK: 4 — THE GATE: thirty simulated minutes of cadence, conformance, round-trip
+
+    /// What this proves — and what it does not. With the clock and the positions
+    /// both injected, it proves the cadence rule (one report per second, thirty
+    /// minutes long), that every reported key is one app.json lists, and that the
+    /// serialized positionMs round-trips losslessly. It does NOT prove anything
+    /// about real audio-clock drift: no AVFoundation clock, no real player feeds
+    /// it. That proof is the wiring lane's (P3.4); this gate stays open until it
+    /// lands.
     func testThirtyMinutesOfTicksTrackTheAudioClockWithinOneMillisecond() {
         let clock = Clock()
         let emissions = Emissions()
