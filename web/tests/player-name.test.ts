@@ -18,9 +18,18 @@ const fn = (src: string, name: string) => {
 };
 
 test('a name that grew to the limit is not grown past it', () => {
-  const grown = ownName('Chrome on Mac (ilse) (Ismael) (ilse) (Ismael) (ilse) (Ismael)', 'ilse', []);
+  // Built from NAME_MOST rather than from a literal, so renaming a fixture account can never quietly
+  // shorten the input below the cap and leave this test asserting nothing (it did exactly that once).
+  const account = 'rose';
+  const base = 'Chrome on Mac';
+  // Ends on the OTHER account on purpose: `ownName` only appends when the name does not already end
+  // with the account, and the append is what pushes it past the cap.
+  const padded = base + ` (${account}) (Marius)`.repeat(3) + ` (Marius)`;
+  assert.ok([...padded].length > NAME_MOST, `the fixture is over the cap (${[...padded].length} > ${NAME_MOST}), so the trim is exercised`);
+  assert.ok(!padded.endsWith(` (${account})`), 'so the account is actually appended');
+  const grown = ownName(padded, account, []);
   assert.ok([...grown].length <= NAME_MOST, `${grown} is ${[...grown].length} characters`);
-  assert.equal(rootName(grown), 'Chrome on Mac');
+  assert.equal(rootName(grown), base);
 });
 
 test("the cap is the server's", () => {
@@ -35,15 +44,15 @@ test('a free name counts from the root', () => {
 });
 
 test('a root drops the account suffixes and the numbers', () => {
-  assert.equal(rootName('Safari on iOS (ilse) (Ismael) (ilse) 2'), 'Safari on iOS');
+  assert.equal(rootName('Safari on iOS (rose) (Marius) (rose) 2'), 'Safari on iOS');
 });
 
 test('an account added to a short name, as before', () => {
-  assert.equal(ownName('Safari on iOS', 'ilse', []), 'Safari on iOS (ilse)');
+  assert.equal(ownName('Safari on iOS', 'rose', []), 'Safari on iOS (rose)');
 });
 
 test('a name the account already ends with is numbered, as before', () => {
-  assert.equal(ownName('Safari on iOS (ilse)', 'ilse', [{ name: 'Safari on iOS (ilse)' }]), 'Safari on iOS (ilse) 2');
+  assert.equal(ownName('Safari on iOS (rose)', 'rose', [{ name: 'Safari on iOS (rose)' }]), 'Safari on iOS (rose) 2');
 });
 
 // A name of a length here, this device's own, with no account suffix on it: the custom name a page was named with.
