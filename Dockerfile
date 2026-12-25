@@ -105,8 +105,19 @@ RUN cat /report/steps && test "$(cat /report/status)" = 0
 
 # The pure core's tests alone (0.19, decision 0114: the gate's fast tier), the rules crate's and the domain's: seconds once
 # compiled, `docker build --target pure .`.
-FROM proof AS pure
-RUN --mount=type=cache,id=cratarr-cargo-registry,target=/usr/local/cargo/registry     --mount=type=cache,id=cratarr-target,target=/app/server/target     --mount=type=cache,id=cratarr-sccache,target=/sccache     sh -c "$FRESH" && sh /app/scripts/server-tests.sh pure
+# The pure core's tests, reported rather than failed (the same shape as test-run/test-report): the stage writes each
+# step's JUnit report and status into /report, so the gate can judge them against server/tests/known-failures.txt. One
+# test of upstream's has failed on every run of main since the fork point, and an exit code cannot tell that apart from a
+# regression the change just caused.
+FROM proof AS pure-run
+RUN --mount=type=cache,id=cratarr-cargo-registry,target=/usr/local/cargo/registry     --mount=type=cache,id=cratarr-target,target=/app/server/target     --mount=type=cache,id=cratarr-sccache,target=/sccache     sh -c "$FRESH" && mkdir /report && { REPORT=/report sh /app/scripts/server-tests.sh pure; echo $? >/report/status; }
+
+FROM scratch AS pure-report
+COPY --from=pure-run /report /
+
+# The tests' answer: `docker build --target pure .` fails when any step did.
+FROM pure-run AS pure
+RUN cat /report/steps && test "$(cat /report/status)" = 0
 
 # The commit's red run (scripts/gate.sh full, decision 0114): the test its Red-Test trailer names, as nextest's arguments
 # (RED_ARGS), ignored tests too, its output and status taken out for the gate to read (100: a test ran and failed; 101:

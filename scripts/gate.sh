@@ -136,7 +136,7 @@ page() {
 }
 desktop() { cd desktop && js npm ci && js npm test && js npm run check; }
 android() { cd android && ./gradlew --console=plain testDebugUnitTest; }
-pure() { build pure; }
+pure() { js node --test scripts/gate/no-new-rust-failures.test.mjs && take pure-report pure-tests && js node scripts/gate/no-new-rust-failures.mjs .gate/pure-tests server/tests/known-failures.txt; }
 # The tools' scores: the server's and Android's from the image (first: their export fills the folder), the page's after.
 complexity() { take complexity-report complexity && cd web && js corepack pnpm install --frozen-lockfile && js corepack pnpm complexity; }
 ratchet() { js node scripts/gate/complexity.mjs "$1" .gate/complexity "$2"; }
