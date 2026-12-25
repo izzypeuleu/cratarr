@@ -22,10 +22,7 @@
       }
     ],
     "output": null,
-    "ordered": [
-      "cast-abc",
-      "local"
-    ],
+    "ordered": true,
     "known": [
       {
         "id": "cast-abc",
@@ -49,14 +46,27 @@
     "syncBudgetGb": 4,
     "syncOnlyCharging": false,
     "levelling": true,
-    "levelUnknown": false,
+    "levelUnknown": "typical",
     "startStop": {
       "mode": "fade",
       "ms": 800,
       "stopMs": 600,
-      "skips": 0,
+      "skips": false,
       "rewind": true,
-      "edges": {}
+      "edges": "stop",
+      "tape": {
+        "attackMs": 800,
+        "brakeMs": 800,
+        "gainDb": -6
+      },
+      "motions": {
+        "toStart": 1,
+        "seekBack": 1,
+        "holdBack": 4.5,
+        "toEnd": 1,
+        "seekFwd": 1,
+        "holdFwd": 4.5
+      }
     },
     "mode": "cratarr",
     "target": "cast-abc",

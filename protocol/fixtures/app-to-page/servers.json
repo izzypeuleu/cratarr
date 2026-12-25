@@ -14,7 +14,7 @@
         "user": "demo",
         "userId": "u-9",
         "secret": "s3cret",
-        "apiKey": "k-1"
+        "apiKey": true
       }
     ]
   }

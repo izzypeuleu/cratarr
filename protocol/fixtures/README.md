@@ -25,9 +25,17 @@ or carrying a key the spec does not list, fails.
 ## What "live" means
 
 A kind is live when the side that would send it actually has a sender, per `senders` in
-`app.json`: `page` for `page→app`, `android` for `app→page`. The four dead kinds (`address`,
-`open`, `settings`, `tape`) get no fixture — a fixture for a message nobody sends would pin a shape
-that does not exist. Their findings are recorded in `../../protocol/README.md`.
+`app.json`: `page` for `page→app`, `android` for `app→page`. The five dead kinds (`page→app address`,
+`page→app network`, `page→app open`, `page→app settings`, `app→page tape`) get no fixture — a fixture
+for a message nobody sends would pin a shape that does not exist. Their findings are recorded in
+`../../protocol/README.md`.
+
+## What the gate checks
+
+`web/tests/app-fixtures.test.ts` enforces one fixture per live kind, each fixture's declared `kind`,
+and the TOP-LEVEL keys of `message` — nothing more. It does not validate nested object shapes or
+JSON value types; that arrives with the Kotlin/Swift decoders in P1.4/P1.5, so a green gate here is
+not full schema validation.
 
 ## The values are real, the field lists are not
 
