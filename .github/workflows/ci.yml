@@ -9,7 +9,11 @@ name: CI
 on:
   push:
     branches: ["**"]
+  # `labeled`/`unlabeled` are here so that adding the `test-authored` label re-runs the guard: without them the label
+  # would only ever be read on the next push, and the pull request would keep failing on a check a person had just
+  # authorised.
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review]
 
 permissions:
   contents: read
@@ -41,6 +45,31 @@ jobs:
           target: deny
           cache-from: type=gha,scope=ci-deny
           cache-to: ${{ env.CACHE_WRITE == 'true' && 'type=gha,mode=max,scope=ci-deny,ignore-error=true' || '' }}
+
+  # A change to the tests, the fixtures or the workflows is an authored act (scripts/deny-test-edits.sh says why). No
+  # checkout of the server, no docker: it reads the commits and answers in seconds, before the gate spends its minutes
+  # building something a weakened test would have blessed. `fetch-depth: 0` because it reads the range's trailers.
+  guard:
+    # Pull requests only, and deliberately: the `test-authored` label exists only in a pull request's payload, so a job
+    # that also ran on push would go red on the push check for a label it cannot see. A push without a pull request is
+    # still covered -- the ruleset requires a pull request to reach main, and the local pre-push hook catches it before
+    # that.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      # The script's base is the merge-base with main, not the event's `before`: `before` is all zeros on a branch's
+      # first push, and after a merge of main it holds commits this branch never wrote.
+      - name: Make main available as the base
+        run: git fetch --no-tags origin main:refs/remotes/origin/main
+      - name: The tests change only when someone says so
+        env:
+          # A child agent can write a commit but cannot label a pull request: the label is the parent's authorisation.
+          GUARD_ALLOW: ${{ contains(github.event.pull_request.labels.*.name, 'test-authored') && '1' || '0' }}
+        run: sh scripts/deny-test-edits.sh
 
   gate:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
