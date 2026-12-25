@@ -22,19 +22,24 @@ import WebKit
 /// `.playback` WITHOUT `.mixWithOthers`, so the app is the one thing making sound — and activates
 /// it once, before the first play attempt.
 protocol AudioSessioning: AnyObject {
-    func activatePlayback()
+    /// Answers whether the session is now active. The model latches "activated" only on `true`: a
+    /// transient refusal (a call in progress, Siri) must not disable the session for the whole launch.
+    @discardableResult func activatePlayback() -> Bool
 }
 
 /// The real session. Activation failure is logged, not thrown: a session the system refuses is a
 /// QA problem on the device, and throwing here would leave playback wired but never attempted.
 final class DeviceAudioSession: AudioSessioning {
-    func activatePlayback() {
+    @discardableResult
+    func activatePlayback() -> Bool {
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(.playback, mode: .default)
             try session.setActive(true)
+            return true
         } catch {
             NSLog("[Cratarr audio] audio session activation failed: %@", String(describing: error))
+            return false
         }
     }
 }
@@ -68,6 +73,11 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
     private var sessionActivated = false
     /// The real 1 Hz clock. Optional so tests call `tick()` by hand, no timer at all.
     private var clock: Timer?
+    /// The turnstile behind `pendingMessage`: the model is not an actor, and the bridge's tasks are
+    /// not main-thread by construction, so the chain's own pointer needs a lock.
+    private let turns = NSLock()
+    /// The last page message being handled; the next waits for it (see `handlePageJSON`).
+    private var pendingMessage: Task<Void, Never>?
 
     /// The page's web view, as the shell installed it. nil (or no page yet) means a report is
     /// dropped on the floor — there is nobody to read it; the page asks for the truth again on
@@ -147,22 +157,49 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
 
     /// One message from the bridge. Only `player` messages reach the audio; anything else keeps
     /// the behaviour it already had (the bridge drops or answers it itself). The session is
-    /// activated once, here, before the first play attempt — not per message, not per view.
+    /// activated here, before the first play attempt that needs it — not per message, not per view —
+    /// and a refusal is retried at the next message instead of being latched as done.
+    ///
+    /// **One message at a time, in the order they arrived.** `handle` suspends while it fetches a
+    /// track, and without this two page messages could interleave: a `queue` still fetching when the
+    /// page's `pause` or `stop` runs, and the `queue`'s own `play` afterwards — stopped audio coming
+    /// back to life. So each message waits for the one before it (`pendingMessage`); the arrival
+    /// order comes from the bridge, which hands them over one at a time as WebKit delivers them.
     func handlePageMessage(_ message: [String: Any]) async {
         guard (message["type"] as? String) == "player" else { return }
-        if !sessionActivated {
-            sessionActivated = true
-            session.activatePlayback()
-        }
-        await controller.handle(message)
+        // The chain carries JSON, not the dictionary: a `[String: Any]` is not Sendable, and it must
+        // not cross into the task that runs later.
+        guard let data = try? JSONSerialization.data(withJSONObject: message),
+              let json = String(data: data, encoding: .utf8) else { return }
+        await handlePageJSON(json)
     }
 
-    /// The raw bridge body: parsed here, on the model's actor, so no parsed dictionary crosses
+    /// The raw bridge body: parsed here, on the model's own turn, so no parsed dictionary crosses
     /// an isolation boundary. Unparseable or non-player bodies are dropped, as before S1.
     func handlePageJSON(_ json: String) async {
+        // The chain's pointer is guarded, the await is not: `withLock` takes and releases around the
+        // hand-over only, so the next message can queue up while this one is still running.
+        let mine: Task<Void, Never>? = turns.withLock {
+            let before = pendingMessage
+            let task = Task { [weak self] in
+                await before?.value
+                await self?.route(json)
+            }
+            pendingMessage = task
+            return task
+        }
+        await mine?.value
+    }
+
+    /// The body of one turn: the message, once the one before it has finished.
+    private func route(_ json: String) async {
         guard let data = json.data(using: .utf8),
-              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
-        await handlePageMessage(object)
+              let message = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              (message["type"] as? String) == "player" else { return }
+        if !sessionActivated, session.activatePlayback() {
+            sessionActivated = true
+        }
+        await controller.handle(message)
     }
 
     /// The shell's view appeared (the page loaded). Reporting switches on, and the page gets the
@@ -183,8 +220,11 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
     /// wherever the audio's task happens to be.
     private func deliverToPage(_ json: String) {
         guard let webView = page else { return }
-        DispatchQueue.main.async {
+        DispatchQueue.main.async { [weak self, weak webView] in
             MainActor.assumeIsolated {
+                // The page may have gone between queueing this and running it: a report for a view
+                // that is no longer the model's page is dropped, not delivered to a dismantled one.
+                guard let self, let webView, self.page === webView else { return }
                 webView.evaluateJavaScript(
                     "window.__cratarrDeliver(\(CratarrBridge.jsStringLiteral(fromJSON: json)));")
             }

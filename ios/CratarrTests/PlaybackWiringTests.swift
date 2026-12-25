@@ -24,7 +24,7 @@ final class PlaybackWiringTests: XCTestCase {
     /// The session spy: records activations, touches nothing real.
     private final class SpySession: AudioSessioning {
         private(set) var activations = 0
-        func activatePlayback() { activations += 1 }
+        @discardableResult func activatePlayback() -> Bool { activations += 1; return true }
     }
 
     /// Records what the controller asked of the audio, so routing is observable without
@@ -38,7 +38,8 @@ final class PlaybackWiringTests: XCTestCase {
         var resumeAnswersHeld = false
         /// The current item's duration as the real output would read it off the file.
         var durationMs: Double? = 500.0
-        func play(urls: [URL]) -> String? { return nil }
+        private(set) var plays: [[URL]] = []
+        func play(urls: [URL]) -> String? { plays.append(urls); return nil }
         func stop() { stops += 1 }
         func pause() { pauseCalls += 1 }
         func resume() -> Bool { return resumeAnswersHeld }
@@ -126,7 +127,19 @@ final class PlaybackWiringTests: XCTestCase {
             }
         }
 
+        /// How long the server takes to answer. A fetch that is still in flight is what the ordering
+        /// test needs; a loopback answer is otherwise too fast to schedule a second message into it.
+        var delayMs: Int = 0
+        /// Requests whose headers arrived — the test's signal that a fetch has actually begun.
+        private var counted = 0
+        private let counting = NSLock()
+        var requests: Int { counting.withLock { counted } }
+
         private func respond(_ connection: NWConnection, body: Data) {
+            counting.withLock { counted += 1 }
+            if delayMs > 0 {
+                Thread.sleep(forTimeInterval: Double(delayMs) / 1000.0)
+            }
             let head = "HTTP/1.1 200 OK\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
             var payload = Data(head.utf8)
             payload.append(body)
@@ -220,6 +233,39 @@ final class PlaybackWiringTests: XCTestCase {
             playedMs: { 4_321.0 }, durationMs: { output.durationMs })
         reporter.isVisible = true
         return (controller: controller, output: output, reports: reports, time: time, model: model)
+    }
+
+    // MARK: - a0. the page's messages take their turn
+
+    /// A `queue` that is still fetching when the page's `stop` arrives must not start playing
+    /// afterwards. Without the chain the stop runs while the fetch is in flight, and the queue's own
+    /// `play` lands last — stopped audio coming back to life, which is the bug the S1 review found.
+    func testAStopSentWhileAQueueIsStillFetchingLeavesNothingPlaying() async {
+        guard let (server, dir) = makeServer() else { return }
+        defer { server.stop(); try? FileManager.default.removeItem(at: dir) }
+        server.delayMs = 400
+        let rig = makeRig(server)
+        let queueMessage = #"{"type":"player","op":"queue","play":true,"tracks":[{"source":"src","id":"a","name":"Aurora"}]}"#
+        let stopMessage = #"{"type":"player","op":"stop"}"#
+
+        let queued = Task { await rig.model.handlePageJSON(queueMessage) }
+        // Wait until the fetch is actually in flight — the server counts the request. Bounded, so a
+        // fixture that never asks fails as a fixture instead of hanging.
+        var spins = 0
+        while server.requests == 0 && spins < 200 {
+            try? await Task.sleep(nanoseconds: 5_000_000)
+            spins += 1
+        }
+        XCTAssertEqual(server.requests, 1, "the fetch is in flight before the stop is sent")
+
+        await rig.model.handlePageJSON(stopMessage)
+        await queued.value
+
+        XCTAssertTrue(rig.controller.state.paused, "the stop is the last word: nothing plays")
+        XCTAssertTrue(rig.controller.state.queue.isEmpty, "and the queue is the one the stop left")
+        XCTAssertEqual(rig.controller.state.index, -1, "no current item")
+        XCTAssertEqual(rig.output.plays.count, 1, "the queue did play — and was stopped after it")
+        XCTAssertGreaterThanOrEqual(rig.output.stops, 1, "the stop reached the audio")
     }
 
     // MARK: - a. the launch-time construction is wired

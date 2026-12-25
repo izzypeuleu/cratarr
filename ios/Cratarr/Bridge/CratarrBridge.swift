@@ -26,6 +26,12 @@ final class CratarrBridge: NSObject, WKScriptMessageHandler {
     /// not, and it must not cross into the router's task. nil = no audio behind this bridge, and
     /// player messages are dropped exactly as before S1.
     var playerRouter: ((String) async -> Void)?
+    /// The last player message handed to the router. The next one waits for it, so the page's
+    /// messages take their turn in the order it sent them: the router suspends while it fetches, and
+    /// a `pause`/`stop` overtaking a `queue` there is how stopped audio comes back (the `queue`'s own
+    /// `play` runs after the stop). WebKit calls this handler on the main thread, in order, so this
+    /// property is confined to it and the chain starts in the order the messages arrived.
+    private var pendingPlayerMessage: Task<Void, Never>?
 
     init(server: URL) {
         self.server = server
@@ -188,7 +194,11 @@ final class CratarrBridge: NSObject, WKScriptMessageHandler {
         // router is async (`handle` fetches over the network), so it runs on its own task, and it
         // re-parses the body there — the parsed dictionary must not cross the isolation boundary.
         if (object["type"] as? String) == "player", let router = playerRouter {
-            Task { await router(body) }
+            let previous = pendingPlayerMessage
+            pendingPlayerMessage = Task {
+                await previous?.value
+                await router(body)
+            }
         }
     }
 
