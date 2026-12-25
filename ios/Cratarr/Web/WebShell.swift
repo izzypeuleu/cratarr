@@ -27,6 +27,14 @@ struct WebShell: UIViewRepresentable {
         configuration.websiteDataStore = .default()
         configuration.applicationNameForUserAgent = Self.agentName
 
+        // P2.4 + P2.5: the `window.CratarrApp` port and the origin trust gate. The user content
+        // controller holds its message handlers *weakly*, so the bridge must outlive the web view —
+        // it lives on the coordinator, which is the representable's own strong reference holder.
+        let bridge = CratarrBridge(server: server)
+        configuration.userContentController.addUserScript(CratarrBridge.userScript(server: server))
+        configuration.userContentController.add(bridge, name: CratarrBridge.handlerName)
+        context.coordinator.bridge = bridge
+
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = context.coordinator
         view.load(URLRequest(url: server))
@@ -40,6 +48,10 @@ struct WebShell: UIViewRepresentable {
     /// Reports what a load did through `NSLog`, so a measurement is read from the unified log — on a device as
     /// well as in the simulator — instead of from squinting at a screen. P0.7 is decided by exactly this log.
     final class Coordinator: NSObject, WKNavigationDelegate {
+        /// The bridge lives here, not in a `makeUIView` local: `WKUserContentController` keeps its
+        /// registered message handlers weakly, and a local variable is the classic no-op bug.
+        var bridge: CratarrBridge?
+
         /// What the *page* sees as the user agent, read back out of the web view.
         ///
         /// P0.9's second half asks whether the page notices it is inside the app: it looks for `CratarrApp/` in
