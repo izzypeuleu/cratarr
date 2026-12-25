@@ -102,11 +102,11 @@ public enum PlayerOps {
     private static func queue(_ m: [String: Any], _ s: inout PlayerState) -> PlayerEffect {
         let tracks = tracks(m)
         guard !tracks.isEmpty else { return .ignored(reason: "a queue with no tracks is refused (PF11)") }
-        let wanted = (m["index"] as? NSNumber)?.intValue ?? 0
+        let wanted = number(m["index"])?.intValue ?? 0
         let index = min(max(wanted, 0), tracks.count - 1)
         s.queue = tracks
         s.index = index
-        s.positionMs = max(0, (m["positionMs"] as? NSNumber)?.doubleValue ?? 0)
+        s.positionMs = max(0, number(m["positionMs"])?.doubleValue ?? 0)
         // `play` defaults to true (commands.ts: `paused = !play` with play ?? true).
         s.paused = !((m["play"] as? NSNumber)?.boolValue ?? true)
         return .queued(count: tracks.count, index: index)
@@ -117,27 +117,28 @@ public enum PlayerOps {
     /// (PB.11) is a queue-rules layer above this machine and lives elsewhere.
     private static func add(_ m: [String: Any], _ s: inout PlayerState) -> PlayerEffect {
         let tracks = tracks(m)
-        let at = min(max((m["at"] as? NSNumber)?.intValue ?? s.queue.count, 0), s.queue.count)
+        let at = min(max(number(m["at"])?.intValue ?? s.queue.count, 0), s.queue.count)
         s.queue.insert(contentsOf: tracks, at: at)
         // What plays stays playing: an insert at or before it shifts its place (as ExoPlayer's timeline does).
         if s.index >= 0 && at <= s.index {
             s.index += tracks.count
         }
-        let now = (m["now"] as? NSNumber)?.boolValue ?? false
+        let now = flag(m["now"]) ?? false
         if now, !tracks.isEmpty {
             s.index = at
             s.positionMs = 0
             s.paused = false
         }
-        return .added(at: at, count: tracks.count, now: now)
+        // `now` means the first of them was jumped to; with nothing added, nothing was.
+        return .added(at: at, count: tracks.count, now: now && !tracks.isEmpty)
     }
 
     /// `move` — from → to, both given; outside the queue or the same place, nothing moves (PlayerCommands' bounds).
     /// Moving the playing item: ExoPlayer's moveMediaItem keeps the very item playing, so the index follows it;
     /// a move across it shifts the index by the same pass, which the arithmetic below does of itself.
     private static func move(_ m: [String: Any], _ s: inout PlayerState) -> PlayerEffect {
-        let from = (m["from"] as? NSNumber)?.intValue ?? -1
-        let to = (m["to"] as? NSNumber)?.intValue ?? -1
+        let from = number(m["from"])?.intValue ?? -1
+        let to = number(m["to"])?.intValue ?? -1
         guard from >= 0, from < s.queue.count, to >= 0, to < s.queue.count, from != to else {
             return .ignored(reason: "move \(from) → \(to) names no real move in a queue of \(s.queue.count)")
         }
@@ -158,7 +159,7 @@ public enum PlayerOps {
     /// lands on the new last — DECISION: ExoPlayer's own answer at the end is a timeline edge, and "the item before
     /// takes over" is the least surprising reading; an empty queue ends the play as a stop does.
     private static func remove(_ m: [String: Any], _ s: inout PlayerState) -> PlayerEffect {
-        let at = (m["index"] as? NSNumber)?.intValue ?? -1
+        let at = number(m["index"])?.intValue ?? -1
         guard at >= 0, at < s.queue.count else {
             return .ignored(reason: "remove \(at) is not in a queue of \(s.queue.count)")
         }
@@ -180,7 +181,7 @@ public enum PlayerOps {
 
     /// `jump` — to the track, at its start, playing (Android: seekTo(index, 0) then resume).
     private static func jump(_ m: [String: Any], _ s: inout PlayerState) -> PlayerEffect {
-        let wanted = (m["index"] as? NSNumber)?.intValue ?? -1
+        let wanted = number(m["index"])?.intValue ?? -1
         guard wanted >= 0, wanted < s.queue.count else {
             return .ignored(reason: "jump \(wanted) is not in a queue of \(s.queue.count)")
         }
@@ -225,7 +226,11 @@ public enum PlayerOps {
     /// `seek` — the position in ms of what plays (commands.ts: positionMs ?? 0); below 0 clamps to 0. The page's
     /// `wind` flag names a sounding ramp, the deck's business, not this state's.
     private static func seek(_ m: [String: Any], _ s: inout PlayerState) -> PlayerEffect {
-        let to = max(0, (m["positionMs"] as? NSNumber)?.doubleValue ?? 0)
+        // `positionMs` is 0 whenever nothing plays; a seek with no queue must not invent a position.
+        guard s.index >= 0, s.index < s.queue.count else {
+            return .ignored(reason: "nothing plays to seek in")
+        }
+        let to = max(0, number(m["positionMs"])?.doubleValue ?? 0)
         s.positionMs = to
         return .seeked(toMs: to)
     }
@@ -233,18 +238,27 @@ public enum PlayerOps {
     /// `play` — Android's resume: play (a track that ended restarts in Android's player; durations are not this
     /// machine's, so there is no ended state to restart from here).
     private static func play(_ s: inout PlayerState) -> PlayerEffect {
+        guard s.index >= 0, s.index < s.queue.count else {
+            return .ignored(reason: "nothing is queued to play")
+        }
         s.paused = false
         return .resumed
     }
 
     /// `pause` — hold where it is.
     private static func pause(_ s: inout PlayerState) -> PlayerEffect {
+        guard s.index >= 0, s.index < s.queue.count else {
+            return .ignored(reason: "nothing plays to pause")
+        }
         s.paused = true
         return .pausedNow
     }
 
     /// `toggle` — paused what played, else play (PlayerCommands' toggled: playing → PAUSE, else PLAY).
     private static func toggle(_ s: inout PlayerState) -> PlayerEffect {
+        guard s.index >= 0, s.index < s.queue.count else {
+            return .ignored(reason: "nothing plays to toggle")
+        }
         s.paused.toggle()
         return .toggled(toPaused: s.paused)
     }
@@ -260,6 +274,18 @@ public enum PlayerOps {
 
     /// The message's tracks, as identities (`{source, id}`); one without both is left out, as the page never
     /// sends one.
+    /// A JSON number. `as? NSNumber` alone would also accept `true`, reading it as 1.
+    private static func number(_ value: Any?) -> NSNumber? {
+        guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
+        return n
+    }
+
+    /// A JSON boolean. Refused when the value is a number, so `{"play": 0}` cannot pass for `false`.
+    private static func flag(_ value: Any?) -> Bool? {
+        guard let n = value as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return nil }
+        return n.boolValue
+    }
+
     private static func tracks(_ m: [String: Any]) -> [PlayerTrack] {
         guard let list = m["tracks"] as? [[String: Any]] else { return [] }
         return list.compactMap { item in

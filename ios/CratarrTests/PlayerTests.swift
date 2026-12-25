@@ -114,7 +114,7 @@ final class PlayerTests: XCTestCase {
 
     // MARK: - remove
 
-    func testRemoveOfAComingTrackShiftsTheIndexBack() {
+    func testRemoveOfAPrecedingTrackShiftsTheIndexBack() {
         let (effect, s) = apply("remove", ["index": 0], to: playing())
         guard effect == .removed(at: 0, index: 0, emptied: false) else { fail("remove effect: \(effect)"); return }
         guard s.queue.map(\.id) == ["t2", "t3"], s.index == 0, s.queue[s.index].id == "t2" else {
@@ -130,11 +130,24 @@ final class PlayerTests: XCTestCase {
         }
     }
 
-    func testRemoveOfTheLastPlayingTrackLandsOnTheNewLast() {
+    func testRemoveOfAComingTrackLeavesThePlayAlone() {
         let (effect, s) = apply("remove", ["index": 2], to: playing())
         guard effect == .removed(at: 2, index: 1, emptied: false) else { fail("remove effect: \(effect)"); return }
         guard s.queue.map(\.id) == ["t1", "t2"], s.index == 1, s.positionMs == 10_000 else {
             fail("remove of a coming track must not disturb the play: \(s)"); return
+        }
+    }
+
+    /// The last track playing is removed: the play lands on whatever is now last, from its start.
+    /// (The earlier version of this test removed a *coming* track, so this branch was never run.)
+    func testRemoveOfTheLastPlayingTrackLandsOnTheNewLast() {
+        var before = playing()
+        before.index = 2
+        before.positionMs = 5_000
+        let (effect, s) = apply("remove", ["index": 2], to: before)
+        guard effect == .removed(at: 2, index: 1, emptied: false) else { fail("remove effect: \(effect)"); return }
+        guard s.queue.map(\.id) == ["t1", "t2"], s.index == 1, s.positionMs == 0 else {
+            fail("remove of the last playing track state: \(s)"); return
         }
     }
 
@@ -223,6 +236,55 @@ final class PlayerTests: XCTestCase {
 
     /// The one real fixture: protocol/fixtures/page-to-app/player.json, decoded from disk and applied. The test
     /// fails when the file is gone, has drifted from `{"op":"seek","positionMs":42000}`, or the op does nothing.
+
+    // MARK: - effects that must not claim more than they did
+
+    func testAddWithNoTracksAddsNothingAndJumpsNowhere() {
+        let before = playing()
+        let (effect, s) = apply("add", ["tracks": [[String: Any]](), "now": true], to: before)
+        guard effect == .added(at: 3, count: 0, now: false) else {
+            fail("an add of nothing claimed something happened: \(effect)"); return
+        }
+        guard s == before else { fail("an add of nothing changed the state: \(s)"); return }
+    }
+
+    // MARK: - boundaries and guards
+
+    /// Exactly the restart threshold steps back: the rule is `> threshold`, and this is the edge that
+    /// decides between `>` and `>=`.
+    func testPreviousAtExactlyTheRestartThresholdStepsBack() {
+        var before = playing()
+        before.positionMs = 3_000
+        let (effect, s) = apply("previous", to: before)
+        guard effect == .previous(restarted: false, to: 0) else { fail("previous at 3000ms: \(effect)"); return }
+        guard s.index == 0, s.positionMs == 0 else { fail("previous at 3000ms state: \(s)"); return }
+    }
+
+    /// `positionMs` is 0 whenever nothing plays, so a seek with an empty queue must not invent one.
+    func testSeekWithNothingPlayingIsIgnored() {
+        let empty = PlayerState(queue: [], index: -1, positionMs: 0, paused: true)
+        let (effect, s) = apply("seek", ["positionMs": 42_000], to: empty)
+        guard case .ignored = effect else { fail("a seek with no queue was accepted: \(effect)"); return }
+        guard s.positionMs == 0 else { fail("a seek with no queue invented a position: \(s)"); return }
+    }
+
+    func testPlayAndToggleWithNoQueueAreIgnored() {
+        let empty = PlayerState(queue: [], index: -1, positionMs: 0, paused: true)
+        for op in ["play", "toggle", "pause"] {
+            let (effect, s) = apply(op, to: empty)
+            guard case .ignored = effect else { fail("\(op) with no queue was accepted: \(effect)"); return }
+            guard s.paused else { fail("\(op) with no queue unpaused an empty player: \(s)"); return }
+        }
+    }
+
+    /// A JSON boolean is not a number: `{"at": true}` must not mean "insert at 1".
+    func testABooleanWhereANumberBelongsIsNotReadAsOne() {
+        let (effect, s) = apply("add", ["tracks": tracks("new"), "at": true], to: playing())
+        guard case .added(let at, _, _) = effect else { fail("add with a boolean at: \(effect)"); return }
+        guard at == 3 else { fail("a boolean was read as the number 1: inserted at \(at)"); return }
+        guard s.queue.map(\.id) == ["t1", "t2", "t3", "new"] else { fail("add state: \(s)"); return }
+    }
+
     func testTheRealSeekFixtureAppliesFromDisk() {
         // The fixture is bundled with the tests (project.yml): the file as it is in the repository, decoded here.
         guard let fixture = Bundle(for: PlayerTests.self).url(forResource: "player", withExtension: "json") else {
