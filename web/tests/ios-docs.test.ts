@@ -57,11 +57,35 @@ test('scripts/rules-ios.sh describes the build it actually runs', () => {
 	);
 });
 
+test('the roadmap\'s own grep gates find their anchor in ios/QA.md', () => {
+	// `ios/ROADMAP.md` literally gates on `grep -n "seeks:" ios/QA.md`. A gate whose anchor nobody wrote is a check
+	// that cannot pass, so every anchor the roadmap greps for has to be in the file it greps.
+	const roadmap = read('ios/ROADMAP.md');
+	const anchors = [...roadmap.matchAll(/grep -n "([^"]+)"\s+ios\/QA\.md/g)].map((m) => m[1]);
+	assert.ok(anchors.length > 0, 'the roadmap should still grep ios/QA.md for an anchor; if not, drop this case');
+
+	const qa = read('ios/QA.md');
+	const missing = anchors.filter((anchor) => !qa.includes(anchor));
+	assert.deepEqual(missing, [], `ios/QA.md does not carry these anchors the roadmap greps for: ${missing.join(', ')}`);
+});
+
 test('every merge SHA written into ios/ROADMAP.md is a commit in this repository', () => {
 	const roadmap = read('ios/ROADMAP.md');
 	// The shape the roadmap writes them in: a PR number and its merge commit, `#57 (`d2880144`)`.
 	const pairs = [...roadmap.matchAll(/#(\d+) \(`([0-9a-f]{7,40})`\)/g)].map((m) => ({ pr: m[1], sha: m[2] }));
 	assert.ok(pairs.length > 0, 'the roadmap should name its merges with (pr, sha) pairs; none were found');
+
+	// A shallow clone cannot answer, and the answer would look like a wrong roadmap. Say which it is.
+	let shallow = false;
+	try {
+		shallow = execFileSync('git', ['rev-parse', '--is-shallow-repository'], { cwd: repo, encoding: 'utf8' }).trim() === 'true';
+	} catch {
+		// Not a git checkout at all: the SHAs cannot be resolved either way.
+	}
+	assert.ok(
+		!shallow,
+		'this clone is shallow, so none of the roadmap\'s merge SHAs can be resolved: `git fetch --unshallow` (CI checks out with fetch-depth: 0)',
+	);
 
 	const wrong = [];
 	for (const { pr, sha } of pairs) {

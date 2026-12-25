@@ -93,7 +93,7 @@ Let one track end into the next without touching anything.
 | 2 | seek inside an MP3, forwards and back | | | |
 | 3 | gapless at the joins | | | |
 | 4 | tile names the playing track, rewritten only on change | | | |
-| 5 | the 25/25 MP3 seek ear-check (Gate P3) | | | |
+| 5 | the MP3 seek ear-check, 25 seeks 25 play (Gate P3's `grep -n "seeks:" ios/QA.md` anchor: seeks:) | | | |
 | 6 | A/B loudness against the web player (P3.5) | | | |
 | 7 | lock screen, on a device | | | |
 | 8 | background survival, on a device | | | |

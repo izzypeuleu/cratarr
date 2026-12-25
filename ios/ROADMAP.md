@@ -335,11 +335,11 @@ carries. The slices around it, in the order they landed:
 197 tests on `main`, all green. What is left of the engine is not code: the ear checks in `ios/QA.md` and the
 device rows.
 
-Still the owner's, because they are measurements and not code: the 25/25 ear-check in `ios/QA.md`,
-the A/B loudness check against the web player, and the device rows. Named follow-up: the level is
-decided when a schedule is rebuilt, so a gapless transition *inside* one schedule keeps the previous
-track's level until the next op rebuilds it — a boundary callback on `GaplessQueuePlayer` is what
-would close that, and it belongs with S5's crate work.
+Still the owner's, because they are measurements and not code: the 25/25 ear-check in `ios/QA.md`, the A/B
+loudness check against the web player, and the device rows. The follow-up this paragraph used to name is closed: a
+gapless transition used to keep the previous track's level until the next op rebuilt the schedule, and #60's
+boundary now decides the level for the next track through S3's own start path (a level is decided at a track's
+START, LV1) — check 1 of `ios/QA.md` is where you hear it.
 
 **Lanes.** The engine is one object, so its core is one lane; the edges are not.
 
