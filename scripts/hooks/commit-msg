@@ -24,10 +24,16 @@ touched=$(mktemp "${TMPDIR:-/tmp}/commit-msg.XXXXXX")
 # Read line by line, never `for f in $(...)`: that splits on spaces, so a path with one would slip past the case below.
 while IFS= read -r f; do
 	case "$f" in
-	# Every suite, not only the page's: the server's tests and fixtures, the desktop app's, the gate's own tools, and the
-	# protocol description the app and the page both have to follow. A list that covers half the tests is a list that
-	# teaches people the rule is decorative.
-	web/tests/* | android/app/src/test/* | server/tests/* | server/crates/*/tests/* | server/rules/tests/* | desktop/*.test.js | protocol/app.json | .github/workflows/* | scripts/gate.sh | scripts/gate/* | complexity.txt)
+	# Every suite, not only the page's: the server's tests and fixtures, the desktop app's, the browser suite, the gate's
+	# own tools, the guard mechanism itself, and the protocol description the app and the page both have to follow. This
+	# list is the same one scripts/deny-test-edits.sh enforces at the push; the two drifted once (this hook was missing
+	# the guard scripts themselves and web/e2e entirely), and scripts/guard-probe.sh now proves both catch the same
+	# paths.
+	web/tests/* | web/e2e/* | android/app/src/test/* | server/tests/* | server/crates/*/tests/* | server/rules/tests/* | \
+		desktop/*.test.js | protocol/app.json | protocol/fixtures/* | .github/workflows/* | scripts/gate.sh | \
+		scripts/gate/* | complexity.txt | scripts/deny-test-edits.sh | scripts/hooks/* | scripts/install-hooks.sh | \
+		scripts/guard-allow-commits.txt | scripts/deny-private-material.sh | scripts/private-material-allow.txt | \
+		scripts/guard-probe.sh)
 		printf '%s\n' "$f" >>"$touched"
 		;;
 	esac

@@ -8,8 +8,12 @@
 #
 # So these paths are read-only to a lane by default:
 #
-#   web/tests/  android/app/src/test/  server/tests/  server/crates/*/tests/  server/rules/tests/  desktop/*.test.js
-#   protocol/app.json  protocol/fixtures/  .github/workflows/  scripts/gate.sh  scripts/gate/  complexity.txt
+#   web/tests/  web/e2e/  android/app/src/test/  server/tests/  server/crates/*/tests/  server/rules/tests/
+#   desktop/*.test.js  protocol/app.json  protocol/fixtures/  .github/workflows/  scripts/gate.sh  scripts/gate/
+#   complexity.txt
+#
+# The guard mechanism protects itself the same way: the private-material checker, its allow list and its probe are on
+# the list below, because a lane that can exempt a path or weaken the probe has the key to its own check.
 #
 # Touching one is allowed only when a person says so, and the person says so from *outside* the lane:
 #
@@ -37,10 +41,11 @@ fi
 
 is_protected() {
 	case "$1" in
-	web/tests/* | android/app/src/test/* | server/tests/* | server/crates/*/tests/* | server/rules/tests/* | \
+	web/tests/* | web/e2e/* | android/app/src/test/* | server/tests/* | server/crates/*/tests/* | server/rules/tests/* | \
 		desktop/*.test.js | protocol/app.json | protocol/fixtures/* | .github/workflows/* | scripts/gate.sh | \
 		scripts/gate/* | complexity.txt | \
-		scripts/deny-test-edits.sh | scripts/hooks/* | scripts/install-hooks.sh | scripts/guard-allow-commits.txt)
+		scripts/deny-test-edits.sh | scripts/hooks/* | scripts/install-hooks.sh | scripts/guard-allow-commits.txt | \
+		scripts/deny-private-material.sh | scripts/private-material-allow.txt | scripts/guard-probe.sh)
 		return 0
 		;;
 	*) return 1 ;;
@@ -51,7 +56,7 @@ is_protected() {
 # not tests, and counting `assert` in them says nothing.
 is_test() {
 	case "$1" in
-	web/tests/* | android/app/src/test/* | server/tests/* | server/crates/*/tests/* | server/rules/tests/* | desktop/*.test.js)
+	web/tests/* | web/e2e/* | android/app/src/test/* | server/tests/* | server/crates/*/tests/* | server/rules/tests/* | desktop/*.test.js)
 		return 0
 		;;
 	*) return 1 ;;
