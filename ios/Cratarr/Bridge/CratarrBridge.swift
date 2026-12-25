@@ -32,8 +32,13 @@ final class CratarrBridge: NSObject, WKScriptMessageHandler {
     /// `onmessage`, so `__cratarrDeliver` buffers replies with no handler and flushes them on set —
     /// a reply must never be dropped silently. Main frame only: a frame from another origin must
     /// not even see the port.
-    static let scriptSource = """
+    static func scriptSource(server: URL) -> String {
+        """
     (function () {
+        // P2.5, taken literally: a page from another origin gets no port at all. Installing one
+        // whose messages the native side then drops would also make `inApp` true on a page that is
+        // not the app's page (the page decides by `window.CratarrApp`), which is a lie.
+        if (location.origin !== '\(Self.origin(of: server))') { return; }
         if (window.CratarrApp) { return; }
         var handler = null;
         var pending = [];
@@ -42,7 +47,10 @@ final class CratarrBridge: NSObject, WKScriptMessageHandler {
             get: function () { return handler; },
             set: function (fn) {
                 handler = fn;
-                while (pending.length > 0) { deliver(pending.shift()); }
+                if (typeof handler !== 'function') { return; }
+                var queued = pending;
+                pending = [];
+                for (var i = 0; i < queued.length; i += 1) { handler({ data: queued[i] }); }
             },
             configurable: true,
             enumerable: true
@@ -62,11 +70,26 @@ final class CratarrBridge: NSObject, WKScriptMessageHandler {
         });
     })();
     """
+    }
 
     /// Installed at document start so `hello` can be sent before the page's own scripts run.
     /// Main frame only — injecting into every frame would hand the port to third-party origins.
-    static func userScript() -> WKUserScript {
-        WKUserScript(source: scriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+    static func userScript(server: URL) -> WKUserScript {
+        WKUserScript(source: scriptSource(server: server),
+                     injectionTime: .atDocumentStart,
+                     forMainFrameOnly: true)
+    }
+
+    /// What a browser calls the origin: `scheme://host`, plus the port only when it is not the
+    /// scheme's default (`location.origin` omits `:80` and `:443`, so comparing anything else
+    /// would never match).
+    static func origin(of url: URL) -> String {
+        let scheme = (url.scheme ?? "").lowercased()
+        var origin = "\(scheme)://\((url.host ?? "").lowercased())"
+        if let port = url.port, port != Self.effectivePort(scheme: scheme, port: 0) {
+            origin += ":\(port)"
+        }
+        return origin
     }
 
     // MARK: - P2.5: the origin trust gate
@@ -87,7 +110,9 @@ final class CratarrBridge: NSObject, WKScriptMessageHandler {
         let serverScheme = (server.scheme ?? "").lowercased()
         guard serverScheme == "http" || serverScheme == "https" else { return false }
         guard scheme.lowercased() == serverScheme else { return false }
-        guard host.lowercased() == (server.host ?? "").lowercased() else { return false }
+        // A malformed server URL has no host, and "" == "" would otherwise trust an empty origin.
+        guard let serverHost = server.host, !serverHost.isEmpty, !host.isEmpty else { return false }
+        guard host.lowercased() == serverHost.lowercased() else { return false }
         return Self.effectivePort(scheme: scheme, port: port)
             == Self.effectivePort(scheme: serverScheme, port: server.port ?? 0)
     }
@@ -120,6 +145,9 @@ final class CratarrBridge: NSObject, WKScriptMessageHandler {
 
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage) {
+        // The shim is main-frame only, but `webkit.messageHandlers.cratarr` is reachable from any
+        // frame that has it: without this, a subframe could speak as if it were the page.
+        guard message.frameInfo.isMainFrame else { return }
         guard isTrustedOrigin(message.frameInfo.securityOrigin) else {
             NSLog("[Cratarr bridge] dropped message from untrusted origin %@://%@:%d",
                   message.frameInfo.securityOrigin.protocol,
@@ -149,6 +177,9 @@ final class CratarrBridge: NSObject, WKScriptMessageHandler {
             case "'": literal += "\\'"
             case "\n": literal += "\\n"
             case "\r": literal += "\\r"
+            // Valid inside a JSON string, but they terminate a JS string literal.
+            case "\u{2028}": literal += "\\u2028"
+            case "\u{2029}": literal += "\\u2029"
             default: literal.append(character)
             }
         }

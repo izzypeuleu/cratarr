@@ -88,6 +88,150 @@ final class BridgeTests: XCTestCase {
 
     /// Serves one HTML page on 127.0.0.1 so the page's origin matches the bridge's configured
     /// server — the round trip must pass through the real trust gate, not around it.
+
+    // MARK: - c) the two edge cases the port exists for
+
+    /// A reply that lands before the page has assigned `onmessage` must survive: the shim buffers
+    /// it and flushes on set. Dropping it would look like an app that never answered.
+    func testReplyIsBufferedUntilOnmessageIsAssigned() {
+        let html = """
+        <!doctype html><html><body><script>
+        window.__reply = null;
+        CratarrApp.postMessage('{"type":"hello"}');
+        setTimeout(function () {
+          CratarrApp.onmessage = function (m) { window.__reply = m.data; };
+        }, 120);
+        </script></body></html>
+        """
+        guard let reply = run(page: html) else {
+            XCTFail("page never received the buffered reply")
+            return
+        }
+        guard reply.contains("\"app\"") else {
+            XCTFail("buffered reply should be the app message, got: \(reply)")
+            return
+        }
+    }
+
+    /// Assigning `onmessage = null` while a reply is queued used to push it straight back into the
+    /// queue and spin the JS main thread forever. The page must stay responsive.
+    func testClearingOnmessageWithAQueuedReplyDoesNotHang() {
+        let html = """
+        <!doctype html><html><body><script>
+        window.__alive = false;
+        CratarrApp.postMessage('{"type":"hello"}');
+        CratarrApp.onmessage = null;
+        setTimeout(function () { window.__alive = true; }, 120);
+        </script></body></html>
+        """
+        guard let alive = run(page: html, probe: "window.__alive") else {
+            XCTFail("the web view stopped answering: the shim spun")
+            return
+        }
+        guard alive == "true" else {
+            XCTFail("page should still be running after being handed null, got \(alive)")
+            return
+        }
+    }
+
+    /// P2.5 taken literally: a page from another origin gets no port at all, not a port whose
+    /// messages are silently dropped.
+    func testForeignOriginGetsNoPort() {
+        guard let trusted = LoopbackServer.make(html: "<!doctype html><html><body>trusted</body></html>"),
+              let foreign = LoopbackServer.make(html: """
+              <!doctype html><html><body><script>
+              window.__hasPort = (typeof window.CratarrApp !== 'undefined');
+              </script></body></html>
+              """) else {
+            XCTFail("could not start loopback servers")
+            return
+        }
+        trusted.start(); foreign.start()
+        defer { trusted.stop(); foreign.stop() }
+        waitForPort(trusted); waitForPort(foreign)
+        guard trusted.port != 0, foreign.port != 0,
+              let trustedURL = URL(string: "http://127.0.0.1:\(trusted.port)/"),
+              let foreignURL = URL(string: "http://127.0.0.1:\(foreign.port)/") else {
+            XCTFail("loopback server never bound a port")
+            return
+        }
+        let bridge = CratarrBridge(server: trustedURL)
+        self.bridge = bridge
+        let configuration = WKWebViewConfiguration()
+        configuration.userContentController.addUserScript(CratarrBridge.userScript(server: trustedURL))
+        configuration.userContentController.add(bridge, name: CratarrBridge.handlerName)
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 320, height: 480),
+                                configuration: configuration)
+        self.webView = webView
+        let loaded = XCTestExpectation(description: "foreign page loaded")
+        webView.navigationDelegate = self
+        roundTrip = RoundTrip(loaded: loaded, navigated: nil, reply: { _ in })
+        webView.load(URLRequest(url: foreignURL))
+        wait(for: [loaded], timeout: 10)
+
+        guard let hasPort = evaluate("window.__hasPort", in: webView) else {
+            XCTFail("could not read the probe from the foreign page")
+            return
+        }
+        guard hasPort == "false" else {
+            XCTFail("a foreign origin must get no port, got __hasPort = \(hasPort)")
+            return
+        }
+    }
+
+    // MARK: - helpers for the tests above
+
+    /// Loads a page whose script records `window.__reply`, and returns it once set.
+    private func run(page html: String, probe: String = "window.__reply") -> String? {
+        guard let server = LoopbackServer.make(html: html) else { return nil }
+        server.start()
+        defer { server.stop() }
+        waitForPort(server)
+        guard server.port != 0, let pageURL = URL(string: "http://127.0.0.1:\(server.port)/") else { return nil }
+        let bridge = CratarrBridge(server: pageURL)
+        self.bridge = bridge
+        let configuration = WKWebViewConfiguration()
+        configuration.userContentController.addUserScript(CratarrBridge.userScript(server: pageURL))
+        configuration.userContentController.add(bridge, name: CratarrBridge.handlerName)
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 320, height: 480),
+                                configuration: configuration)
+        self.webView = webView
+        let loaded = XCTestExpectation(description: "page loaded")
+        webView.navigationDelegate = self
+        roundTrip = RoundTrip(loaded: loaded, navigated: nil, reply: { _ in })
+        webView.load(URLRequest(url: pageURL))
+        wait(for: [loaded], timeout: 10)
+        return evaluate(probe, in: webView, untilSet: true)
+    }
+
+    /// Plain sleep: a semaphore on the main actor blocks the very queue these callbacks run on.
+    private func waitForPort(_ server: LoopbackServer) {
+        var attempts = 0
+        while server.port == 0 && attempts < 40 {
+            Thread.sleep(forTimeInterval: 0.05)
+            attempts += 1
+        }
+    }
+
+    /// Evaluates a probe, polling a few times so a value the page sets in a later tick is seen.
+    /// Uses a runloop-based `wait(for:)`, never a semaphore: `evaluateJavaScript` calls back on the
+    /// main queue, so blocking the main thread here deadlocks exactly the way `await fulfillment`
+    /// does. Learned by hanging this very test.
+    private func evaluate(_ script: String, in webView: WKWebView, untilSet: Bool = false) -> String? {
+        var value: String?
+        for _ in 0..<30 {
+            let read = XCTestExpectation(description: "evaluate \(script)")
+            webView.evaluateJavaScript("String(\(script))") { result, _ in
+                value = result as? String
+                read.fulfill()
+            }
+            wait(for: [read], timeout: 2)
+            if !untilSet || (value != nil && value != "null" && value != "false") { break }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        return value
+    }
+
     private final class LoopbackServer: @unchecked Sendable {
         private let listener: NWListener
         private let queue = DispatchQueue(label: "cratarr.tests.loopback")
@@ -156,6 +300,7 @@ final class BridgeTests: XCTestCase {
         }
         self.server = server
         server.start()
+        defer { server.stop() }
         // Wait for the listener to pick a port before building URLs from it.
         let portReady = DispatchSemaphore(value: 0)
         var attempts = 0
@@ -177,7 +322,7 @@ final class BridgeTests: XCTestCase {
         let bridge = CratarrBridge(server: pageURL)
         self.bridge = bridge
         let configuration = WKWebViewConfiguration()
-        configuration.userContentController.addUserScript(CratarrBridge.userScript())
+        configuration.userContentController.addUserScript(CratarrBridge.userScript(server: pageURL))
         configuration.userContentController.add(bridge, name: CratarrBridge.handlerName)
         let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 320, height: 480),
                                 configuration: configuration)
@@ -200,14 +345,14 @@ final class BridgeTests: XCTestCase {
             XCTFail("reply type must be \"app\", got: \(object)")
             return
         }
-        self.server?.stop()
     }
 
     /// Test-case-local state the callbacks need (this target avoids async test bodies, so no
     /// task-local storage).
     private struct RoundTrip {
         let loaded: XCTestExpectation
-        let navigated: XCTestExpectation
+        /// Nothing waits on the reply in the edge-case tests, so this is optional.
+        let navigated: XCTestExpectation?
         let reply: (String?) -> Void
     }
 
@@ -225,13 +370,13 @@ extension BridgeTests: WKNavigationDelegate {
     private func pollForReply(attempt: Int) {
         guard attempt < 50 else {
             roundTrip?.reply(nil)
-            roundTrip?.navigated.fulfill()
+            roundTrip?.navigated?.fulfill()
             return
         }
         webView?.evaluateJavaScript("window.__reply") { value, _ in
             if let value = value as? String, !value.isEmpty {
                 self.roundTrip?.reply(value)
-                self.roundTrip?.navigated.fulfill()
+                self.roundTrip?.navigated?.fulfill()
             } else {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                     self.pollForReply(attempt: attempt + 1)

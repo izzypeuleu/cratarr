@@ -31,7 +31,7 @@ struct WebShell: UIViewRepresentable {
         // controller holds its message handlers *weakly*, so the bridge must outlive the web view —
         // it lives on the coordinator, which is the representable's own strong reference holder.
         let bridge = CratarrBridge(server: server)
-        configuration.userContentController.addUserScript(CratarrBridge.userScript())
+        configuration.userContentController.addUserScript(CratarrBridge.userScript(server: server))
         configuration.userContentController.add(bridge, name: CratarrBridge.handlerName)
         context.coordinator.bridge = bridge
 
