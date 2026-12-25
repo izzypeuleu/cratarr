@@ -37,6 +37,28 @@ public protocol AudioOutput: AnyObject {
     /// P3.5 — the factor the playing item's sound is multiplied by (0…1, never above 1: the rule
     /// only ever lowers). Applied as the player's own volume, so it is not a second gain stage.
     func setLevel(_ factor: Double)
+
+    /// P3.7 — the track boundary, told once per item that was heard to its end: the generation of
+    /// the schedule it belongs to, and the index of the item that FINISHED. Called from the node's
+    /// render thread, so it only carries the pair to the caller's own turn — no state here.
+    var onItemFinished: ((UInt64, Int) -> Void)? { get set }
+    /// Whether that generation is still the schedule that stands (a seek, a pause or a stop cancels
+    /// segments, and a cancelled segment still reports).
+    func acceptsBoundary(epoch: UInt64) -> Bool
+    /// The boundary moved the queue on: the output's own index follows, so its clock answers the new
+    /// item. The schedule is NOT rebuilt — everything after the finished item is already queued.
+    func movedToItem(_ index: Int)
+}
+
+/// A double that does not model a schedule has no boundary and no generation to check: the defaults
+/// say so once, instead of in every fake. The real output implements all three.
+public extension AudioOutput {
+    var onItemFinished: ((UInt64, Int) -> Void)? {
+        get { nil }
+        set { }
+    }
+    func acceptsBoundary(epoch: UInt64) -> Bool { true }
+    func movedToItem(_ index: Int) { }
 }
 
 /// What the controller needs of a fetcher: one track's bytes into the Store. `TrackFetcher` is the
@@ -88,6 +110,15 @@ public final class GaplessAudioOutput: AudioOutput {
     public func setLevel(_ factor: Double) {
         player.setLevel(factor)
     }
+
+    public var onItemFinished: ((UInt64, Int) -> Void)? {
+        get { player.onItemFinished }
+        set { player.onItemFinished = newValue }
+    }
+
+    public func acceptsBoundary(epoch: UInt64) -> Bool { player.acceptsBoundary(epoch: epoch) }
+
+    public func movedToItem(_ index: Int) { player.movedToItem(index) }
 
     public func currentDurationMs() -> Double? {
         guard let url = urls.first else { return nil }
@@ -149,6 +180,43 @@ public final class AudioController {
         self.reporter = reporter
         self.gains = gains
         self.rules = rules
+        // P3.7: the output's boundary is handed on, untouched. The caller (the app's model) puts it
+        // in the same turnstile a page message takes, because that is where the state it may change
+        // lives; a controller with nobody listening simply drops it.
+        output.onItemFinished = { [weak self] epoch, index in
+            self?.onItemFinished?(epoch, index)
+        }
+    }
+
+    /// The boundary door, filled by whoever owns the turns (the app's `PlaybackModel`): called from
+    /// the node's render thread with the schedule generation and the index that finished.
+    public var onItemFinished: ((UInt64, Int) -> Void)?
+
+    /// One track boundary, inside a turn of its own: the item at `index` was heard to its end, so the
+    /// queue moves to what already plays behind it — the state, the level (a level is decided at a
+    /// track's START, and this is one), and the report the page drives its whole UI from.
+    ///
+    /// Stale boundaries are dropped here, where reading the generation cannot race a seek: the node
+    /// fires a handler for segments a seek, a pause or a stop CANCELLED, and one of those landing after
+    /// the new schedule would move the index out from under it.
+    public func finish(epoch: UInt64, index: Int) async {
+        guard output.acceptsBoundary(epoch: epoch), state.queue.indices.contains(index) else { return }
+        // The last item ends where it ends: the sound has played its final frame, so the state says
+        // stopped-at-the-end (repeat is S5's; nothing is invented here).
+        guard index + 1 < state.queue.count else {
+            if !state.paused {
+                state.paused = true
+                state.positionMs = output.currentDurationMs() ?? state.positionMs
+                output.pause()
+                report()
+            }
+            return
+        }
+        output.movedToItem(index + 1)
+        state.index = index + 1
+        state.positionMs = 0
+        await decideLevel()
+        report()
     }
 
     /// One page message, end to end. Returns only after the audio acted, so a caller (or a test)
