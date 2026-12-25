@@ -39,6 +39,9 @@ final class PlaybackWiringTests: XCTestCase {
         /// The current item's duration as the real output would read it off the file.
         var durationMs: Double? = 500.0
         private(set) var plays: [[URL]] = []
+        /// P3.5: every level asked for, in order — 1.0 is "nothing turned down".
+        private(set) var levels: [Double] = []
+        func setLevel(_ factor: Double) { levels.append(factor) }
         func play(urls: [URL]) -> String? { plays.append(urls); return nil }
         func stop() { stops += 1 }
         func pause() { pauseCalls += 1 }

@@ -25,6 +25,8 @@ final class NowPlayingTests: XCTestCase {
     /// The audio output: no engine, a fixed length, and it answers `play` with success.
     private final class FakeOutput: AudioOutput {
         var durationMs: Double? = 500.0
+        private(set) var level: Double = 1
+        func setLevel(_ factor: Double) { level = factor }
         func play(urls: [URL]) -> String? { return nil }
         func stop() {}
         func pause() {}

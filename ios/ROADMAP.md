@@ -276,7 +276,32 @@ JSON serialization regression test, and the 30-minute cadence/conformance/round-
 integration gaps (still open for wiring): nothing calls `PlayerReporter` yet (`PlayerOps` → `TrackFetcher`
 → `GaplessQueuePlayer` → `PlayerReporter` → bridge), `durationMs` stays absent until the wiring layer
 supplies it, and real `AVFoundation` clock drift is not yet measured.
-P3.4–P3.6 remain open.
+**P3.4, P3.5 and P3.6 are implemented** on `ios/seek` (170 tests; 148 on S2):
+
+- **P3.4** — `ios/Cratarr/Audio/NotStarted.swift` holds the line Android's `NotStarted.kt` writes,
+  `{seq, reason, why, track, name, record}`, carried in the report beside `error`; the codes are the
+  page's own (`stream-refused`/`stream-unreached`/`player-error`/`app`). A failed fetch is a play
+  that did not start: the item holds (not skipped, the queue does not advance) and the report says
+  why. The fetch now starts at the item that plays, so a dead track can no longer wedge `next`.
+  A cancelled play says nothing (nothing was refused). `NotStarted.alone()` has no counterpart: this
+  app's controller always exists.
+- **P3.5** — `ios/Cratarr/Audio/Levelling.swift`: `RulesLevel` is the shared rule
+  (`server/rules/src/level.rs`) one for one and is held against `shared/rules.json`'s own rows L1–L11
+  and A1–A6; `HTTPGainSource` asks `/api/track/<source>/<id>/gain` (4 s, never blocks a play);
+  `Levelling` decides once per track (LV1) and applies the factor as the player node's volume, so it
+  can only lower. **P6.1 debt, said in the file:** the copy exists because the crate's Swift
+  bindings are S5's; `LevellingRules` is the single seam P6.1 replaces, and nothing else moves.
+- **P3.6** — `ios/Cratarr/Audio/SeekPlacement.swift`: a seek never starts BELOW the place asked
+  (the iPhone's negative-offset refusal, `ffe3f9d7`) and never at the item's end (a segment of no
+  length, which passes the track over). 25 seeks proven inside the asked window, on a real VBR MP3
+  (`CratarrTests/Fixtures/tone-vbr.mp3`, a 6 s sine; how it was made is in `SeekTests.swift`) and on
+  PCM where the length is exact.
+
+Still the owner's, because they are measurements and not code: the 25/25 ear-check in `ios/QA.md`,
+the A/B loudness check against the web player, and the device rows. Named follow-up: the level is
+decided when a schedule is rebuilt, so a gapless transition *inside* one schedule keeps the previous
+track's level until the next op rebuilds it — a boundary callback on `GaplessQueuePlayer` is what
+would close that, and it belongs with S5's crate work.
 
 **Lanes.** The engine is one object, so its core is one lane; the edges are not.
 

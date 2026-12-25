@@ -34,7 +34,22 @@ public protocol AudioOutput: AnyObject {
     /// Moves the audio to `toMs` of the current item: the scheduled stream is discarded and the
     /// item re-scheduled from that frame. False when there is nothing to seek in.
     @discardableResult func seek(toMs: Double) -> Bool
+    /// P3.5 — the factor the playing item's sound is multiplied by (0…1, never above 1: the rule
+    /// only ever lowers). Applied as the player's own volume, so it is not a second gain stage.
+    func setLevel(_ factor: Double)
 }
+
+/// What the controller needs of a fetcher: one track's bytes into the Store. `TrackFetcher` is the
+/// real one; a test substitutes a failure (a 404-shaped `TrackFetchError`, an unreachable
+/// `URLError`, a `CancellationError`) so P3.4's paths are decided by numbers rather than by a
+/// server's timing. The invariant a double must keep: it throws what the real fetcher throws for
+/// the same condition, because that error is what the page's `notStarted` code is read from.
+public protocol TrackFetching {
+    func fetch(source: String, id: String, serverBase: URL, storeRoot: URL) async throws -> TrackFetchResult
+}
+
+/// The real fetcher. One line, and no behaviour of its own: `TrackFetcher` was written to be this.
+extension TrackFetcher: TrackFetching {}
 
 /// The real output: `GaplessQueuePlayer` for the sound, `AVAudioFile` for the lengths. A file is
 /// opened once per index and kept in a small cache — `AVAudioFile.length` reads the header, but
@@ -70,6 +85,10 @@ public final class GaplessAudioOutput: AudioOutput {
         player.seek(toMs: toMs)
     }
 
+    public func setLevel(_ factor: Double) {
+        player.setLevel(factor)
+    }
+
     public func currentDurationMs() -> Double? {
         guard let url = urls.first else { return nil }
         if let known = lengths[0] {
@@ -96,21 +115,40 @@ public final class AudioController {
     public private(set) var state = PlayerState()
 
     private let output: AudioOutput
-    private let fetcher: TrackFetcher
+    private let fetcher: TrackFetching
     private let serverBase: URL
     private let storeRoot: URL
     private let reporter: PlayerReporter
+    /// P3.5 — where a track's gain comes from. nil means levelling is off for this controller: no
+    /// ask is made, nothing is applied (factor 1) and the report's `levelDb` stays 0. The app passes
+    /// `HTTPGainSource()`; a test passes a fake so no test touches the network.
+    private let gains: GainSource?
+    /// P3.5 — the shared rule, behind its seam (see Levelling.swift: `RulesLevel` is P6.1's debt).
+    private let rules: LevellingRules
+    private let levelling = Levelling()
+
+    /// P3.5 — what a track nothing was measured of plays as: a typical one (decision 0035's
+    /// "Typical"), or as it is ("Untouched"). Android reads this from `Prefs.levelUnknown`; the
+    /// preference's own wiring is S5's, and until then this controller holds the default choice.
+    public var unknownIsTypical = true
+    /// P3.5 — whether the queue was shuffled. The rule needs it for album order; this app has no
+    /// shuffle op yet (it is S5's, with the modes), so the answer stands as "not shuffled".
+    public var shuffled = false
 
     public init(output: AudioOutput,
-                fetcher: TrackFetcher,
+                fetcher: TrackFetching,
                 serverBase: URL,
                 storeRoot: URL,
-                reporter: PlayerReporter) {
+                reporter: PlayerReporter,
+                gains: GainSource? = nil,
+                rules: LevellingRules = RulesLevel()) {
         self.output = output
         self.fetcher = fetcher
         self.serverBase = serverBase
         self.storeRoot = storeRoot
         self.reporter = reporter
+        self.gains = gains
+        self.rules = rules
     }
 
     /// One page message, end to end. Returns only after the audio acted, so a caller (or a test)
@@ -178,6 +216,10 @@ public final class AudioController {
         // the files.
         case .stopped:
             output.stop()
+            // P3.5: the level ends with the track — nothing plays, nothing is turned down, and the
+            // next play decides from its own track.
+            levelling.forget()
+            apply(level: Level(factor: 1, shownDB: 0, known: false))
             report()
 
         // Nothing moved: an end-of-queue `next`, a `previous` with nothing playing, an op this
@@ -192,29 +234,60 @@ public final class AudioController {
 
     /// Fetches every queue item not yet in the Store (in queue order, so the current one is
     /// fetched first), schedules from the current index to the end — the gapless join is made in
-    /// the schedule — and reports. A failed fetch is an error on the report and NO claim that the
-    /// item plays: the state's paused flag is set true before the error is reported.
+    /// the schedule — and reports.
+    ///
+    /// A failed fetch is a play that did not start, and it HOLDS (P3.4): the queue stays where it
+    /// was, the item is not skipped, the state's paused flag is set true, and the report carries the
+    /// line the page reads (`notStarted`) with the code and the track — beside the `error` text S1
+    /// already reported, because that text is what the page's own red line shows and dropping it
+    /// would lose it. Android's hold leaves `error` null there; its player has no fetch error of its
+    /// own, this one does.
+    ///
+    /// One difference from Android, said rather than papered over: it fetches per media item, so a
+    /// failure four tracks ahead happens four tracks later. This app fetches the queue it is about
+    /// to schedule — the current item and everything after it — before it starts (P3.2's design),
+    /// so a failure anywhere before the sound starts IS a play that did not start, and the line
+    /// names the track that blocked it. Items BEFORE the current one are not fetched: the hold must
+    /// not become a wedge, or `next` could never get past a track that failed.
+    ///
+    /// P3.5 rides here because this is the one moment a track starts: the level is decided now and
+    /// held for the track (LV1). It is asked for BEFORE the schedule goes on, so the first frame is
+    /// already at its level instead of jumping when the answer lands — the ask is one small JSON
+    /// next to the audio fetch this same path already waits on.
     private func scheduleFromCurrentAndReport() async {
         guard state.index >= 0, state.index < state.queue.count else {
             output.stop()
             report()
             return
         }
-        for track in state.queue {
+        // Only what will be scheduled: the item that plays and the queue after it. Fetching from
+        // the queue's top instead would make a dead item a wedge — `next` could never get past it,
+        // because the failed track would be retried before the one the page asked for.
+        for track in state.queue[state.index...] {
             guard !isStored(track) else { continue }
             do {
                 _ = try await fetcher.fetch(source: track.source, id: track.id,
                                             serverBase: serverBase, storeRoot: storeRoot)
+            } catch is CancellationError {
+                // A play the caller abandoned was not refused: nothing is said, but the sound stops
+                // and the state holds where it is (no claim that the item plays).
+                output.stop()
+                state.paused = true
+                report()
+                return
             } catch {
-                // Old audio, if any, goes first: an error report that says `paused: true` over a
-                // track that is still sounding would be a lie to the page.
+                // Old audio, if any, goes first: a report that says `paused: true` over a track
+                // that is still sounding would be a lie to the page.
                 output.stop()
                 state.paused = true
                 reporter.setError("fetch failed for \(track.source)/\(track.id): \(error)",
                                   state: state)
+                reporter.setNotStarted(error, track: track, state: state,
+                                       durationMs: output.currentDurationMs())
                 return
             }
         }
+        await decideLevel()
         let urls = state.queue[state.index...].compactMap {
             Store.fileURL(root: storeRoot, source: $0.source, id: $0.id)
         }
@@ -233,7 +306,61 @@ public final class AudioController {
         if state.paused {
             output.pause()
         }
-        reporter.clearError(state: state, durationMs: output.currentDurationMs())
+        // A play started: the last play's line goes with the last play's error, in one report.
+        reporter.started(state: state, durationMs: output.currentDurationMs())
+    }
+
+    // MARK: - P3.5, the level
+
+    /// Decides the playing track's level and applies it: the shared rule, over the gain the server
+    /// answers (`/api/track/<source>/<id>/gain`), asked once per track and kept; a failed ask plays
+    /// the track as an unmeasured one and is not kept, so the next start asks again (LV5).
+    ///
+    /// Held to the track's end (LV1): `Levelling.decides` answers false for a schedule rebuilt
+    /// around the very track that plays (a `seek`, a `move`, a report tick that re-schedules), so a
+    /// queue change never moves the level under a sounding track.
+    private func decideLevel() async {
+        guard let gains else {
+            // Levelling off: unity, said once per start so a level from a previous track (or a
+            // previous launch) cannot linger on the node.
+            apply(level: Level(factor: 1, shownDB: 0, known: false))
+            return
+        }
+        guard state.index >= 0, state.index < state.queue.count else { return }
+        let track = state.queue[state.index]
+        let key = "\(track.source)/\(track.id)"
+        guard levelling.decides(key: key, typical: unknownIsTypical) else { return }
+        var answer = levelling.known(key)
+        if answer == nil {
+            answer = await gains.downs(source: track.source, id: track.id, serverBase: serverBase)
+            if let answer { levelling.keep(key, answer) }
+        }
+        // Still that track? An answer for a track that no longer plays is not applied to this one.
+        guard levelling.still(key, typical: unknownIsTypical) else { return }
+        apply(level: rules.level(trackDown: answer?.track,
+                                 albumDown: answer?.album,
+                                 albumWise: albumWise(at: state.index),
+                                 typical: unknownIsTypical))
+    }
+
+    private func apply(level: Level) {
+        output.setLevel(level.factor)
+        reporter.setLevel(level.shownDB)
+    }
+
+    /// Whether the playing track's album plays in its own order, by the shared rule: its queue
+    /// neighbours, unshuffled. A lane (Radio's, Autoplay's) does not exist in this app yet — S5
+    /// brings it — so every neighbour is "not a lane's".
+    private func albumWise(at index: Int) -> Bool {
+        guard state.queue.indices.contains(index) else { return false }
+        func neighbour(_ at: Int) -> LevelNeighbour? {
+            guard state.queue.indices.contains(at) else { return nil }
+            return LevelNeighbour(album: state.queue[at].albumID, lane: false)
+        }
+        return rules.albumWise(album: state.queue[index].albumID,
+                               prev: neighbour(index - 1),
+                               next: neighbour(index + 1),
+                               shuffled: shuffled)
     }
 
     private func isStored(_ track: PlayerTrack) -> Bool {

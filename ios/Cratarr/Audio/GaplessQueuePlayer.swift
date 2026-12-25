@@ -102,12 +102,22 @@ public final class GaplessQueuePlayer {
         return nil
     }
 
+    /// P3.5 — the level the node's sound is multiplied by, as `AVAudioPlayerNode.volume` (0…1): the
+    /// music can only be lowered, which is the rule's own ceiling (`level` never answers above 1).
+    /// Applied while the schedule stands, so it is not a second gain stage anywhere.
+    public func setLevel(_ factor: Double) {
+        player.volume = Float(min(1.0, max(0.0, factor.isFinite ? factor : 1.0)))
+    }
+
     /// Schedules the item at `index` from `startingAt` and the rest of the queue behind it — the
     /// gapless join is remade in the schedule on every seek and resume.
+    ///
+    /// The start is clamped INSIDE the item (P3.6): at the item's length nothing of it would be
+    /// scheduled while the rest of the queue still was — the track passed over, silently.
     private func scheduleFrom(_ index: Int, startingAt frame: AVAudioFramePosition) {
         guard queue.indices.contains(index) else { return }
         let file = queue[index]
-        let start = max(0, min(frame, file.length))
+        let start = max(0, min(frame, max(0, file.length - 1)))
         segmentStartFrame = start
         scheduledOffsets.append(start)
         if start < file.length {
@@ -128,8 +138,12 @@ public final class GaplessQueuePlayer {
         // nowhere, so it clamps to the item's start. Refused, not converted.
         guard toMs.isFinite else { return false }
         guard queue.indices.contains(currentIndex) else { return false }
-        let rate = queue[currentIndex].processingFormat.sampleRate
-        let frame = AVAudioFramePosition((max(0, toMs) / 1000.0) * rate)
+        let file = queue[currentIndex]
+        let rate = file.processingFormat.sampleRate
+        // P3.6: never below the place asked (a floor puts the sound before it, with the clock ahead
+        // of the sound — the iPhone's negative-offset refusal, ffe3f9d7), and never at the end (a
+        // segment of no length, which passes the track over to the next one).
+        let frame = SeekPlacement.frame(forMs: toMs, length: file.length, rate: rate)
         let wasPlaying = pausedFrame == nil && player.isPlaying
         player.stop()
         scheduleFrom(currentIndex, startingAt: frame)

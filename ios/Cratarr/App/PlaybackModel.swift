@@ -129,7 +129,10 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
             fetcher: TrackFetcher(),
             serverBase: serverBase,
             storeRoot: storeRoot,
-            reporter: reporter)
+            reporter: reporter,
+            // P3.5: the app is the one place levelling is switched on — every level comes from
+            // Cratarr's own answer, and a test that passes no source keeps it off.
+            gains: HTTPGainSource())
         let model = PlaybackModel(
             controller: controller,
             reporter: reporter,
