@@ -119,6 +119,11 @@ public final class DownloadManager: @unchecked Sendable {
     private let lock = NSLock()
     private var jobs: [String: DownloadJob] = [:]
     private var runner: Task<Void, Never>?
+    /// Which `start()` the current runner belongs to. `pause()` cancels the old task, but the
+    /// cancellation is only observed at its next suspension point — an immediate `start()` must
+    /// not let the old loop keep picking jobs (two transfers on one file) or clear the NEW runner
+    /// on exit. Every `start()` bumps this, so the old loop's generation check fails at once.
+    private var runnerID = 0
 
     /// The queue lives next to the tracks, inside the Store root, so it is covered by the same
     /// backup exclusion and a test can point a manager at a throwaway root.
@@ -159,8 +164,10 @@ public final class DownloadManager: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard runner == nil else { return }
+        runnerID &+= 1
+        let myID = runnerID
         runner = Task { [weak self] in
-            await self?.runQueue()
+            await self?.runQueue(generation: myID)
         }
     }
 
@@ -220,7 +227,18 @@ public final class DownloadManager: @unchecked Sendable {
             return
         }
         withLock {
-            jobs = Dictionary(decoded.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+            // `runQueue` persists `.running` before the transfer starts, so a process killed
+            // mid-download leaves `.running` on disk — and no one is going to run it. Nothing was
+            // running when the manager was constructed: every stranded `.running` job goes back to
+            // `.pending`, with its ETag and byte count intact, and the normalised queue is written
+            // back so a crash during the next attempt does not re-read the stale state.
+            var normalized: [DownloadJob] = []
+            for var job in decoded {
+                if job.state == .running { job.state = .pending }
+                normalized.append(job)
+            }
+            jobs = Dictionary(normalized.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+            persistLocked()
         }
     }
 
@@ -233,15 +251,18 @@ public final class DownloadManager: @unchecked Sendable {
 
     // MARK: - execution
 
-    private func runQueue() async {
+    private func runQueue(generation myID: Int) async {
         // A pass keeps attempting a job only while it is making progress: a partial transfer that
         // grew the file is retried immediately (the connection dropped, the rest is still there),
         // but an attempt that gained no bytes has hit a persistent condition (server down,
         // network gone) and would otherwise spin forever — it stays pending for the next start().
         var stalled = Set<String>()
-        while true {
+        while !Task.isCancelled {
             let picked: DownloadJob? = withLock {
-                guard let job = jobs.values.first(where: { $0.state == .pending && !stalled.contains($0.key) }) else {
+                // This generation was superseded (a pause() + start() came through while we were
+                // mid-transfer): the new runner owns the queue now, we touch nothing further.
+                guard runnerID == myID,
+                      let job = jobs.values.first(where: { $0.state == .pending && !stalled.contains($0.key) }) else {
                     return nil
                 }
                 jobs[job.key]?.state = .running
@@ -249,9 +270,10 @@ public final class DownloadManager: @unchecked Sendable {
                 return jobs[job.key]
             }
             guard let pickedAt = picked?.bytesOnDisk, let job = picked else { break }
-            await runJob(job)
-            // pause() cleared the runner: stop without touching anything else.
-            if withLock({ runner == nil }) { break }
+            await runJob(job, generation: myID)
+            // This runner's generation is over (paused, or a newer start() took over): stop
+            // without touching anything else — in particular without clearing the NEW runner.
+            if !withLock({ runnerID == myID }) || Task.isCancelled { break }
             withLock {
                 if let now = jobs[job.key], now.state == .pending, now.bytesOnDisk == pickedAt {
                     stalled.insert(job.key)
@@ -259,19 +281,33 @@ public final class DownloadManager: @unchecked Sendable {
             }
         }
         withLock {
-            if runner != nil { runner = nil }
+            if runnerID == myID, runner != nil { runner = nil }
         }
     }
 
-    private func runJob(_ job: DownloadJob) async {
+    private func runJob(_ job: DownloadJob, generation myID: Int) async {
         let key = job.key
-        let finish: (DownloadJob.State, String?, String?, Int64?) -> Void = { [weak self] state, etag, error, bytes in
+        /// How this response's ETag may update the job's validator. `.merge` keeps-or-replaces
+        /// (the original semantics: a validator the response actually carried sticks, an absent
+        /// one leaves the standing one — right for a 206, whose bytes ARE the ones the standing
+        /// validator covered, or a failure, which carried no new validator at all). `.set`
+        /// replaces UNCONDITIONALLY, nil included: a `200` put a whole different file on disk, so
+        /// whatever validator the previous file had must not survive attached to these bytes.
+        enum ValidatorUpdate { case merge(String?), set(String?) }
+        let finish: (DownloadJob.State, ValidatorUpdate, String?, Int64?) -> Void = { [weak self] state, etagUpdate, error, bytes in
             guard let self else { return }
             self.lock.lock()
             defer { self.lock.unlock() }
+            // This attempt's generation is over (superseded by a newer start()): the new runner
+            // owns the job now — a stale finish from a cancelled attempt must not overwrite what
+            // the new runner recorded.
+            guard self.runnerID == myID else { return }
             if var existing = self.jobs[key] {
                 existing.state = state
-                existing.etag = etag ?? existing.etag
+                switch etagUpdate {
+                case .merge(let etag): existing.etag = etag ?? existing.etag
+                case .set(let etag): existing.etag = etag
+                }
                 existing.lastError = error
                 if let bytes { existing.bytesOnDisk = bytes }
                 self.jobs[key] = existing
@@ -280,7 +316,7 @@ public final class DownloadManager: @unchecked Sendable {
         }
 
         guard let fileURL = Store.fileURL(root: root, source: job.source, id: job.id) else {
-            finish(.failed, nil, String(describing: DownloadManagerError.cannotPlaceInStore(source: job.source, id: job.id)), nil)
+            finish(.failed, .merge(nil), String(describing: DownloadManagerError.cannotPlaceInStore(source: job.source, id: job.id)), nil)
             return
         }
         try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(),
@@ -309,11 +345,16 @@ public final class DownloadManager: @unchecked Sendable {
         do {
             try await transport.run(request, onHead: { h in
                 received.head = h
-                // Refuse a shifted Content-Range before the body moves anything: appending bytes
-                // that claim to start elsewhere would corrupt the file silently.
-                if h.statusCode == 206, let range = h.contentRange,
-                   let parsed = Self.parseContentRange(range), parsed.start != offset {
-                    throw DownloadManagerError.badContentRange(range)
+                // Fail CLOSED on a 206: the body is about to be appended to what is on disk, so
+                // the server must prove the range continues exactly at the resume offset. A
+                // missing, unparseable, or shifted Content-Range is refused — appending bytes
+                // whose provenance is unverified would corrupt the file silently.
+                if h.statusCode == 206 {
+                    guard let range = h.contentRange,
+                          let parsed = Self.parseContentRange(range),
+                          parsed.start == offset else {
+                        throw DownloadManagerError.badContentRange(h.contentRange ?? "<missing>")
+                    }
                 }
             }, onBodyFile: { url in
                 guard let head = received.head else {
@@ -337,19 +378,20 @@ public final class DownloadManager: @unchecked Sendable {
             })
         } catch {
             // Nothing was written that survives as valid state the queue doesn't know about: the
-            // partial file from before the attempt is intact, which is the resume input.
-            finish(.pending, nil, String(describing: error), nil)
+            // partial file from before the attempt is intact, which is the resume input. No
+            // response arrived, so no validator update either.
+            finish(.pending, .merge(nil), String(describing: error), nil)
             return
         }
         guard let head = received.head else {
-            finish(.pending, nil, "transport delivered no response head", nil)
+            finish(.pending, .merge(nil), "transport delivered no response head", nil)
             return
         }
 
         switch head.statusCode {
         case 206:
             guard let written = received.appended else {
-                finish(.pending, nil, "a 206 answered without a body file", nil)
+                finish(.pending, .merge(nil), "a 206 answered without a body file", nil)
                 return
             }
             let onDisk = offset + written
@@ -357,25 +399,40 @@ public final class DownloadManager: @unchecked Sendable {
                parsed.total > onDisk {
                 // The connection closed before the declared total: keep the bytes, keep the ETag,
                 // stay pending — the next attempt asks for the rest under the same validator.
-                finish(.pending, head.etag,
+                finish(.pending, .merge(head.etag),
                        "connection closed early: \(onDisk) of \(parsed.total) bytes", onDisk)
                 return
             }
-            finish(.done, head.etag, nil, onDisk)
+            finish(.done, .merge(head.etag), nil, onDisk)
         case 200:
             guard let onDisk = received.replaced else {
-                finish(.pending, nil, "a 200 answered without a body file", nil)
+                finish(.pending, .merge(nil), "a 200 answered without a body file", nil)
                 return
             }
             if let expected = head.contentLength, onDisk != expected {
-                finish(.pending, head.etag,
+                // Even a short 200 replaced the file from zero, so the OLD validator is now a lie
+                // about these bytes: record whatever THIS response carried, nil included.
+                finish(.pending, .set(head.etag),
                        String(describing: DownloadManagerError.shortBody(expected: expected, got: onDisk)),
                        onDisk)
                 return
             }
-            finish(.done, head.etag, nil, onDisk)
+            // The whole NEW file is on disk: its validator replaces the old one unconditionally —
+            // a proxy stripping the ETag must not leave the previous file's validator attached.
+            finish(.done, .set(head.etag), nil, onDisk)
+        case 416:
+            // A crash after the last byte was written but before `.done` persisted leaves a
+            // COMPLETE file asking `bytes=<total>-`; the server answers 416 with
+            // `Content-Range: bytes */<total>` (serve/files.rs). That is completion, not failure:
+            // mark done. Anything else on 416 keeps the ordinary failure path.
+            if let total = head.contentRange.flatMap(Self.parseUnsatisfiableRange), offset == total {
+                finish(.done, .merge(nil), nil, offset)
+            } else {
+                finish(.pending, .merge(nil),
+                       String(describing: DownloadManagerError.serverStatus(416)), nil)
+            }
         case let code:
-            finish(.pending, nil, String(describing: DownloadManagerError.serverStatus(code)), nil)
+            finish(.pending, .merge(nil), String(describing: DownloadManagerError.serverStatus(code)), nil)
         }
     }
 
@@ -385,15 +442,37 @@ public final class DownloadManager: @unchecked Sendable {
         (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
     }
 
-    /// Parses `bytes <start>-<end>/<total>`.
+    /// Parses `bytes <start>-<end>/<total>`, FAILING CLOSED: the token must be exactly
+    /// `bytes ` (a real unit boundary — `bytesx`, `BYTES`, `bytes=` are refused), the halves are
+    /// trimmed before parsing, and the bounds must be sane (`start >= 0`, `end >= start`,
+    /// `total > end`). Anything a 206 might answer with that we cannot fully verify returns nil,
+    /// and the caller refuses to append.
     static func parseContentRange(_ raw: String) -> (start: Int64, end: Int64, total: Int64)? {
-        let parts = raw.split(separator: "/")
-        guard parts.count == 2, let total = Int64(parts[1].trimmingCharacters(in: .whitespaces)) else { return nil }
-        var spec = parts[0].trimmingCharacters(in: .whitespaces)
-        if spec.hasPrefix("bytes") { spec = String(spec.dropFirst("bytes".count)).trimmingCharacters(in: .whitespaces) }
-        let halves = spec.split(separator: "-")
-        guard halves.count == 2, let start = Int64(halves[0]), let end = Int64(halves[1]) else { return nil }
+        let parts = raw.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2,
+              let total = Int64(parts[1].trimmingCharacters(in: .whitespaces)),
+              total > 0 else { return nil }
+        let spec = parts[0].trimmingCharacters(in: .whitespaces)
+        guard spec.hasPrefix("bytes ") else { return nil }
+        let halves = spec.dropFirst("bytes ".count)
+            .trimmingCharacters(in: .whitespaces)
+            .split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+        guard halves.count == 2,
+              let start = Int64(halves[0].trimmingCharacters(in: .whitespaces)),
+              let end = Int64(halves[1].trimmingCharacters(in: .whitespaces)),
+              start >= 0, end >= start, total > end else { return nil }
         return (start, end, total)
+    }
+
+    /// Parses `bytes */<total>` — the `Content-Range` a server sends with `416 Range Not
+    /// Satisfiable`, naming the size of the representation the unsatisfiable range was asked for.
+    static func parseUnsatisfiableRange(_ raw: String) -> Int64? {
+        let parts = raw.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2,
+              parts[0].trimmingCharacters(in: .whitespaces) == "bytes *",
+              let total = Int64(parts[1].trimmingCharacters(in: .whitespaces)),
+              total >= 0 else { return nil }
+        return total
     }
 
     /// Appends the whole of `src` to the end of `dest`, in chunks, returning bytes written.

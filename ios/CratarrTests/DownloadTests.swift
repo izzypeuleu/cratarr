@@ -27,11 +27,16 @@ final class DownloadTests: XCTestCase {
         let head: DownloadResponseHead
         let body: Data?
         let errorBeforeHead: Error?
+        /// Nanoseconds the transport stalls before delivering the head — models a slow transfer
+        /// so a test can interleave pause()/start() against a still-running attempt.
+        let holdNanos: UInt64
 
-        init(head: DownloadResponseHead, body: Data? = nil, errorBeforeHead: Error? = nil) {
+        init(head: DownloadResponseHead, body: Data? = nil, errorBeforeHead: Error? = nil,
+             holdNanos: UInt64 = 0) {
             self.head = head
             self.body = body
             self.errorBeforeHead = errorBeforeHead
+            self.holdNanos = holdNanos
         }
     }
 
@@ -77,6 +82,12 @@ final class DownloadTests: XCTestCase {
             }
             if let error = plan.errorBeforeHead {
                 throw error
+            }
+            if plan.holdNanos > 0 {
+                // A cancelled attempt dies HERE: Task.sleep throws CancellationError the moment
+                // pause() cancels the runner, so the old round-trip delivers nothing — exactly
+                // the suspension the runner loop must react to instead of checking `runner == nil`.
+                try await Task.sleep(nanoseconds: plan.holdNanos)
             }
             try onHead(plan.head)
             if let body = plan.body {
@@ -427,11 +438,317 @@ final class DownloadTests: XCTestCase {
             XCTFail("the queue document is missing or unreadable at \(doc.path)"); return
         }
         print("DOWNLOAD document=\(text)")
-        XCTAssertTrue(text.contains("\"etag\"") || text.contains("doc/q1") || text.contains("q1"),
-                      "the queue document must carry the job")
+        XCTAssertTrue(text.contains("\"source\"") && text.contains("\"state\""),
+                      "the queue document must carry the job's encoded fields")
         // And a manager reading it back sees the job.
         let reloaded = DownloadManager(storeRoot: dir, transport: FakeTransport(plans: []))
         XCTAssertEqual(reloaded.snapshot().first?.key, "doc/q1")
+    }
+
+    // MARK: - f: a 200 that carries no ETag must clear the stale validator, not keep it
+
+    func test200WithoutEtagClearsTheStaleValidator() async {
+        let dir = makeTempDir("staleetag")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let old = syntheticData(100_000)
+        let newBody = syntheticData(60_000)
+        let newTail = syntheticData(30_000)
+        let base = URL(string: "http://127.0.0.1:1")!
+
+        let transport = FakeTransport(plans: [
+            // Attempt 1 lands a prefix of the OLD recording (etag-old on record).
+            Planned(head: head(206, etag: "etag-old", contentRange: "bytes 0-39999/100000",
+                               contentLength: 40_000),
+                    body: Data(old[0..<40_000])),
+            // Attempt 2 resumes; the validator no longer matches, and the 200 that answers the
+            // whole new file arrives WITHOUT an ETag (a proxy stripped it). The file on disk is
+            // now new bytes — the old validator is a lie about them and must be dropped, not kept.
+            // Short of its declared length, so the job stays pending with the new bytes on disk.
+            Planned(head: head(200, etag: nil, contentLength: Int64(newBody.count + newTail.count)),
+                    body: newBody),
+            // Attempt 3 resumes from 60_000 with NO If-Range: there is no validator to send.
+            Planned(head: head(206, etag: "etag-new", contentRange: "bytes 60000-89999/90000",
+                               contentLength: 30_000),
+                    body: newTail),
+        ])
+        let queue = DownloadManager(storeRoot: dir, transport: transport)
+        guard queue.enqueue(source: "dl", id: "f1", serverBase: base) != nil else {
+            XCTFail("enqueue refused a valid source/id"); return
+        }
+        queue.start()
+        await queue.waitUntilIdle()
+        // The short 200 gained bytes, so the pass moved on; the next attempt is the resume.
+        queue.start()
+        await queue.waitUntilIdle()
+
+        let requests = transport.recordedRequests()
+        guard requests.count == 3 else {
+            XCTFail("expected 3 attempts, got \(requests.count)"); return
+        }
+        print("DOWNLOAD staleetag resume2 range=\(requests[2].value(forHTTPHeaderField: "Range") ?? "-") " +
+              "ifRange=\(requests[2].value(forHTTPHeaderField: "If-Range") ?? "-")")
+        XCTAssertNil(requests[2].value(forHTTPHeaderField: "If-Range"),
+                     "the 200 carried no ETag, so the old validator must be gone — nothing to send")
+        XCTAssertEqual(requests[2].value(forHTTPHeaderField: "Range"), "bytes=60000-")
+        guard let fileURL = Store.fileURL(root: dir, source: "dl", id: "f1"),
+              let landed = try? Data(contentsOf: fileURL) else {
+            XCTFail("downloaded file unreadable"); return
+        }
+        let whole = newBody + newTail
+        print("DOWNLOAD staleetag landed=\(landed.count) equal=\(landed == whole)")
+        XCTAssertTrue(landed == whole, "the resumed file is not byte for byte (splice or gap)")
+        let jobs = queue.snapshot()
+        guard jobs.count == 1 else { XCTFail("expected 1 job, got \(jobs.count)"); return }
+        XCTAssertEqual(jobs[0].state, .done)
+        XCTAssertEqual(jobs[0].etag, "etag-new", "the new validator replaces the old one")
+        XCTAssertEqual(jobs[0].bytesOnDisk, 90_000)
+    }
+
+    // MARK: - g: a job persisted as .running by a crash resumes on relaunch
+
+    func testRelaunchResumesAJobLeftRunningByACrash() async {
+        let dir = makeTempDir("crashrunning")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let full = syntheticData(80_000)
+        let base = URL(string: "http://127.0.0.1:1")!
+
+        // A crash mid-download left exactly this on disk: a .running job with its validator and
+        // byte count, and the partial file those bytes describe.
+        let crashed = DownloadJob(source: "dl", id: "g1", serverBase: base, etag: "etag-g",
+                                  bytesOnDisk: 30_000, state: .running, lastError: nil)
+        guard let encoded = try? JSONEncoder().encode([crashed]) else {
+            XCTFail("could not encode the crashed queue document"); return
+        }
+        guard (try? encoded.write(to: dir.appendingPathComponent("downloads.json"))) != nil else {
+            XCTFail("could not write the crashed queue document"); return
+        }
+        guard let fileURL = Store.fileURL(root: dir, source: "dl", id: "g1"),
+              (try? FileManager.default.createDirectory(
+                  at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)) != nil,
+              (try? Data(full[0..<30_000]).write(to: fileURL)) != nil else {
+            XCTFail("could not seed the partial file"); return
+        }
+
+        // RELAUNCH: a new manager over the same root. The stranded .running job must come back
+        // as .pending — nothing is running, and the old runner is never coming back.
+        let relaunched = DownloadManager(storeRoot: dir, transport: FakeTransport(plans: []))
+        let jobs = relaunched.snapshot()
+        guard jobs.count == 1 else {
+            XCTFail("the relaunched manager found \(jobs.count) jobs, expected 1"); return
+        }
+        XCTAssertEqual(jobs[0].state, .pending, "a .running job on disk must be reset to .pending")
+        XCTAssertEqual(jobs[0].etag, "etag-g")
+        XCTAssertEqual(jobs[0].bytesOnDisk, 30_000)
+
+        // And it resumes: persisted ETag as If-Range, persisted byte count as the Range base.
+        let transport = FakeTransport(plans: [
+            Planned(head: head(206, etag: "etag-g", contentRange: "bytes 30000-79999/80000",
+                               contentLength: 50_000),
+                    body: Data(full[30_000...])),
+        ])
+        let runner = DownloadManager(storeRoot: dir, transport: transport)
+        runner.start()
+        await runner.waitUntilIdle()
+        let requests = transport.recordedRequests()
+        guard requests.count == 1 else {
+            XCTFail("expected 1 attempt, got \(requests.count)"); return
+        }
+        print("DOWNLOAD crashrunning range=\(requests[0].value(forHTTPHeaderField: "Range") ?? "-") " +
+              "ifRange=\(requests[0].value(forHTTPHeaderField: "If-Range") ?? "-")")
+        XCTAssertEqual(requests[0].value(forHTTPHeaderField: "Range"), "bytes=30000-")
+        XCTAssertEqual(requests[0].value(forHTTPHeaderField: "If-Range"), "etag-g")
+        guard let landed = try? Data(contentsOf: fileURL) else {
+            XCTFail("resumed file unreadable"); return
+        }
+        print("DOWNLOAD crashrunning landed=\(landed.count) equal=\(landed == full)")
+        XCTAssertTrue(landed == full, "the resumed file is not byte for byte")
+        let done = runner.snapshot()
+        guard done.count == 1 else { XCTFail("expected 1 job, got \(done.count)"); return }
+        XCTAssertEqual(done[0].state, .done)
+    }
+
+    // MARK: - h: a 206 without a verifiable Content-Range is refused, never appended
+
+    /// One refused attempt: a partial file of 10_000 bytes on disk, a 206 answering a body whose
+    /// Content-Range (`contentRange`, possibly nil) cannot prove it starts at 10_000. Nothing may
+    /// be appended, the partial file must survive untouched, and the job stays queued.
+    private func assert206IsRefused(_ contentRange: String?, name: String) async {
+        let dir = makeTempDir(name)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let partial = syntheticData(10_000)
+        let base = URL(string: "http://127.0.0.1:1")!
+
+        let transport = FakeTransport(plans: [
+            Planned(head: head(206, etag: "etag-h", contentRange: contentRange,
+                               contentLength: 5_000),
+                    body: syntheticData(5_000)),
+        ])
+        let queue = DownloadManager(storeRoot: dir, transport: transport)
+        guard queue.enqueue(source: "dl", id: name, serverBase: base) != nil else {
+            XCTFail("enqueue refused a valid source/id"); return
+        }
+        guard let fileURL = Store.fileURL(root: dir, source: "dl", id: name),
+              (try? FileManager.default.createDirectory(
+                  at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)) != nil,
+              (try? partial.write(to: fileURL)) != nil else {
+            XCTFail("could not seed the partial file"); return
+        }
+        queue.start()
+        await queue.waitUntilIdle()
+
+        let requests = transport.recordedRequests()
+        guard requests.count == 1 else {
+            XCTFail("[\(name)] expected 1 attempt, got \(requests.count)"); return
+        }
+        XCTAssertEqual(fileSize(fileURL), 10_000,
+                       "[\(name)] nothing may be appended when the 206 cannot prove its range")
+        let jobs = queue.snapshot()
+        guard jobs.count == 1 else { XCTFail("[\(name)] expected 1 job, got \(jobs.count)"); return }
+        print("DOWNLOAD refuse206 \(name) state=\(jobs[0].state.rawValue) " +
+              "error=\(jobs[0].lastError ?? "-") onDisk=\(fileSize(fileURL))")
+        XCTAssertEqual(jobs[0].state, .pending,
+                       "[\(name)] a refused 206 stays queued for a proper attempt")
+        guard let message = jobs[0].lastError else {
+            XCTFail("[\(name)] the refusal must be recorded as the job's error"); return
+        }
+        XCTAssertTrue(message.contains("Content-Range"),
+                      "[\(name)] the error must name the refused Content-Range, got: \(message)")
+    }
+
+    func test206WithMissingContentRangeIsRefused() async {
+        await assert206IsRefused(nil, name: "h-missing")
+    }
+
+    func test206WithMalformedContentRangeIsRefused() async {
+        // `bytesx` is not the `bytes ` unit token; the parser must not accept it.
+        await assert206IsRefused("bytesx 10000-14999/20000", name: "h-malformed")
+    }
+
+    func test206WithInvertedOrOutOfBoundsContentRangeIsRefused() async {
+        // end < start is inverted...
+        await assert206IsRefused("bytes 14999-10000/20000", name: "h-inverted")
+        // ...and total <= end cannot describe a real range.
+        await assert206IsRefused("bytes 10000-14999/14999", name: "h-oob")
+    }
+
+    // MARK: - i: a 416 on an already-complete file means done, not a retry loop
+
+    func test416OnCompleteFileMarksTheJobDone() async {
+        let dir = makeTempDir("foursixteen")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let full = syntheticData(100_000)
+        let base = URL(string: "http://127.0.0.1:1")!
+
+        // A crash after the last byte was written but before .done persisted: the file is whole
+        // on disk, the job still says pending. The resume asks bytes=100000- and the server
+        // answers 416 with bytes */100000 (serve/files.rs) — that is completion.
+        let transport = FakeTransport(plans: [
+            Planned(head: head(416, etag: nil, contentRange: "bytes */100000")),
+        ])
+        let queue = DownloadManager(storeRoot: dir, transport: transport)
+        guard queue.enqueue(source: "dl", id: "i1", serverBase: base) != nil else {
+            XCTFail("enqueue refused a valid source/id"); return
+        }
+        guard let fileURL = Store.fileURL(root: dir, source: "dl", id: "i1"),
+              (try? FileManager.default.createDirectory(
+                  at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)) != nil,
+              (try? full.write(to: fileURL)) != nil else {
+            XCTFail("could not seed the complete file"); return
+        }
+        queue.start()
+        await queue.waitUntilIdle()
+
+        let requests = transport.recordedRequests()
+        guard requests.count == 1 else {
+            XCTFail("expected 1 attempt, got \(requests.count) — a 416 loop would retry forever")
+            return
+        }
+        print("DOWNLOAD 416 range=\(requests[0].value(forHTTPHeaderField: "Range") ?? "-")")
+        XCTAssertEqual(requests[0].value(forHTTPHeaderField: "Range"), "bytes=100000-")
+        let jobs = queue.snapshot()
+        guard jobs.count == 1 else { XCTFail("expected 1 job, got \(jobs.count)"); return }
+        XCTAssertEqual(jobs[0].state, .done, "a 416 naming our exact total means the file is whole")
+        XCTAssertEqual(jobs[0].bytesOnDisk, Int64(full.count))
+        guard let landed = try? Data(contentsOf: fileURL) else {
+            XCTFail("completed file unreadable"); return
+        }
+        print("DOWNLOAD 416 landed=\(landed.count) equal=\(landed == full)")
+        XCTAssertTrue(landed == full, "the 416 path must leave the complete file untouched")
+
+        // A 416 that does NOT name our total is still a failure: the job stays pending.
+        let dir2 = makeTempDir("foursixteen-bad")
+        defer { try? FileManager.default.removeItem(at: dir2) }
+        let transport2 = FakeTransport(plans: [
+            Planned(head: head(416, etag: nil, contentRange: "bytes */99999")),
+        ])
+        let queue2 = DownloadManager(storeRoot: dir2, transport: transport2)
+        guard queue2.enqueue(source: "dl", id: "i2", serverBase: base) != nil,
+              let fileURL2 = Store.fileURL(root: dir2, source: "dl", id: "i2"),
+              (try? FileManager.default.createDirectory(
+                  at: fileURL2.deletingLastPathComponent(), withIntermediateDirectories: true)) != nil,
+              (try? full.write(to: fileURL2)) != nil else {
+            XCTFail("could not seed the second scenario"); return
+        }
+        queue2.start()
+        await queue2.waitUntilIdle()
+        let jobs2 = queue2.snapshot()
+        guard jobs2.count == 1 else { XCTFail("expected 1 job, got \(jobs2.count)"); return }
+        print("DOWNLOAD 416bad state=\(jobs2[0].state.rawValue) error=\(jobs2[0].lastError ?? "-")")
+        XCTAssertEqual(jobs2[0].state, .pending,
+                       "a 416 whose total does not match the bytes on disk is a real failure")
+    }
+
+    // MARK: - j: pause() then an immediate start() leaves exactly one runner
+
+    func testPauseThenImmediateStartKeepsOneRunnerAndOneTransfer() async {
+        let dir = makeTempDir("pausestart")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let full = syntheticData(100_000)
+        let base = URL(string: "http://127.0.0.1:1")!
+
+        let transport = FakeTransport(plans: [
+            // Attempt 1 is mid-transfer (250ms from head to delivery) when pause() lands.
+            Planned(head: head(206, etag: "etag-j", contentRange: "bytes 0-39999/100000",
+                               contentLength: 40_000),
+                    body: Data(full[0..<40_000]),
+                    holdNanos: 250_000_000),
+            // The new runner takes over; whatever the offset ended up being, a 200 restarts from
+            // zero and lands the whole file — the only answer that is correct from any offset.
+            Planned(head: head(200, etag: "etag-j2", contentLength: Int64(full.count)),
+                    body: full),
+        ])
+        let queue = DownloadManager(storeRoot: dir, transport: transport)
+        guard queue.enqueue(source: "dl", id: "j1", serverBase: base) != nil else {
+            XCTFail("enqueue refused a valid source/id"); return
+        }
+        queue.start()
+        // pause() the moment a transfer is in flight, then start() again immediately: the old
+        // loop is still unwinding. It must neither keep picking jobs (a second transfer on the
+        // same file) nor clear the NEW runner on its way out.
+        queue.pause()
+        queue.start()
+        await queue.waitUntilIdle()
+        await queue.waitUntilIdle()
+
+        let requests = transport.recordedRequests()
+        print("DOWNLOAD pausestart attempts=\(requests.count)")
+        guard requests.count == 2 else {
+            XCTFail("expected exactly 2 attempts (one cancelled, one by the new runner), " +
+                    "got \(requests.count) — two runners would have consumed a third")
+            return
+        }
+        let jobs = queue.snapshot()
+        guard jobs.count == 1 else { XCTFail("expected 1 job, got \(jobs.count)"); return }
+        print("DOWNLOAD pausestart state=\(jobs[0].state.rawValue) etag=\(jobs[0].etag ?? "-")")
+        XCTAssertEqual(jobs[0].state, .done, "the new runner must have carried the job to done")
+        XCTAssertEqual(jobs[0].etag, "etag-j2")
+        guard let fileURL = Store.fileURL(root: dir, source: "dl", id: "j1"),
+              let landed = try? Data(contentsOf: fileURL) else {
+            XCTFail("downloaded file unreadable"); return
+        }
+        print("DOWNLOAD pausestart landed=\(landed.count) equal=\(landed == full)")
+        XCTAssertTrue(landed == full,
+                      "the file is not byte for byte — two transfers ran on it, or none finished")
     }
 }
 
