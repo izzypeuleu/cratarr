@@ -55,22 +55,26 @@ final class StoreTests: XCTestCase {
 
     // MARK: - b) creating twice is fine, and the exclusion flag is really set
 
-    func testCreatingTwiceIsFineAndExclusionIsSetOnDisk() {
-        guard let first = try? Store.rootURL() else {
-            fail("the first rootURL() threw")
+    func testCreatingTwiceIsFineAndExclusionIsSetOnAFreshDirectory() {
+        // A throwaway base, because the real Application Support/Cratarr may already be excluded by
+        // an earlier run — and then a setter that never persists would still look correct here.
+        guard let first = try? Store.rootURL(base: sandbox) else {
+            fail("the first rootURL(base:) threw")
             return
         }
-        guard let second = try? Store.rootURL() else {
-            fail("the second rootURL() threw — creation is not idempotent")
+        guard let second = try? Store.rootURL(base: sandbox) else {
+            fail("the second rootURL(base:) threw — creation is not idempotent")
             return
         }
         guard first.path == second.path else {
             fail("two creations produced different roots: \(first.path) vs \(second.path)")
             return
         }
-        // Read the resource value back; the setter is not assumed to have worked.
+        // Read the resource value back off a URL that was never told about the setter in this
+        // process, so the answer comes from disk rather than from a cached value.
         var value: AnyObject?
-        guard (try? (second as NSURL).getResourceValue(&value, forKey: URLResourceKey.isExcludedFromBackupKey)) != nil else {
+        let fresh = URL(fileURLWithPath: second.path) as NSURL
+        guard (try? fresh.getResourceValue(&value, forKey: URLResourceKey.isExcludedFromBackupKey)) != nil else {
             fail("could not read back isExcludedFromBackup on \(second.path)")
             return
         }
@@ -107,7 +111,7 @@ final class StoreTests: XCTestCase {
     func testEscapingComponentsAreRefused() {
         let bad = [
             "..", "../x", "a/b", "", "/abs", "leading/slash/", "a\\b", ".",
-            "a/b/c", "..\\..\\x", "/../escape",
+            "a/b/c", "..\\..\\x", "/../escape", "ok\0/../x", "\0",
         ]
         for source in bad {
             guard Store.fileURL(root: sandbox, source: source, id: "ok") == nil else {
@@ -130,9 +134,9 @@ final class StoreTests: XCTestCase {
         }
     }
 
-    // MARK: - d) a written file survives a fresh Store
+    // MARK: - d) a written file is there when the same path is resolved again
 
-    func testAFileWrittenThroughTheStoreSurvivesAFreshInstance() {
+    func testAWriteThroughTheStoreIsReadBackByAResolvedPath() {
         guard let url = Store.fileURL(root: sandbox, source: "srv", id: "track-42") else {
             fail("a normal source/id was refused")
             return
