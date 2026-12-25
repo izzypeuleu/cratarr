@@ -97,7 +97,11 @@ public protocol RemoteCommandInstalling: AnyObject {
 /// The image, in a box: `UIImage` is not `Sendable`, and the artwork handler the system keeps may run anywhere. The box
 /// says "this travels as one immutable thing", which is what an already-decoded picture is.
 private final class ImageBox: @unchecked Sendable {
-    let image: UIImage
+    /// `nonisolated(unsafe)` because MediaPlayer calls the artwork handler on its OWN serial queue (`accessQueue`, in
+    /// the crash this was found by), and `UIImage` is main-actor isolated in the iOS 27 SDK: reading it there traps in
+    /// `dispatch_assert_queue` before any picture is drawn. The claim the annotation buys is the one the box already
+    /// made in prose — the image is immutable once decoded, and UIKit reads an immutable `UIImage` from any thread.
+    nonisolated(unsafe) let image: UIImage
     init(_ image: UIImage) { self.image = image }
 }
 
@@ -206,7 +210,11 @@ public final class DeviceNowPlaying: NowPlayingPublishing, @unchecked Sendable {
                 guard let self, let current = self.last, current.playingKey == key,
                       let image = UIImage(data: data) else { return }
                 let box = ImageBox(image)
-                let sized = MPMediaItemArtwork(boundsSize: image.size) { _ in box.image }
+                // `@Sendable` is the fix, and it is not decoration: `startCover` runs on the main actor, and a closure
+                // written there INHERITS that isolation — so MediaPlayer, calling this handler on its own access queue,
+                // tripped `dispatch_assert_queue` in `_swift_task_checkIsolatedSwift` before it could draw a pixel.
+                // `@Sendable` says what the handler actually is: a nonisolated read of an immutable image.
+                let sized = MPMediaItemArtwork(boundsSize: image.size) { @Sendable _ in box.image }
                 self.artwork = (key: key, image: sized)
                 self.centre.nowPlayingInfo = self.info(for: current)
             }
