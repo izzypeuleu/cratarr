@@ -190,13 +190,30 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
     /// The raw bridge body: parsed here, on the model's own turn, so no parsed dictionary crosses
     /// an isolation boundary. Unparseable or non-player bodies are dropped, as before S1.
     func handlePageJSON(_ json: String) async {
-        // The chain's pointer is guarded, the await is not: `withLock` takes and releases around the
-        // hand-over only, so the next message can queue up while this one is still running.
+        await enqueue { [weak self] in await self?.route(json) }
+    }
+
+    /// The turnstile both doors share. The pointer is guarded, the await is not: `withLock` takes and
+    /// releases around the hand-over only, so the next turn can queue up while this one still runs.
+    /// Nothing inside a turn may call `enqueue` again — it would wait for itself.
+    /// The same chain, entered from a synchronous caller (a notification observer): the order is the
+    /// caller's order, which for the main queue is the order the phone's events arrived in.
+    private func enqueueLater(_ work: @escaping @Sendable () async -> Void) {
+        _ = turns.withLock {
+            let before = pendingMessage
+            pendingMessage = Task {
+                await before?.value
+                await work()
+            }
+        }
+    }
+
+    private func enqueue(_ work: @escaping @Sendable () async -> Void) async {
         let mine: Task<Void, Never>? = turns.withLock {
             let before = pendingMessage
-            let task = Task { [weak self] in
+            let task = Task {
                 await before?.value
-                await self?.route(json)
+                await work()
             }
             pendingMessage = task
             return task
@@ -209,12 +226,16 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
         guard let data = json.data(using: .utf8),
               let message = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               (message["type"] as? String) == "player" else { return }
+        await apply(message)
+    }
+
+    /// One player message, already inside a turn: the session if it is not active yet, the state
+    /// machine, and the tile — after the state, never during it.
+    private func apply(_ message: [String: Any]) async {
         if !sessionActivated, session.activatePlayback() {
             sessionActivated = true
         }
         await controller.handle(message)
-        // Every message ends in a state and, through the controller, in a report; the tile follows the
-        // same truth — after the turn, never during it (S2).
         publishNowPlaying()
     }
 
@@ -264,16 +285,31 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
         // Both captured values are `Sendable` (the model is `@unchecked Sendable`, the event is a value); binding the
         // model to a local keeps the closure's capture list to exactly those two and off the method's own region.
         let model = self
-        Task { await model.handleSessionEvent(event) }
+        // Queued here, in this call's order — not a task per event, and the decision is taken inside
+        // the turn, against the state that the turn before it left (`AudioSessionPolicy` reads it).
+        enqueueLater { [model] in await model.apply(event) }
     }
 
-    /// One phone event, turned into the page's own op by `AudioSessionPolicy` (which decides, and remembers why).
+    /// One phone event, turned into the page's own op by `AudioSessionPolicy` (which decides, and
+    /// remembers why) — in the SAME turn as a page message, because the policy reads the state and
+    /// remembers it between events: a `queue` still fetching, then an interruption beginning and
+    /// ending back to back, is exactly the pair that overtakes itself when the two are separate tasks.
     func handleSessionEvent(_ event: AudioSessionEvent) async {
+        await enqueue { [weak self] in await self?.apply(event) }
+    }
+
+    /// The body of one phone event's turn.
+    private func apply(_ event: AudioSessionEvent) async {
+        // A reset session is gone: the next play has to activate a fresh one, so the latch goes with
+        // it (AudioSessionEvents.swift's own words: "the page's next play starts a fresh session").
+        if case .mediaServicesReset = event {
+            sessionActivated = false
+        }
         guard let action = sessionPolicy.decide(event, state: controller.state) else { return }
         switch action {
-        case .pause: await handlePageMessage(["type": "player", "op": "pause"])
-        case .resume: await handlePageMessage(["type": "player", "op": "play"])
-        case .stop: await handlePageMessage(["type": "player", "op": "stop"])
+        case .pause: await apply(["type": "player", "op": "pause"] as [String: Any])
+        case .resume: await apply(["type": "player", "op": "play"] as [String: Any])
+        case .stop: await apply(["type": "player", "op": "stop"] as [String: Any])
         }
     }
 

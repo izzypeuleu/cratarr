@@ -33,7 +33,7 @@ final class AudioSessionEventTests: XCTestCase {
     }
 
     /// A model with its track already stored: the queue op schedules it without a network.
-    private func makeModel() -> (model: PlaybackModel, root: URL) {
+    private func makeModel(session: FakeSession = FakeSession()) -> (model: PlaybackModel, session: FakeSession, root: URL) {
         let root = makeTempDir()
         if let url = Store.fileURL(root: root, source: "src", id: "a") {
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
@@ -44,9 +44,9 @@ final class AudioSessionEventTests: XCTestCase {
         let base = URL(string: "http://127.0.0.1:9") ?? URL(fileURLWithPath: "/dev/null")
         let controller = AudioController(output: FakeOutput(), fetcher: TrackFetcher(), serverBase: base,
                                          storeRoot: root, reporter: reporter)
-        let model = PlaybackModel(controller: controller, reporter: reporter, session: FakeSession(),
+        let model = PlaybackModel(controller: controller, reporter: reporter, session: session,
                                   playedMs: { 1_000.0 }, durationMs: { 500.0 })
-        return (model, root)
+        return (model, session, root)
     }
 
     private func queueMessage() -> [String: Any] {
@@ -128,11 +128,40 @@ final class AudioSessionEventTests: XCTestCase {
         let rig = makeModel()
         defer { try? FileManager.default.removeItem(at: rig.root) }
         await rig.model.handlePageMessage(queueMessage())
+        XCTAssertEqual(rig.session.activations, 1, "the first play activates the session once")
+
         await rig.model.handleSessionEvent(.mediaServicesReset)
 
         let state = rig.model.controller.state
         XCTAssertTrue(state.queue.isEmpty, "the page's stop clears the queue, as its own stop does")
         XCTAssertEqual(state.index, -1, "and nothing plays")
+
+        // A reset session is gone: the next play has to activate a fresh one, which is what
+        // AudioSessionEvents.swift promises. Without the latch being cleared it never asks again.
+        await rig.model.handlePageMessage(queueMessage())
+        XCTAssertEqual(rig.session.activations, 2, "the play after a reset activates a fresh session")
+    }
+
+    /// The phone's events take their turn. `AudioSessionPolicy` decides from the state the turn
+    /// before it left, and remembers the answer: an interruption that begins and ends back to back
+    /// must pause and then resume, not both decisions read the same pre-pause state — which left the
+    /// audio paused forever (`interruptionEnded` deciding "we never paused it" and dropping the resume).
+    func testAnInterruptionBeginningAndEndingBackToBackResumesRatherThanStickingPaused() async {
+        let rig = makeModel()
+        defer { try? FileManager.default.removeItem(at: rig.root) }
+        await rig.model.handlePageMessage(queueMessage())
+        XCTAssertFalse(rig.model.controller.state.paused, "playing before the call")
+
+        // The synchronous door is the one the notification observer uses; both events are queued in
+        // this order, and the decisions are taken inside each turn.
+        rig.model.sessionEvent(.interruptionBegan)
+        rig.model.sessionEvent(.interruptionEnded(shouldResume: true))
+        // Drain: a message behind them waits for both, so when it returns the chain is empty. A seek
+        // is the neutral one — it moves the position and leaves the play state exactly as it is.
+        await rig.model.handlePageMessage(["type": "player", "op": "seek", "positionMs": 0.0])
+
+        XCTAssertFalse(rig.model.controller.state.paused,
+                       "the system's resume was applied, not dropped against a stale state")
     }
 }
 

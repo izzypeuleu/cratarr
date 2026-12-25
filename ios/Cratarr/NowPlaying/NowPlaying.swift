@@ -121,6 +121,18 @@ public final class DeviceNowPlaying: NowPlayingPublishing, @unchecked Sendable {
     }
 
     public func show(_ item: NowPlayingItem?) {
+        // The invariant `@unchecked Sendable` buys is this queue, and `show` is the only door into
+        // it — so it is enforced HERE rather than trusted from the caller: `publishNowPlaying()` runs
+        // inside a cooperative task, `tick()` on the run loop, and the artwork completion already
+        // hops. `NowPlayingItem` is `Sendable`, so carrying it across is safe.
+        guard !Thread.isMainThread else {
+            showing(item)
+            return
+        }
+        DispatchQueue.main.async { [weak self] in self?.showing(item) }
+    }
+
+    private func showing(_ item: NowPlayingItem?) {
         guard let item else {
             last = nil
             coverTask?.cancel()
