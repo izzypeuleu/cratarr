@@ -2,6 +2,7 @@
 Cratarr.xcodeproj
 Cratarr/Info.plist
 Probe/Info.plist
+CratarrTests/Info.plist
 
 # Per-lane build output, so parallel lanes do not serialise on one DerivedData.
 build/
