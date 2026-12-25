@@ -1,0 +1,967 @@
+{
+ "format": 1,
+ "what": "The page<->app contract (`window.CratarrApp`). One entry per message type, both directions.",
+ "extracted": {
+  "on": "2026-12-25",
+  "from": [
+   "android/app/src/main/java/",
+   "web/src/"
+  ],
+  "method": "script over the sources; fields are the keys the sender writes, not yet reviewed by hand"
+ },
+ "types": {
+  "account": {
+   "directions": [
+    "page→app"
+   ],
+   "senders": {
+    "page": true,
+    "android": false
+   },
+   "handlers": {
+    "page": false,
+    "android": true
+   },
+   "fields": [
+    "name"
+   ]
+  },
+  "account-downloads-remove": {
+   "directions": [
+    "page→app"
+   ],
+   "senders": {
+    "page": true,
+    "android": false
+   },
+   "handlers": {
+    "page": false,
+    "android": true
+   },
+   "fields": [
+    "account"
+   ]
+  },
+  "address": {
+   "directions": [
+    "page→app"
+   ],
+   "senders": {
+    "page": false,
+    "android": false
+   },
+   "handlers": {
+    "page": false,
+    "android": true
+   },
+   "fields": []
+  },
+  "allow": {
+   "directions": [
+    "page→app"
+   ],
+   "senders": {
+    "page": false,
+    "android": false
+   },
+   "handlers": {
+    "page": false,
+    "android": true
+   },
+   "fields": []
+  },
+  "app": {
+   "directions": [
+    "app→page"
+   ],
+   "senders": {
+    "page": false,
+    "android": true
+   },
+   "handlers": {
+    "page": true,
+    "android": false
+   },
+   "fields": [
+    "known",
+    "ordered",
+    "output",
+    "outputs",
+    "player",
+    "refused",
+    "stayReady",
+    "turnsRound",
+    "version"
+   ]
+  },
+  "back": {
+   "directions": [
+    "page→app",
+    "app→page"
+   ],
+   "senders": {
+    "page": true,
+    "android": true
+   },
+   "handlers": {
+    "page": true,
+    "android": true
+   },
+   "fields": [
+    "done",
+    "id"
+   ]
+  },
+  "battery": {
+   "directions": [
+    "page→app"
+   ],
+   "senders": {
+    "page": true,
+    "android": false
+   },
+   "handlers": {
+    "page": false,
+    "android": true
+   },
+   "fields": [
+    "op"
+   ]
+  },
+  "device": {
+   "directions": [
+    "page→app"
+   ],
+   "senders": {
+    "page": true,
+    "android": false
+   },
+   "handlers": {
+    "page": false,
+    "android": true
+   },
+   "fields": []
+  },
+  "device-folders": {
+   "directions": [
+    "app→page"
+   ],
+   "senders": {
+    "page": false,
+    "android": true
+   },
+   "handlers": {
+    "page": true,
+    "android": false
+   },
+   "fields": [
+    "denied",
+    "folders",
+    "mode",
+    "op",
+    "servers",
+    "type"
+   ]
+  },
+  "device-index": {
+   "directions": [
+    "app→page"
+   ],
+   "senders": {
+    "page": false,
+    "android": true
+   },
+   "handlers": {
+    "page": true,
+    "android": false
+   },
+   "fields": [
+    "asks",
+    "at",
+    "covers",
+    "metered",
+    "parts",
+    "paused",
+    "rev",
+    "stopped",
+    "whole"
+   ]
+  },
+  "device-library": {
+   "directions": [
+    "app→page"
+   ],
+   "senders": {
+    "page": false,
+    "android": true
+   },
+   "handlers": {
+    "page": true,
+    "android": false
+   },
+   "fields": [
+    "denied",
+    "tracks"
+   ]
+  },
+  "device-library-changed": {
+   "directions": [
+    "app→page"
+   ],
+   "senders": {
+    "page": false,
+    "android": true
+   },
+   "handlers": {
+    "page": true,
+    "android": false
+   },
+   "fields": []
+  },
+  "device-music": {
+   "directions": [
+    "page→app"
+   ],
+   "senders": {
+    "page": true,
+    "android": false
+   },
+   "handlers": {
+    "page": false,
+    "android": true
+   },
+   "fields": [
+    "op"
+   ]
+  },
+  "device-plays": {
+   "directions": [
+    "page→app",
+    "app→page"
+   ],
+   "senders": {
+    "page": true,
+    "android": true
+   },
+   "handlers": {
+    "page": true,
+    "android": true
+   },
+   "fields": [
+    "plays"
+   ]
+  },
+  "device-set": {
+   "directions": [
+    "page→app"
+   ],
+   "senders": {
+    "page": true,
+    "android": false
+   },
+   "handlers": {
+    "page": false,
+    "android": true
+   },
+   "fields": []
+  },
+  "download": {
+   "directions": [
+    "page→app"
+   ],
+   "senders": {
+    "page": true,
+    "android": false
+   },
+   "handlers": {
+    "page": false,
+    "android": true
+   },
+   "fields": [
+    "tracks"
+   ]
+  },
+  "download-remove": {
+   "directions": [
+    "page→app"
+   ],
+   "senders": {
+    "page": false,
+    "android": false
+   },
+   "handlers": {
+    "page": false,
+    "android": true
+   },
+   "fields": []
+  },
+  "downloads": {
+   "directions": [
+    "page→app",
+    "app→page"
+   ],
+   "senders": {
+    "page": true,
+    "android": true
+   },
+   "handlers": {
+    "page": true,
+    "android": true
+   },
+   "fields": [
+    "bytes",
+    "tracks",
+    "who"
+   ]
+  },
+  "export-save": {
+   "directions": [
+    "page→app",
+    "app→page"
+   ],
+   "senders": {
+    "page": true,
+    "android": true
+   },
+   "handlers": {
+    "page": false,
+    "android": true
+   },
+   "fields": [
+    "state",
+    "token"
+   ]
+  },
+  "folder": {
+   "directions": [
+    "page→app"
+   ],
+   "senders": {
+    "page": false,
+    "android": false
+   },
+   "handlers": {
+    "page": false,
+    "android": true
+   },
+   "fields": []
+  },
+  "folders": {
+   "directions": [
+    "page→app"
+   ],
+   "senders": {
+    "page": false,
+    "android": false
+   },
+   "handlers": {
+    "page": false,
+    "android": true
+   },
+   "fields": []
+  },
+  "forget": {
+   "directions": [
+    "page→app"
+   ],
+   "senders": {
+    "page": false,
+    "android": false
+   },
+   "handlers": {
+    "page": false,
+    "android": true
+   },
+   "fields": []
+  },
+  "hello": {
+   "directions": [
+    "page→app"
+   ],
+   "senders": {
+    "page": true,
+    "android": false
+   },
+   "handlers": {
+    "page": false,
+    "android": true
+   },
+   "fields": []
+  },
+  "index-again": {
+   "directions": [
+    "page→app"
+   ],
+   "senders": {
+    "page": false,
+    "android": false
+   },
+   "handlers": {
+    "page": false,
+    "android": true
+   },
+   "fields": []
+  },
+  "index-look": {
+   "directions": [
+    "page→app"
+   ],
+   "senders": {
+    "page": false,
+    "android": false
+   },
+   "handlers": {
+    "page": false,
+    "android": true
+   },
+   "fields": []
+  },
+  "keep": {
+   "directions": [
+    "page→app"
+   ],
+   "senders": {
+    "page": false,
+    "android": false
+   },
+   "handlers": {
+    "page": false,
+    "android": true
+   },
+   "fields": []
+  },
+  "kept": {
+   "directions": [
+    "page→app",
+    "app→page"
+   ],
+   "senders": {
+    "page": true,
+    "android": true
+   },
+   "handlers": {
+    "page": true,
+    "android": true
+   },
+   "fields": [
+    "accounts",
+    "budget",
+    "current",
+    "items",
+    "running",
+    "unreadable",
+    "used",
+    "waiting"
+   ]
+  },
+  "kept-set": {
+   "directions": [
+    "page→app"
+   ],
+   "senders": {
+    "page": true,
+    "android": false
+   },
+   "handlers": {
+    "page": false,
+    "android": true
+   },
+   "fields": []
+  },
+  "kept-start-again": {
+   "directions": [
+    "page→app"
+   ],
+   "senders": {
+    "page": true,
+    "android": false
+   },
+   "handlers": {
+    "page": false,
+    "android": true
+   },
+   "fields": []
+  },
+  "kept-sync": {
+   "directions": [
+    "page→app"
+   ],
+   "senders": {
+    "page": true,
+    "android": false
+   },
+   "handlers": {
+    "page": false,
+    "android": true
+   },
+   "fields": []
+  },
+  "keyboard": {
+   "directions": [
+    "app→page"
+   ],
+   "senders": {
+    "page": false,
+    "android": true
+   },
+   "handlers": {
+    "page": true,
+    "android": false
+   },
+   "fields": [
+    "height",
+    "id",
+    "type"
+   ]
+  },
+  "lastfm": {
+   "directions": [
+    "page→app"
+   ],
+   "senders": {
+    "page": false,
+    "android": false
+   },
+   "handlers": {
+    "page": false,
+    "android": true
+   },
+   "fields": []
+  },
+  "library": {
+   "directions": [
+    "page→app"
+   ],
+   "senders": {
+    "page": false,
+    "android": false
+   },
+   "handlers": {
+    "page": false,
+    "android": true
+   },
+   "fields": []
+  },
+  "list": {
+   "directions": [
+    "page→app"
+   ],
+   "senders": {
+    "page": false,
+    "android": false
+   },
+   "handlers": {
+    "page": false,
+    "android": true
+   },
+   "fields": []
+  },
+  "live": {
+   "directions": [
+    "page→app",
+    "app→page"
+   ],
+   "senders": {
+    "page": true,
+    "android": true
+   },
+   "handlers": {
+    "page": true,
+    "android": true
+   },
+   "fields": [
+    "at",
+    "channels",
+    "meanSquare",
+    "on",
+    "tickMs",
+    "ticks",
+    "wave"
+   ]
+  },
+  "location": {
+   "directions": [
+    "page→app",
+    "app→page"
+   ],
+   "senders": {
+    "page": true,
+    "android": true
+   },
+   "handlers": {
+    "page": true,
+    "android": true
+   },
+   "fields": [
+    "lat",
+    "lon",
+    "op"
+   ]
+  },
+  "mode": {
+   "directions": [
+    "page→app"
+   ],
+   "senders": {
+    "page": false,
+    "android": false
+   },
+   "handlers": {
+    "page": false,
+    "android": true
+   },
+   "fields": []
+  },
+  "network": {
+   "directions": [
+    "page→app",
+    "app→page"
+   ],
+   "senders": {
+    "page": false,
+    "android": true
+   },
+   "handlers": {
+    "page": true,
+    "android": true
+   },
+   "fields": [
+    "kind",
+    "online",
+    "validated"
+   ]
+  },
+  "network-test": {
+   "directions": [
+    "page→app",
+    "app→page"
+   ],
+   "senders": {
+    "page": true,
+    "android": true
+   },
+   "handlers": {
+    "page": true,
+    "android": true
+   },
+   "fields": [
+    "local",
+    "public",
+    "signedOut"
+   ]
+  },
+  "nobody": {
+   "directions": [
+    "page→app"
+   ],
+   "senders": {
+    "page": true,
+    "android": false
+   },
+   "handlers": {
+    "page": false,
+    "android": true
+   },
+   "fields": []
+  },
+  "open": {
+   "directions": [
+    "page→app"
+   ],
+   "senders": {
+    "page": false,
+    "android": false
+   },
+   "handlers": {
+    "page": false,
+    "android": true
+   },
+   "fields": []
+  },
+  "page-prefs": {
+   "directions": [
+    "page→app"
+   ],
+   "senders": {
+    "page": true,
+    "android": false
+   },
+   "handlers": {
+    "page": false,
+    "android": true
+   },
+   "fields": [
+    "mine",
+    "prefs",
+    "who"
+   ]
+  },
+  "player": {
+   "directions": [
+    "page→app",
+    "app→page"
+   ],
+   "senders": {
+    "page": true,
+    "android": true
+   },
+   "handlers": {
+    "page": true,
+    "android": true
+   },
+   "fields": [
+    "accelX",
+    "deckAtMs",
+    "direction",
+    "durationMs",
+    "index",
+    "landing",
+    "mode",
+    "notStarted",
+    "op",
+    "output",
+    "outputs",
+    "paused",
+    "player",
+    "positionMs",
+    "refused",
+    "rewinding",
+    "speedX",
+    "turnsRound",
+    "type",
+    "version"
+   ]
+  },
+  "ramp": {
+   "directions": [
+    "app→page"
+   ],
+   "senders": {
+    "page": false,
+    "android": true
+   },
+   "handlers": {
+    "page": true,
+    "android": false
+   },
+   "fields": [
+    "at_ms",
+    "dir",
+    "effect",
+    "from",
+    "full",
+    "ms",
+    "type"
+   ]
+  },
+  "scrobblers": {
+   "directions": [
+    "page→app",
+    "app→page"
+   ],
+   "senders": {
+    "page": true,
+    "android": true
+   },
+   "handlers": {
+    "page": true,
+    "android": true
+   },
+   "fields": [
+    "here",
+    "key",
+    "lastfm",
+    "lastfm_pending",
+    "listenbrainz",
+    "name",
+    "op",
+    "queued",
+    "secret",
+    "service",
+    "token"
+   ]
+  },
+  "server-fetch": {
+   "directions": [
+    "page→app"
+   ],
+   "senders": {
+    "page": true,
+    "android": false
+   },
+   "handlers": {
+    "page": false,
+    "android": true
+   },
+   "fields": []
+  },
+  "server-fetched": {
+   "directions": [
+    "app→page"
+   ],
+   "senders": {
+    "page": false,
+    "android": true
+   },
+   "handlers": {
+    "page": true,
+    "android": false
+   },
+   "fields": [
+    "error",
+    "id"
+   ]
+  },
+  "servers": {
+   "directions": [
+    "page→app",
+    "app→page"
+   ],
+   "senders": {
+    "page": true,
+    "android": true
+   },
+   "handlers": {
+    "page": true,
+    "android": true
+   },
+   "fields": [
+    "mode",
+    "op",
+    "player",
+    "refused",
+    "server",
+    "servers",
+    "turnsRound",
+    "type",
+    "version"
+   ]
+  },
+  "settings": {
+   "directions": [
+    "page→app"
+   ],
+   "senders": {
+    "page": false,
+    "android": false
+   },
+   "handlers": {
+    "page": false,
+    "android": true
+   },
+   "fields": []
+  },
+  "share": {
+   "directions": [
+    "page→app"
+   ],
+   "senders": {
+    "page": true,
+    "android": false
+   },
+   "handlers": {
+    "page": false,
+    "android": true
+   },
+   "fields": [
+    "text"
+   ]
+  },
+  "sign-out": {
+   "directions": [
+    "page→app"
+   ],
+   "senders": {
+    "page": true,
+    "android": false
+   },
+   "handlers": {
+    "page": false,
+    "android": true
+   },
+   "fields": [
+    "remove"
+   ]
+  },
+  "signed-out": {
+   "directions": [
+    "app→page"
+   ],
+   "senders": {
+    "page": false,
+    "android": true
+   },
+   "handlers": {
+    "page": true,
+    "android": false
+   },
+   "fields": []
+  },
+  "snippet": {
+   "directions": [
+    "page→app",
+    "app→page"
+   ],
+   "senders": {
+    "page": true,
+    "android": true
+   },
+   "handlers": {
+    "page": true,
+    "android": true
+   },
+   "fields": [
+    "at_ms",
+    "play",
+    "stop"
+   ]
+  },
+  "tape": {
+   "directions": [
+    "app→page"
+   ],
+   "senders": {
+    "page": false,
+    "android": false
+   },
+   "handlers": {
+    "page": true,
+    "android": false
+   },
+   "fields": []
+  },
+  "target": {
+   "directions": [
+    "page→app",
+    "app→page"
+   ],
+   "senders": {
+    "page": true,
+    "android": true
+   },
+   "handlers": {
+    "page": true,
+    "android": true
+   },
+   "fields": [
+    "target",
+    "to",
+    "why"
+   ]
+  },
+  "way": {
+   "directions": [
+    "page→app"
+   ],
+   "senders": {
+    "page": false,
+    "android": false
+   },
+   "handlers": {
+    "page": false,
+    "android": true
+   },
+   "fields": []
+  }
+ }
+}
