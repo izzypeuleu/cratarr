@@ -206,6 +206,38 @@ final class PrefsTests: XCTestCase {
         }
     }
 
+    /// Clearing and restoring the same address must not resurrect a proof: the trust was dropped
+    /// when the address went away, and writing the identical string back is not a new proof.
+    func testClearingThenRestoringTheSameAddressDoesNotResurrectTheTrust() {
+        guard storeBoth() else { return }
+        Prefs.preferLocal = true
+        Prefs.markLocalTrusted()
+        guard Prefs.localVerified else {
+            fail("the pair was not trusted to begin with")
+            return
+        }
+        guard (try? Prefs.setLocalAddress(nil)) != nil else {
+            fail("clearing the local address failed")
+            return
+        }
+        guard Prefs.localVerified == false else {
+            fail("the trust survived clearing the address")
+            return
+        }
+        guard (try? Prefs.setLocalAddress("http://cratarr.home:8082")) != nil else {
+            fail("restoring the same address failed")
+            return
+        }
+        guard Prefs.localVerified == false else {
+            fail("restoring the same address resurrected a trust that was never re-proven")
+            return
+        }
+        guard Prefs.preferredAddress() == "https://cratarr.example" else {
+            fail("an unproven local address was used after a round trip through nil: \(String(describing: Prefs.preferredAddress()))")
+            return
+        }
+    }
+
     // MARK: - e) preferLocal false: public wins regardless
 
     func testChooserReturnsPublicWhenPreferLocalIsFalse() {
@@ -258,6 +290,18 @@ final class PrefsTests: XCTestCase {
         Prefs.playerName = ""
         guard Prefs.playerName == nil else {
             fail("an empty name was stored as a name: \(String(describing: Prefs.playerName))")
+            return
+        }
+        // The setter and the getter must trim the same characters, or a name can be stored and then
+        // read back as nothing.
+        Prefs.playerName = "Kitchen\n"
+        guard Prefs.playerName == "Kitchen" else {
+            fail("a trailing newline left a name unreadable: \(String(describing: Prefs.playerName))")
+            return
+        }
+        Prefs.playerName = "  \n "
+        guard Prefs.playerName == nil else {
+            fail("whitespace-only was stored as a name: \(String(describing: Prefs.playerName))")
             return
         }
     }

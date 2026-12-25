@@ -67,6 +67,11 @@ enum Prefs {
     }
 
     private static func store(_ raw: String?, at key: String) throws {
+        // Every write invalidates the trust, before the early return: it was recorded for one exact
+        // pair, and this is a different one — or, when clearing, none at all. Doing it here rather
+        // than after validation is what stops the resurrection: clear the local address, write the
+        // same one back, and a stale pair must not match again and silently restore the proof.
+        trustedPair = nil
         guard let raw else {
             defaults.removeObject(forKey: key)
             return
@@ -75,11 +80,6 @@ enum Prefs {
             throw InvalidAddressError(raw: raw)
         }
         defaults.set(address, forKey: key)
-        // The stored pair just changed, so any trust recorded for the old pair is now stale; the
-        // comparison in `localVerified` already stops matching, and this makes it explicit.
-        if key != playerNameKey, trustedPair != nil, trustedPair != currentPair {
-            trustedPair = nil
-        }
     }
 
     // MARK: - The rest of the preferences
@@ -89,15 +89,19 @@ enum Prefs {
         set { defaults.set(newValue, forKey: preferLocalKey) }
     }
 
-    /// nil and the empty string both clear it: a player with no name is not a player called "".
+    /// nil, the empty string and whitespace all clear it: a player with no name is not a player
+    /// called "". The getter trims the same characters the setter does, so a name that survived a
+    /// write is a name that reads back.
     static var playerName: String? {
         get {
-            guard let name = defaults.string(forKey: playerNameKey), !name.isEmpty else { return nil }
+            guard let name = defaults.string(forKey: playerNameKey)?
+                .trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
             return name
         }
         set {
-            if let newValue, !newValue.trimmingCharacters(in: .whitespaces).isEmpty {
-                defaults.set(newValue, forKey: playerNameKey)
+            let name = newValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let name, !name.isEmpty {
+                defaults.set(name, forKey: playerNameKey)
             } else {
                 defaults.removeObject(forKey: playerNameKey)
             }
