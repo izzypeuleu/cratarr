@@ -1,0 +1,11 @@
+{
+  "kind": {
+    "type": "target",
+    "direction": "app→page"
+  },
+  "message": {
+    "type": "target",
+    "target": "self",
+    "why": "a play from Cratarr's page"
+  }
+}

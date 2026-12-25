@@ -1,0 +1,13 @@
+{
+  "kind": {
+    "type": "device-folders",
+    "direction": "app→page"
+  },
+  "message": {
+    "type": "device-folders",
+    "folders": [
+      "/storage/emulated/0/Music",
+      "/storage/1234-5678/FLAC"
+    ]
+  }
+}

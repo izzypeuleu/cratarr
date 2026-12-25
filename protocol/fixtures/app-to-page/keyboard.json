@@ -1,0 +1,10 @@
+{
+  "kind": {
+    "type": "keyboard",
+    "direction": "app→page"
+  },
+  "message": {
+    "type": "keyboard",
+    "height": 296
+  }
+}

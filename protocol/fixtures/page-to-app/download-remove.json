@@ -1,0 +1,13 @@
+{
+  "kind": {
+    "type": "download-remove",
+    "direction": "page→app"
+  },
+  "message": {
+    "type": "download-remove",
+    "ids": [
+      "42",
+      "43"
+    ]
+  }
+}

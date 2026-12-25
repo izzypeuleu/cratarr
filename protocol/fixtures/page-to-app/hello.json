@@ -1,0 +1,9 @@
+{
+  "kind": {
+    "type": "hello",
+    "direction": "page→app"
+  },
+  "message": {
+    "type": "hello"
+  }
+}

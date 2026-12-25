@@ -1,0 +1,9 @@
+{
+  "kind": {
+    "type": "downloads",
+    "direction": "page→app"
+  },
+  "message": {
+    "type": "downloads"
+  }
+}

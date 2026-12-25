@@ -1,0 +1,10 @@
+{
+  "kind": {
+    "type": "sign-out",
+    "direction": "page→app"
+  },
+  "message": {
+    "type": "sign-out",
+    "remove": true
+  }
+}

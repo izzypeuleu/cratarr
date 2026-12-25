@@ -1,0 +1,9 @@
+{
+  "kind": {
+    "type": "device-library-changed",
+    "direction": "app→page"
+  },
+  "message": {
+    "type": "device-library-changed"
+  }
+}

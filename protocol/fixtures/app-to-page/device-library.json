@@ -1,0 +1,24 @@
+{
+  "kind": {
+    "type": "device-library",
+    "direction": "app→page"
+  },
+  "message": {
+    "type": "device-library",
+    "tracks": [
+      {
+        "source": "device",
+        "id": "5501",
+        "name": "Window Seat",
+        "artist": "Odd Nosdam",
+        "album": "Burner",
+        "album_id": "501",
+        "track": 3,
+        "disc": null,
+        "year": 2024,
+        "duration_secs": 214.5,
+        "added": 1700000000
+      }
+    ]
+  }
+}

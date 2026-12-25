@@ -1,0 +1,21 @@
+{
+  "kind": {
+    "type": "device-plays",
+    "direction": "app→page"
+  },
+  "message": {
+    "type": "device-plays",
+    "plays": [
+      {
+        "id": "tr-17",
+        "at": 1777245000000,
+        "count": 3
+      },
+      {
+        "id": "tr-4",
+        "at": 1777160000000,
+        "count": 1
+      }
+    ]
+  }
+}

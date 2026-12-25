@@ -1,0 +1,10 @@
+{
+  "kind": {
+    "type": "snippet",
+    "direction": "app→page"
+  },
+  "message": {
+    "type": "snippet",
+    "at_ms": 8320
+  }
+}

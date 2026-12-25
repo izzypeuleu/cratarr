@@ -1,0 +1,15 @@
+{
+  "kind": {
+    "type": "server-fetched",
+    "direction": "app→page"
+  },
+  "message": {
+    "type": "server-fetched",
+    "id": "fetch-12",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{\"ok\":true}"
+  }
+}

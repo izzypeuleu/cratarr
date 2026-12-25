@@ -1,0 +1,39 @@
+{
+  "kind": {
+    "type": "kept",
+    "direction": "app→page"
+  },
+  "message": {
+    "type": "kept",
+    "items": [
+      {
+        "key": "spotify/track:9x",
+        "kind": "playlist",
+        "source": "spotify",
+        "id": "track:9x",
+        "name": "Road trip 2026",
+        "since": 1766640000000,
+        "total": 24,
+        "done": 24,
+        "failed": 0,
+        "over_budget": 0,
+        "bytes": 89128960,
+        "state": "done",
+        "error": null
+      }
+    ],
+    "accounts": [
+      {
+        "account": "demo",
+        "bytes": 89128960,
+        "here": true
+      }
+    ],
+    "used": 89128960,
+    "budget": 10737418240,
+    "waiting": null,
+    "running": false,
+    "current": null,
+    "unreadable": false
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "kind": {
+    "type": "kept-set",
+    "direction": "page→app"
+  },
+  "message": {
+    "type": "kept-set",
+    "kind": "album",
+    "source": "library",
+    "id": "1234",
+    "name": "Burner",
+    "on": true
+  }
+}

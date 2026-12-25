@@ -1,0 +1,10 @@
+{
+  "kind": {
+    "type": "location",
+    "direction": "page→app"
+  },
+  "message": {
+    "type": "location",
+    "op": "ask"
+  }
+}

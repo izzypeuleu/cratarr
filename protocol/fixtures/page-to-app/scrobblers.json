@@ -1,0 +1,12 @@
+{
+  "kind": {
+    "type": "scrobblers",
+    "direction": "page→app"
+  },
+  "message": {
+    "type": "scrobblers",
+    "op": "way",
+    "way": "device",
+    "tracking": true
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "kind": {
+    "type": "device-set",
+    "direction": "page→app"
+  },
+  "message": {
+    "type": "device-set",
+    "player": "Pixel 8",
+    "public": "cratarr.example.com",
+    "server": "cratarr.example.com",
+    "local": "http://cratarr.home:8096",
+    "preferLocal": true,
+    "stayReady": true,
+    "downloadQuality": "original",
+    "mobileData": "notDownloads",
+    "syncBudgetGb": 40,
+    "syncOnlyCharging": false,
+    "levelling": true,
+    "levelUnknown": "typical",
+    "startStop": {
+      "mode": "vinyl",
+      "ms": 800,
+      "stopMs": 800,
+      "skips": true,
+      "rewind": true,
+      "tape": {
+        "attackMs": 120,
+        "brakeMs": 300,
+        "gainDb": -6
+      },
+      "motions": {
+        "toStart": 0,
+        "seekBack": 0,
+        "toEnd": 0,
+        "seekFwd": 0,
+        "holdBack": 0,
+        "holdFwd": 0
+      },
+      "edges": "stop"
+    },
+    "output": "4",
+    "ordered": true,
+    "order": [
+      "4",
+      "2"
+    ],
+    "forget": "7"
+  }
+}

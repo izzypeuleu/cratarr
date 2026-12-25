@@ -1,0 +1,10 @@
+{
+  "kind": {
+    "type": "account",
+    "direction": "page→app"
+  },
+  "message": {
+    "type": "account",
+    "name": "demo"
+  }
+}

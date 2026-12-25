@@ -1,0 +1,11 @@
+{
+  "kind": {
+    "type": "location",
+    "direction": "app→page"
+  },
+  "message": {
+    "type": "location",
+    "lat": 52.37,
+    "lon": 4.9
+  }
+}
