@@ -16,6 +16,7 @@
 import XCTest
 import Network
 import UIKit
+import WebKit
 
 @testable import Cratarr
 
@@ -344,6 +345,19 @@ final class CookieTests: XCTestCase {
         try? await Task.sleep(nanoseconds: 300_000_000)
         XCTAssertNil(server.cookie(for: "/api/cover/cratarr/tr-1") ?? nil,
                      "the track skipped during the lookup asked for nothing")
+    }
+
+    /// The crash this PR fixes, as a test. `WKHTTPCookieStore.getAllCookies` is main-actor isolated on the iOS 27 SDK;
+    /// asking it from the cooperative pool kills the app with `BUG IN CLIENT OF LIBDISPATCH: Block was expected to
+    /// execute on queue [com.apple.main-thread]` — which is what a play did, 0.6 s after the bytes arrived, once
+    /// P2.3 let them arrive at all. The provider has to hop to the main actor whatever store it was handed.
+    func testReadingAStoresCookiesOffTheMainThreadDoesNotCrash() async {
+        let store = await MainActor.run { WKWebsiteDataStore.nonPersistent().httpCookieStore }
+        let cookies = WebViewCookies(store: store)
+        let url = URL(string: "http://example.test/api/file/x")!
+        // Detached on purpose: the cooperative pool is where the controller's turns run, and where the app died.
+        let header = await Task.detached { await cookies.cookieHeader(for: url) }.value
+        XCTAssertNil(header, "an empty store answers no header")
     }
 
     // MARK: - the rule: which cookies a request may carry
