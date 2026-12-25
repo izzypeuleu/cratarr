@@ -26,4 +26,11 @@ main | master)
 	;;
 esac
 
+# The repository is public. GitHub's push protection catches credentials it recognises; this catches what identifies
+# this machine or this person (LAN addresses, home paths). It reads only the lines being added.
+guard="$(git rev-parse --show-toplevel)/scripts/deny-private-material.sh"
+if [ -f "$guard" ]; then
+	sh "$guard" staged || exit 1
+fi
+
 exit 0
