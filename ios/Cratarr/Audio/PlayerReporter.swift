@@ -190,6 +190,12 @@ public final class PlayerReporter {
             "radioBy": state.radioBy,
             "radioCount": state.radioCount,
             "skipFavourites": state.skipFavourites,
+            // S4 — the deck's fields, as Android's report carries them (PagePlayer.kt :193-201):
+            // the knob's way, the player's mode, and whether a wind stands. All names the spec
+            // lists for the player kind (testTheDeckOpsAreReportedUnderTheSpecNames).
+            "direction": state.direction,
+            "mode": state.mode,
+            "rewinding": state.wind != nil,
             "autoplay": state.autoplay.map { setting -> [String: Any] in
                 [
                     "mode": setting.mode,

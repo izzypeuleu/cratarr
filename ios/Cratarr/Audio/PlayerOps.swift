@@ -264,8 +264,8 @@ public enum PlayerOps {
     static let previousRestartMs: Double = 3000
 
     /// Applies one page message (`{type: "player", op, …}`, camelCase, as decoded JSON) to `state`, returning what
-    /// it did. Mirrors PagePlayer's `when (m.optString("op"))`: the twelve playback ops; anything else (mode,
-    /// preview, sleep, radio…) is not this machine's and comes back `ignored`.
+    /// it did. Mirrors PagePlayer's `when (m.optString("op"))`: the twelve playback ops and, above them, the six
+    /// S3 ops and the five S4 deck ops; anything else comes back `ignored`.
     public static func apply(_ message: [String: Any], to state: inout PlayerState) -> PlayerEffect {
         guard message["type"] as? String == "player" else {
             return .ignored(reason: "not a player message")
@@ -292,11 +292,12 @@ public enum PlayerOps {
         case "sleep": return sleepOp(message, &state)
         case "skip_favourites": return skipFavouritesOp(message, &state)
         case "upcoming": return upcoming(message, &state)
-        // S4 — the deck ops. RED (commit 1): the state fields, the effect cases and this seam
-        // exist so the tests compile, but no op answers yet — each lands with its behaviour in the
-        // green commit.
-        case "direction", "mode", "wind", "preview", "preview-end":
-            return .ignored(reason: "S4: the deck op \(op) does not answer yet")
+        // S4 — the deck ops.
+        case "direction": return directionOp(message, &state)
+        case "mode": return modeOp(message, &state)
+        case "wind": return windOp(message, &state)
+        case "preview": return previewOp(message, &state)
+        case "preview-end": return previewEndOp(&state)
         default: return .ignored(reason: "op \(op) is not one of the player ops")
         }
     }
@@ -315,6 +316,9 @@ public enum PlayerOps {
         s.positionMs = max(0, number(m["positionMs"])?.doubleValue ?? 0)
         // `play` defaults to true (commands.ts: `paused = !play` with play ?? true).
         s.paused = !((m["play"] as? NSNumber)?.boolValue ?? true)
+        // A fresh queue starts forwards (StartStop.forwards, PlayerCommands' queue: the knob back
+        // at R, any backwards play dropped) — the one moment the setting changes but by a queue.
+        s.direction = "R"
         return .queued(count: tracks.count, index: index)
     }
 
@@ -591,12 +595,96 @@ public enum PlayerOps {
 
     // MARK: - the deck ops (S4)
 
-    /// S4 (PB-22) — the stretch's playhead walked on by `byMs` of the clock (the app layer's tick
-    /// calls it): past the end the length named, the stretch stops — the sprint gate's "plays and
-    /// stops at its end". RED (commit 1): the seam exists, no walking yet.
+    /// `direction` — the tape's direction knob (StartStop.setDirection, StartStop.kt :415): R stores
+    /// R; L is refused where nothing can be wound — `canWind` is the audio layer's `windUrl != null`
+    /// answer, and this app's is false until a wind stream exists — the knob staying as it was, the
+    /// page told so by the report (`.directionRefused` reports, as StartStop's `changed()` does).
+    private static func directionOp(_ m: [String: Any], _ s: inout PlayerState) -> PlayerEffect {
+        guard let dir = m["dir"] as? String else { return .ignored(reason: "direction with no dir") }
+        if dir == "L" {
+            guard s.canWind else { return .directionRefused }
+            s.direction = "L"
+            return .directionSet(to: "L")
+        }
+        guard dir == "R" else { return .ignored(reason: "direction \(dir) is not a knob turn") }
+        s.direction = "R"
+        return .directionSet(to: "R")
+    }
+
+    /// `mode` — the player's mode (PagePlayer's switchMode): `cratarr` and `server:<id>` are taken
+    /// up; `device` is refused (decision 0052: this app's local-mode surface is parked, deviceMusic
+    /// is never granted here) with the mode that stands kept — the same shape Android refuses with,
+    /// the report answering what stands. Anything else is not a mode.
+    private static func modeOp(_ m: [String: Any], _ s: inout PlayerState) -> PlayerEffect {
+        guard let mode = m["mode"] as? String else { return .ignored(reason: "mode with no mode") }
+        if mode == "device" { return .modeRefused(to: "device") }
+        guard mode == "cratarr" || mode.hasPrefix("server:") else {
+            return .ignored(reason: "mode \(mode) is not one of the player's modes")
+        }
+        s.mode = mode
+        return .modeSet(to: mode)
+    }
+
+    /// `wind` — the hold (StartStop.windStart's phases, StartStop.kt :1227-1376): the way and the
+    /// ramp plan (`ms`, `full`) carried as the page sent them; `phase: "stop"` is the let-go
+    /// (windStop) and ends whatever wind stands. The sounding ramp itself is a later brief — the
+    /// ramp message (DCK-5) is deliberately NOT sent yet; the state and the report's `rewinding`
+    /// are what answers now.
+    private static func windOp(_ m: [String: Any], _ s: inout PlayerState) -> PlayerEffect {
+        if (m["phase"] as? String) == "stop" {
+            s.wind = nil
+            return .windStopped
+        }
+        guard let dirRaw = m["dir"] as? String else { return .ignored(reason: "wind with neither dir nor phase stop") }
+        let dir = dirRaw == "forward" ? "forward" : "back"
+        let wind = WindState(dir: dir, ms: finite(number(m["ms"])?.doubleValue), full: finite(number(m["full"])?.doubleValue))
+        s.wind = wind
+        return .windStarted(dir: wind.dir, ms: wind.ms, full: wind.full)
+    }
+
+    /// `preview` — a held track from `positionMs` (PagePlayer's preview(track, positionMs)): the
+    /// stretch stored with the end the track's length names (nil where it knew none — such a
+    /// stretch ends at `preview-end`, never by the clock), the standing play held meanwhile (the
+    /// report says paused, as Android's `controller.pause()` makes its report say). No track named:
+    /// nothing (PagePlayer's preview returns on a null track).
+    private static func previewOp(_ m: [String: Any], _ s: inout PlayerState) -> PlayerEffect {
+        guard let item = m["track"] as? [String: Any],
+              let track = tracks(["tracks": [item]]).first else {
+            return .ignored(reason: "preview with no track")
+        }
+        let atMs = max(0, number(m["positionMs"])?.doubleValue ?? 0)
+        s.preview = PreviewStretch(track: track, atMs: atMs, endsMs: finite(track.durationMs))
+        s.paused = true
+        return .previewStarted(track: track, atMs: atMs)
+    }
+
+    /// `preview-end` — the finger lifted (PagePlayer's previewEnd): the stretch goes; the held
+    /// play's let-go is the audio layer's, on the same effect.
+    private static func previewEndOp(_ s: inout PlayerState) -> PlayerEffect {
+        s.preview = nil
+        return .previewEnded
+    }
+
+    /// A finite double or nothing: a non-finite ramp length or stretch end is a number the state
+    /// cannot carry (and JSONSerialization would abort on), so it is "not known" — the same rule
+    /// the reporter applies to positions and durations.
+    private static func finite(_ value: Double?) -> Double? {
+        value.flatMap { $0.isFinite ? $0 : nil }
+    }
+
+    /// The stretch's playhead walked on by `byMs` of the clock (the app layer's tick calls it):
+    /// past the end the stretch's length named, the stretch stops — the sprint gate's "a clip
+    /// plays and stops at its end". A stretch with no known length walks without end until
+    /// `preview-end`; with no stretch standing, nothing.
     public static func previewAdvance(_ s: inout PlayerState, byMs: Double) -> PlayerEffect {
-        guard s.preview != nil else { return .ignored(reason: "no preview stretch stands") }
-        return .ignored(reason: "S4: previewAdvance does not walk yet")
+        guard var stretch = s.preview else { return .ignored(reason: "no preview stretch stands") }
+        stretch.atMs += byMs
+        if let end = stretch.endsMs, stretch.atMs >= end {
+            s.preview = nil
+            return .previewEnded
+        }
+        s.preview = stretch
+        return .previewAdvanced(toMs: stretch.atMs)
     }
 
     // MARK: - what the rules crate decides (S3)

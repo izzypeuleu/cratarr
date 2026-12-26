@@ -244,8 +244,8 @@ final class PlayerOpsTests: XCTestCase {
         guard left == .directionSet(to: "L"), s3.direction == "L" else {
             fail("direction L: \(left), \(s3.direction)"); return
         }
-        // Anything else is not a knob turn.
-        let (junk, s4) = apply("direction", ["dir": "sideways"], to: windable)
+        // Anything else is not a knob turn: the L that stands keeps standing.
+        let (junk, s4) = apply("direction", ["dir": "sideways"], to: s3)
         guard case .ignored = junk, s4.direction == "L" else {
             fail("direction junk: \(junk), \(s4.direction)"); return
         }

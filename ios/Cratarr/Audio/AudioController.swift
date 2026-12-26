@@ -440,6 +440,9 @@ public final class AudioController {
         // playing item (the audio must move with it) from the removal of a non-playing item (the
         // very file keeps playing — only the report follows).
         let oldIndex = state.index
+        // Whether the play stood paused BEFORE the op: a preview's hold must pause only what was
+        // playing (Android's `resumeAfter`), so the let-go knows what to resume.
+        let wasPausedBefore = state.paused
         let effect = PlayerOps.apply(message, to: &state)
         // Whether this op replaced the audio. If it did not, the schedule still starts where it did,
         // while the state's index may have moved (an insertion or a removal BEFORE the playing item):
@@ -528,10 +531,36 @@ public final class AudioController {
         case .repeatSet, .radioSet, .autoplaySet, .skipFavouritesSet, .upcomingReplaced, .sleepSet:
             report()
 
-        // S4 — the deck ops' effects. RED (commit 1): listed inert so the switch is exhaustive;
-        // the answers land with the ops in the green commit.
-        case .directionSet, .directionRefused, .modeSet, .modeRefused,
-             .windStarted, .windStopped, .previewStarted, .previewAdvanced, .previewEnded:
+        // S4 — the deck ops. None of direction, mode or wind changes the item that plays, so each
+        // is carried to the page by the report alone; a refusal answers too (StartStop.kt :415
+        // answers a refused knob turn with `changed()`): the page asked, so the report naming the
+        // knob/mode that stands is the answer, not a restatement.
+        case .directionSet: report()
+        case .directionRefused: report()
+        case .modeSet, .modeRefused: report()
+        // The wind's sounding ramp (DCK-5's `ramp` kind) is a later brief; until it exists the
+        // state and the report's `rewinding` are the whole answer.
+        case .windStarted, .windStopped: report()
+
+        // The preview: the standing play is held while the clip plays (the op paused the state;
+        // the audio holds its frame, never a stop), and the let-go resumes only what was playing
+        // before the hold — Android's previewEnd with its `resumeAfter`. The clip's own sounding
+        // is the audio seam's later work.
+        case .previewStarted:
+            if !wasPausedBefore {
+                output.pause()
+                heldForPreview = true
+            }
+            report()
+        case .previewEnded:
+            if heldForPreview {
+                heldForPreview = false
+                if output.resume() { state.paused = false }
+            }
+            report()
+        // The stretch's playhead: the page's playhead reporting (DCK-2) reads the state; no
+        // report rides each advance.
+        case .previewAdvanced:
             break
         }
         // The audio kept playing while the state's index moved: the schedule's base travels with it,
@@ -542,6 +571,10 @@ public final class AudioController {
     }
 
     // MARK: - the machinery
+
+    /// S4 — whether the standing play was held BY a preview's hold (so `preview-end` resumes only
+    /// what the hold paused — Android's `resumeAfter`), not what stood paused before it.
+    private var heldForPreview = false
 
     /// S0 — the tail items this launch could not fetch, by identity (`source/id`) and the reason:
     /// what ends the prefetch loop when a track is dead. Keyed by identity and not by index, so a
