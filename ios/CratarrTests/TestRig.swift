@@ -131,8 +131,12 @@ enum TestRig {
         }
 
         func waitLoaded() -> Bool {
+            // `document.readyState` is already "complete" on the initial about:blank, so the
+            // wait must also require the loopback page itself before the first send: a send
+            // issued on about:blank runs where the shim never installed and is lost.
             for _ in 0..<60 {
-                if read("document.readyState") == "complete" { return true }
+                if let href = read("location.href"), href.hasPrefix("http://127.0.0.1:"),
+                   read("document.readyState") == "complete" { return true }
                 RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
             }
             return false

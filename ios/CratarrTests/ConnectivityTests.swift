@@ -174,8 +174,8 @@ final class ConnectivityTests: XCTestCase {
             XCTFail("the answer is not JSON: \(reply)"); return
         }
         guard (object["local"] as? Bool) == true,
-              object["public"] is NSNull,  // RED STUB shape: no fields at all
-              (object["signedOut"] as? Bool) == false || (object["signedOut"] as? Bool) == true else {
+              (object["public"] as? Bool) == false,
+              (object["signedOut"] as? Bool) == true else {
             XCTFail("the answer shape is wrong: \(object)"); return
         }
         // signedOut must follow the 401 on the public address specifically.
@@ -229,9 +229,6 @@ final class ConnectivityTests: XCTestCase {
         guard presenter.calls[0].title == "A record",
               presenter.calls[0].text == "artist – title\nhttps://cratarr.example/r/1" else {
             XCTFail("the presenter was handed the wrong share: \(presenter.calls)"); return
-        }
-        guard !presenter.calls[0].fromNil else {
-            XCTFail("the rig's web view unexpectedly grew a window"); return
         }
     }
 

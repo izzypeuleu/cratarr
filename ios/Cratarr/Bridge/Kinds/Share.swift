@@ -39,10 +39,18 @@ enum ShareSheet {
     }
 }
 
-/// DEV-9 — the kind. RED STUB: registered, hands nothing to any presenter, so the presenter
-/// test fails with zero calls until the parse+present wiring lands.
+/// DEV-9 — the kind: the title and text handed to the presenter — the system sheet in the app,
+/// a recording presenter in a test — from the topmost view controller over the web view.
 struct ShareKind: AppKind {
     static let kind = "share"
 
-    func handle(_ body: String, in context: BridgeContext) {}
+    func handle(_ body: String, in context: BridgeContext) {
+        guard let data = body.data(using: .utf8),
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let text = object["text"] as? String else { return }
+        let title = object["title"] as? String
+        guard let webView = context.webView else { return }
+        let presenter = context.share ?? SystemSharePresenter()
+        presenter.present(title: title, text: text, from: ShareSheet.topmost(from: webView))
+    }
 }

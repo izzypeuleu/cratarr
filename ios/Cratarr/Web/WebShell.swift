@@ -55,6 +55,14 @@ struct WebShell: UIViewRepresentable {
 
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = context.coordinator
+        // DEV-4/DEV-8: the `network` and `keyboard` senders, started with the page and stopped
+        // at dismantle. Both deliver app→page through `__cratarrDeliver`, only on change.
+        let netState = NetStateMonitor()
+        netState.start(webView: view)
+        context.coordinator.netState = netState
+        let keyboard = KeyboardObserver()
+        keyboard.start(webView: view)
+        context.coordinator.keyboard = keyboard
         playback?.pageDidAppear(in: view)
         playback?.startClock()
         view.load(URLRequest(url: server))
@@ -66,6 +74,8 @@ struct WebShell: UIViewRepresentable {
     /// The view is gone (the shell was replaced or the scene closed): reporting stops, and the
     /// page reference is dropped so no report is delivered into a dead web view.
     static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
+        coordinator.netState?.stop()
+        coordinator.keyboard?.stop()
         coordinator.playback?.pageDidDisappear()
     }
 
@@ -81,6 +91,11 @@ struct WebShell: UIViewRepresentable {
         /// The playback owner, held weakly: it is the app's (`PlaybackModel.shared`), created once
         /// per launch — the coordinator only needs it while the view exists.
         weak var playback: PlaybackModel?
+
+        /// DEV-4/DEV-8: the app→page senders, held here so they outlive `makeUIView`'s scope
+        /// (and can be stopped at dismantle).
+        var netState: NetStateMonitor?
+        var keyboard: KeyboardObserver?
 
         /// What the *page* sees as the user agent, read back out of the web view.
         ///
