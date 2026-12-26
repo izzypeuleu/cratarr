@@ -1,0 +1,71 @@
+import WebKit
+
+/// One message kind the page can send, handled in its own file (`Bridge/Kinds/`).
+///
+/// The body stays the RAW JSON STRING, never a parsed dictionary: `String` is Sendable, a
+/// `[String: Any]` parsed on the WKScriptMessageHandler thread is not, and it must not cross into
+/// the router's task — the handler that needs the fields re-parses where it runs (the player's
+/// `handle` does). Sequencing is also not a kind's job: the bridge owns the ordered
+/// `pendingPlayerMessage` chain, and a kind only says where its message goes.
+///
+/// Adding a kind means adding a file here, one row in `KindTable.swift` (which is generated —
+/// `scripts/gen-ios-kinds.py --check` holds it to `protocol/app.json`), and one registration in
+/// `KindRegistry` below. No edit to `CratarrBridge.swift`.
+///
+/// Handlers are `@MainActor` because WebKit calls the bridge on the main thread and the reply
+/// reads `UIDevice` — a kind never runs anywhere else, so say so.
+@MainActor protocol AppKind: Sendable {
+    /// The `type` value in the page's message, exactly as `protocol/app.json` lists it.
+    static var kind: String { get }
+    /// The message: the raw body string, plus what the bridge lends the handler.
+    func handle(_ body: String, in context: BridgeContext)
+}
+
+/// What the bridge lends a kind handler: the web view to reply through, and the player's
+/// dispatch when a router is installed. Both are optional because a kind may not need them and
+/// because the app may have no audio behind the bridge at all (then a player message is dropped,
+/// exactly as before the router existed).
+struct BridgeContext {
+    let webView: WKWebView?
+    /// nil = no audio behind this bridge; a player message is dropped.
+    let player: PlayerDispatch?
+}
+
+/// The kinds with a live handler, by name. Hand-written on purpose: it is one line per implemented
+/// kind, and `web/tests/ios-kinds.test.ts` holds every claim here to `protocol/app.json` — a kind
+/// the contract does not list, or one kind claimed by two handlers, fails there.
+@MainActor
+enum KindRegistry {
+    private static let handlers: [String: any AppKind] = [
+        HelloKind.kind: HelloKind(),
+        PlayerKind.kind: PlayerKind(),
+    ]
+
+    /// The handler for a kind, or nil for an unimplemented or unknown kind — both drop silently,
+    /// as every kind but `hello` did before the seam.
+    static func handler(for kind: String) -> (any AppKind)? {
+        handlers[kind]
+    }
+}
+
+/// Player messages' onward path, moved out of `CratarrBridge` unchanged: the last message handed
+/// to the router is awaited by the next one, so the page's messages take their turn in the order
+/// it sent them. WebKit calls the bridge on the main thread, in order, so this state is confined
+/// to it and the chain starts in the order the messages arrived.
+@MainActor
+final class PlayerDispatch {
+    private var pendingPlayerMessage: Task<Void, Never>?
+    private let router: (String) async -> Void
+
+    init(router: @escaping (String) async -> Void) {
+        self.router = router
+    }
+
+    func send(_ body: String) {
+        let previous = pendingPlayerMessage
+        pendingPlayerMessage = Task {
+            await previous?.value
+            await router(body)
+        }
+    }
+}

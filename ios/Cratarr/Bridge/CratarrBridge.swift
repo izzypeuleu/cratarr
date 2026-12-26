@@ -25,13 +25,15 @@ final class CratarrBridge: NSObject, WKScriptMessageHandler {
     /// not the parsed object: `String` is Sendable, a `[String: Any]` parsed in this handler is
     /// not, and it must not cross into the router's task. nil = no audio behind this bridge, and
     /// player messages are dropped exactly as before S1.
-    var playerRouter: ((String) async -> Void)?
-    /// The last player message handed to the router. The next one waits for it, so the page's
-    /// messages take their turn in the order it sent them: the router suspends while it fetches, and
-    /// a `pause`/`stop` overtaking a `queue` there is how stopped audio comes back (the `queue`'s own
-    /// `play` runs after the stop). WebKit calls this handler on the main thread, in order, so this
-    /// property is confined to it and the chain starts in the order the messages arrived.
-    private var pendingPlayerMessage: Task<Void, Never>?
+    var playerRouter: ((String) async -> Void)? {
+        didSet {
+            if let router = playerRouter { playerDispatch = PlayerDispatch(router: router) }
+            else { playerDispatch = nil }
+        }
+    }
+    /// The ordered chain the player kind enqueues on. Sequencing is the bridge's job, not a
+    /// kind's — `PlayerKind` only hands its message here.
+    private var playerDispatch: PlayerDispatch?
 
     init(server: URL) {
         self.server = server
@@ -185,21 +187,15 @@ final class CratarrBridge: NSObject, WKScriptMessageHandler {
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
             return
         }
-        if (object["type"] as? String) == "hello" {
-            guard let webView = message.webView else { return }
-            webView.evaluateJavaScript("window.__cratarrDeliver(\(Self.jsStringLiteral(from: Self.appMessage())));")
+        // The seam: a kind is looked up in the registry built from the table generated from
+        // `protocol/app.json`. An unimplemented kind and an unknown type both drop here, exactly
+        // as every kind but `hello` did before the seam. The handler gets the raw body string;
+        // the parsed dictionary must not cross the isolation boundary.
+        guard let kind = object["type"] as? String,
+              let handler = KindRegistry.handler(for: kind) else {
             return
         }
-        // S1: a player message goes to the audio. The gate above already named the origin; the
-        // router is async (`handle` fetches over the network), so it runs on its own task, and it
-        // re-parses the body there — the parsed dictionary must not cross the isolation boundary.
-        if (object["type"] as? String) == "player", let router = playerRouter {
-            let previous = pendingPlayerMessage
-            pendingPlayerMessage = Task {
-                await previous?.value
-                await router(body)
-            }
-        }
+        handler.handle(body, in: BridgeContext(webView: message.webView, player: playerDispatch))
     }
 
     /// The reply travels as a JS *string literal* argument, because `__cratarrDeliver` hands the

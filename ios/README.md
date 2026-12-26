@@ -33,6 +33,13 @@ mechanical part: how to build, run, test, and the traps that cost us hours.
   cd ios && xcodegen generate
   ```
 
+- **the rules library** — the app links `cratarr_rules_ffi`, which is not kept in git. Build it once
+  before the first build, or the link fails with `ld: library 'cratarr_rules_ffi' not found`:
+
+  ```sh
+  bash scripts/rules-ios.sh
+  ```
+
 ## Build, run, test
 
 Raw `xcodebuild` works. `mobilebuildmcp` (MIT, `npm i -g mobilebuildmcp`) is faster for repeat work and
@@ -129,6 +136,7 @@ connection` — an environment condition that looks exactly like a code failure.
 Cratarr/App/        CratarrApp, CratarrConfig, ServerAddress, AppAddress, ServerAddressEntryView
 Cratarr/Web/        WebShell — the WKWebView, user agent, http on the LAN
 Cratarr/Bridge/     CratarrBridge — window.CratarrApp, origin gate, buffered delivery
+Cratarr/Bridge/Kinds/  one file per message kind, registered in the generated KindTable.swift
 Cratarr/Prefs/      Prefs — both addresses; trust is bound to the pair and dropped on any write
 Cratarr/Store/      Store (Application Support, out of backup) and DownloadManager
 Cratarr/Audio/      PlayerOps, TrackFetcher, GaplessQueuePlayer, PlayerReporter, AudioController

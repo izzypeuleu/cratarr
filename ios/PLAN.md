@@ -23,11 +23,8 @@ at once, and a log cannot be read by a machine.
 
 ## The order
 
-`A` is not a feature and it goes first: it is the landing that makes the rest parallel.
-
 | | what | size | why it is here and not elsewhere |
 |---|---|---|---|
-| **A** | the seams: `Bridge/CratarrBridge.swift`'s one `switch` split into `Bridge/Kinds/<kind>.swift` behind a table generated from `protocol/app.json`, and `web/tests/ios-spec.test.ts` holding `SPEC.md` to that table | M | today every kind means an edit to the same 230-line file; a sprint that adds a kind must *add a file* or two agents collide. The measured test is the same one the protocol's own `README.md` already promises (`AppProtocolTests.swift`, planned) — it lives in the page's runner because the iOS suite cannot read the repository |
 | **S0** | the player stops lying: the rate-limit flood, and the queue that is fetched whole before the first note | M | every later ear check is read against this player. The clock and the pause are fixed (#64); a 200-track queue still measured **26 s of `pos=0 dur=nil` and 3 GB on disk** before its first note (#65, quoted from #64's body) |
 | **S1** | Downloads works: keep a track, watch it fill, remove it, refuse to fill the phone | L | the page draws this surface today and hears nothing (`Downloads.svelte:22-27`) |
 | **S2** | the page's Settings is the app's Settings, and sign-out takes a second | L | the page shows its own defaults as facts, and every sign-out blocks 20 s on `signed-out` |
@@ -61,16 +58,6 @@ like a code failure and is not.
 
 Each has the same shape: what lands, what it closes in `SPEC.md`, the gate that proves it, and anything only the
 owner can answer. **A sprint is one wave (≤ 4 lanes) + one review + one merge on a clean base.**
-
-### A — the seams
-
-- **Lands:** kinds get their own files; the table they register in is generated from `protocol/app.json`; the
-  spec check goes red for every unmarked row (it must: 27 + 16 rows are `Planned:` today).
-- **Closes:** nothing. It moves no behaviour, and the 202 tests must stay green untouched.
-- **Gate:** `pnpm test` in `web/` (the new case red on the commit before, green here), then the iOS suites
-  unchanged. `cd ios && xcodegen generate && xcodebuild test -scheme Cratarr -destination 'platform=iOS
-  Simulator,name=iPhone 17'` — 202 tests, 0 failures.
-- **Never:** a generated table that a person edits; a kind added without a `SPEC.md` row.
 
 ### S0 — the player that lies
 
