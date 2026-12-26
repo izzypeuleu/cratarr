@@ -63,6 +63,7 @@ struct BridgeContext {
 enum KindRegistry {
     private static let handlers: [String: any AppKind] = [
         AccountDownloadsRemoveKind.kind: AccountDownloadsRemoveKind(),
+        AccountKind.kind: AccountKind(),
         BatteryKind.kind: BatteryKind(),
         DownloadKind.kind: DownloadKind(),
         DownloadRemoveKind.kind: DownloadRemoveKind(),
@@ -75,9 +76,11 @@ enum KindRegistry {
         KeptStartAgainKind.kind: KeptStartAgainKind(),
         KeptSyncKind.kind: KeptSyncKind(),
         NetworkTestKind.kind: NetworkTestKind(),
+        NobodyKind.kind: NobodyKind(),
         PagePrefsKind.kind: PagePrefsKind(),
         PlayerKind.kind: PlayerKind(),
         ShareKind.kind: ShareKind(),
+        SignOutKind.kind: SignOutKind(),
     ]
 
     /// The handler for a kind, or nil for an unimplemented or unknown kind — both drop silently,

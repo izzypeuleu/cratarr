@@ -119,6 +119,24 @@ final class SessionIdentity {
         guard fixedWho == nil else { return }
         cachedName = nil
     }
+
+    // MARK: - the page's account messages (ACC-1/2/3) — STUBS until the lane's green commit
+
+    /// `account` — the page's authoritative name, the same tier as a real `/api/me` 200.
+    /// STUB: intentionally does nothing yet.
+    func setAccount(name: String) {}
+
+    /// `nobody` — authoritative nobody, ungated (Android MainActivity.kt:538).
+    /// STUB: intentionally does nothing yet.
+    func setNobody() {}
+
+    /// `sign-out` step 1 — raise the gate so nothing can re-sign the identity after this.
+    /// STUB: intentionally does nothing yet.
+    func markSigningOut() {}
+
+    /// `sign-out` step 4 — the identity becomes nobody's; the gate stays up.
+    /// STUB: intentionally does nothing yet.
+    func completeSignOut() {}
 }
 
 /// The `downloads` message the page reads (DownloadedTrack, web/src/lib/app.svelte.ts:83-93):
