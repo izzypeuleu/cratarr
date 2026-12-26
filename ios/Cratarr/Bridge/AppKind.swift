@@ -32,11 +32,16 @@ struct BridgeContext {
     /// nil = the handler falls back to the app's own `DownloadsSurface` (see
     /// `Kinds/Downloads.swift`); a test injects one through the context instead.
     let downloads: DownloadsSurface?
+    /// nil = the handler falls back to the app's own `KeptSurface` (see `Kinds/Kept.swift`);
+    /// a test injects one through the context instead.
+    let kept: KeptSurface?
 
-    init(webView: WKWebView?, player: PlayerDispatch?, downloads: DownloadsSurface? = nil) {
+    init(webView: WKWebView?, player: PlayerDispatch?, downloads: DownloadsSurface? = nil,
+         kept: KeptSurface? = nil) {
         self.webView = webView
         self.player = player
         self.downloads = downloads
+        self.kept = kept
     }
 }
 
@@ -53,6 +58,10 @@ enum KindRegistry {
         DownloadRemoveKind.kind: DownloadRemoveKind(),
         DownloadsKind.kind: DownloadsKind(),
         HelloKind.kind: HelloKind(),
+        KeptKind.kind: KeptKind(),
+        KeptSetKind.kind: KeptSetKind(),
+        KeptStartAgainKind.kind: KeptStartAgainKind(),
+        KeptSyncKind.kind: KeptSyncKind(),
         PlayerKind.kind: PlayerKind(),
     ]
 
