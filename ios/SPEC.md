@@ -41,7 +41,8 @@ A visible row's mark is `Done: testA, testB` + `UI: testC` in the same proof col
 row a person can see (three `Done:` rows shipped broken that way on 2026-12-26: no seek, no play/pause, one track
 queued twice). A visible `Done:` with no `UI:` name fails the check exactly as a `Done:` naming a missing body does,
 and an invisible row that claims a `UI:` name fails it too. A visible row with no UI test yet carries `Planned: S8`,
-which is the honest mark: S8 is the sprint that makes the count provable.
+which is the honest mark: S8 is the sprint that makes the count provable — or the sprint that says what it is waiting
+on, as `PB-19`/`PB-20` wait on `S11`'s wind stream.
 
 **The check.** `web/tests/ios-spec.test.ts` (landing A) holds this file against `protocol/app.json` and the tree:
 every live kind has a row here, every `Done:` names a test body the suite has, every `Planned:` names a sprint in
