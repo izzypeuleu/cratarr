@@ -50,6 +50,16 @@ public protocol AudioOutput: AnyObject {
     /// Whether that generation is still the schedule that stands (a seek, a pause or a stop cancels
     /// segments, and a cancelled segment still reports).
     func acceptsBoundary(epoch: UInt64) -> Bool
+    /// Whether the segment that stands has actually been heard, rather than merely reported as played.
+    ///
+    /// `AVAudioPlayerNode` reports a segment as *played back* when the schedule is STOPPED, not only when its
+    /// frames have been heard. Measured on the simulator, 2026-12-26: the segment a seek schedules (96 s,
+    /// 4 241 401 frames) reported 49 ms after it was scheduled, so that boundary moved the queue to the next
+    /// track while the sound was still at 4:09 of this one — the page, whose whole clock is this state, fell to
+    /// 0:00, and the owner read it as "clicking the waveform does not seek". A boundary is asked for at a
+    /// schedule's real end and for every replaced schedule; only the first is a track's end, and the output's
+    /// own clock is what tells them apart. A double that models no clock answers true.
+    func heardToItsEnd() -> Bool
     /// The boundary moved the queue on: the output's own index follows, so its clock answers the new
     /// item. The schedule is NOT rebuilt — everything after the finished item is already queued.
     func movedToItem(_ index: Int)
@@ -66,6 +76,7 @@ public extension AudioOutput {
         set { }
     }
     func acceptsBoundary(epoch: UInt64) -> Bool { true }
+    func heardToItsEnd() -> Bool { true }
     func movedToItem(_ index: Int) { }
     func scheduledURLs() -> [URL] { [] }
 }
@@ -145,6 +156,10 @@ public final class GaplessAudioOutput: AudioOutput {
     }
 
     public func acceptsBoundary(epoch: UInt64) -> Bool { player.acceptsBoundary(epoch: epoch) }
+
+    /// Whether the segment that stands was really heard, from the node's own clock — never from the
+    /// completion, whose `.dataPlayedBack` a stopped schedule also reports (see `heardToItsEnd`).
+    public func heardToItsEnd() -> Bool { player.heardToItsEnd }
 
     public func movedToItem(_ index: Int) {
         // The schedule's own index moves with the state, so the length this class answers is the
@@ -316,6 +331,11 @@ public final class AudioController {
         // queue did around it since (an insertion or a removal before the playing item).
         let queueIndex = scheduleBase + sliceIndex
         guard state.queue.indices.contains(queueIndex) else { return }
+        // A completion is a claim, not the truth — see `heardToItsEnd`. Nothing below may move the
+        // queue on for a boundary the segment itself does not stand at the end of.
+        if queueIndex == state.index, !output.heardToItsEnd() {
+            return
+        }
         // S3 — sleep's at_ms half (Sleep.kt): the injected clock says whether the time has passed.
         // The clock is only asked at a boundary — no wall-clock ticker of its own.
         if let timer = state.sleep, timer.isDue(at: nowMs()) {

@@ -37,24 +37,6 @@ import XCTest
 
 final class QueueAreaUITests: XCTestCase {
 
-    /// Waits until the wave's own position satisfies `ok`, or gives up and returns the last reading.
-    ///
-    /// The page's readout is what it is: measured 2026-12-26, across a track change it resets, lags about two seconds and
-    /// can freeze at the old track's time. On a quiet host a fixed sleep usually outlasts that; with the scheme's four
-    /// parallel clones it does not — a four-second sleep read exactly 3.0 s, so a body that sleeps and then asserts
-    /// reports "the play had not reached the threshold" on a host that is merely busy (one run in three, 2026-12-26).
-    /// So the window is waited for rather than slept through, and the assertions are the same ones.
-    func waitForPosition(in web: XCUIElement, within seconds: TimeInterval, until ok: (Double) -> Bool) -> Double? {
-        let deadline = Date().addingTimeInterval(seconds)
-        var last = position(in: web)
-        while Date() < deadline {
-            if let p = last, ok(p) { return p }
-            Thread.sleep(forTimeInterval: 0.5)
-            last = position(in: web)
-        }
-        return last
-    }
-
     /// `PB-6`: Next goes to the track after, at its start.
     ///
     /// One launch, one play, then the control the open player carries — named by the page itself "Next track"
