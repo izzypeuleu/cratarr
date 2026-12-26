@@ -222,6 +222,18 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
         }
     }
 
+    /// S0 — an OBSERVER of the turnstile, for tests and the shell: returns when the chain has
+    /// drained, i.e. when the head stops changing between checks. It never enqueues anything, so it
+    /// can never become a second ordering.
+    func waitForPendingTurns() async {
+        while true {
+            let pending: Task<Void, Never>? = turns.withLock { pendingMessage }
+            guard let pending else { return }
+            await pending.value
+            if turns.withLock({ pendingMessage }) == pending { return }
+        }
+    }
+
     private func enqueue(_ work: @escaping @Sendable () async -> Void) async {
         let mine: Task<Void, Never>? = turns.withLock {
             let before = pendingMessage

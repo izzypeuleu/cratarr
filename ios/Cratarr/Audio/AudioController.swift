@@ -48,6 +48,9 @@ public protocol AudioOutput: AnyObject {
     /// The boundary moved the queue on: the output's own index follows, so its clock answers the new
     /// item. The schedule is NOT rebuilt — everything after the finished item is already queued.
     func movedToItem(_ index: Int)
+    /// S0 — schedules files AFTER whatever the standing schedule holds, without restarting what
+    /// plays. nil on success, else what went wrong.
+    @discardableResult func append(urls: [URL]) -> String?
 }
 
 /// A double that does not model a schedule has no boundary and no generation to check: the defaults
@@ -59,6 +62,7 @@ public extension AudioOutput {
     }
     func acceptsBoundary(epoch: UInt64) -> Bool { true }
     func movedToItem(_ index: Int) { }
+    func append(urls: [URL]) -> String? { "no schedule to append to" }
 }
 
 /// What the controller needs of a fetcher: one track's bytes into the Store. `TrackFetcher` is the
@@ -349,6 +353,10 @@ public final class AudioController {
     }
 
     // MARK: - the machinery
+
+    // S0 scaffolding for the red run: the real prefetch arrives with the fix in the next commit.
+    public func nextToPrefetch() -> Int? { nil }
+    @discardableResult public func prefetch(_ index: Int) async -> String? { nil }
 
     /// Fetches every queue item not yet in the Store (in queue order, so the current one is
     /// fetched first), schedules from the current index to the end — the gapless join is made in

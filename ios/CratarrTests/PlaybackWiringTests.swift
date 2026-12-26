@@ -39,10 +39,14 @@ final class PlaybackWiringTests: XCTestCase {
         /// The current item's duration as the real output would read it off the file.
         var durationMs: Double? = 500.0
         private(set) var plays: [[URL]] = []
+        /// S0: every `append(urls:)` the controller asked for, in order — the standing schedule
+        /// growing one item at a time instead of being replaced.
+        private(set) var appends: [[URL]] = []
         /// P3.5: every level asked for, in order — 1.0 is "nothing turned down".
         private(set) var levels: [Double] = []
         func setLevel(_ factor: Double) { levels.append(factor) }
         func play(urls: [URL]) -> String? { plays.append(urls); return nil }
+        func append(urls: [URL]) -> String? { appends.append(urls); return nil }
         func stop() { stops += 1 }
         func pause() { pauseCalls += 1 }
         func resume() -> Bool { return resumeAnswersHeld }
@@ -118,8 +122,8 @@ final class PlaybackWiringTests: XCTestCase {
                 guard let self else { return }
                 var buffer = accumulated
                 if let data { buffer.append(data) }
-                if buffer.range(of: Data("\r\n\r\n".utf8)) != nil {
-                    respond(connection, body: bodies["/api/file/src/a"] ?? Data())
+                if let headerEnd = buffer.range(of: Data("\r\n\r\n".utf8)) {
+                    respond(connection, header: buffer.prefix(headerEnd.upperBound))
                     return
                 }
                 if done || error != nil {
@@ -138,7 +142,21 @@ final class PlaybackWiringTests: XCTestCase {
         private let counting = NSLock()
         var requests: Int { counting.withLock { counted } }
 
-        private func respond(_ connection: NWConnection, body: Data) {
+        private func respond(_ connection: NWConnection, header: Data) {
+            // The path decides the body, like AudioControllerTests' server: an unknown path answers
+            // 404 — that is the fetch-failure case a queue with a missing id exercises.
+            let text = String(decoding: header, as: UTF8.self)
+            let lines = text.components(separatedBy: "\r\n")
+            guard let requestLine = lines.first?.split(separator: " "), requestLine.count >= 2 else { return }
+            let path = requestLine[1].split(separator: "?").first.map(String.init) ?? String(requestLine[1])
+            guard let body = bodies[path] else {
+                counting.withLock { counted += 1 }
+                let head = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                connection.send(content: Data(head.utf8), completion: .contentProcessed { _ in
+                    connection.cancel()
+                })
+                return
+            }
             counting.withLock { counted += 1 }
             if delayMs > 0 {
                 Thread.sleep(forTimeInterval: Double(delayMs) / 1000.0)
@@ -196,14 +214,24 @@ final class PlaybackWiringTests: XCTestCase {
 
     /// A WAV on the loopback server: `/api/file/src/a`, 500 ms of audio.
     private func makeServer() -> (LoopbackHTTPServer, URL)? {
+        makeServer(ids: ["a"])
+    }
+
+    /// One 500 ms WAV per id, served at `/api/file/src/<id>` (mirrors AudioControllerTests'
+    /// `makeBodies`). An id absent from the list answers 404 — the fetch-failure case.
+    private func makeServer(ids: [String]) -> (LoopbackHTTPServer, URL)? {
         let dir = makeTempDir("wav")
-        let url = dir.appendingPathComponent("a.wav")
-        guard writeSweepWav(at: url, sampleRate: 44_100.0, frames: 22_050),
-              let data = try? Data(contentsOf: url) else {
-            XCTFail("wav fixture failed")
-            return nil
+        var bodies: [String: Data] = [:]
+        for id in ids {
+            let url = dir.appendingPathComponent(id + ".wav")
+            guard writeSweepWav(at: url, sampleRate: 44_100.0, frames: 22_050),
+                  let data = try? Data(contentsOf: url) else {
+                XCTFail("wav fixture failed for \(id)")
+                return nil
+            }
+            bodies["/api/file/src/\(id)"] = data
         }
-        guard let server = LoopbackHTTPServer(bodies: ["/api/file/src/a": data]), server.start() else {
+        guard let server = LoopbackHTTPServer(bodies: bodies), server.start() else {
             XCTFail("loopback server did not start")
             return nil
         }
@@ -451,12 +479,66 @@ final class PlaybackWiringTests: XCTestCase {
                        CratarrBridge.jsStringLiteral(fromJSON: json),
                        "the object form is the JSON form")
     }
+
+    // MARK: - s0. the queue that no longer waits for itself
+
+    /// A five-track queue over a server that takes 200 ms per fetch: the first note must come after
+    /// ONE fetch, and the rest of the queue arrives one item per turn after it. On the old code this
+    /// fetched all five before `play` (requests == 5, and `plays[0].count == 5`), which is the 26 s
+    /// of silence and 3 GB the 200-track measurement in QA.md describes.
+    func testAQueuePlaysItsFirstTrackBeforeTheWholeQueueIsFetched() async {
+        guard let (server, dir) = makeServer(ids: ["a", "b", "c", "d", "e"]) else { return }
+        defer { server.stop(); try? FileManager.default.removeItem(at: dir) }
+        server.delayMs = 200
+        let rig = makeRig(server)
+
+        let started = Date()
+        await rig.model.handlePageMessage(queueMessage(ids: ["a", "b", "c", "d", "e"]))
+        let elapsed = Date().timeIntervalSince(started)
+
+        XCTAssertEqual(server.requests, 1, "one fetch before the first note, not five")
+        XCTAssertEqual(rig.output.plays.count, 1, "one play attempt")
+        XCTAssertEqual(rig.output.plays.first?.count, 1, "the first note is scheduled alone")
+        XCTAssertLessThan(elapsed, 0.6, "one delayed fetch, not five")
+        print("S0 first note: requests=\(server.requests) elapsed=\(elapsed)")
+
+        await rig.model.waitForPendingTurns()
+        XCTAssertEqual(rig.output.appends.count, 4, "the rest of the queue was appended, one per turn")
+        let appended = rig.output.appends.flatMap { $0.map { $0.lastPathComponent } }
+        XCTAssertEqual(appended, ["b", "c", "d", "e"], "the appended ids, in order")
+    }
+
+    /// A `pause` sent while the queue's tail is still being fetched must be felt between two items,
+    /// not behind the whole fetch. On the old code the pause waited for all three fetches, because
+    /// the turnstile serialised it behind the queue's whole fetch.
+    func testAPauseSentWhileTheRestIsFetchedIsFelt() async {
+        guard let (server, dir) = makeServer(ids: ["a", "b", "c"]) else { return }
+        defer { server.stop(); try? FileManager.default.removeItem(at: dir) }
+        server.delayMs = 200
+        let rig = makeRig(server)
+
+        await rig.model.handlePageMessage(queueMessage(ids: ["a", "b", "c"]))
+        await rig.model.handlePageMessage(["type": "player", "op": "pause"])
+
+        XCTAssertTrue(rig.controller.state.paused, "the pause is in the state")
+        XCTAssertEqual(rig.output.pauseCalls, 1, "and reached the audio")
+        // On the old code this was 3: the pause waited for all three fetches first.
+        XCTAssertLessThan(server.requests, 3, "the pause was felt before the whole queue arrived")
+
+        await rig.model.waitForPendingTurns()
+        XCTAssertLessThan(server.requests, 3, "a held queue does not keep filling")
+    }
 }
 
 /// A `queue` message as the page sends it. Free-standing rather than a method on the test class:
 /// the async call crosses an isolation boundary, and capturing a non-Sendable `self` for it is a
 /// data-race error, not a warning.
 private func queueMessage() -> [String: Any] {
+    queueMessage(ids: ["a"])
+}
+
+/// The same message for an arbitrary list of ids, all from source `src` (the loopback server's paths).
+private func queueMessage(ids: [String]) -> [String: Any] {
     ["type": "player", "op": "queue",
-     "tracks": [["source": "src", "id": "a"]], "play": true]
+     "tracks": ids.map { ["source": "src", "id": $0] }, "play": true]
 }

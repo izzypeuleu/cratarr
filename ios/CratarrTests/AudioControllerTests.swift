@@ -141,6 +141,8 @@ final class AudioControllerTests: XCTestCase {
     /// offline-render tests own that); and the durations it returns are the test's, not files'.
     private final class FakeOutput: AudioOutput {
         private(set) var plays: [[URL]] = []
+        /// S0: every `append(urls:)` the controller asked for, in order.
+        private(set) var appends: [[URL]] = []
         private(set) var stops = 0
         private(set) var pauseCalls = 0
         private(set) var resumeCalls = 0
@@ -167,6 +169,11 @@ final class AudioControllerTests: XCTestCase {
             plays.append(urls)
             scheduleLive = true
             cursor = 0
+            return nil
+        }
+
+        func append(urls: [URL]) -> String? {
+            appends.append(urls)
             return nil
         }
 
@@ -915,5 +922,28 @@ final class AudioControllerTests: XCTestCase {
         guard let error = report["error"] as? String else { XCTFail("report carries no error"); return }
         XCTAssertTrue(error.contains("missing"), "the error names the failed track: \(error)")
         XCTAssertEqual(report["paused"] as? Bool, true, "the report agrees: not sounding")
+    }
+
+    // MARK: - g. s0: the prefetch loop survives a failure
+
+    /// b is not on the server (404): its prefetch fails and returns a message, the loop moves past
+    /// it, and c still reaches the output. A prefetch failure is not a play that did not start —
+    /// the play already started — so it is not reported to the page and must not wedge the loop.
+    func testAPrefetchFailureDoesNotWedgeTheQueue() async {
+        let source = "src"
+        let (bodies, durationMs) = makeBodies(source: source, ids: ["a", "c"])
+        guard let rig = makeRig(bodies: bodies, durations: [0: durationMs]) else { return }
+        defer { rig.cleanup() }
+        await rig.controller.handle(queueMessage(source: source, ids: ["a", "b", "c"]))
+
+        let first = await rig.controller.prefetch(1)
+        guard first != nil else {
+            XCTFail("the failed fetch must return a message, got nil")
+            return
+        }
+        XCTAssertEqual(rig.controller.nextToPrefetch(), 2, "the loop moved past the failure")
+        let second = await rig.controller.prefetch(2)
+        XCTAssertNil(second, "the good item fetches and appends")
+        XCTAssertEqual(rig.output.appends.count, 1, "only the good item reached the output")
     }
 }
