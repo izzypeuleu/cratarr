@@ -21,7 +21,7 @@ CONTRACT = REPO / "protocol" / "app.json"
 OUT = REPO / "ios" / "Cratarr" / "Bridge" / "KindTable.swift"
 KINDS_DIR = REPO / "ios" / "Cratarr" / "Bridge" / "Kinds"
 
-KIND_DECL = re.compile(r'static\s+(?:var|let)\s+kind\s*(?::\s*String\s*)?=\s*"([a-z0-9_-]+)"')
+KIND_DECL = re.compile(r'^\s*static\s+(?:var|let)\s+kind\s*(?::\s*String\s*)?=\s*"([a-z0-9_-]+)"', re.MULTILINE)
 
 HEADER = """\
 //

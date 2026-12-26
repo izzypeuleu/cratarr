@@ -29,25 +29,25 @@ at once, and a log cannot be read by a machine.
 | **S1** | Downloads works: keep a track, watch it fill, remove it, refuse to fill the phone | L | the page draws this surface today and hears nothing (`Downloads.svelte:22-27`) |
 | **S2** | the page's Settings is the app's Settings, and sign-out takes a second | L | the page shows its own defaults as facts, and every sign-out blocks 20 s on `signed-out` |
 | **S3** | repeat, radio, autoplay, sleep, skip-favourites, upcoming | M | rides the rules crate already linked (#58); no new file needed |
-| **S4** | preview clips, the deck, export as files | L | needs A's per-kind file for the deck and S3's crate seam; and it edits `PlayerOps.swift`, which S3 also edits — not in the same wave |
+| **S4** | preview clips, the deck, export as files | L | needs the per-kind bridge files for the deck and S3's crate seam; and it edits `PlayerOps.swift`, which S3 also edits — not in the same wave |
 | **S5** | kept tracks browsed and played with the server gone | M | needs S1's store; it is what makes the app an app on a phone |
 | **S6** | a second server plays, and the mode switch is real | L | per-server cookie jars, and `Cookies.swift` is S2's; after S2, one lane |
-| **S7** | the tail: scrobbles, plays made here, the moment | S | nothing waits on it and it waits on nothing but A |
+| **S7** | the tail: scrobbles, plays made here, the moment | S | nothing waits on it |
 | **S8** | the count is provable, and the walk is done | S | after the todo set reaches zero, or it proves nothing |
 | **S9** | it ships: icon, README, one command, the matrix signed | M | last by definition |
 
 ### Which files a landing owns
 
-After A, a sprint **adds** its own files. These are the only shared ones, and who may touch them when:
+A sprint **adds** its own files. These are the only shared ones, and who may touch them when:
 
-| file | A | S1 | S2 | S3 | S4 | S5 | S6 | S7 |
-|---|---|---|---|---|---|---|---|---|
-| `Bridge/CratarrBridge.swift` | split | — | — | — | — | — | — | — |
-| `Bridge/Kinds/<kind>.swift` | table | new | new | new | new | new | new | new |
-| `App/PlaybackModel.swift` | router | — | — | edit | — | edit | — | — |
-| `Audio/PlayerOps.swift` | — | — | — | edit | edit | — | — | — |
-| `Web/Cookies.swift` | — | — | edit | — | — | — | edit | — |
-| `Prefs/Prefs.swift` | — | — | edit | — | — | — | — | — |
+| file | S1 | S2 | S3 | S4 | S5 | S6 | S7 |
+|---|---|---|---|---|---|---|---|
+| `Bridge/CratarrBridge.swift` | — | — | — | — | — | — | — |
+| `Bridge/Kinds/<kind>.swift` | new | new | new | new | new | new | new |
+| `App/PlaybackModel.swift` | — | — | edit | — | edit | — | — |
+| `Audio/PlayerOps.swift` | — | — | edit | edit | — | — | — |
+| `Web/Cookies.swift` | — | edit | — | — | — | edit | — |
+| `Prefs/Prefs.swift` | — | edit | — | — | — | — | — |
 
 Read it as: **S3 and S4 never in the same wave** (`PlayerOps.swift`); **S2 before S6** (`Cookies.swift`); **S1
 before S5** (the store). Everything else is disjoint and may run together — one iOS job per simulator, though:

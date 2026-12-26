@@ -67,20 +67,52 @@ test('every handler claims a kind app.json lists, and no two claim one kind', ()
 	const problems = [];
 	for (const name of files) {
 		const text = read(join(KINDS_DIR, name));
-		for (const match of text.matchAll(/static\s+(?:var|let)\s+kind\s*(?::\s*String\s*)?=\s*"([a-z0-9_-]+)"/g)) {
-			const kind = match[1];
+		for (const match of text.matchAll(/^(\s*)static\s+(?:var|let)\s+kind\s*(?::\s*String\s*)?=\s*"([a-z0-9_-]+)"/gm)) {
+			if (match[1].includes('//')) continue; // a commented-out line claims nothing
+			const kind = match[2];
 			if (!contract.types[kind]) problems.push(`${KINDS_DIR}/${name} claims kind "${kind}", which app.json does not list`);
 			if (claims.has(kind)) problems.push(`kind "${kind}" is claimed twice: ${claims.get(kind)} and ${KINDS_DIR}/${name}`);
 			else claims.set(kind, `${KINDS_DIR}/${name}`);
 		}
 	}
 	assert.deepEqual(problems, [], `the handlers drift from app.json:\n  ${problems.join('\n  ')}`);
-	// The implemented kinds must appear as implemented in the generated table too.
+	// The implemented kinds must appear in the generated table's `implemented` array — not merely
+	// somewhere in the file, where a kind the `all` array lists would pass unimplemented.
 	const table = read(TABLE);
-	const untabled = [...claims.keys()].filter((kind) => !table.includes(`"${kind}"`));
+	const implementedBlock = table.match(/static let implemented: \[String\] = \[([\s\S]*?)\n    \]/)?.[1];
+	assert.ok(implementedBlock, `${TABLE} no longer has a \`static let implemented: [String]\` array; update this guard`);
+	const untabled = [...claims.keys()].filter((kind) => !implementedBlock.includes(`"${kind}"`));
 	assert.deepEqual(
 		untabled,
 		[],
-		`these implemented kinds are not in ${TABLE}: ${untabled.join(', ')}`,
+		`these implemented kinds are not in ${TABLE}'s \`implemented\`: ${untabled.join(', ')}`,
+	);
+});
+
+test('every handler file has its one line in KindRegistry.handlers, and vice versa', () => {
+	const appKind = read('ios/Cratarr/Bridge/AppKind.swift');
+	const registryBlock = appKind.match(/private static let handlers: \[String: any AppKind\] = \[([\s\S]*?)\n\s*\]/)?.[1];
+	assert.ok(registryBlock, 'AppKind.swift no longer has a `private static let handlers` block; update this guard');
+	const registered = [...registryBlock.matchAll(/(\w+)\.kind\s*:\s*\w+\(\)/g)].map((m) => m[1]);
+	const duplicated = registered.filter((name, i) => registered.indexOf(name) !== i);
+	assert.deepEqual(duplicated, [], `KindRegistry.handlers registers a handler twice: ${duplicated.join(', ')}`);
+
+	// The handler types the Kinds/ files declare: `struct <Name>: AppKind` holding a kind claim.
+	const files = readdirSync(join(repo, KINDS_DIR)).filter((name) => name.endsWith('.swift'));
+	const declared = new Map();
+	for (const name of files) {
+		const text = read(join(KINDS_DIR, name));
+		for (const match of text.matchAll(/^\s*(?:struct|final class|class)\s+(\w+)[^\n{]*AppKind/gm)) {
+			declared.set(match[1], `${KINDS_DIR}/${name}`);
+		}
+	}
+	const unregistered = [...declared.keys()].filter((name) => !registered.includes(name));
+	const unfiled = registered.filter((name) => !declared.has(name));
+	assert.deepEqual(
+		[unregistered, unfiled],
+		[[], []],
+		`KindRegistry.handlers and ${KINDS_DIR}/*.swift disagree 1:1 —` +
+			` a handler file with no registry line drops its messages silently: ` +
+			`unregistered: [${unregistered.join(', ')}], not a handler file: [${unfiled.join(', ')}]`,
 	);
 });

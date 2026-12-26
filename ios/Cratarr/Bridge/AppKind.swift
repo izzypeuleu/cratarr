@@ -33,7 +33,9 @@ struct BridgeContext {
 
 /// The kinds with a live handler, by name. Hand-written on purpose: it is one line per implemented
 /// kind, and `web/tests/ios-kinds.test.ts` holds every claim here to `protocol/app.json` — a kind
-/// the contract does not list, or one kind claimed by two handlers, fails there.
+/// kind the contract does not list, or one kind claimed by two handlers, fails there — and so does a
+/// handler file whose one `handlers` line is missing: the test reads this registry and the
+/// `Bridge/Kinds/` files 1:1, so a file with no row fails before its messages could drop silently.
 @MainActor
 enum KindRegistry {
     private static let handlers: [String: any AppKind] = [
@@ -51,7 +53,8 @@ enum KindRegistry {
 /// Player messages' onward path, moved out of `CratarrBridge` unchanged: the last message handed
 /// to the router is awaited by the next one, so the page's messages take their turn in the order
 /// it sent them. WebKit calls the bridge on the main thread, in order, so this state is confined
-/// to it and the chain starts in the order the messages arrived.
+/// to it and the chain starts in the order the messages arrived. (Note: a reassignment of the
+/// router builds a fresh `PlayerDispatch`, so the ordered chain does not carry across.)
 @MainActor
 final class PlayerDispatch {
     private var pendingPlayerMessage: Task<Void, Never>?

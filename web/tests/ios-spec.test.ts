@@ -99,10 +99,10 @@ function testBodies() {
 	return new Set([...suite.matchAll(/^\s*func (test\w+)/gm)].map((m) => m[1]));
 }
 
-/** The sprints `ios/PLAN.md` lists, by id (`A`, `S0`, … `S9`). */
+/** The sprints `ios/PLAN.md` lists, by id (`S0`, … `S9`). */
 function sprints() {
 	const plan = read('ios/PLAN.md');
-	return new Set([...plan.matchAll(/^### (A|S\d+) —/gm)].map((m) => m[1]));
+	return new Set([...plan.matchAll(/^### (S\d+) —/gm)].map((m) => m[1]));
 }
 
 test('every live kind has a row, and every row is a live kind', () => {
