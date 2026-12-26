@@ -176,4 +176,177 @@ final class QueueAreaUITests: XCTestCase {
                        "Previous within three seconds did not go to the track before: the play was held at \(atPress) s "
                        + "and the bar says \(back), not \(first)")
     }
+
+    // MARK: - the queue sheet: a row pressed, a row swiped, a row put next (PB-5, PB-4, PB-3)
+
+    /// The rows the open queue sheet draws, in its own order.
+    ///
+    /// A coming track's row ends with its length ("3:46") — anchored at the end, because a biography in the page's
+    /// own text can carry a time in the middle and was once mistaken for a row (measured 2026-12-26).
+    private func queueRows(in web: XCUIElement) -> XCUIElementQuery {
+        web.buttons.matching(NSPredicate(format: "label MATCHES %@", ".*[0-9]+:[0-9][0-9]$"))
+    }
+
+    /// The sheet's own head control: it exists exactly while the sheet is up. Asked of a plain query, never of
+    /// `control(in:)` — that one waits ten seconds for a button that is *gone*, which is what closing the sheet makes
+    /// happen, so it stalled every close by ten seconds and pushed the jump's own reading to 13 s (measured; review of #85).
+    private func queueSheetIsOpen(in web: XCUIElement) -> Bool {
+        web.buttons.matching(NSPredicate(format: "label ==[c] 'Menu of the queue'")).firstMatch.exists
+    }
+
+    /// The open player's queue sheet, opened by its own "Queue" control, and open when its own menu is there.
+    private func openTheQueue(in web: XCUIElement) throws {
+        XCTAssertTrue(wave(in: web).waitForExistence(timeout: 20), "the open player shows no wave. \(everything(web))")
+        try press(in: web, "Queue")
+        let menu = web.buttons.matching(NSPredicate(format: "label ==[c] 'Menu of the queue'")).firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 10), "the queue sheet did not open. \(everything(web))")
+    }
+
+    /// Away from the sheet: a press on the backdrop above it is the sheet's own `onclose`.
+    private func closeTheQueue(in web: XCUIElement) {
+        web.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.03)).tap()
+        let deadline = Date().addingTimeInterval(6)
+        while Date() < deadline, queueSheetIsOpen(in: web) {
+            Thread.sleep(forTimeInterval: 0.3)
+        }
+    }
+
+    /// The playing track's own name, as the player bar says it ("Open the player: <name>").
+    private func playingName(in web: XCUIElement) -> String {
+        barLabel(in: web).replacingOccurrences(of: "Open the player: ", with: "")
+    }
+
+    /// `PB-5`: a coming track's row, pressed, plays that very track from its start.
+    ///
+    /// A row's press is the page's `tapQueue` → `jump` (`localPlayer.svelte.ts:2471`), and the app answers with a
+    /// report the page draws from — so the name on the bar and the position on the wave can only have come back over
+    /// the bridge. The row's label begins with the track's own name, which is what ties the row pressed to the track
+    /// that plays.
+    func testTappingAComingTrackPlaysThatTrackFromItsStart() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let web = try signedInPage(in: app)
+
+        playFirstCard(in: web)
+        XCTAssertTrue(waitForBar(in: web), "no player bar appeared after pressing play. \(everything(web))")
+        let before = playingName(in: web)
+        XCTAssertFalse(before.isEmpty, "the player bar carries no name. \(everything(web))")
+
+        openThePlayer(in: web)
+        // The clock is let past twenty seconds on the track that played first, so a later reading below it can only be
+        // another track's beginning: this harness's own taps and screenshots cost seconds (measured 2026-12-26), and a
+        // window measured from the press would be decided by that latency instead of by the app.
+        let beforeJump = try XCTUnwrap(waitForPosition(in: web, within: 45) { $0 > 20 },
+                                       "the wave never passed twenty seconds on the first track. \(everything(web))")
+        try openTheQueue(in: web)
+        let row = queueRows(in: web).element(boundBy: 0)
+        XCTAssertTrue(row.exists, "the queue carries no coming track to press. \(everything(web))")
+        let label = row.label
+        row.tap()
+        Thread.sleep(forTimeInterval: 2)
+        shot(app, "1-jumped", tag: "queue-area")
+
+        closeTheQueue(in: web)
+        let now = playingName(in: web)
+        print("QUEUEAREA jump: \(before) -> \(now), pressed \(label)")
+        XCTAssertFalse(now.isEmpty, "the player bar carries no name after the jump. \(everything(web))")
+        XCTAssertNotEqual(now, before, "the queue row's press did not change what plays: the bar still says \(now)")
+        XCTAssertTrue(label.hasPrefix(now), "the row pressed was \(label), but \(now) plays")
+
+        let atStart = try XCTUnwrap(position(in: web), "the wave carries no position after the jump")
+        print("QUEUEAREA jump: \(beforeJump) s in, after the jump \(atStart) s")
+        XCTAssertLessThan(atStart, beforeJump,
+                          "the track jumped to did not start over: \(beforeJump) s before the press, \(atStart) s after it")
+        XCTAssertLessThan(atStart, 12, "the track jumped to is not near its beginning: \(atStart) s in")
+    }
+
+    /// `PB-4`: a coming track's row, swiped left, is gone from the queue.
+    ///
+    /// The swipe is the page's own (`QueueSheet.svelte`, `use:swipe` → `removeSwiped` → `remove`), and the row can
+    /// only go because the app took the item out and reported a queue without it. The playing track is the control:
+    /// it must be the same one when the sheet closes.
+    func testSwipingAComingTrackAwayTakesItOutOfTheQueue() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let web = try signedInPage(in: app)
+
+        playFirstCard(in: web)
+        XCTAssertTrue(waitForBar(in: web), "no player bar appeared after pressing play. \(everything(web))")
+        let playing = playingName(in: web)
+
+        openThePlayer(in: web)
+        try openTheQueue(in: web)
+        let rows = queueRows(in: web)
+        let before = rows.count
+        XCTAssertGreaterThan(before, 1, "the queue carries no coming track to swipe away")
+        let second = rows.element(boundBy: 1)
+        let label = second.label
+        second.swipeLeft()
+        let gone = web.buttons.matching(NSPredicate(format: "label ==[c] %@", label)).firstMatch
+        let deadline = Date().addingTimeInterval(15)
+        while Date() < deadline, gone.exists {
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        shot(app, "2-swiped", tag: "queue-area")
+        let after = rows.count
+        print("QUEUEAREA remove: \(label) gone=\(!gone.exists), rows \(before) -> \(after)")
+        XCTAssertFalse(gone.exists, "the swiped row is still in the queue: \(label)")
+        XCTAssertLessThan(after, before, "the queue did not shrink: \(before) rows, still \(after)")
+
+        closeTheQueue(in: web)
+        XCTAssertEqual(playingName(in: web), playing,
+                       "the swipe changed what plays: the bar now says \(playingName(in: web)), not \(playing)")
+    }
+
+    /// `PB-3`: "Play next" in a coming row's own menu moves that track up and the playing item plays on.
+    ///
+    /// On this device a queue row's "Play next" is a *move*, not a copy (`TrackMenu.svelte:500-509`: `moveUpcoming`),
+    /// which the app answers with `move` — so the row arriving at the top of what comes next, with the same track
+    /// still playing and its clock still running, is the row's rule measured by a finger.
+    func testPlayNextInTheQueueMovesTheTrackUpAndThePlayGoesOn() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let web = try signedInPage(in: app)
+
+        playFirstCard(in: web)
+        XCTAssertTrue(waitForBar(in: web), "no player bar appeared after pressing play. \(everything(web))")
+        let playing = playingName(in: web)
+
+        openThePlayer(in: web)
+        let startedAt = try XCTUnwrap(waitForPosition(in: web, within: 20) { $0 > 1 },
+                                      "the wave carries no position before the move")
+        try openTheQueue(in: web)
+        let rows = queueRows(in: web)
+        XCTAssertGreaterThan(rows.count, 3, "the queue is too short to move a track in")
+        let moved = rows.element(boundBy: 2)
+        let label = moved.label
+        XCTAssertFalse(label.isEmpty, "the row carries no name")
+
+        // The rows' own ⋮ follow them in the same order, after the sheet's own menu: row `i` is menu `i + 1`. The whole
+        // title is taken from the menu's own name so the mapping is checked, not assumed — a leading word would let a
+        // *different* track with the same first word pass every assertion below (review of #85).
+        let menu = web.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'Menu of '")).element(boundBy: 3)
+        XCTAssertTrue(menu.exists, "the third coming row shows no menu. \(everything(web))")
+        let title = String(menu.label.dropFirst("Menu of ".count))
+        XCTAssertFalse(title.isEmpty, "the menu found carries no name: \(menu.label)")
+        XCTAssertTrue(label.hasPrefix(title), "the menu found is \(menu.label), not the third row's \(label)")
+
+        menu.tap()
+        try press(in: web, "Play next")
+        let deadline = Date().addingTimeInterval(15)
+        while Date() < deadline, queueRows(in: web).element(boundBy: 0).label != label {
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        shot(app, "3-put-next", tag: "queue-area")
+        let top = queueRows(in: web).element(boundBy: 0).label
+        print("QUEUEAREA move: \(label) -> top is \(top), playing \(playing)")
+        XCTAssertEqual(top, label, "the moved track is not the first to come: \(top)")
+
+        closeTheQueue(in: web)
+        XCTAssertEqual(playingName(in: web), playing,
+                       "the move changed what plays: the bar now says \(playingName(in: web)), not \(playing)")
+        let stillAt = try XCTUnwrap(position(in: web), "the wave carries no position after the move")
+        XCTAssertGreaterThanOrEqual(stillAt, startedAt,
+                                    "the move restarted the playing track: \(startedAt) s before, \(stillAt) s after")
+    }
 }
