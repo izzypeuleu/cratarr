@@ -65,7 +65,7 @@ that exist in `web/src`, and evidence is a test body in `ios/CratarrTests`, plus
 | id | dir | kind | what the app must do | proof |
 |---|---|---|---|---|
 | SYS-1 | → | `hello` | Send the `app` message to the page and start answering: the port is installed for the server's own origin only, a foreign origin gets nothing, and a reply posted before the page assigned `onmessage` is buffered, not dropped. | `Done: testRoundTripRepliesWithAppMessage, testOriginGate, testReplyIsBufferedUntilOnmessageIsAssigned` |
-| SYS-2 | ← | `app` | Report what this app is: `player`, `mode`, `version`, and the device facts the page draws its Settings from (`levelling`, `outputs`, `inUse`, `preferred`, …). Four fields today — `batteryAllowed`, `deviceMusic`, `downloadQuality`, `stayReady` — are the `DEV` rows' job. | `Planned: S8` |
+| SYS-2 | ← | `app` | Report what this app is: `player`, `mode`, `version`, and the device facts the page draws its Settings from (`levelling`, `outputs`, `inUse`, `preferred`, …). Four fields today — `batteryAllowed`, `deviceMusic`, `downloadQuality`, `stayReady` — are the `DEV` rows' job. | `Done: testAppMessageHasEveryGuardedFieldWithItsType` `UI: testTheAppSaysWhatItIsOnItsAboutSheet` |
 
 ---
 
@@ -278,11 +278,11 @@ so its declaration is one of the five without a fixture. It has no row of its ow
 
 ```
 page → app   36 declared, 32 live:   done 23 · planned 4 · parked 2 · na 3
-app → page   24 declared, 23 live:   done 10 · planned 6 · parked 4 · na 3
+app → page   24 declared, 23 live:   done 11 · planned 5 · parked 4 · na 3
 player ops   23:                     done 13 · planned 10
 ```
 
-Counted from this file's own rows: 32 = 23 done + 4 planned + 2 parked + 3 na, and 23 = 10 + 6 + 4 + 3. The check holds them to
+Counted from this file's own rows: 32 = 23 done + 4 planned + 2 parked + 3 na, and 23 = 11 + 5 + 4 + 3. The check holds them to
 `protocol/app.json`; if the page gains a kind, a row is missing and it says so.
 
 `Done` on this file does not mean "works on a phone": `ios/QA.md` holds the checks only ears and a device can

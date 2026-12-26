@@ -5,8 +5,8 @@ touching the same file. `ios/SPEC.md` holds what the app does now, kind by kind;
 left, and it is not a log: a sprint that lands is deleted from here and its rows in `SPEC.md` lose their
 `Planned:` mark. Nothing in this file says what is done.
 
-**372 tests** (counted on `main` = `fca852ee`) and **18** UI bodies (`CratarrUITests`, counted on this
-branch), **0** open PRs. The contract: **32** page → app kinds
+**372 tests** (counted on `main` = `fca852ee`) and **19** UI bodies (`CratarrUITests`, counted on
+`origin/main` = `e4ce585e`), **0** open PRs. The contract: **32** page → app kinds
 and **23** app → page kinds live, **2 + 2** answered, **23 of 23** `player` ops, **27** kinds with a live
 handler in `Bridge/Kinds/`. `ios/SPEC.md`'s tally is the number that counts.
 
@@ -57,7 +57,7 @@ owner can answer. **A sprint is one wave (≤ 4 lanes) + one review + one merge 
 
 ### S8 — provable
 
-- **Closes:** the 23 `Planned: S8` rows in `SPEC.md` — every kind a person can see, proven by a named body in `ios/CratarrUITests`. Ten area tests, not fifty per-kind files: each opens one screen once and checks every control on it, and several rows may name the same body. Copy `PlaybackUITests.swift`: controls by the page's own `aria-label`, no stubs, no injected DOM, no test-only app code; one app launch per area; build once (`build-for-testing`) and re-run with `test-without-building`. A test that needs a signed-in page calls `XCTSkip` when the page shows its sign-in form, and a skip is reported as **no proof**, never as a pass. A row moves back to `Done:` as `Done: the unit bodies it had` + `UI: its new body` — the unit names the row lost when it became `Planned: S8` are in this sprint's branch history and go back in the same commit as its UI body.
+- **Closes:** the 18 `Planned: S8` rows in `SPEC.md` — every kind a person can see, proven by a named body in `ios/CratarrUITests`. Measured 2026-12-26 against `web/src`: eight of the eighteen can never carry a UI test — `PB-9`, `PB-10`, `PB-12`, `PB-18`, `PB-21`, `PB-22`, `PB-23` are never sent from a control a person presses (the finger produces `toggle`, or an internal caller produces `stop`/`upcoming`), and `DEV-3`'s answer lands on no screen — so those need a decision on their mark, not a test; ten remain provable: `PB-17`, `PB-19`, `PB-20`, `ACC-3`, `ACC-4`, `DCK-1`..`DCK-5`. `DEV-8` is provable only where a software keyboard appears, and this simulator shows none — `app.keyboards` sits at minY 918 on an 874-point window and the typed field did not move (measured 2026-12-26), so the row waits for a simulator or device that has one. Ten area tests, not fifty per-kind files: each opens one screen once and checks every control on it, and several rows may name the same body. Copy `PlaybackUITests.swift`: controls by the page's own `aria-label`, no stubs, no injected DOM, no test-only app code; one app launch per area; build once (`build-for-testing`) and re-run with `test-without-building`. A test that needs a signed-in page calls `XCTSkip` when the page shows its sign-in form, and a skip is reported as **no proof**, never as a pass. A row moves back to `Done:` as `Done: the unit bodies it had` + `UI: its new body` — the unit names the row lost when it became `Planned: S8` are in this sprint's branch history and go back in the same commit as its UI body.
 - **Gate:** the spec check green with every visible row `Done:` and carrying a `UI:` body, plus the owner's walk (`ios/QA.md` signed).
 
 ### S9 — ship
