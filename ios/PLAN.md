@@ -28,6 +28,26 @@ at once, and a log cannot be read by a machine.
 |---|---|---|---|
 | **S8** | every visible row has a UI test, the count is provable, and the walk is done | M | after the todo set reaches zero, or it proves nothing |
 | **S9** | it ships: icon, README, one command, the matrix signed | M | last by definition |
+| **S10** | the queue sheet renders a window, not the world — measured, then fixed | S | after S9: it needs a real queue to judge, and it must never block shipping |
+
+### S10 — the queue sheet renders a window, not the world
+
+**Closes:** nothing in `SPEC.md` — this is a performance defect, not a message kind, so it lands as its own
+sprint and the ledger does not move. The acceptance is a **number**, quoted twice (before and after).
+
+**The defect, from the code:** `web/src/lib/QueueSheet.svelte` renders **every** row (`{#each lines …}`, no
+virtualisation) and recomputes two O(n) derivations on **every** now-playing tick — `lines`
+(`$derived(withRequests(np.upcoming, …))`, a fresh array) and `count` (`map` + `every` + `reduce` + a
+`new Date(...).toLocaleTimeString(...)` to update one clock string). With the owner's 199-row queue that is the
+"gets slower the more tracks are queued" he reported on 2026-12-26.
+
+**Gate:** a measuring test FIRST — the sheet opened on a long queue and on a short one, timing "open" and "press a
+row" (a UI test with `XCTClockMetric`, or a page-side long-task probe read through the bridge). Quote both
+numbers in the PR. Then the fix: compute the sums when the list changes rather than per tick, update only the clock
+text per tick, and render a window of rows instead of all of them. Never claim an improvement without the pair.
+
+**Never:** change what a row does or how it looks. If the two numbers do not move, revert rather than keep a
+cleverer shape.
 
 ### Which files a landing owns
 
