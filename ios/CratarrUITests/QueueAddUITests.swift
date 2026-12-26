@@ -1,28 +1,35 @@
-// Adding a track to the queue, pressed without a person: the append, and the play that goes on.
+// Adding a record to the queue, pressed without a person: the append, and the play that goes on.
 //
 // The owner's order is that a row a person can see is proven by a finger, not by a unit test. `PB-2` — "Append
 // (`index` places it, `now` plays the first added)" — had only its unit body
 // (`testAddAppendsAtTheEndByDefaultAndLeavesThePlayAlone`): the machine proved, the seam not.
 //
-// This file presses the page's own path, on the screen that offers it: a record's track row carries a ⋮ whose
-// `aria-label` is the words "Menu of " followed by the track's name (`PlaylistView.svelte:3334`), and its menu's
-// large action is `Add to queue` (`TrackMenu.svelte:751`, `queue('last')`), which reaches the app as
-// `hand('add', { at, tracks })` with no `now` (`localPlayer.svelte.ts:2325`) — an append at the queue's end. The
-// app's answer is what the page draws, so a queue that grew and a bar that kept its name can only have come back
-// over the bridge. Nothing is stubbed, nothing is injected, no test-only code runs in the product.
+// This file presses the page's own path, on the screen that offers it: a record's head menu — its button is named
+// "Menu of " followed by the record's title (`PlaylistView.svelte:2849`) — and that menu's large action
+// `Add to queue` (`TrackMenu.svelte:751`, `queue('last')`), which reaches the app as `hand('add', { at, tracks })`
+// with no `now` (`localPlayer.svelte.ts:2325`). The app's answer is what the page draws, so a queue that grew and a
+// bar that kept its name can only have come back over the bridge. Nothing is stubbed, nothing is injected, no
+// test-only code runs in the product.
+//
+// What this proves, and what it leaves to the unit body: the list reached the app and was appended — the queue grew
+// by exactly the record's own track count, and the bar still names the track that was playing. *Where* in the queue
+// it landed (the end, not the playing track's shoulder) is what `testAddAppendsAtTheEndByDefaultAndLeavesThePlayAlone`
+// decides: the count alone cannot tell an append from an insert-next, and this file does not claim it can.
 //
 // Measured the hard way in this bundle (2026-12-26), so the next reader does not repeat it:
 //   * a *queue* row's menu does NOT offer `Add to queue` — it offers `Play now`, `Play next`, `Start radio`,
-//     `Edit`, `Find a better copy…`, `Remove from queue` (`TrackMenu.svelte:737-742`). The append lives on a
-//     record's track rows only, which is why this test walks to a record.
-//   * the record view's own head button is also named "Menu of " — followed by the record's title — and pressing
-//     it appends the whole record. This test skips that name and presses a track row's.
-//   * `Play next` (`TrackMenu.svelte:750`) is a different op — a `move` — and is deliberately not pressed here.
+//     `Edit`, `Find a better copy…`, `Remove from queue` (`TrackMenu.svelte:737-742`), so the append has to be
+//     pressed on a record's menu;
+//   * a track row's ⋮ is not used either: on this server's mix views the rows sit below the fold and a half-drawn
+//     row's press lands nowhere, while the record's head menu is already on screen;
+//   * the home screen's mini bar carries no `Queue` control — the sheet opens from the open player
+//     (`NowPlaying.svelte:772`), so every reading here is taken with the player open;
+//   * reading the queue sheet by walking every static text lost the app's connection on a 200-track queue; one
+//     anchored predicate match reads the count line instead.
 //
-// What grew is counted the page's own way: the queue sheet's count line (`QueueSheet.svelte:416`, a plain div
-// whose text reads "1 of 200 · 18:26:43 · until 16:04" — parsed, never matched exactly, because the "until" clock
-// changes every second). Whether it landed at the end rather than just after the playing track is checked on the
-// sheet's own row names: an appended track cannot be one of the first coming rows.
+// The queue's length is the sheet's own count line (`QueueSheet.svelte:416`, a plain div whose text reads
+// "1 of 200 · 18:26:43 · until 16:04" — parsed, never matched exactly, because the "until" clock changes every
+// second).
 //
 // It needs a signed-in session in the simulator's copy of the app (`ios/QA.md`). Without one the page shows its
 // sign-in form, the test skips, and a skip is *no proof* — never a pass.
@@ -31,10 +38,11 @@ import XCTest
 
 final class QueueAddUITests: XCTestCase {
 
-    /// `PB-2`: appending a track leaves the playing track playing, and the queue grew by exactly one — at the end.
+    /// `PB-2`: the record's tracks reach the app as an append, and the playing track keeps playing.
     ///
     /// The playing track's name is the mini player's own label, "Open the player: <track>" (`MiniPlayer.svelte:194`);
-    /// the queue's length is the sheet's own count line; the added track is named by the row menu that was pressed.
+    /// the queue's length is the sheet's own count line; the appended list's size is the record view's own count
+    /// ("22 tracks"), required — never defaulted — because a zero would let an `add` that did nothing pass.
     func testAddingATrackToTheQueueAppendsItAndThePlayGoesOn() throws {
         let app = XCUIApplication()
         app.launch()
@@ -66,9 +74,7 @@ final class QueueAddUITests: XCTestCase {
         // The head menu, then its large action — waited for, because it only appears once the record's entity has
         // been read (`TrackMenu.svelte:233`, `large('add_to_queue')` is false while it works).
         let add = web.buttons.matching(NSPredicate(format: "label ==[c] 'Add to queue'")).firstMatch
-        let appeared = NSPredicate(format: "exists == true")
-        wait(for: [expectation(for: appeared, evaluatedWith: add)], timeout: 15)
-        guard add.exists else {
+        guard add.waitForExistence(timeout: 15) else {
             shot(app, "no-add-to-queue", tag: "queue-add")
             XCTFail("\"Add to queue\" never appeared in the record's menu. \(everything(web))")
             return
@@ -78,16 +84,17 @@ final class QueueAddUITests: XCTestCase {
         // The page's own word for it: the toast, `role=status` (`Toasts.svelte:51`, text from `TrackMenu.svelte:539`).
         let toast = web.descendants(matching: .any)
             .matching(NSPredicate(format: "label ==[c] 'Added to the queue.'")).firstMatch
-        wait(for: [expectation(for: appeared, evaluatedWith: toast)], timeout: 10)
-        XCTAssertTrue(toast.exists, "no \"Added to the queue.\" toast after the press. \(everything(web))")
+        XCTAssertTrue(toast.waitForExistence(timeout: 10),
+                      "no \"Added to the queue.\" toast after the press. \(everything(web))")
 
         // The play goes on: the bar says the same track, whatever was appended.
         XCTAssertEqual(barLabel(in: web), playingBar,
                        "adding a track changed what plays: the bar says \(barLabel(in: web)), not \(playingBar)")
 
-        // The queue grew by exactly the appended list — and `Play next` would have grown it by the same amount at a
-        // different place, which is why the growth is compared to the record's own track count, not merely "more".
-        try openThePlayer(in: web)
+        // The queue grew by exactly the appended list, which is the app's answer to the op: a page that believed its
+        // own request would have grown nothing, because the sheet draws the app's reports. (`Where` it landed is the
+        // unit body's claim -- a count cannot tell an append from an insert-next.)
+        openThePlayer(in: web)
         try openTheQueue(in: web)
         let (after, lineAfter) = try queueLength(in: web)
         shot(app, "1-added", tag: "queue-add")
@@ -132,9 +139,16 @@ final class QueueAddUITests: XCTestCase {
             XCTFail("the record \(title) did not stand up. \(everything(web))")
             throw XCTSkip("no record view")
         }
-        // The view's own count of what it holds, read before the menu covers the page.
+        // The view's own count of what it holds, waited for and required: it is the growth the append must cause, and
+        // a silent zero would let an `add` that grew nothing pass the assertion below.
         let countText = web.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "^[0-9]+ tracks?$")).firstMatch
-        let tracks = countText.exists ? Int(countText.label.split(separator: " ").first ?? "") ?? 0 : 0
+        guard countText.waitForExistence(timeout: 30) else {
+            XCTFail("the record \(title) states no track count. \(everything(web))")
+            throw XCTSkip("no track count")
+        }
+        let tracks = try XCTUnwrap(Int(countText.label.split(separator: " ").first ?? ""),
+                                   "the count reads '\(countText.label)', not a number of tracks")
+        XCTAssertGreaterThan(tracks, 0, "the record \(title) says it holds \(tracks) tracks")
         head.tap()
         return (title, tracks)
     }
