@@ -38,6 +38,14 @@ public final class GaplessQueuePlayer {
     private var currentIndex = 0
     /// The frame within the current item its segment was scheduled from.
     private var segmentStartFrame: AVAudioFramePosition = 0
+    /// What the node's own clock said when the CURRENT item began, in frames.
+    ///
+    /// `playerTime(forNodeTime:)` counts from when the node started playing, and a track boundary does
+    /// not restart it: the node simply plays the next segment it was handed. So the item's own position
+    /// is what the node has rendered since this item began, not since the node did — measured on a
+    /// 96 s track followed by an 80 s one, the second item reported 96 s and stayed clamped at its end.
+    /// Everything that restarts the node (`play`, `seek`, `resume`, `stop`) sets this to 0 with it.
+    private var itemStartFrame: AVAudioFramePosition = 0
     /// The frame pause() remembered; resume() schedules from it. nil when not paused.
     private var pausedFrame: AVAudioFramePosition?
     /// The seam the tests read for pause: the frame a pause is holding. nil when not paused.
@@ -70,11 +78,23 @@ public final class GaplessQueuePlayer {
     /// playing (empty queue or a held node): a tick must not invent a position.
     public var currentPositionMs: Double? {
         guard queue.indices.contains(currentIndex), player.isPlaying else { return nil }
+        guard let nodeFrames else { return nil }
+        let frame = min(segmentStartFrame + playedSinceItemStart(nodeFrames: nodeFrames),
+                        queue[currentIndex].length)
+        return Double(frame) / queue[currentIndex].processingFormat.sampleRate * 1000.0
+    }
+
+    /// What the node's clock says now, in frames since the node last started. nil when it is not rendering.
+    private var nodeFrames: AVAudioFramePosition? {
         guard let renderTime = player.lastRenderTime,
               let nodeTime = player.playerTime(forNodeTime: renderTime) else { return nil }
-        let played = max(0, nodeTime.sampleTime)
-        let frame = min(segmentStartFrame + AVAudioFramePosition(played), queue[currentIndex].length)
-        return Double(frame) / queue[currentIndex].processingFormat.sampleRate * 1000.0
+        return nodeTime.sampleTime
+    }
+
+    /// The frames rendered since the item that stands began. A node just started answers a played time
+    /// one buffer negative (its timebase lags the render clock); below zero is an artefact, not a rewind.
+    private func playedSinceItemStart(nodeFrames: AVAudioFramePosition) -> AVAudioFramePosition {
+        max(0, nodeFrames - itemStartFrame)
     }
 
     public init() {
@@ -189,6 +209,9 @@ public final class GaplessQueuePlayer {
         guard queue.indices.contains(index) else { return }
         currentIndex = index
         segmentStartFrame = 0
+        // The node did not restart: its clock has been counting since the queue began, so this item's
+        // own position starts where that clock stands at the boundary.
+        itemStartFrame = nodeFrames ?? 0
     }
 
     /// Seeks the current item to `toMs`: the scheduled stream is discarded and the item is
@@ -223,13 +246,7 @@ public final class GaplessQueuePlayer {
     @discardableResult
     public func pause() -> Bool {
         guard queue.indices.contains(currentIndex), player.isPlaying else { return false }
-        let played: AVAudioFramePosition
-        if let renderTime = player.lastRenderTime,
-           let nodeTime = player.playerTime(forNodeTime: renderTime) {
-            played = nodeTime.sampleTime
-        } else {
-            played = 0
-        }
+        let played = nodeFrames.map(playedSinceItemStart(nodeFrames:)) ?? 0
         // A node just started answers a played time one buffer negative (its timebase lags the
         // render clock); a played time below 0 is an artefact, not a rewind — clamp at the frame
         // the segment started from.
