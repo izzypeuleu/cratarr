@@ -107,6 +107,17 @@ public struct DeviceKeptEnvironment: KeptEnvironment {
     }
     public var isExpensive: Bool { monitor.currentPath.isExpensive }
     public var isCharging: Bool {
+        // `UIDevice` is MainActor-confined; the schedule judges this on the main actor, but
+        // the property stays callable from anywhere: main reads it directly, anyone else
+        // hops over. The type keeps its Sendable conformance.
+        if Thread.isMainThread {
+            return MainActor.assumeIsolated { Self.batteryCharging() }
+        }
+        return DispatchQueue.main.sync { Self.batteryCharging() }
+    }
+
+    @MainActor
+    private static func batteryCharging() -> Bool {
         UIDevice.current.isBatteryMonitoringEnabled = true
         let state = UIDevice.current.batteryState
         return state == .charging || state == .full
@@ -150,9 +161,9 @@ public final class KeptStore: @unchecked Sendable {
     @discardableResult
     public func set(kind: String, source: String, id: String, name: String,
                     on: Bool, account: String?) -> Bool {
-        guard !unreadable else { return false }
         lock.lock()
         defer { lock.unlock() }
+        guard !unreadable else { return false }
         if on {
             guard Store.pathComponents(source: source, id: id) != nil else { return false }
             if let at = doc.items.firstIndex(where: { $0.key == "\(kind):\(source)/\(id)" }) {
@@ -309,8 +320,20 @@ enum KeptReport {
             let key = job.account ?? "-"
             shares[key] = (shares[key] ?? 0) + job.bytesOnDisk
         }
-        let accounts = shares.keys.sorted().map { key in
-            ["account": key, "bytes": shares[key] ?? Int64(0), "here": key == who]
+        let accounts: [[String: Any]]
+        if who == "-" {
+            // Signed out, the page shows no shares at all — the whole array is skipped, the
+            // way Android skips it (Kept.kt:605). The jobs' `-` attribution stays internal.
+            accounts = []
+        } else {
+            // The page's words: the bare name (SyncPart.svelte:49 shows the string raw, and
+            // sends it back verbatim), no `-` entry — Android Kept.kt:606-607. `here` is
+            // compared in KEY form, before the strip.
+            accounts = shares.keys.sorted().compactMap { key -> [String: Any]? in
+                guard key != "-" else { return nil }
+                let name = key.hasPrefix("@") ? String(key.dropFirst()) : key
+                return ["account": name, "bytes": shares[key] ?? Int64(0), "here": key == who]
+            }
         }
         return [
             "type": "kept",

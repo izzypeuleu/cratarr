@@ -57,17 +57,29 @@ final class KindsTests: XCTestCase {
         return true
     }
 
-    /// The identity's read, scripted: each ask consumes the next answer (the last repeats),
-    /// and the ask count is the test's evidence. nil = the read answered nobody.
+    /// The identity's read, scripted: `failures` reads cannot be made (offline, timeout —
+    /// they throw, they are not answers), then each read consumes the next answer (the last
+    /// repeats). The call count is the test's evidence.
     private final class ScriptedFetcher: MeFetching, @unchecked Sendable {
         private var answers: [String?]
+        private var answered = 0
+        private var failuresLeft: Int
         private(set) var calls = 0
-        init(answers: [String?]) { self.answers = answers }
-        func name(cookieHeader: String?, serverBase: URL) async -> String? {
-            defer { calls += 1 }
-            return answers[min(calls, answers.count - 1)]
+        init(failures: Int = 0, answers: [String?]) {
+            self.failuresLeft = failures
+            self.answers = answers
         }
-        func script(_ answer: String?) { answers = [answer] }
+        func name(cookieHeader: String?, serverBase: URL) async throws -> String? {
+            defer { calls += 1 }
+            if failuresLeft > 0 {
+                failuresLeft -= 1
+                throw MeReadError.unavailable
+            }
+            let answer = answers[min(answered, answers.count - 1)]
+            answered += 1
+            return answer
+        }
+        func script(_ answer: String?) { answers = [answer]; answered = 0 }
     }
 
     private func identity(fetcher: MeFetching) -> SessionIdentity? {
@@ -80,11 +92,11 @@ final class KindsTests: XCTestCase {
     /// A read that failed once (offline, timeout, 5xx) is NOT an answer: the next ask must
     /// ask the server again, and see the account that is there by then.
     func testAFailedReadIsNotCachedAndTheNextAskAsksAgain() async {
-        let fetcher = ScriptedFetcher(answers: [nil, "alice"])
+        let fetcher = ScriptedFetcher(failures: 1, answers: ["alice"])
         guard let identity = identity(fetcher: fetcher) else { return }
         let first = await identity.whoKey()
-        guard fetcher.calls == 1 else {
-            XCTFail("the first ask made \(fetcher.calls) reads, expected 1"); return
+        guard first == "-", fetcher.calls == 1 else {
+            XCTFail("the failed ask did not answer nobody: \(first), calls=\(fetcher.calls)"); return
         }
         let second = await identity.whoKey()
         guard fetcher.calls == 2 else {
@@ -245,7 +257,7 @@ final class KindsTests: XCTestCase {
         }
         let surface = DownloadsSurface(manager: DownloadManager(storeRoot: root, transport: NoTransport()),
                                        serverBase: base, identity: SessionIdentity(fixedWho: "@alice"))
-        for (id, account) in [("a1", "@alice"), ("b1", "@bob"), ("n1", nil)] {
+        for (id, account) in [("a1", "@alice"), ("b1", "@bob"), ("n1", "-")] {
             guard surface.manager.enqueue(source: "cratarr", id: id, serverBase: surface.serverBase,
                                           account: account) != nil,
                   seedFile(root, source: "cratarr", id: id, bytes: 16) else {
@@ -365,7 +377,7 @@ final class KindsTests: XCTestCase {
             XCTFail("enqueue refused"); return
         }
         // Mark it done the way a finished transfer would, without a server.
-        let finished = await surface.manager.markDone(key: "cratarr/t1", bytes: 4096, total: 4096)
+        let finished = surface.manager.markDone(key: "cratarr/t1", bytes: 4096, total: 4096)
         guard finished else {
             XCTFail("markDone refused a live key"); return
         }
@@ -452,7 +464,7 @@ final class KindsTests: XCTestCase {
         guard let reply = rig.waitForReply(containing: "\"downloads\"") else {
             XCTFail("no downloads report followed the remove"); return
         }
-        guard !surface.manager.snapshot().isEmpty == false else {
+        guard surface.manager.snapshot().isEmpty else {
             XCTFail("the remove-all left \(surface.manager.snapshot().count) jobs"); return
         }
         guard let data = reply.data(using: .utf8),

@@ -18,26 +18,40 @@ import WebKit
 
 /// Where the signed-in account's name comes from. The cookie header is already taken (on the
 /// main actor, where WebKit's store answers); the fetch itself needs nothing but strings, so a
-/// test can answer without a server. nil name = nobody (no session, or a server with sign-in
-/// off — `/api/me` answering 404 — or the read failing).
+/// test can answer without a server. nil = nobody, AUTHORITATIVELY (no session, or a server
+/// with sign-in off — `/api/me` answering 404). A read that could not be made (offline,
+/// timeout, a 5xx — anything that is not the server's own answer) THROWS: it is not an
+/// answer about who is signed in, and nothing may be cached from it.
+enum MeReadError: Error { case unavailable }
+
 protocol MeFetching: Sendable {
-    func name(cookieHeader: String?, serverBase: URL) async -> String?
+    func name(cookieHeader: String?, serverBase: URL) async throws -> String?
 }
 
 /// The real read: Cratarr's `/api/me`, the same read the page makes (web/src/lib/me.svelte.ts).
 struct HTTPMeFetcher: MeFetching {
     init() {}
 
-    func name(cookieHeader: String?, serverBase: URL) async -> String? {
-        guard let url = URL(string: "api/me", relativeTo: serverBase) else { return nil }
+    func name(cookieHeader: String?, serverBase: URL) async throws -> String? {
+        guard let url = URL(string: "api/me", relativeTo: serverBase) else {
+            throw MeReadError.unavailable
+        }
         var request = URLRequest(url: url)
         if let cookieHeader {
             request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
         }
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200,
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await URLSession.shared.data(for: request)
+        } catch {
+            throw MeReadError.unavailable
+        }
+        guard let http = response as? HTTPURLResponse else { throw MeReadError.unavailable }
+        if http.statusCode == 404 { return nil } // sign-in off: the server's own nobody
+        guard http.statusCode == 200,
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-            return nil
+            throw MeReadError.unavailable
         }
         return object["name"] as? String
     }
@@ -84,16 +98,27 @@ final class SessionIdentity {
             // the fetch itself carries only strings, so no cookie jar crosses an await.
             let meURL = URL(string: "api/me", relativeTo: serverBase) ?? serverBase
             let header = await cookies?.cookieHeader(for: meURL)
-            let name = await fetcher.name(cookieHeader: header, serverBase: serverBase)
-            cachedName = .some(name)
+            do {
+                let name = try await fetcher.name(cookieHeader: header, serverBase: serverBase)
+                // Only an authoritative answer is kept: a read that could not be made says
+                // nothing about who is signed in, and holding it would pin a transient
+                // failure onto every later attribution and report.
+                cachedName = .some(name)
+            } catch {
+                // Not an answer. The cache stays empty, so the next ask asks again.
+            }
         }
         guard let name = cachedName ?? nil, !name.isEmpty else { return "-" }
         return "@\(name)"
     }
 
-    /// RED stub: the body (forgetting the cached read) lands with the fix. Empty on purpose,
-    /// so the red tests compile and fail at runtime, not at compile time.
-    func invalidate() {}
+    /// Forgets the cached read, so the next ask reads the server again — an account switch
+    /// made elsewhere is visible at the next attribution or report. A fixed who is never
+    /// read, so there is nothing to forget.
+    func invalidate() {
+        guard fixedWho == nil else { return }
+        cachedName = nil
+    }
 }
 
 /// The `downloads` message the page reads (DownloadedTrack, web/src/lib/app.svelte.ts:83-93):
@@ -242,12 +267,23 @@ final class DownloadsSurface {
     }
 
     /// `account-downloads-remove` — one account's downloads go (decision 0101), the jobs whose
-    /// stored account is the message's. Jobs enqueued signed-out stay until `all` or their ids.
+    /// stored account is the message's. The page sends the BARE name it displayed
+    /// (SyncPart.svelte:49 shows the string raw and :90 sends it back); the queue's jobs are
+    /// keyed the way Android's `Who.keyOf` keys them — `@name`, or `-` for nobody's — so the
+    /// name is normalized here (MainActivity.kt:556), and an already-keyed one passes through.
     func accountRemove(body: String, in context: BridgeContext) async {
         guard let data = body.data(using: .utf8),
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let account = object["account"] as? String else { return }
-        manager.remove(account: account)
+        let key: String
+        if account.isEmpty {
+            key = "-" // nobody's jobs: attributed `-` at enqueue
+        } else if account.hasPrefix("@") {
+            key = account
+        } else {
+            key = "@\(account)"
+        }
+        manager.remove(account: key)
         await emit(in: context)
     }
 }

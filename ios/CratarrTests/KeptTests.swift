@@ -277,7 +277,7 @@ final class KeptTests: XCTestCase {
             XCTFail("the report must say unreadable and must not say running: \(message)"); return
         }
         // A sync asked while unreadable runs nothing, and says so.
-        await surface.store.startAgain() // the surface's own store is readable; re-point the test
+        surface.store.startAgain() // the surface's own store is readable; re-point the test
         let corrupt = KeptStore(storeRoot: root)
         guard corrupt.unreadable else {
             XCTFail("precondition lost: the document on disk is corrupt"); return
@@ -431,6 +431,50 @@ final class KeptTests: XCTestCase {
                     XCTFail("the re-emitted report is missing \(field): \(reply)"); return
                 }
             }
+        }
+    }
+
+    // MARK: - the gap the review found: a held sync, driven through the handler
+
+    /// `kept-sync` asked while the schedule holds the work: NOTHING is enqueued and the
+    /// report says what holds it (`waiting`), through the real handler on the real deliver
+    /// path. A gap-fill the review round 1 asked for; it pins the behaviour, it is not a red.
+    func testAHeldSyncEnqueuesNothingAndTheReportSaysWhatHoldsIt() {
+        guard let (surface, _, manager) = surface(who: "@alice", dir: "held-sync",
+                                                  env: FixedKeptEnvironment(hasNetwork: false)) else { return }
+        guard surface.store.set(kind: "album", source: "cratarr", id: "al-5",
+                                name: "Held", on: true, account: "@alice") else {
+            XCTFail("the store refused the keep"); return
+        }
+        let html = """
+        <!doctype html><html><body><script>
+        window.__kept = [];
+        CratarrApp.onmessage = function (m) {
+          if (m.data.indexOf('"kept"') !== -1) { window.__kept.push(m.data); }
+        };
+        CratarrApp.postMessage('{"type":"kept-sync"}');
+        </script></body></html>
+        """
+        guard let rig = PageRig(page: html, surface: surface) else {
+            XCTFail("could not start the page rig"); return
+        }
+        defer { rig.tearDown() }
+        guard rig.waitLoaded() else {
+            XCTFail("the page never loaded"); return
+        }
+        guard rig.waitForKeptReports(atLeast: 1) else {
+            XCTFail("no kept report followed the held sync"); return
+        }
+        guard manager.snapshot().isEmpty else {
+            XCTFail("a held sync enqueued \(manager.snapshot().count) jobs"); return
+        }
+        let replies = rig.keptReplies()
+        guard let reply = replies.last,
+              let data = reply.data(using: .utf8),
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              (object["waiting"] as? String) == "network",
+              (object["running"] as? Bool) == false else {
+            XCTFail("the held sync's report does not say what holds it: \(replies)"); return
         }
     }
 

@@ -104,6 +104,10 @@ final class KeptSurface {
                 manager.start()
             }
         } else {
+            // S1 simplification: dropping a keep removes its file unconditionally — even a
+            // file a previous session downloaded. Android's KeptHolds (a file held by more
+            // than one thing) is the named follow-up; until holders exist, nothing on this
+            // device survives the drop of its only keep.
             if store.set(kind: kind, source: source, id: id, name: name, on: false, account: nil) {
                 manager.remove(ids: ["\(source)/\(id)"])
             }
@@ -130,7 +134,7 @@ final class KeptSurface {
         if held == nil {
             let who = await identity.whoKey()
             let jobs = manager.snapshot()
-            let used = jobs.reduce(Int64(0)) { $0 + $1.bytesOnDisk }
+            var used = jobs.reduce(Int64(0)) { $0 + $1.bytesOnDisk }
             let budget = document.budgetBytes
             for entry in store.entries() {
                 if currentName == nil { currentName = entry.name }
@@ -146,11 +150,17 @@ final class KeptSurface {
                     store.setBudgetRefused(jobKey: entry.jobKey, refused: false)
                     manager.enqueue(source: entry.source, id: entry.id, serverBase: serverBase,
                                     account: entry.account ?? who, name: entry.name)
+                    // The room shrinks as the pass accepts: a refusal later in the loop must
+                    // count what this pass already took, not only what was on the device.
+                    used += needed
                 }
             }
             syncing = true
             await emit(in: context)
             manager.start()
+            // `start` only sets the queue going; waiting for it to go idle is what makes the
+            // trailing report true — `running:false` only once nothing is in flight.
+            await manager.waitUntilIdle()
             syncing = false
             currentName = nil
         }
