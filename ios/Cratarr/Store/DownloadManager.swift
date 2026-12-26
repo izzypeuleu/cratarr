@@ -101,15 +101,42 @@ public struct DownloadJob: Codable, Equatable, Sendable {
     public let id: String
     /// The base the endpoint `/api/file/<source>/<id>` hangs off.
     public let serverBase: URL
+    // STUB (RED): compile-present only. `enqueue` does not store these yet.
+    public let account: String?
+    public let name: String?
+    public let artist: String?
+    public let album: String?
+    public let albumId: String?
     /// The last response's `ETag`, sent back as `If-Range` on resume.
     public var etag: String?
     /// Bytes of this file already in the Store.
     public var bytesOnDisk: Int64
+    // STUB (RED): never recorded yet — no percent can exist.
+    public var totalBytes: Int64?
     public var state: State
     /// Why the last attempt did not finish, if it did not.
     public var lastError: String?
 
     public var key: String { "\(source)/\(id)" }
+
+    public init(source: String, id: String, serverBase: URL, account: String? = nil,
+                name: String? = nil, artist: String? = nil, album: String? = nil,
+                albumId: String? = nil, etag: String? = nil, bytesOnDisk: Int64 = 0,
+                totalBytes: Int64? = nil, state: State, lastError: String? = nil) {
+        self.source = source
+        self.id = id
+        self.serverBase = serverBase
+        self.account = nil
+        self.name = nil
+        self.artist = nil
+        self.album = nil
+        self.albumId = nil
+        self.etag = etag
+        self.bytesOnDisk = bytesOnDisk
+        self.totalBytes = nil
+        self.state = state
+        self.lastError = lastError
+    }
 }
 
 public final class DownloadManager: @unchecked Sendable {
@@ -140,7 +167,10 @@ public final class DownloadManager: @unchecked Sendable {
     /// download again is a no-op. Returns the job as queued, or nil when Store refuses the
     /// source/id — a page-supplied id that could escape the store never becomes a job.
     @discardableResult
-    public func enqueue(source: String, id: String, serverBase: URL) -> DownloadJob? {
+    public func enqueue(source: String, id: String, serverBase: URL, account: String? = nil,
+                        name: String? = nil, artist: String? = nil, album: String? = nil,
+                        albumId: String? = nil) -> DownloadJob? {
+        // STUB (RED): the identity and the track facts are accepted and dropped.
         guard Store.pathComponents(source: source, id: id) != nil else { return nil }
         lock.lock()
         defer { lock.unlock() }
@@ -216,6 +246,24 @@ public final class DownloadManager: @unchecked Sendable {
             persistLocked()
             return removed
         }
+    }
+
+    /// STUB (RED): takes nothing.
+    @discardableResult
+    public func remove(account key: String) -> [String] {
+        return []
+    }
+
+    /// STUB (RED): takes nothing.
+    @discardableResult
+    public func removeAll() -> [String] {
+        return []
+    }
+
+    /// STUB (RED): refuses every key.
+    @discardableResult
+    public func markDone(key jobKey: String, bytes: Int64, total: Int64?) -> Bool {
+        return false
     }
 
     // MARK: - persistence

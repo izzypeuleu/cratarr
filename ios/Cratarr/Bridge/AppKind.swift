@@ -29,6 +29,14 @@ struct BridgeContext {
     let webView: WKWebView?
     /// nil = no audio behind this bridge; a player message is dropped.
     let player: PlayerDispatch?
+    // STUB (RED): lends nothing yet — no handler reads it.
+    let downloads: DownloadsSurface?
+
+    init(webView: WKWebView?, player: PlayerDispatch?, downloads: DownloadsSurface? = nil) {
+        self.webView = webView
+        self.player = player
+        self.downloads = downloads
+    }
 }
 
 /// The kinds with a live handler, by name. Hand-written on purpose: it is one line per implemented
