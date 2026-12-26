@@ -168,6 +168,55 @@ final class PlayerOpsTests: XCTestCase {
         guard off == .skipFavouritesSet(on: false), !s2.skipFavourites else { fail("skip off: \(off)"); return }
     }
 
+    // MARK: - autoplay's within
+
+    /// `within` answers the page's JSON, not its absence: an explicit `null` clears what stood
+    /// (Autoplay.command), a field left out preserves it (the page's partial update).
+    func testAutoplayWithinNullClearsItAndOmittedPreservesIt() {
+        let (on, s1) = apply("autoplay", ["mode": "similar", "within": ["artists": ["a1"]]], to: playing())
+        guard case .autoplaySet(on: true) = on else { fail("autoplay on effect: \(on)"); return }
+        guard let a = s1.autoplay, a.withinJSON != nil else {
+            fail("within stored: \(String(describing: s1.autoplay))"); return
+        }
+
+        // Explicit null clears it — a JSON null is an answer, not an omission.
+        let (nulled, s2) = apply("autoplay", ["within": NSNull()], to: s1)
+        guard case .autoplaySet(on: true) = nulled else { fail("autoplay null effect: \(nulled)"); return }
+        guard let b = s2.autoplay, b.withinJSON == nil else {
+            fail("within null must clear: \(String(describing: s2.autoplay))"); return
+        }
+
+        // After the clear, an omitted within has nothing to preserve: it stays clear.
+        let (_, s3) = apply("autoplay", ["mode": "similar"], to: s2)
+        guard let c = s3.autoplay, c.withinJSON == nil else {
+            fail("a cleared within must not come back: \(String(describing: s3.autoplay))"); return
+        }
+
+        // …and after a set, the omission keeps what stood (the page's partial update).
+        let (_, s4) = apply("autoplay", ["mode": "era"], to: s1)
+        guard let d = s4.autoplay, d.mode == "era", d.withinJSON != nil else {
+            fail("an omitted within must stand: \(String(describing: s4.autoplay))"); return
+        }
+    }
+
+    // MARK: - queueTracks' place
+
+    /// A queue item's `n` — its place in the album or playlist, as Android's Repeat.kt reads it —
+    /// rides the message's tracks and lands on the QueueTrack repeat all's next round reads.
+    func testQueueTracksDecodeTheItemsPlaceNFromTheMessage() {
+        let (_, s) = apply("queue", ["tracks": [
+            ["source": "server1", "id": "t1", "n": 3],
+            ["source": "server1", "id": "t2"],
+            ["source": "server1", "id": "t3", "lane": "radio", "n": 0],
+        ]], to: playing())
+        let tracks = PlayerOps.queueTracks(of: s)
+        guard tracks.count == 3 else { fail("queueTracks count: \(tracks.count)"); return }
+        XCTAssertEqual(tracks[0].place, 3, "the item's own n is its place")
+        XCTAssertNil(tracks[1].place, "no n, no place")
+        XCTAssertEqual(tracks[2].place, 0, "place 0 is a place, not an absence")
+        XCTAssertEqual(tracks[2].lane, .radio, "the lane rides beside the place")
+    }
+
     // MARK: - upcoming
 
     func testUpcomingReplacesEverythingAfterThePlayingTrackByTheCrateSplit() {
