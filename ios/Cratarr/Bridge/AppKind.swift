@@ -29,6 +29,20 @@ struct BridgeContext {
     let webView: WKWebView?
     /// nil = no audio behind this bridge; a player message is dropped.
     let player: PlayerDispatch?
+    /// nil = the handler falls back to the app's own `DownloadsSurface` (see
+    /// `Kinds/Downloads.swift`); a test injects one through the context instead.
+    let downloads: DownloadsSurface?
+    /// nil = the handler falls back to the app's own `KeptSurface` (see `Kinds/Kept.swift`);
+    /// a test injects one through the context instead.
+    let kept: KeptSurface?
+
+    init(webView: WKWebView?, player: PlayerDispatch?, downloads: DownloadsSurface? = nil,
+         kept: KeptSurface? = nil) {
+        self.webView = webView
+        self.player = player
+        self.downloads = downloads
+        self.kept = kept
+    }
 }
 
 /// The kinds with a live handler, by name. Hand-written on purpose: it is one line per implemented
@@ -39,7 +53,15 @@ struct BridgeContext {
 @MainActor
 enum KindRegistry {
     private static let handlers: [String: any AppKind] = [
+        AccountDownloadsRemoveKind.kind: AccountDownloadsRemoveKind(),
+        DownloadKind.kind: DownloadKind(),
+        DownloadRemoveKind.kind: DownloadRemoveKind(),
+        DownloadsKind.kind: DownloadsKind(),
         HelloKind.kind: HelloKind(),
+        KeptKind.kind: KeptKind(),
+        KeptSetKind.kind: KeptSetKind(),
+        KeptStartAgainKind.kind: KeptStartAgainKind(),
+        KeptSyncKind.kind: KeptSyncKind(),
         PlayerKind.kind: PlayerKind(),
     ]
 

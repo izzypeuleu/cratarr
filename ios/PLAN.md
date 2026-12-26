@@ -5,7 +5,7 @@ touching the same file. `ios/SPEC.md` holds what the app does now, kind by kind;
 left, and it is not a log: a sprint that lands is deleted from here and its rows in `SPEC.md` lose their
 `Planned:` mark. Nothing in this file says what is done.
 
-Measured on `main` = `279c16fb` (2026-12-26): **210 tests**, 0 open PRs. The contract: **32** page → app kinds
+Measured on `main` = `e81641cc` (2026-12-26): **227 tests**, 0 open PRs. The contract: **32** page → app kinds
 and **23** app → page kinds live, **2 + 2** answered, **12 of 23** `player` ops. `ios/SPEC.md`'s tally is the
 number that counts.
 
@@ -25,7 +25,6 @@ at once, and a log cannot be read by a machine.
 
 | | what | size | why it is here and not elsewhere |
 |---|---|---|---|
-| **S1** | Downloads works: keep a track, watch it fill, remove it, refuse to fill the phone | L | the page draws this surface today and hears nothing (`Downloads.svelte:22-27`) |
 | **S2** | the page's Settings is the app's Settings, and sign-out takes a second | L | the page shows its own defaults as facts, and every sign-out blocks 20 s on `signed-out` |
 | **S3** | repeat, radio, autoplay, sleep, skip-favourites, upcoming | M | rides the rules crate already linked (#58); no new file needed |
 | **S4** | preview clips, the deck, export as files | L | needs the per-kind bridge files for the deck and S3's crate seam; and it edits `PlayerOps.swift`, which S3 also edits — not in the same wave |
@@ -56,13 +55,6 @@ like a code failure and is not.
 
 Each has the same shape: what lands, what it closes in `SPEC.md`, the gate that proves it, and anything only the
 owner can answer. **A sprint is one wave (≤ 4 lanes) + one review + one merge on a clean base.**
-
-### S1 — what this device keeps
-
-- **Closes:** KPT-1…KPT-10.
-- **Gate:** `Downloads.svelte` drives `DownloadManager` end to end in the simulator; a budget refusal carries a
-  reason the page can show; a kept list that cannot be read says so instead of reporting `syncing`.
-- **Owner:** the ear, for what a download sounds like at its join.
 
 ### S2 — the page's Settings is the app's Settings
 

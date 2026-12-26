@@ -94,16 +94,16 @@ from the answer. Today it asks and hears nothing, so the list is empty forever.
 
 | id | dir | kind | what the app must do | proof |
 |---|---|---|---|---|
-| KPT-1 | → | `downloads` | Answer the tracks kept and their bytes (`askDownloads`, `web/src/lib/app.svelte.ts:177`) | `Planned: S1` |
-| KPT-2 | → | `kept` | Answer the lists and how each stands: `accounts`, `budget`, `current`, `items`, `running`, `unreadable`, `used`, `waiting` (`kept.svelte.ts:89`) | `Planned: S1` |
-| KPT-3 | → | `kept-set` | Keep or drop one item: `kind`, `source`, `id`, `name`, `on` (`kept.svelte.ts:78`) | `Planned: S1` |
-| KPT-4 | → | `kept-sync` | Sync now, the schedule's rules (Wi-Fi, charging) still holding (`kept.svelte.ts:102`) | `Planned: S1` |
-| KPT-5 | → | `kept-start-again` | A list that could not be read, read again (`kept.svelte.ts:83`) | `Planned: S1` |
-| KPT-6 | → | `download` | Download these tracks now (`app.svelte.ts:170`) | `Planned: S1` |
-| KPT-7 | → | `download-remove` | Remove these ids, or `all` (`app.svelte.ts:179`) | `Planned: S1` |
-| KPT-8 | → | `account-downloads-remove` | Remove one account's kept things (asked at sign-out) | `Planned: S1` |
-| KPT-9 | ← | `downloads` | The tracks kept, their bytes, and whose (`who`) | `Planned: S1` |
-| KPT-10 | ← | `kept` | The same lists, reported after a change | `Planned: S1` |
+| KPT-1 | → | `downloads` | Answer the tracks kept and their bytes (`askDownloads`, `web/src/lib/app.svelte.ts:177`) | `Done: testDownloadsAskIsAnsweredOnThePage` |
+| KPT-2 | → | `kept` | Answer the lists and how each stands: `accounts`, `budget`, `current`, `items`, `running`, `unreadable`, `used`, `waiting` (`kept.svelte.ts:89`) | `Done: testKeptAnswerCarriesAllEightFields` |
+| KPT-3 | → | `kept-set` | Keep or drop one item: `kind`, `source`, `id`, `name`, `on` (`kept.svelte.ts:78`) | `Done: testKeptSetKeepsAndDropsAttributedToTheSessionIdentity` |
+| KPT-4 | → | `kept-sync` | Sync now, the schedule's rules (Wi-Fi, charging) still holding (`kept.svelte.ts:102`) | `Done: testKeptSyncWaitsOnTheRulesAndRunsWhenTheyAllow` |
+| KPT-5 | → | `kept-start-again` | A list that could not be read, read again (`kept.svelte.ts:83`) | `Done: testAnUnreadableListSaysSoAndStartAgainReadsItAgain` |
+| KPT-6 | → | `download` | Download these tracks now (`app.svelte.ts:170`) | `Done: testEnqueueAttributesTheSessionIdentityAndTheTrackFacts` |
+| KPT-7 | → | `download-remove` | Remove these ids, or `all` (`app.svelte.ts:179`) | `Done: testDownloadRemoveAllIsAppliedAndReported` |
+| KPT-8 | → | `account-downloads-remove` | Remove one account's kept things (asked at sign-out) | `Done: testRemovingAnAccountTakesOnlyItsJobsAndFiles` |
+| KPT-9 | ← | `downloads` | The tracks kept, their bytes, and whose (`who`) | `Done: testDoneJobReportsItsTrackFactsAndState` |
+| KPT-10 | ← | `kept` | The same lists, reported after a change | `Done: testAKeptReportFollowsEveryChange` |
 | KPT-11 | → | `export-save` | Save an export to Files: `token`, `name` (`app.svelte.ts:173`) | `Planned: S4` |
 | KPT-12 | ← | `export-save` | How the save stands: `token`, `state`, `error`. The page has no handler for it (`protocol/README.md`, drift D3): the app emits it, nothing on the page reads it. | `Planned: S4` |
 
@@ -235,8 +235,8 @@ so its declaration is one of the five without a fixture. It has no row of its ow
 ## The tally
 
 ```
-page → app   36 declared, 32 live:   done 2 · planned 25 · parked 2 · na 3
-app → page   24 declared, 23 live:   done 2 · planned 14 · parked 4 · na 3
+page → app   36 declared, 32 live:   done 10 · planned 17 · parked 2 · na 3
+app → page   24 declared, 23 live:   done 4 · planned 12 · parked 4 · na 3
 player ops   23:                     done 12 · planned 11
 ```
 
