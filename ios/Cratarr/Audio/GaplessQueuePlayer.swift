@@ -139,6 +139,32 @@ public final class GaplessQueuePlayer {
         return nil
     }
 
+    /// S0 — appends files to the STANDING schedule without restarting what plays. The schedule
+    /// grows at its end: the boundary of an appended segment is scheduled with the CURRENT
+    /// generation, deliberately NOT a new one, so the caller's epoch checks keep accepting it.
+    /// Returns nil on success, else what went wrong — and then NOTHING changed: every file is
+    /// opened before any state moves, the same rule `play` keeps.
+    @discardableResult
+    public func append(urls: [URL]) -> String? {
+        guard !urls.isEmpty else { return nil }
+        guard !queue.isEmpty else { return "no schedule to append to" }
+        var files: [AVAudioFile] = []
+        for url in urls {
+            guard let file = try? AVAudioFile(forReading: url) else {
+                return "cannot open \(url.lastPathComponent)"
+            }
+            files.append(file)
+        }
+        let base = queue.count
+        openFiles.append(contentsOf: files)
+        queue.append(contentsOf: files)
+        for (offset, file) in files.enumerated() {
+            schedule(file, from: 0, count: AVAudioFrameCount(file.length), epoch: epoch,
+                     index: base + offset)
+        }
+        return nil
+    }
+
     /// P3.5 — the level the node's sound is multiplied by, as `AVAudioPlayerNode.volume` (0…1): the
     /// music can only be lowered, which is the rule's own ceiling (`level` never answers above 1).
     /// Applied while the schedule stands, so it is not a second gain stage anywhere.

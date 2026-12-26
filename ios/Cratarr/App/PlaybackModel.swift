@@ -222,6 +222,18 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
         }
     }
 
+    /// S0 — an OBSERVER of the turnstile, for tests and the shell: returns when the chain has
+    /// drained, i.e. when the head stops changing between checks. It never enqueues anything, so it
+    /// can never become a second ordering.
+    func waitForPendingTurns() async {
+        while true {
+            let pending: Task<Void, Never>? = turns.withLock { pendingMessage }
+            guard let pending else { return }
+            await pending.value
+            if turns.withLock({ pendingMessage }) == pending { return }
+        }
+    }
+
     private func enqueue(_ work: @escaping @Sendable () async -> Void) async {
         let mine: Task<Void, Never>? = turns.withLock {
             let before = pendingMessage
@@ -262,6 +274,28 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
         }
         await controller.handle(message)
         publishNowPlaying()
+        prefetchTheRest()
+    }
+
+    // MARK: - the prefetch: one item per turn, so a page message interleaves
+
+    /// S0 — the tail of the standing queue is fetched one item per TURN, not in one go: each step
+    /// is its own turn of the turnstile, so a page `pause`, `stop` or new `queue` that arrives
+    /// between two steps is applied between them instead of behind the whole queue.
+    private func prefetchTheRest() {
+        // A cheap ask stays cheap: a held queue does not fill and a covered tail owes nothing,
+        // so neither of them enqueues a turn that would only return.
+        guard !controller.state.paused, controller.nextToPrefetch() != nil else { return }
+        enqueueLater { [weak self] in await self?.prefetchStep() }
+    }
+
+    /// One prefetch step. Cheap when there is nothing to do: a held queue does not fill the phone,
+    /// and a queue whose tail is handled stops asking.
+    private func prefetchStep() async {
+        guard !controller.state.paused else { return }
+        guard let index = controller.nextToPrefetch() else { return }
+        _ = await controller.prefetch(index)
+        prefetchTheRest()
     }
 
     /// The shell's view appeared (the page loaded). Reporting switches on, and the page gets the
@@ -345,6 +379,7 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
         enqueueLater { [weak self] in
             await self?.controller.finish(epoch: epoch, sliceIndex: sliceIndex)
             self?.publishNowPlaying()
+            self?.prefetchTheRest()
         }
     }
 

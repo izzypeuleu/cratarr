@@ -152,15 +152,17 @@ page has to time out.
 
 ## SRV — more than one Cratarr
 
+**One server — the owner's decision, 2026-12-26.** This app talks to one Cratarr, so these four kinds have nothing
+to answer. The page may still send them and the page's own list still works; the app is simply not the second
+library's keeper. A second server would need a decision first (one app, two libraries, two kept stores), so the
+rows are `na` rather than parked.
+
 | id | dir | kind | what the app must do | proof |
 |---|---|---|---|---|
-| SRV-1 | → | `servers` | `op: list`, `keep`, `forget` — the addresses the app holds (`servers.svelte.ts:20-23`) | `Planned: S6` |
-| SRV-2 | ← | `servers` | The list, each with its `id` and whether it is `signedOut` | `Planned: S6` |
-| SRV-3 | → | `server-fetch` | Fetch `url` with `method`, `headers`, `body` on that server's sign-in (CORS cannot be solved in the page) | `Planned: S6` |
-| SRV-4 | ← | `server-fetched` | The answer, by `id` | `Planned: S6` |
-
-**Never:** one cookie jar for two servers. Per-server sessions and per-server kept things are the same rule
-(decision 0101), and this sprint is where it is paid.
+| SRV-1 | → | `servers` | One server: there is no second address to hold, so `list`, `keep` and `forget` have nothing to act on. | `na` |
+| SRV-2 | ← | `servers` | The same, back: with one server there is no list to report. | `na` |
+| SRV-3 | → | `server-fetch` | One server: the app's own requests already carry its sign-in (ACC-1), and a fetch made *for* the page on another server's session does not exist. | `na` |
+| SRV-4 | ← | `server-fetched` | The same, back. | `na` |
 
 ---
 
@@ -233,8 +235,8 @@ so its declaration is one of the five without a fixture. It has no row of its ow
 ## The tally
 
 ```
-page → app   36 declared, 32 live:   done 2 · planned 27 · parked 2 · na 1
-app → page   24 declared, 23 live:   done 2 · planned 16 · parked 4 · na 1
+page → app   36 declared, 32 live:   done 2 · planned 25 · parked 2 · na 3
+app → page   24 declared, 23 live:   done 2 · planned 14 · parked 4 · na 3
 player ops   23:                     done 12 · planned 11
 ```
 

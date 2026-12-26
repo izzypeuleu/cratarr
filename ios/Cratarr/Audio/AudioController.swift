@@ -38,6 +38,11 @@ public protocol AudioOutput: AnyObject {
     /// only ever lowers). Applied as the player's own volume, so it is not a second gain stage.
     func setLevel(_ factor: Double)
 
+    /// S0 — the files the standing schedule holds, in schedule order. The controller reads it to
+    /// DERIVE what the queue's tail still owes, so the prefetch bookkeeping cannot drift when the
+    /// queue shifts under it; a double that schedules nothing answers an empty list.
+    func scheduledURLs() -> [URL]
+
     /// P3.7 — the track boundary, told once per item that was heard to its end: the generation of
     /// the schedule it belongs to, and the index of the item that FINISHED. Called from the node's
     /// render thread, so it only carries the pair to the caller's own turn — no state here.
@@ -48,6 +53,9 @@ public protocol AudioOutput: AnyObject {
     /// The boundary moved the queue on: the output's own index follows, so its clock answers the new
     /// item. The schedule is NOT rebuilt — everything after the finished item is already queued.
     func movedToItem(_ index: Int)
+    /// S0 — schedules files AFTER whatever the standing schedule holds, without restarting what
+    /// plays. nil on success, else what went wrong.
+    @discardableResult func append(urls: [URL]) -> String?
 }
 
 /// A double that does not model a schedule has no boundary and no generation to check: the defaults
@@ -59,6 +67,7 @@ public extension AudioOutput {
     }
     func acceptsBoundary(epoch: UInt64) -> Bool { true }
     func movedToItem(_ index: Int) { }
+    func scheduledURLs() -> [URL] { [] }
 }
 
 /// What the controller needs of a fetcher: one track's bytes into the Store. `TrackFetcher` is the
@@ -98,6 +107,17 @@ public final class GaplessAudioOutput: AudioOutput {
         lengths.removeAll()
         currentIndex = 0
         player.stop()
+    }
+
+    /// S0 — grows the standing schedule at its end, one fetched item at a time. `currentIndex` and
+    /// the `lengths` cache stay untouched: both are keyed by index and the append only adds
+    /// indices at the end, so what the current item answers does not move.
+    @discardableResult public func append(urls: [URL]) -> String? {
+        guard !urls.isEmpty else { return nil }
+        guard !self.urls.isEmpty else { return "no schedule to append to" }
+        if let failure = player.append(urls: urls) { return failure }
+        self.urls.append(contentsOf: urls)
+        return nil
     }
 
     public func pause() {
@@ -144,6 +164,11 @@ public final class GaplessAudioOutput: AudioOutput {
         lengths[currentIndex] = (frames, rate)
         return Double(frames) / rate * 1000
     }
+
+    /// S0 — the schedule's own list: what `play` was handed plus everything `append` has since
+    /// added. This is what the controller's prefetch arithmetic is derived from, so it can never
+    /// disagree with the schedule it describes.
+    public func scheduledURLs() -> [URL] { urls }
 
     /// Read-only accessor for the wiring layer (S1): the played milliseconds of the current item,
     /// from the player's own clock. nil when nothing is playing. The model's 1 Hz tick reads this.
@@ -350,23 +375,98 @@ public final class AudioController {
 
     // MARK: - the machinery
 
-    /// Fetches every queue item not yet in the Store (in queue order, so the current one is
-    /// fetched first), schedules from the current index to the end — the gapless join is made in
-    /// the schedule — and reports.
+    /// S0 — the tail items this launch could not fetch, by identity (`source/id`) and the reason:
+    /// what ends the prefetch loop when a track is dead. Keyed by identity and not by index, so a
+    /// queue that shifts (`add`, `remove`, `move` above the playing item) cannot make the loop
+    /// lose or double a track. The playing item's own fetch ignores this map, so playing the
+    /// track asks the server again.
+    private var givenUp: [String: String] = [:]
+
+    /// S0 — the queue indices after the playing one whose file the standing schedule does not
+    /// hold, DERIVED at every call instead of kept. Deriving it is what keeps it true when the
+    /// queue shifts under the loop — an `add` or a `remove` of a non-playing item moves every
+    /// index but moves no file — and matching by OCCURRENCE is what keeps a track held twice in
+    /// the queue honest: it needs one scheduled copy per place, and both answers (what is owed,
+    /// whether this index is owed) come from this one function, so they cannot disagree.
     ///
-    /// A failed fetch is a play that did not start, and it HOLDS (P3.4): the queue stays where it
-    /// was, the item is not skipped, the state's paused flag is set true, and the report carries the
-    /// line the page reads (`notStarted`) with the code and the track — beside the `error` text S1
-    /// already reported, because that text is what the page's own red line shows and dropping it
-    /// would lose it. Android's hold leaves `error` null there; its player has no fetch error of its
-    /// own, this one does.
+    /// The schedule's own first slice is the item that plays now; it never covers a later place,
+    /// so the accounting starts after it.
+    private func owedTail() -> [Int] {
+        guard state.queue.indices.contains(state.index) else { return [] }
+        var held = output.scheduledURLs().dropFirst().map { $0.path }
+        var owed: [Int] = []
+        for index in (state.index + 1)..<state.queue.count {
+            let track = state.queue[index]
+            if let url = Store.fileURL(root: storeRoot, source: track.source, id: track.id),
+               let at = held.firstIndex(of: url.path) {
+                held.remove(at: at)
+                continue
+            }
+            if givenUp["\(track.source)/\(track.id)"] != nil { continue }
+            owed.append(index)
+        }
+        return owed
+    }
+
+    /// S0 — the next queue index the prefetch loop should handle: the head of the owed tail.
+    /// nil when nothing plays or the tail is covered.
+    public func nextToPrefetch() -> Int? { owedTail().first }
+
+    /// S0 — fetches ONE queue item ahead of the playing one and appends its file to the standing
+    /// schedule. A prefetch failure is NOT a play that did not start (the play already started),
+    /// so it is returned to the caller and not reported to the page.
+    @discardableResult public func prefetch(_ index: Int) async -> String? {
+        guard state.queue.indices.contains(index), index != state.index else { return "no such item" }
+        let track = state.queue[index]
+        let identity = "\(track.source)/\(track.id)"
+        if let reason = givenUp[identity] { return reason }
+        // Not owed (its file is already in the standing schedule): nothing to do. The same
+        // derivation `nextToPrefetch` answers from, so a track held twice in the queue is
+        // appended once per place and never twice for one.
+        guard owedTail().contains(index) else { return nil }
+        let url: URL
+        if let stored = Store.fileURL(root: storeRoot, source: track.source, id: track.id),
+           FileManager.default.fileExists(atPath: stored.path) {
+            url = stored
+        } else {
+            do {
+                let result = try await fetcher.fetch(source: track.source, id: track.id,
+                                                     serverBase: serverBase, storeRoot: storeRoot)
+                url = result.fileURL
+            } catch is CancellationError {
+                // Not remembered: the track stays offered, and the next ask tries it again.
+                return "cancelled"
+            } catch {
+                let reason = "fetch failed for \(track.source)/\(track.id): \(error)"
+                givenUp[identity] = reason
+                return reason
+            }
+        }
+        // The queue moved between the ask and the append: refused without a mark, and the next
+        // step derives the index afresh.
+        guard state.queue.indices.contains(index), state.queue[index] == track else {
+            return "the queue moved on"
+        }
+        if let failure = output.append(urls: [url]) {
+            let reason = "audio output: \(failure)"
+            givenUp[identity] = reason
+            return reason
+        }
+        return nil
+    }
+
+    /// Fetches ONLY the item that plays, schedules it — the first note is heard after one fetch —
+    /// and reports. The rest of the queue is fetched one item per `prefetch(_:)` call by the
+    /// caller, appended onto the standing schedule as each lands, so a page message that arrives
+    /// meanwhile (a pause, a stop, a new queue) is felt BETWEEN two items instead of behind the
+    /// whole queue.
     ///
-    /// One difference from Android, said rather than papered over: it fetches per media item, so a
-    /// failure four tracks ahead happens four tracks later. This app fetches the queue it is about
-    /// to schedule — the current item and everything after it — before it starts (P3.2's design),
-    /// so a failure anywhere before the sound starts IS a play that did not start, and the line
-    /// names the track that blocked it. Items BEFORE the current one are not fetched: the hold must
-    /// not become a wedge, or `next` could never get past a track that failed.
+    /// A failed fetch of the item that plays is a play that did not start, and it HOLDS (P3.4):
+    /// the queue stays where it was, the item is not skipped, the state's paused flag is set true,
+    /// and the report carries the line the page reads (`notStarted`) with the code and the track —
+    /// beside the `error` text S1 already reported, because that text is what the page's own red
+    /// line shows and dropping it would lose it. A failed fetch of a LATER item is not that: the
+    /// play has started, so `prefetch` only returns the failure to its caller.
     ///
     /// P3.5 rides here because this is the one moment a track starts: the level is decided now and
     /// held for the track (LV1). It is asked for BEFORE the schedule goes on, so the first frame is
@@ -378,11 +478,11 @@ public final class AudioController {
             report()
             return
         }
-        // Only what will be scheduled: the item that plays and the queue after it. Fetching from
-        // the queue's top instead would make a dead item a wedge — `next` could never get past it,
-        // because the failed track would be retried before the one the page asked for.
-        for track in state.queue[state.index...] {
-            guard !isStored(track) else { continue }
+        // The schedule this builds replaces whatever stood (the output's own list restarts with
+        // the one file), so what the tail still owes is derived afresh from it — no bookkeeping
+        // of ours to reset.
+        let track = state.queue[state.index]
+        if !isStored(track) {
             do {
                 _ = try await fetcher.fetch(source: track.source, id: track.id,
                                             serverBase: serverBase, storeRoot: storeRoot)
@@ -406,7 +506,7 @@ public final class AudioController {
             }
         }
         await decideLevel()
-        let urls = state.queue[state.index...].compactMap {
+        let urls = state.queue[state.index...state.index].compactMap {
             Store.fileURL(root: storeRoot, source: $0.source, id: $0.id)
         }
         if let failure = output.play(urls: urls) {

@@ -141,6 +141,8 @@ final class AudioControllerTests: XCTestCase {
     /// offline-render tests own that); and the durations it returns are the test's, not files'.
     private final class FakeOutput: AudioOutput {
         private(set) var plays: [[URL]] = []
+        /// S0: every `append(urls:)` the controller asked for, in order.
+        private(set) var appends: [[URL]] = []
         private(set) var stops = 0
         private(set) var pauseCalls = 0
         private(set) var resumeCalls = 0
@@ -165,10 +167,20 @@ final class AudioControllerTests: XCTestCase {
 
         func play(urls: [URL]) -> String? {
             plays.append(urls)
+            appends.removeAll()   // a new schedule replaces the old, as the real output's list does
             scheduleLive = true
             cursor = 0
             return nil
         }
+
+        func append(urls: [URL]) -> String? {
+            appends.append(urls)
+            return nil
+        }
+
+        /// What the standing schedule holds, the way the real output does: the last `play` slice
+        /// plus everything appended since. The controller's prefetch arithmetic reads it.
+        func scheduledURLs() -> [URL] { (plays.last ?? []) + appends.flatMap { $0 } }
 
         func stop() {
             stops += 1
@@ -300,6 +312,22 @@ final class AudioControllerTests: XCTestCase {
             bodies["/api/file/\(source)/\(id)"] = data
         }
         return (bodies, 500.0)
+    }
+
+    /// A fetcher that answers what the test hands it, so cancellation and failure are decided by
+    /// the test and not by a server's timing. An unanswered id answers 404.
+    private final class ScriptedFetcher: TrackFetching {
+        var answers: [String: Result<TrackFetchResult, Error>] = [:]
+        private(set) var asked: [String] = []
+        func fetch(source: String, id: String, serverBase: URL, storeRoot: URL) async throws -> TrackFetchResult {
+            let key = "\(source)/\(id)"
+            asked.append(key)
+            switch answers[key] {
+            case .success(let result): return result
+            case .failure(let error): throw error
+            case nil: throw TrackFetchError.badStatus(404)
+            }
+        }
     }
 
     /// The parsed report, so assertions read fields, not strings.
@@ -495,8 +523,18 @@ final class AudioControllerTests: XCTestCase {
 
         await rig.controller.handle(queueMessage(source: source, ids: ids))
 
-        // Both files landed in the Store root, at Store's own layout, with the served size.
-        for id in ids {
+        // S0: ONLY the item that plays is fetched before the first note. The tail is fetched one
+        // item per `prefetch` call, by whoever owns the queue's turns (`PlaybackModel`), and each
+        // file is APPENDED onto the standing schedule instead of a second `play`.
+        guard rig.output.plays.count == 1 else {
+            XCTFail("output played \(rig.output.plays.count) times, expected 1"); return
+        }
+        guard rig.output.plays[0].count == 1 else {
+            XCTFail("the first note was not scheduled alone: \(rig.output.plays[0].count) urls"); return
+        }
+
+        // The file that plays landed in the Store root, at Store's own layout, with the served size.
+        for id in [ids[0]] {
             guard let url = Store.fileURL(root: rig.root, source: source, id: id) else {
                 XCTFail("Store refused \(source)/\(id)"); return
             }
@@ -510,16 +548,13 @@ final class AudioControllerTests: XCTestCase {
             }
         }
 
-        // The output was told to play both, in queue order, from index 0.
-        guard rig.output.plays.count == 1 else { XCTFail("output played \(rig.output.plays.count) times, expected 1"); return }
+        // The output was told to play the first, from index 0.
         let played = rig.output.plays[0]
-        guard played.count == 2 else { XCTFail("output scheduled \(played.count) urls, expected 2"); return }
-        guard let url0 = Store.fileURL(root: rig.root, source: source, id: ids[0]),
-              let url1 = Store.fileURL(root: rig.root, source: source, id: ids[1]) else {
-            XCTFail("store refused the fixture paths"); return
+        guard let url0 = Store.fileURL(root: rig.root, source: source, id: ids[0]) else {
+            XCTFail("store refused the fixture path"); return
         }
-        guard played[0] == url0, played[1] == url1 else {
-            XCTFail("scheduled out of order: \(played[0].lastPathComponent), \(played[1].lastPathComponent)"); return
+        guard played[0] == url0 else {
+            XCTFail("scheduled the wrong file: \(played[0].lastPathComponent)"); return
         }
 
         // The report the page receives: index 0, the file's duration, playing, no error.
@@ -532,6 +567,20 @@ final class AudioControllerTests: XCTestCase {
                        "durationMs must be the file's length over its rate")
         XCTAssertEqual(report["paused"] as? Bool, false, "queue with play: true reports paused false")
         guard report["error"] is NSNull else { XCTFail("healthy report carries error null"); return }
+
+        // S0: the tail is fetched one item per call and APPENDED onto the standing schedule — the
+        // gapless join for track two is made there, not by a second `play` that would restart the first.
+        XCTAssertEqual(rig.controller.nextToPrefetch(), 1, "the tail is offered one item at a time")
+        let failure = await rig.controller.prefetch(1)
+        XCTAssertNil(failure, "the second track fetched and appended: \(failure ?? "")")
+        XCTAssertEqual(rig.output.plays.count, 1, "appending never replays the queue")
+        XCTAssertEqual(rig.output.appends.count, 1, "the second track was appended once")
+        guard let url1 = Store.fileURL(root: rig.root, source: source, id: ids[1]) else {
+            XCTFail("store refused the fixture path"); return
+        }
+        XCTAssertEqual(rig.output.appends.first?.first, url1, "the appended file is the second track")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url1.path), "and its bytes are in the store")
+        XCTAssertNil(rig.controller.nextToPrefetch(), "the tail is done")
     }
 
     func testDurationComesFromTheFileNotTheTest() async {
@@ -711,7 +760,10 @@ final class AudioControllerTests: XCTestCase {
         guard bodies.count == 1, let rig = makeRig(bodies: bodies, durations: [0: durationMs]) else { return }
         defer { rig.cleanup() }
 
-        await rig.controller.handle(queueMessage(source: source, ids: ["a", "missing"]))
+        // S0: the item that PLAYS is the one whose fetch decides whether the play starts. A 404 on a
+        // later item is not a play that did not start — the sound is already going by then — so this
+        // fixture asks for the missing track first.
+        await rig.controller.handle(queueMessage(source: source, ids: ["missing"]))
 
         guard let json = rig.reports.last else { XCTFail("no report after failed fetch"); return }
         guard let report = parsed(json) else { XCTFail("report not JSON"); return }
@@ -905,8 +957,10 @@ final class AudioControllerTests: XCTestCase {
         XCTAssertEqual(rig.output.plays.count, 1, "the first track plays")
         XCTAssertEqual(rig.output.stops, 0, "nothing stopped yet")
 
-        // "a" is already stored; "missing" answers 404 — the fetch fails mid-queue.
-        await rig.controller.handle(queueMessage(source: source, ids: ["a", "missing"]))
+        // "a" is stored, so it plays again; and a SECOND queue whose playing item is "missing"
+        // (404) must stop the sound already going BEFORE it reports the error — the same invariant,
+        // reached through the item that plays rather than through a tail item (S0).
+        await rig.controller.handle(queueMessage(source: source, ids: ["missing"]))
 
         XCTAssertEqual(rig.output.stops, 1, "the failing queue stopped the playing track")
         XCTAssertEqual(rig.output.plays.count, 1, "nothing new was scheduled")
@@ -915,5 +969,177 @@ final class AudioControllerTests: XCTestCase {
         guard let error = report["error"] as? String else { XCTFail("report carries no error"); return }
         XCTAssertTrue(error.contains("missing"), "the error names the failed track: \(error)")
         XCTAssertEqual(report["paused"] as? Bool, true, "the report agrees: not sounding")
+    }
+
+    // MARK: - g. s0: the prefetch loop survives a failure
+
+    /// b is not on the server (404): its prefetch fails and returns a message, the loop moves past
+    /// it, and c still reaches the output. A prefetch failure is not a play that did not start —
+    /// the play already started — so it is not reported to the page and must not wedge the loop.
+    func testAPrefetchFailureDoesNotWedgeTheQueue() async {
+        let source = "src"
+        let (bodies, durationMs) = makeBodies(source: source, ids: ["a", "c"])
+        guard let rig = makeRig(bodies: bodies, durations: [0: durationMs]) else { return }
+        defer { rig.cleanup() }
+        await rig.controller.handle(queueMessage(source: source, ids: ["a", "b", "c"]))
+
+        let first = await rig.controller.prefetch(1)
+        guard first != nil else {
+            XCTFail("the failed fetch must return a message, got nil")
+            return
+        }
+        XCTAssertEqual(rig.controller.nextToPrefetch(), 2, "the loop moved past the failure")
+        let second = await rig.controller.prefetch(2)
+        XCTAssertNil(second, "the good item fetches and appends")
+        XCTAssertEqual(rig.output.appends.count, 1, "only the good item reached the output")
+    }
+
+    /// The review's blocker: the prefetch must follow the queue when it shifts. The owed-tail is
+    /// derived from the output's own schedule at every ask, so an `add` or a `remove` of a
+    /// NON-playing item — which moves every index but moves no file — cannot make the loop offer
+    /// a track twice (the old index set re-appended `c`) or skip one (it silently dropped `c`
+    /// after a removal).
+    func testThePrefetchFollowsTheQueueWhenItShifts() async {
+        let source = "src"
+        let (bodies, durationMs) = makeBodies(source: source, ids: ["a", "b", "c"])
+        guard let rig = makeRig(bodies: bodies, durations: [0: durationMs, 1: durationMs, 2: durationMs]) else { return }
+        defer { rig.cleanup() }
+        await rig.controller.handle(queueMessage(source: source, ids: ["a", "b", "c"]))
+        XCTAssertEqual(rig.controller.nextToPrefetch(), 1, "the tail starts at b")
+        let bAppend = await rig.controller.prefetch(1)
+        XCTAssertNil(bAppend, "b appended")
+
+        // The page inserts x at the top: every index shifts, no file does.
+        await rig.controller.handle(["type": "player", "op": "add", "at": 0,
+                                     "tracks": [["source": source, "id": "x"]]])
+        XCTAssertEqual(rig.controller.state.index, 1, "the playing item moved with the insert")
+        XCTAssertEqual(rig.controller.nextToPrefetch(), 3,
+                       "the next owed item is c, at its new place — b stays covered by its file")
+        let cAppend = await rig.controller.prefetch(3)
+        XCTAssertNil(cAppend, "c appended once")
+        XCTAssertEqual(rig.output.appends.count, 2, "two appends for two tracks, no duplicates")
+        let names = rig.output.appends.flatMap { $0.map { $0.lastPathComponent } }
+        XCTAssertEqual(names, ["b", "c"], "and in queue order")
+
+        // Removing a queued item that was already fetched leaves no hole: the tail stays covered.
+        await rig.controller.handle(["type": "player", "op": "remove", "index": 2])
+        XCTAssertNil(rig.controller.nextToPrefetch(), "nothing is owed after the removal")
+    }
+
+    /// A track held twice in the queue needs one scheduled copy per place: the derivation counts
+    /// OCCURRENCES, so the second place is appended too — and the item that plays now never
+    /// covers a later place (a queue that returns to its first track at the end).
+    func testThePrefetchCoversATrackHeldTwiceAndAQueueThatReturns() async {
+        let source = "src"
+        let (bodies, durationMs) = makeBodies(source: source, ids: ["a", "b"])
+        guard let rig = makeRig(bodies: bodies, durations: [0: durationMs, 1: durationMs]) else { return }
+        defer { rig.cleanup() }
+
+        // [a, b, b]: the second b is a second place, not a covered one — the old `contains` guard
+        // absorbed it, which left the loop asking for the same place forever.
+        await rig.controller.handle(queueMessage(source: source, ids: ["a", "b", "b"]))
+        XCTAssertEqual(rig.controller.nextToPrefetch(), 1, "the tail starts at the first b")
+        let first = await rig.controller.prefetch(1)
+        XCTAssertNil(first, "the first b appended")
+        XCTAssertEqual(rig.controller.nextToPrefetch(), 2, "the second place is still owed")
+        let second = await rig.controller.prefetch(2)
+        XCTAssertNil(second, "and it is appended too, not absorbed by the first")
+        XCTAssertNil(rig.controller.nextToPrefetch(), "the loop ends")
+        XCTAssertEqual(rig.output.appends.count, 2, "two places, two copies")
+
+        // [a, b, a]: the item that plays is never a spare copy for the queue's return to it.
+        await rig.controller.handle(queueMessage(source: source, ids: ["a", "b", "a"]))
+        let one = await rig.controller.prefetch(1)
+        XCTAssertNil(one, "b appended")
+        XCTAssertEqual(rig.controller.nextToPrefetch(), 2,
+                       "the return to a is owed: what plays now covers no later place")
+        let two = await rig.controller.prefetch(2)
+        XCTAssertNil(two, "a's file is already in the store, so it is appended without a fetch")
+        XCTAssertNil(rig.controller.nextToPrefetch(), "the loop ends")
+        XCTAssertEqual(rig.output.appends.count, 2, "one copy per place here too")
+    }
+
+    /// A cancellation is a pause in the world, not a verdict on the track: it comes back as a
+    /// reason but leaves nothing remembered, so the next ask tries the track again. A real
+    /// failure (a 404) is remembered by identity, and that is what ends the loop.
+    func testACancellationLeavesTheTrackOffered() async {
+        let root = makeTempDir("cancel")
+        defer { try? FileManager.default.removeItem(at: root) }
+        // "a" is already in the store, so the queue op needs no network for the item that plays.
+        if let url = Store.fileURL(root: root, source: "src", id: "a") {
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                     withIntermediateDirectories: true)
+            FileManager.default.createFile(atPath: url.path, contents: Data([0, 0, 0, 0]))
+        }
+        let fetcher = ScriptedFetcher()
+        fetcher.answers["src/b"] = .failure(CancellationError())
+        let reports = ReportBox()
+        let reporter = PlayerReporter(now: { 0 }, sink: { reports.items.append($0) })
+        reporter.isVisible = true
+        let output = FakeOutput()
+        let base = URL(string: "http://127.0.0.1:9") ?? URL(fileURLWithPath: "/dev/null")
+        let controller = AudioController(output: output, fetcher: fetcher, serverBase: base,
+                                         storeRoot: root, reporter: reporter)
+        await controller.handle(["type": "player", "op": "queue", "play": true,
+                                 "tracks": [["source": "src", "id": "a"],
+                                            ["source": "src", "id": "b"]]])
+
+        XCTAssertEqual(controller.nextToPrefetch(), 1, "the tail is offered")
+        let cancelled = await controller.prefetch(1)
+        XCTAssertEqual(cancelled, "cancelled", "the cancellation is the caller's reason, not a mark")
+        XCTAssertEqual(fetcher.asked, ["src/b"], "asked once")
+
+        // Offered again after the cancellation — this time the answer is a real failure, and
+        // THAT is what stops the loop.
+        fetcher.answers["src/b"] = .failure(TrackFetchError.badStatus(404))
+        XCTAssertEqual(controller.nextToPrefetch(), 1, "still offered after a cancellation")
+        let failed = await controller.prefetch(1)
+        XCTAssertNotNil(failed, "the real failure is a reason too")
+        XCTAssertNil(controller.nextToPrefetch(), "and now the track is given up: the loop ends")
+    }
+
+    /// The review's other ask: the real append, not only the fake. It grows the standing schedule
+    /// without replacing it — the generation stands, so a boundary from an appended segment is
+    /// still accepted — and a bad file or an empty schedule changes nothing.
+    func testTheRealAppendGrowsTheScheduleWithoutReplacingIt() {
+        let dir = makeTempDir("realappend")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let a = dir.appendingPathComponent("a.wav")
+        let b = dir.appendingPathComponent("b.wav")
+        guard writeSweepWav(at: a, sampleRate: 44_100.0, frames: 22_050),
+              writeSweepWav(at: b, sampleRate: 44_100.0, frames: 44_100) else {
+            XCTFail("wav fixtures failed"); return
+        }
+        let player = GaplessQueuePlayer()
+        guard player.play(urls: [a]) == nil else { XCTFail("play refused a real file"); return }
+        defer { player.stop() }
+        let epochBefore = player.scheduleEpoch
+
+        XCTAssertNil(player.append(urls: [b]), "the append succeeded")
+        XCTAssertEqual(player.scheduleEpoch, epochBefore,
+                       "appending does not replace the schedule, so the generation stands")
+        XCTAssertTrue(player.acceptsBoundary(epoch: epochBefore),
+                      "a boundary from an appended segment is still the standing one")
+
+        // The queue grew: the second item's length is what the output now answers for it.
+        let output = GaplessAudioOutput()
+        defer { output.stop() }
+        guard output.play(urls: [a]) == nil else { XCTFail("the adapter refused a real file"); return }
+        XCTAssertEqual(output.scheduledURLs(), [a], "the schedule is what was played")
+        XCTAssertNil(output.append(urls: [b]))
+        XCTAssertEqual(output.scheduledURLs(), [a, b], "and what was appended")
+        output.movedToItem(1)
+        XCTAssertEqual(output.currentDurationMs() ?? 0, 1_000, accuracy: 1.0,
+                       "the appended item's duration comes from its own file")
+
+        // A file that cannot open changes nothing, and nothing to append to is refused.
+        let missing = dir.appendingPathComponent("nope.wav")
+        XCTAssertNotNil(player.append(urls: [missing]), "an unreadable file is a failure")
+        XCTAssertNil(player.append(urls: [b]),
+                     "and the failed append left the schedule alone, so the good file still joins")
+        XCTAssertEqual(output.scheduledURLs(), [a, b],
+                       "the adapter's own list grew by exactly what it took")
+        let stopped = GaplessQueuePlayer()
+        XCTAssertNotNil(stopped.append(urls: [a]), "nothing scheduled: nothing to append to")
     }
 }
