@@ -5,7 +5,7 @@ touching the same file. `ios/SPEC.md` holds what the app does now, kind by kind;
 left, and it is not a log: a sprint that lands is deleted from here and its rows in `SPEC.md` lose their
 `Planned:` mark. Nothing in this file says what is done.
 
-Measured on `ios/s7` (this branch, on `main` = `7f61acd9`): **370 tests**, 1 open PR. The contract: **32** page → app kinds
+Measured on `main` = `5814c00a`: **370 tests**, **0** open PRs. The contract: **32** page → app kinds
 and **23** app → page kinds live, **2 + 2** answered, **23 of 23** `player` ops, **27** kinds with a live
 handler in `Bridge/Kinds/`. `ios/SPEC.md`'s tally is the number that counts.
 
@@ -25,7 +25,7 @@ at once, and a log cannot be read by a machine.
 
 | | what | size | why it is here and not elsewhere |
 |---|---|---|---|
-| **S8** | the count is provable, and the walk is done | S | after the todo set reaches zero, or it proves nothing |
+| **S8** | every visible row has a UI test, the count is provable, and the walk is done | M | after the todo set reaches zero, or it proves nothing |
 | **S9** | it ships: icon, README, one command, the matrix signed | M | last by definition |
 
 ### Which files a landing owns
@@ -53,8 +53,8 @@ owner can answer. **A sprint is one wave (≤ 4 lanes) + one review + one merge 
 
 ### S8 — provable
 
-- **Closes:** nothing new. `SPEC.md` has no `Planned:` mark left, and the check is what says so.
-- **Gate:** the spec check green with every row `Done:`, plus the owner's walk (`ios/QA.md` signed).
+- **Closes:** the 41 `Planned: S8` rows in `SPEC.md` — every kind a person can see, proven by a named body in `ios/CratarrUITests`. Ten area tests, not fifty per-kind files: each opens one screen once and checks every control on it, and several rows may name the same body. Copy `PlaybackUITests.swift`: controls by the page's own `aria-label`, no stubs, no injected DOM, no test-only app code; one app launch per area; build once (`build-for-testing`) and re-run with `test-without-building`. A test that needs a signed-in page calls `XCTSkip` when the page shows its sign-in form, and a skip is reported as **no proof**, never as a pass. A row moves back to `Done:` as `Done: the unit bodies it had` + `UI: its new body` — the unit names the row lost when it became `Planned: S8` are in this sprint's branch history and go back in the same commit as its UI body.
+- **Gate:** the spec check green with every visible row `Done:` and carrying a `UI:` body, plus the owner's walk (`ios/QA.md` signed).
 
 ### S9 — ship
 
