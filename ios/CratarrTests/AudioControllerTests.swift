@@ -712,6 +712,51 @@ final class AudioControllerTests: XCTestCase {
         XCTAssertEqual(report["paused"] as? Bool, true, "report paused after pause")
     }
 
+    /// S4 / PB-22, PB-23 — the preview holds the standing play while the clip plays (Android's
+    /// `preview`: `controller.pause()`), and `preview-end` lets it go where it stood (Android's
+    /// `previewEnd`: resume only where it was playing before). The clip's own sounding is the audio
+    /// seam's later work; what is proven here is the hold and the let-go, and the report each answers.
+    func testPreviewHoldsTheOutputAndPreviewEndLetsItGo() async {
+        let source = "src"
+        let ids = ["a"]
+        let (bodies, durationMs) = makeBodies(source: source, ids: ids)
+        guard let rig = makeRig(bodies: bodies, durations: [0: durationMs]) else { return }
+        defer { rig.cleanup() }
+        await rig.controller.handle(queueMessage(source: source, ids: ids))
+        rig.output.resumeAnswersHeld = true
+        let before = rig.reports.items.count
+
+        await rig.controller.handle([
+            "type": "player", "op": "preview",
+            "track": ["source": source, "id": "clip", "duration_secs": 3],
+            "positionMs": 1_000,
+        ])
+        XCTAssertEqual(rig.controller.state.preview?.track.id, "clip", "the stretch is held on the state")
+        XCTAssertEqual(rig.output.pauseCalls, 1, "the standing play is held while the clip plays")
+        XCTAssertEqual(rig.output.stops, 0, "a hold is not a stop: the place is kept")
+        XCTAssertEqual(rig.reports.items.count, before + 1, "the preview answers with one report")
+        guard let held = rig.reports.last.flatMap(parsed(_:)) else { XCTFail("report not JSON"); return }
+        XCTAssertEqual(held["paused"] as? Bool, true, "the report says held while the clip plays")
+
+        await rig.controller.handle(["type": "player", "op": "preview-end"])
+        XCTAssertEqual(rig.controller.state.preview, nil, "preview-end takes the stretch away")
+        XCTAssertEqual(rig.output.resumeCalls, 1, "the let-go resumes the held play")
+        XCTAssertEqual(rig.reports.items.count, before + 2, "preview-end answers with one report")
+
+        // The play that stood paused before the hold is not resumed by the let-go.
+        await rig.controller.handle(["type": "player", "op": "pause"])
+        let pausesBefore = rig.output.pauseCalls
+        let resumesBefore = rig.output.resumeCalls
+        await rig.controller.handle([
+            "type": "player", "op": "preview",
+            "track": ["source": source, "id": "clip", "duration_secs": 3],
+            "positionMs": 0,
+        ])
+        await rig.controller.handle(["type": "player", "op": "preview-end"])
+        XCTAssertEqual(rig.output.resumeCalls, resumesBefore, "nothing that stood playing is resumed")
+        XCTAssertEqual(rig.output.pauseCalls, pausesBefore, "a hold of a held play does not pause again")
+    }
+
     func testResumeAfterPauseContinuesFromTheHeldFrameWithoutRescheduling() async {
         let source = "src"
         let ids = ["a"]

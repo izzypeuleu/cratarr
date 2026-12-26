@@ -217,6 +217,160 @@ final class PlayerOpsTests: XCTestCase {
         XCTAssertEqual(tracks[2].lane, .radio, "the lane rides beside the place")
     }
 
+    // MARK: - S4 — the deck ops (PB-19…PB-23)
+
+    /// `direction` — the tape's direction knob (StartStop.setDirection, StartStop.kt :415): R stores
+    /// R; L is refused where nothing can be wound (the knob stays at R, the page told so — and this
+    /// app cannot wind anything yet, `canWind` false until the wind stream exists); L where it can
+    /// is stored; anything else is not a knob turn.
+    func testDirectionStoresTheKnobAndRefusesWhereNothingCanBeWound() {
+        // R: stored and answered.
+        let (r, s1) = apply("direction", ["dir": "R"], to: playing())
+        guard r == .directionSet(to: "R"), s1.direction == "R" else {
+            fail("direction R: \(r), \(s1.direction)"); return
+        }
+        // L where nothing can be wound: refused, the knob stays at R (StartStop.kt :415,
+        // "cannot wind here" — the refusal this app answers with until a wind stream exists).
+        var unwound = playing()
+        unwound.direction = "R"
+        let (refused, s2) = apply("direction", ["dir": "L"], to: unwound)
+        guard refused == .directionRefused, s2.direction == "R" else {
+            fail("direction refused: \(refused), \(s2.direction)"); return
+        }
+        // L where a windable play stands: stored.
+        var windable = playing()
+        windable.canWind = true
+        let (left, s3) = apply("direction", ["dir": "L"], to: windable)
+        guard left == .directionSet(to: "L"), s3.direction == "L" else {
+            fail("direction L: \(left), \(s3.direction)"); return
+        }
+        // Anything else is not a knob turn.
+        let (junk, s4) = apply("direction", ["dir": "sideways"], to: windable)
+        guard case .ignored = junk, s4.direction == "L" else {
+            fail("direction junk: \(junk), \(s4.direction)"); return
+        }
+    }
+
+    /// A fresh queue starts forwards (StartStop.forwards, PlayerCommands' queue: the knob back at
+    /// R, any backwards play dropped) — the one moment the setting changes but by a queue, not a turn.
+    func testAFreshQueueStartsForwards() {
+        var backwards = playing()
+        backwards.direction = "L"
+        let (_, s) = apply("queue", ["tracks": [["source": "server1", "id": "t1"]], "play": true], to: backwards)
+        guard s.direction == "R" else { fail("a fresh queue must start forwards: \(s.direction)"); return }
+    }
+
+    /// `wind` — the hold (StartStop.windStart's phases, StartStop.kt :1227-1376): the wind's way
+    /// carried with its ramp plan (`ms`, `full`); `phase: "stop"` is the let-go (windStop) and ends
+    /// it. The sounding ramp itself is a later brief — the state and its effect are modelled here.
+    func testWindModelsTheHoldAndPhaseStopEndsIt() {
+        let (started, s1) = apply("wind", ["dir": "back", "ms": 6_000, "full": 0.0], to: playing())
+        guard started == .windStarted(dir: "back", ms: 6_000, full: 0.0) else {
+            fail("wind start effect: \(started)"); return
+        }
+        guard let w = s1.wind, w.dir == "back", w.ms == 6_000, w.full == 0.0 else {
+            fail("wind start state: \(String(describing: s1.wind))"); return
+        }
+        // Forward winds too, and a wind without a way is nothing.
+        let (fwd, s2) = apply("wind", ["dir": "forward"], to: s1)
+        guard case .windStarted(dir: "forward", _, _) = fwd, s2.wind?.dir == "forward" else {
+            fail("wind forward: \(fwd), \(String(describing: s2.wind))"); return
+        }
+        // A wind with no way and no phase stop is nothing.
+        let (none, s3) = apply("wind", [:], to: s2)
+        guard case .ignored = none, s3.wind?.dir == "forward" else {
+            fail("wind without a way: \(none), \(String(describing: s3.wind))"); return
+        }
+        // The let-go: phase stop ends the wind, whatever its way.
+        let (stopped, s4) = apply("wind", ["phase": "stop"], to: s2)
+        guard stopped == .windStopped, s4.wind == nil else {
+            fail("wind stop: \(stopped), \(String(describing: s4.wind))"); return
+        }
+    }
+
+    /// `mode` — the player's mode (PagePlayer's switchMode): `cratarr` and `server:<id>` store;
+    /// `device` is refused (decision 0052 — this app's local-mode surface is parked, deviceMusic is
+    /// never granted here); anything else is not a mode.
+    func testModeStoresCratarrAndServerAndRefusesDevice() {
+        let (server, s1) = apply("mode", ["mode": "server:abc"], to: playing())
+        guard server == .modeSet(to: "server:abc"), s1.mode == "server:abc" else {
+            fail("mode server: \(server), \(s1.mode)"); return
+        }
+        let (home, s2) = apply("mode", ["mode": "cratarr"], to: s1)
+        guard home == .modeSet(to: "cratarr"), s2.mode == "cratarr" else {
+            fail("mode cratarr: \(home), \(s2.mode)"); return
+        }
+        // device: refused, the mode that stands keeps standing (the page hears it in the report).
+        let (device, s3) = apply("mode", ["mode": "device"], to: s2)
+        guard device == .modeRefused(to: "device"), s3.mode == "cratarr" else {
+            fail("mode device: \(device), \(s3.mode)"); return
+        }
+        let (junk, s4) = apply("mode", ["mode": "tape"], to: s3)
+        guard case .ignored = junk, s4.mode == "cratarr" else {
+            fail("mode junk: \(junk), \(s4.mode)"); return
+        }
+    }
+
+    /// `preview` — a held track from `positionMs` (PagePlayer's preview(track, positionMs)): the
+    /// stretch stored with the end its length names, and `previewAdvance` walks it there — the
+    /// sprint gate: the clip reaches its stretch's end and stops. No track named: nothing.
+    func testPreviewHoldsAStretchThatStopsAtItsEnd() {
+        let (started, s1) = apply("preview", [
+            "track": ["source": "server1", "id": "t1", "duration_secs": 10],
+            "positionMs": 2_000,
+        ], to: playing())
+        guard case .previewStarted(let track, let atMs) = started else {
+            fail("preview start effect: \(started)"); return
+        }
+        guard track.id == "t1", atMs == 2_000 else { fail("preview start facts: \(track) \(atMs)"); return }
+        guard let p = s1.preview, p.atMs == 2_000, p.endsMs == 10_000, p.track.id == "t1" else {
+            fail("preview start state: \(String(describing: s1.preview))"); return
+        }
+
+        // Walked past its end: the stretch stops (the gate's "plays and stops at its end").
+        var mid = s1
+        let (advanced) = PlayerOps.previewAdvance(&mid, byMs: 5_000)
+        guard case .previewAdvanced(let toMs) = advanced, mid.preview?.atMs == 7_000 else {
+            fail("preview advance: \(advanced), \(String(describing: mid.preview))"); return
+        }
+        let (ended) = PlayerOps.previewAdvance(&mid, byMs: 5_000)
+        guard case .previewEnded = ended, mid.preview == nil else {
+            fail("preview end at its stretch's end: \(ended), \(String(describing: mid.preview))"); return
+        }
+
+        // A stretch with no known length never ends by the clock alone (it ends at preview-end).
+        let (openEnded, s2) = apply("preview", ["track": ["source": "server1", "id": "t2"], "positionMs": 0], to: playing())
+        guard case .previewStarted = openEnded, s2.preview?.endsMs == nil else {
+            fail("preview without a length: \(openEnded), \(String(describing: s2.preview))"); return
+        }
+        var open = s2
+        let (openEffect) = PlayerOps.previewAdvance(&open, byMs: 600_000)
+        guard case .previewAdvanced = openEffect, open.preview != nil else {
+            fail("a lengthless stretch must not end by the clock: \(openEffect)"); return
+        }
+
+        // No track named: nothing (PagePlayer's preview returns on a null track).
+        let (nothing, s3) = apply("preview", ["positionMs": 0], to: playing())
+        guard case .ignored = nothing, s3.preview == nil else {
+            fail("preview without a track: \(nothing), \(String(describing: s3.preview))"); return
+        }
+    }
+
+    /// `preview-end` — the finger lifted (PagePlayer's previewEnd): the stretch goes.
+    func testPreviewEndOpEndsTheStretch() {
+        var holding = playing()
+        holding.preview = PreviewStretch(track: PlayerTrack(source: "server1", id: "t1"), atMs: 1_000, endsMs: 9_000)
+        let (ended, s) = apply("preview-end", [:], to: holding)
+        guard ended == .previewEnded, s.preview == nil else {
+            fail("preview-end: \(ended), \(String(describing: s.preview))"); return
+        }
+        // With no stretch standing, the op answers the same way and changes nothing.
+        let (again, s2) = apply("preview-end", [:], to: playing())
+        guard again == .previewEnded, s2.preview == nil else {
+            fail("preview-end with nothing held: \(again)"); return
+        }
+    }
+
     // MARK: - upcoming
 
     func testUpcomingReplacesEverythingAfterThePlayingTrackByTheCrateSplit() {

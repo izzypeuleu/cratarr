@@ -527,6 +527,12 @@ public final class AudioController {
         // reports `sleep: null` at the boundary's spent timer).
         case .repeatSet, .radioSet, .autoplaySet, .skipFavouritesSet, .upcomingReplaced, .sleepSet:
             report()
+
+        // S4 — the deck ops' effects. RED (commit 1): listed inert so the switch is exhaustive;
+        // the answers land with the ops in the green commit.
+        case .directionSet, .directionRefused, .modeSet, .modeRefused,
+             .windStarted, .windStopped, .previewStarted, .previewAdvanced, .previewEnded:
+            break
         }
         // The audio kept playing while the state's index moved: the schedule's base travels with it,
         // so slice 0 is still the item the output was handed first, and a boundary maps back.
