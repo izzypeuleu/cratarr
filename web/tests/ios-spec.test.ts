@@ -14,6 +14,9 @@
 //   4. the numbers — the counts `SPEC.md` states in prose are the counts its own rows give. That is the drift
 //      `ios-docs.test.ts` case 5 was written for (both docs said 197 for two PRs after the suite had 202), applied
 //      to the one file whose whole job is a number.
+//   5. the classification — every kind sits on exactly one of the visible/invisible lists, and a visible row
+//      marked `Done:` also names a UI test body: a unit test does not prove a row a person can see (three
+//      `Done:` rows shipped broken that way — no seek, no play/pause, one track queued twice).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
@@ -65,8 +68,10 @@ const markCount = (middle) =>
  * The proof problems a `Done:` row carries: every name in the span must be a test body the suite has, and
  * nothing may stray outside it — the whole proof list lives inside the one `Done:` span, so a name written
  * as a separate backticked token is a proof the guard cannot see (and would silently stop checking).
+ * A visible row needs the screen proven too: its column carries a `UI:` span with a body from the UI suite,
+ * and an invisible row — one no screen can show — must not claim one.
  */
-function proofProblems(id, name, middle, bodies) {
+function proofProblems(id, name, middle, visible, bodies, uiTests) {
 	const problems = [];
 	// `middle` spans the "what" and "proof" columns; only the proof column (after the last `|`) may carry marks.
 	const column = middle.slice(middle.lastIndexOf('|') + 1);
@@ -78,7 +83,20 @@ function proofProblems(id, name, middle, bodies) {
 	for (const proof of span.replace(/^`Done: |`$/g, '').split(',').map((s) => s.trim())) {
 		if (proof && !bodies.has(proof)) problems.push(`${id} ${name} says Done: ${proof}, and no such test body exists`);
 	}
-	const rest = column.replace(span, '');
+	// The UI half: a visible row is only proven when a person can see it, so its column names a body the UI
+	// suite really has; an invisible row shows nothing on a screen and must not claim one.
+	const uiSpan = column.match(/`UI: [^`]*`/)?.[0] ?? '';
+	if (visible && !uiSpan) {
+		problems.push(`${id} ${name} is visible and marked Done:, and names no \`UI: a\` body — no screen is proven`);
+	}
+	if (uiSpan) {
+		const ui = uiSpan.replace(/^`UI: /, '').replace(/`$/, '').split(',').map((s) => s.trim()).filter(Boolean);
+		for (const proof of ui) {
+			if (!uiTests.has(proof)) problems.push(`${id} ${name} says UI: ${proof}, and no such UI test body exists in ios/CratarrUITests`);
+		}
+		if (!visible) problems.push(`${id} ${name} is invisible and claims a \`UI:\` body; an invisible kind shows nothing on a screen`);
+	}
+	const rest = column.replace(span, '').replace(uiSpan, '');
 	const stray = rest.match(/`([^`]+)`/);
 	if (stray) problems.push(`${id} ${name} has a proof token outside the Done span: ${stray[0]} (put every proof name inside the one \`Done: a, b, c\` span)`);
 	return problems;
@@ -97,6 +115,26 @@ function testBodies() {
 		.map((name) => read(join('ios', 'CratarrTests', name)))
 		.join('\n');
 	return new Set([...suite.matchAll(/^\s*func (test\w+)/gm)].map((m) => m[1]));
+}
+
+/** Every UI test body `ios/CratarrUITests` has, by name — the proof a visible row must name. */
+function uiBodies() {
+	const suite = readdirSync(join(repo, 'ios', 'CratarrUITests'))
+		.filter((name) => name.endsWith('.swift'))
+		.map((name) => read(join('ios', 'CratarrUITests', name)))
+		.join('\n');
+	return new Set([...suite.matchAll(/^\s*func (test\w+)/gm)].map((m) => m[1]));
+}
+
+/**
+ * The two classification lists `SPEC.md` keeps: which kinds a person can see without leaving the screen
+ * they are on, and which only move data between the page and the app's own stores.
+ */
+function classification(text) {
+	const names = (label) =>
+		[...text.matchAll(new RegExp(`\\| \\*\\*${label}\\*\\* \\|([^|]*)\\|`, 'g'))]
+			.flatMap((m) => [...m[1].matchAll(/`([a-z0-9_-]+)`/g)].map((n) => n[1]));
+	return { visible: new Set(names('visible')), invisible: new Set(names('invisible')) };
 }
 
 /** The sprints `ios/PLAN.md` lists, by id (`S0`, … `S9`). */
@@ -151,6 +189,8 @@ test('every live kind has a row, and every row is a live kind', () => {
 
 test('every row carries exactly one mark, and a Done names a test the suite has', () => {
 	const bodies = testBodies();
+	const ui = uiBodies();
+	const classLists = classification(spec());
 	const problems = [];
 	for (const match of spec().matchAll(ROW)) {
 		const [, id, , name, middle] = match;
@@ -163,7 +203,16 @@ test('every row carries exactly one mark, and a Done names a test the suite has'
 			problems.push(`${id} ${name} has no mark (Done:, Planned: S<n>, parked, or na)`);
 			continue;
 		}
-		if (mark.kind === 'done') problems.push(...proofProblems(id, name, middle, bodies));
+		// The classification decides what a `Done:` is worth: visible needs a screen proven, invisible cannot
+		// claim one, and a kind on neither list is a proof the guard cannot weigh at all. A `player` op row
+		// names an op, not a kind; it inherits `player`'s classification, the way `isOpRow` maps it.
+		const kind = contract.ops.player.includes(name) ? 'player' : name;
+		const visible = classLists.visible.has(kind) ? true : classLists.invisible.has(kind) ? false : null;
+		if (visible === null) {
+			problems.push(`${id} ${kind} is on neither the visible nor the invisible list; the classification covers every kind`);
+			continue;
+		}
+		if (mark.kind === 'done') problems.push(...proofProblems(id, name, middle, visible, bodies, ui));
 		if (mark.kind === 'planned' && !sprints().has(mark.sprint)) {
 			problems.push(`${id} ${name} says Planned: ${mark.sprint}, and ios/PLAN.md lists no such sprint`);
 		}
@@ -171,14 +220,51 @@ test('every row carries exactly one mark, and a Done names a test the suite has'
 	assert.deepEqual(problems, [], `ios/SPEC.md:\n  ${problems.join('\n  ')}`);
 });
 
+test('every kind is classified visible or invisible, exactly once', () => {
+	const text = spec();
+	const { visible, invisible } = classification(text);
+	const both = Object.keys(kinds).filter((name) => visible.has(name) && invisible.has(name));
+	const neither = Object.keys(kinds).filter((name) => !visible.has(name) && !invisible.has(name));
+	assert.deepEqual(
+		both,
+		[],
+		`the classification lists name these kinds both ways: ${both.join(', ')}`,
+	);
+	assert.deepEqual(
+		neither,
+		[],
+		`the classification lists miss ${neither.length} kind(s): ${neither.join(', ')}`,
+	);
+	// A listed name the contract does not have is a kind nobody can send; the lists classify the contract.
+	const unknown = [...visible, ...invisible].filter((name) => !kinds[name]);
+	assert.deepEqual(unknown, [], `the classification lists ${unknown.join(', ')}, and the contract has no such kind`);
+});
+
 test('a fake second test name fails the guard', () => {
 	// The proof list lives inside one `Done:` span; a name after the first used to sit outside every match.
+	// The row is invisible, so only the unit half is under test here.
 	const bodies = testBodies();
 	const middle = ' | `Done: testPlayResumes`, `testNoSuchTestAnywhere` ';
-	const problems = proofProblems('X-0', 'fake', middle, bodies);
+	const problems = proofProblems('X-0', 'fake', middle, false, bodies, uiBodies());
 	assert.ok(
 		problems.some((p) => p.includes('testNoSuchTestAnywhere')),
 		`a fake second test name went unchecked (problems: ${JSON.stringify(problems)})`,
+	);
+});
+
+test('a fake UI test name fails the guard', () => {
+	// A visible row's `UI:` span is checked the same way as its `Done:` span: a name the UI suite does not
+	// have is a proof nobody made, whatever the unit suite says.
+	const bodies = testBodies();
+	const middle = ' | `Done: testPlayResumes` `UI: testNoSuchUITestAnywhere` ';
+	const problems = proofProblems('X-0', 'fake', middle, true, bodies, uiBodies());
+	assert.ok(
+		problems.some((p) => p.includes('testNoSuchUITestAnywhere')),
+		`a fake UI test name went unchecked (problems: ${JSON.stringify(problems)})`,
+	);
+	assert.ok(
+		!problems.some((p) => p.includes('no screen is proven')),
+		`a visible row with a \`UI:\` span was asked for one it already carries (problems: ${JSON.stringify(problems)})`,
 	);
 });
 
