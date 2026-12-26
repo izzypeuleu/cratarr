@@ -152,20 +152,10 @@ final class CratarrBridge: NSObject, WKScriptMessageHandler {
 
     // MARK: - The reply
 
-    /// The `app` message, exactly the four fields the page type-guards today
-    /// (web/src/lib/app.svelte.ts:204-215). The page reads later fields itself once later phases
-    /// send them; this reply does not invent them.
+    /// The `app` message — every field the page type-guards, built in `AppMessage.make()`
+    /// (Bridge/AppMessage.swift); this hunk only forwards.
     static func appMessage() -> [String: Any] {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
-        // No player preferences exist yet (P2.6 owns naming the player), so the device name stands
-        // in until there is something real to read.
-        let player = UIDevice.current.name
-        return [
-            "type": "app",
-            "version": version,
-            "player": player,
-            "stayReady": false,
-        ]
+        AppMessage.make()
     }
 
     // MARK: - WKScriptMessageHandler

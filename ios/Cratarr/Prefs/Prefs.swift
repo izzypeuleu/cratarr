@@ -108,6 +108,131 @@ enum Prefs {
         }
     }
 
+    // MARK: - The device's scalar preferences (S2 DEV-1/2/3)
+
+    // The exact keys, so anything reading the defaults agrees on the spelling.
+    static let mobileDataKey = "mobileData"
+    static let downloadQualityKey = "downloadQuality"
+    static let syncBudgetGbKey = "syncBudgetGb"
+    static let syncOnlyChargingKey = "syncOnlyCharging"
+    static let levellingKey = "levelling"
+    static let levelUnknownKey = "levelUnknown"
+    static let stayReadyKey = "stayReady"
+    static let startStopKey = "startStop"
+    static let outputKey = "output"
+    static let outputOrderedKey = "outputOrdered"
+    static let outputOrderKey = "outputOrder"
+    static let pagePrefsKey = "pagePrefs"
+    static let pagePrefsWhoKey = "pagePrefsWho"
+
+    /// `device-set.mobileData` — the D5 control (`protocol/README.md`, drift D5): `all`,
+    /// `none` or `notDownloads`. The page's own default is `notDownloads`; the kinds apply it
+    /// to the kept rules, this store only keeps the scalar.
+    static var mobileData: String {
+        get { defaults.string(forKey: mobileDataKey) ?? "notDownloads" }
+        set { defaults.set(newValue, forKey: mobileDataKey) }
+    }
+
+    /// How downloads are fetched (`original`, or `smaller`). The page's own default is
+    /// `original`; where the fetch path could consume it is S2's report, not a built feature.
+    static var downloadQuality: String {
+        get { defaults.string(forKey: downloadQualityKey) ?? "original" }
+        set { defaults.set(newValue, forKey: downloadQualityKey) }
+    }
+
+    /// The kept budget in GB, as the page sends it (`20` when never set — the page's own
+    /// default and Android's). GB→bytes and `0` = no limit happen where it is applied.
+    static var syncBudgetGb: Int64 {
+        get { defaults.object(forKey: syncBudgetGbKey) as? Int64 ?? 20 }
+        set { defaults.set(newValue, forKey: syncBudgetGbKey) }
+    }
+
+    /// Keep the kept list in step only while charging.
+    static var syncOnlyCharging: Bool {
+        get { defaults.bool(forKey: syncOnlyChargingKey) }
+        set { defaults.set(newValue, forKey: syncOnlyChargingKey) }
+    }
+
+    /// Levelling is ON unless it was turned off (the page: `m.levelling !== false`).
+    static var levelling: Bool {
+        get { defaults.object(forKey: levellingKey) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: levellingKey) }
+    }
+
+    /// A track nothing was measured of: `typical` (the default) or `untouched`.
+    static var levelUnknown: String {
+        get { defaults.string(forKey: levelUnknownKey) ?? "typical" }
+        set { defaults.set(newValue, forKey: levelUnknownKey) }
+    }
+
+    /// Answer page loads while ready (Android's background service); false on iOS unless the
+    /// page said so.
+    static var stayReady: Bool {
+        get { defaults.bool(forKey: stayReadyKey) }
+        set { defaults.set(newValue, forKey: stayReadyKey) }
+    }
+
+    /// The Start and stop object, as the page's JSON names it — kept raw so the app echoes
+    /// exactly what the page sent, and absent (nil) until the page says one.
+    static var startStopJSON: String? {
+        get { defaults.string(forKey: startStopKey) }
+        set {
+            if let newValue { defaults.set(newValue, forKey: startStopKey) }
+            else { defaults.removeObject(forKey: startStopKey) }
+        }
+    }
+
+    /// This device's audio output by id; nil is Automatic (iOS enumerates no routes — the
+    /// choice is stored and echoed, nothing is switched).
+    static var output: String? {
+        get {
+            guard let id = defaults.string(forKey: outputKey), !id.isEmpty else { return nil }
+            return id
+        }
+        set {
+            if let newValue, !newValue.isEmpty { defaults.set(newValue, forKey: outputKey) }
+            else { defaults.removeObject(forKey: outputKey) }
+        }
+    }
+
+    /// Automatic in the owner's order, rather than the system's.
+    static var outputOrdered: Bool {
+        get { defaults.bool(forKey: outputOrderedKey) }
+        set { defaults.set(newValue, forKey: outputOrderedKey) }
+    }
+
+    /// The order of output ids the owner dragged.
+    static var outputOrder: [String] {
+        get { defaults.stringArray(forKey: outputOrderKey) ?? [] }
+        set { defaults.set(newValue, forKey: outputOrderKey) }
+    }
+
+    // MARK: - The page's own preferences (DEV-3)
+
+    /// The page's device-level settings, exactly the JSON string the page sent.
+    static var pagePrefs: String? {
+        get { defaults.string(forKey: pagePrefsKey) }
+        set { defaults.set(newValue, forKey: pagePrefsKey) }
+    }
+
+    /// Whose the person's own are, as the page named them (`@name`, or whoOf(nobody)).
+    static var pagePrefsWho: String? {
+        get { defaults.string(forKey: pagePrefsWhoKey) }
+        set { defaults.set(newValue, forKey: pagePrefsWhoKey) }
+    }
+
+    /// The storage key of one person's own settings (Android: `PAGE_PREFS + who`).
+    static func pagePrefsOfKey(_ who: String) -> String { "pagePrefs." + who }
+
+    /// One person's own settings, as the JSON string the page sent for them.
+    static func pagePrefsOf(_ who: String) -> String? {
+        defaults.string(forKey: pagePrefsOfKey(who))
+    }
+
+    static func keepPagePrefsOf(_ who: String, _ value: String) {
+        defaults.set(value, forKey: pagePrefsOfKey(who))
+    }
+
     // MARK: - Trust
 
     /// What the proof calls once the local address has proved it is the same Cratarr. Nothing in

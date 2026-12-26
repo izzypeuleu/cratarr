@@ -56,12 +56,15 @@ enum KindRegistry {
         AccountDownloadsRemoveKind.kind: AccountDownloadsRemoveKind(),
         DownloadKind.kind: DownloadKind(),
         DownloadRemoveKind.kind: DownloadRemoveKind(),
+        DeviceKind.kind: DeviceKind(),
+        DeviceSetKind.kind: DeviceSetKind(),
         DownloadsKind.kind: DownloadsKind(),
         HelloKind.kind: HelloKind(),
         KeptKind.kind: KeptKind(),
         KeptSetKind.kind: KeptSetKind(),
         KeptStartAgainKind.kind: KeptStartAgainKind(),
         KeptSyncKind.kind: KeptSyncKind(),
+        PagePrefsKind.kind: PagePrefsKind(),
         PlayerKind.kind: PlayerKind(),
     ]
 

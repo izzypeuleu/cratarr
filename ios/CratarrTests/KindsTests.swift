@@ -18,23 +18,14 @@ final class KindsTests: XCTestCase {
 
     // MARK: - rigs
 
-    /// A transport for tests that never start a transfer (enqueue/remove/report only): any
-    /// attempt fails loudly instead of touching a network.
-    private final class NoTransport: DownloadTransporting, @unchecked Sendable {
-        func run(_ request: URLRequest,
-                 onHead: @escaping @Sendable (DownloadResponseHead) throws -> Void,
-                 onBodyFile: @escaping @Sendable (URL) throws -> Void) async throws {
-            throw URLError(.unsupportedURL)
-        }
-    }
-
+    /// The rigs (transport, loopback server, page rig) are `TestRig.swift` — the shared copy.
     /// The identity the page told the app has — fixed, so no server is asked.
     private func fixedSurface(who: String?, dir: String) -> DownloadsSurface? {
         guard let root = makeTempDir(dir), let base = URL(string: "http://127.0.0.1:1/") else {
             XCTFail("could not build the surface's fixtures"); return nil
         }
         let identity = SessionIdentity(fixedWho: who)
-        return DownloadsSurface(manager: DownloadManager(storeRoot: root, transport: NoTransport()),
+        return DownloadsSurface(manager: DownloadManager(storeRoot: root, transport: TestRig.NoTransport()),
                                 serverBase: base, identity: identity)
     }
 
@@ -165,7 +156,7 @@ final class KindsTests: XCTestCase {
         guard let root = makeTempDir("attrib"), let base = URL(string: "http://127.0.0.1:1/") else {
             XCTFail("could not build fixtures"); return
         }
-        let manager = DownloadManager(storeRoot: root, transport: NoTransport())
+        let manager = DownloadManager(storeRoot: root, transport: TestRig.NoTransport())
         guard let job = manager.enqueue(source: "cratarr", id: "t1", serverBase: base,
                                         account: "@alice", name: "Song", artist: "The A",
                                         album: "The L", albumId: "l-1") else {
@@ -183,7 +174,7 @@ final class KindsTests: XCTestCase {
               (try? data.write(to: root.appendingPathComponent("downloads.json"))) != nil else {
             XCTFail("could not write a legacy queue document"); return
         }
-        let reloaded = DownloadManager(storeRoot: root, transport: NoTransport())
+        let reloaded = DownloadManager(storeRoot: root, transport: TestRig.NoTransport())
         let old = reloaded.snapshot().first { $0.key == "cratarr/old" }
         guard let old else {
             XCTFail("the legacy queue document did not load"); return
@@ -199,7 +190,7 @@ final class KindsTests: XCTestCase {
         guard let root = makeTempDir("byaccount"), let base = URL(string: "http://127.0.0.1:1/") else {
             XCTFail("could not build fixtures"); return
         }
-        let manager = DownloadManager(storeRoot: root, transport: NoTransport())
+        let manager = DownloadManager(storeRoot: root, transport: TestRig.NoTransport())
         for (key, account) in [("cratarr/a1", "@alice"), ("cratarr/b1", "@bob"), ("cratarr/n1", nil)] {
             guard manager.enqueue(source: "cratarr", id: String(key.split(separator: "/")[1]),
                                   serverBase: base, account: account) != nil,
@@ -227,7 +218,7 @@ final class KindsTests: XCTestCase {
         guard let root = makeTempDir("removeall"), let base = URL(string: "http://127.0.0.1:1/") else {
             XCTFail("could not build fixtures"); return
         }
-        let manager = DownloadManager(storeRoot: root, transport: NoTransport())
+        let manager = DownloadManager(storeRoot: root, transport: TestRig.NoTransport())
         for id in ["a1", "b1"] {
             guard manager.enqueue(source: "cratarr", id: id, serverBase: base, account: "@alice") != nil,
                   seedFile(root, source: "cratarr", id: id, bytes: 16) else {
@@ -255,7 +246,7 @@ final class KindsTests: XCTestCase {
         guard let root = makeTempDir("baremove"), let base = URL(string: "http://127.0.0.1:1/") else {
             XCTFail("could not build fixtures"); return
         }
-        let surface = DownloadsSurface(manager: DownloadManager(storeRoot: root, transport: NoTransport()),
+        let surface = DownloadsSurface(manager: DownloadManager(storeRoot: root, transport: TestRig.NoTransport()),
                                        serverBase: base, identity: SessionIdentity(fixedWho: "@alice"))
         for (id, account) in [("a1", "@alice"), ("b1", "@bob"), ("n1", "-")] {
             guard surface.manager.enqueue(source: "cratarr", id: id, serverBase: surface.serverBase,
@@ -415,7 +406,7 @@ final class KindsTests: XCTestCase {
         CratarrApp.postMessage('{"type":"downloads"}');
         </script></body></html>
         """
-        guard let rig = PageRig(page: html, downloads: surface) else {
+        guard let rig = TestRig.page(html: html, downloads: surface) else {
             XCTFail("could not start the page rig"); return
         }
         defer { rig.tearDown() }
@@ -454,7 +445,7 @@ final class KindsTests: XCTestCase {
         CratarrApp.postMessage('{"type":"download-remove","all":true}');
         </script></body></html>
         """
-        guard let rig = PageRig(page: html, downloads: surface) else {
+        guard let rig = TestRig.page(html: html, downloads: surface) else {
             XCTFail("could not start the page rig"); return
         }
         defer { rig.tearDown() }
@@ -471,146 +462,6 @@ final class KindsTests: XCTestCase {
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let tracks = object["tracks"] as? [[String: Any]], tracks.isEmpty else {
             XCTFail("the re-emitted report still carries tracks: \(reply)"); return
-        }
-    }
-
-    // MARK: - the page rig (BridgeTests' LoopbackServer shape, local to this file)
-
-    /// The message handler a rig registers when the test owns the surface: the downloads kinds
-    /// are answered with the injected context, everything else is forwarded to the real bridge —
-    /// the same dispatch `CratarrBridge` does, but no `DownloadsSurface.shared` is built or read.
-    @MainActor
-    private final class InjectedDownloads: NSObject, WKScriptMessageHandler {
-        private let bridge: CratarrBridge
-        private let downloads: DownloadsSurface
-
-        init(bridge: CratarrBridge, downloads: DownloadsSurface) {
-            self.bridge = bridge
-            self.downloads = downloads
-        }
-
-        func userContentController(_ userContentController: WKUserContentController,
-                                   didReceive message: WKScriptMessage) {
-            guard let body = message.body as? String,
-                  let data = body.data(using: .utf8),
-                  let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-                  let kind = object["type"] as? String else { return }
-            let context = BridgeContext(webView: message.webView, player: nil, downloads: downloads)
-            switch kind {
-            case DownloadsKind.kind: DownloadsKind().handle(body, in: context)
-            case DownloadKind.kind: DownloadKind().handle(body, in: context)
-            case DownloadRemoveKind.kind: DownloadRemoveKind().handle(body, in: context)
-            case AccountDownloadsRemoveKind.kind: AccountDownloadsRemoveKind().handle(body, in: context)
-            default: bridge.userContentController(userContentController, didReceive: message)
-            }
-        }
-    }
-
-    @MainActor
-    private final class PageRig {
-        let webView: WKWebView
-        private let server: LoopbackServer
-        private let bridge: CratarrBridge
-        private let loaded = XCTestExpectation(description: "page loaded")
-        private var didLoad = false
-
-        init?(page html: String, downloads: DownloadsSurface? = nil) {
-            guard let server = LoopbackServer.make(html: html) else { return nil }
-            self.server = server
-            server.start()
-            var attempts = 0
-            while server.port == 0 && attempts < 40 {
-                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
-                attempts += 1
-            }
-            guard server.port != 0, let pageURL = URL(string: "http://127.0.0.1:\(server.port)/") else {
-                server.stop(); return nil
-            }
-            bridge = CratarrBridge(server: pageURL)
-            let configuration = WKWebViewConfiguration()
-            configuration.userContentController.addUserScript(CratarrBridge.userScript(server: pageURL))
-            // A surface the rig owns is injected the way the app would wire it: the downloads
-            // kinds are dispatched with a context carrying it, so `.shared` (the machine's real
-            // identity) is never touched by a test. Every other kind goes to the real bridge.
-            if let downloads {
-                configuration.userContentController.add(
-                    InjectedDownloads(bridge: bridge, downloads: downloads),
-                    name: CratarrBridge.handlerName)
-            } else {
-                configuration.userContentController.add(bridge, name: CratarrBridge.handlerName)
-            }
-            webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 320, height: 480),
-                                configuration: configuration)
-            webView.load(URLRequest(url: pageURL))
-        }
-
-        func waitLoaded() -> Bool {
-            for _ in 0..<60 {
-                if read("document.readyState") == "complete" { didLoad = true; return true }
-                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
-            }
-            return false
-        }
-
-        func waitForReply(containing needle: String) -> String? {
-            for _ in 0..<60 {
-                if let reply = read("window.__reply"), reply.contains(needle) { return reply }
-                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
-            }
-            return read("window.__reply")
-        }
-
-        private func read(_ script: String) -> String? {
-            var value: String?
-            let done = XCTestExpectation(description: "read \(script)")
-            webView.evaluateJavaScript(script) { result, _ in
-                value = result as? String
-                done.fulfill()
-            }
-            XCTWaiter().wait(for: [done], timeout: 2)
-            return value
-        }
-
-        func tearDown() {
-            webView.stopLoading()
-            server.stop()
-        }
-
-        private final class LoopbackServer: @unchecked Sendable {
-            private let listener: NWListener
-            private let queue = DispatchQueue(label: "cratarr.tests.kinds.loopback")
-            private(set) var port: UInt16 = 0
-
-            private init(listener: NWListener) { self.listener = listener }
-
-            static func make(html: String) -> LoopbackServer? {
-                guard let listener = try? NWListener(using: NWParameters.tcp) else { return nil }
-                let server = LoopbackServer(listener: listener)
-                listener.newConnectionHandler = { connection in server.serve(connection: connection, html: html) }
-                listener.stateUpdateHandler = { [weak server] state in
-                    if case .ready = state { server?.port = listener.port?.rawValue ?? 0 }
-                }
-                return server
-            }
-
-            func start() { listener.start(queue: queue) }
-            func stop() { listener.cancel() }
-
-            private func serve(connection: NWConnection, html: String) {
-                connection.start(queue: queue)
-                connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { _, _, _, error in
-                    if error == nil {
-                        let body = Data(html.utf8)
-                        let head = Data(("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n" +
-                                         "Content-Length: \(body.count)\r\nConnection: close\r\n\r\n").utf8)
-                        connection.send(content: head + body, completion: .contentProcessed { _ in
-                            connection.cancel()
-                        })
-                    } else {
-                        connection.cancel()
-                    }
-                }
-            }
         }
     }
 }

@@ -19,23 +19,14 @@ final class KeptTests: XCTestCase {
 
     // MARK: - rigs
 
-    /// A transport for tests that never start a transfer: any attempt fails loudly instead of
-    /// touching a network.
-    private final class NoTransport: DownloadTransporting, @unchecked Sendable {
-        func run(_ request: URLRequest,
-                 onHead: @escaping @Sendable (DownloadResponseHead) throws -> Void,
-                 onBodyFile: @escaping @Sendable (URL) throws -> Void) async throws {
-            throw URLError(.unsupportedURL)
-        }
-    }
-
+    /// The rigs (transport, loopback server, page rig) are `TestRig.swift` — the shared copy.
     /// The weather, fixed. The schedule's rules are judged against exactly this.
     private func surface(who: String?, dir: String,
                          env: any KeptEnvironment = FixedKeptEnvironment()) -> (KeptSurface, URL, DownloadManager)? {
         guard let root = makeTempDir(dir), let base = URL(string: "http://127.0.0.1:1/") else {
             XCTFail("could not build the surface's fixtures"); return nil
         }
-        let manager = DownloadManager(storeRoot: root, transport: NoTransport())
+        let manager = DownloadManager(storeRoot: root, transport: TestRig.NoTransport())
         let identity = SessionIdentity(fixedWho: who)
         let downloads = DownloadsSurface(manager: manager, serverBase: base, identity: identity)
         let kept = KeptSurface(store: KeptStore(storeRoot: root), manager: manager,
@@ -389,7 +380,7 @@ final class KeptTests: XCTestCase {
         CratarrApp.postMessage('{"type":"kept-set","kind":"album","source":"cratarr","id":"al-9","name":"The Album","on":true}');
         </script></body></html>
         """
-        guard let rig = PageRig(page: html, surface: surface) else {
+        guard let rig = TestRig.page(html: html, kept: surface) else {
             XCTFail("could not start the page rig"); return
         }
         defer { rig.tearDown() }
@@ -455,7 +446,7 @@ final class KeptTests: XCTestCase {
         CratarrApp.postMessage('{"type":"kept-sync"}');
         </script></body></html>
         """
-        guard let rig = PageRig(page: html, surface: surface) else {
+        guard let rig = TestRig.page(html: html, kept: surface) else {
             XCTFail("could not start the page rig"); return
         }
         defer { rig.tearDown() }
@@ -475,160 +466,6 @@ final class KeptTests: XCTestCase {
               (object["waiting"] as? String) == "network",
               (object["running"] as? Bool) == false else {
             XCTFail("the held sync's report does not say what holds it: \(replies)"); return
-        }
-    }
-
-    // MARK: - the page rig (KindsTests' LoopbackServer shape, local to this file)
-
-    /// The message handler a rig registers when the test owns the surface: the kept kinds are
-    /// answered with the injected context, everything else is forwarded to the real bridge —
-    /// the same dispatch `CratarrBridge` does, but no `.shared` surface is built or read.
-    @MainActor
-    private final class InjectedKept: NSObject, WKScriptMessageHandler {
-        private let bridge: CratarrBridge
-        private let surface: KeptSurface
-
-        init(bridge: CratarrBridge, surface: KeptSurface) {
-            self.bridge = bridge
-            self.surface = surface
-        }
-
-        func userContentController(_ userContentController: WKUserContentController,
-                                   didReceive message: WKScriptMessage) {
-            guard let body = message.body as? String,
-                  let data = body.data(using: .utf8),
-                  let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-                  let kind = object["type"] as? String else { return }
-            let context = BridgeContext(webView: message.webView, player: nil,
-                                        kept: surface)
-            switch kind {
-            case KeptKind.kind: KeptKind().handle(body, in: context)
-            case KeptSetKind.kind: KeptSetKind().handle(body, in: context)
-            case KeptSyncKind.kind: KeptSyncKind().handle(body, in: context)
-            case KeptStartAgainKind.kind: KeptStartAgainKind().handle(body, in: context)
-            default: bridge.userContentController(userContentController, didReceive: message)
-            }
-        }
-    }
-
-    @MainActor
-    private final class PageRig {
-        let webView: WKWebView
-        private let server: LoopbackServer
-        private let bridge: CratarrBridge
-        private let surface: KeptSurface
-
-        init?(page html: String, surface: KeptSurface) {
-            guard let server = LoopbackServer.make(html: html) else { return nil }
-            self.server = server
-            self.surface = surface
-            server.start()
-            var attempts = 0
-            while server.port == 0 && attempts < 40 {
-                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
-                attempts += 1
-            }
-            guard server.port != 0, let pageURL = URL(string: "http://127.0.0.1:\(server.port)/") else {
-                server.stop(); return nil
-            }
-            bridge = CratarrBridge(server: pageURL)
-            let configuration = WKWebViewConfiguration()
-            configuration.userContentController.addUserScript(CratarrBridge.userScript(server: pageURL))
-            configuration.userContentController.add(
-                InjectedKept(bridge: bridge, surface: surface),
-                name: CratarrBridge.handlerName)
-            webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 320, height: 480),
-                                configuration: configuration)
-            webView.load(URLRequest(url: pageURL))
-        }
-
-        func waitLoaded() -> Bool {
-            for _ in 0..<60 {
-                if read("document.readyState") == "complete" { return true }
-                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
-            }
-            return false
-        }
-
-        func send(_ body: String) {
-            _ = read("CratarrApp.postMessage(\(Self.jsLiteral(body)))")
-        }
-
-        func waitForKeptReports(atLeast minimum: Int) -> Bool {
-            for _ in 0..<120 {
-                if keptReplies().count >= minimum { return true }
-                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
-            }
-            return keptReplies().count >= minimum
-        }
-
-        func keptReplies() -> [String] {
-            guard let raw = read("JSON.stringify(window.__kept || [])"),
-                  let data = raw.data(using: .utf8),
-                  let replies = (try? JSONSerialization.jsonObject(with: data)) as? [String] else {
-                return []
-            }
-            return replies
-        }
-
-        func read(_ script: String) -> String? {
-            var value: String?
-            let done = XCTestExpectation(description: "read \(script)")
-            webView.evaluateJavaScript(script) { result, _ in
-                value = result as? String
-                done.fulfill()
-            }
-            XCTWaiter().wait(for: [done], timeout: 2)
-            return value
-        }
-
-        func tearDown() {
-            webView.stopLoading()
-            server.stop()
-        }
-
-        private static func jsLiteral(_ raw: String) -> String {
-            let escaped = raw
-                .replacingOccurrences(of: "\\", with: "\\\\")
-                .replacingOccurrences(of: "'", with: "\\'")
-            return "'\(escaped)'"
-        }
-
-        private final class LoopbackServer: @unchecked Sendable {
-            private let listener: NWListener
-            private let queue = DispatchQueue(label: "cratarr.tests.kept.loopback")
-            private(set) var port: UInt16 = 0
-
-            private init(listener: NWListener) { self.listener = listener }
-
-            static func make(html: String) -> LoopbackServer? {
-                guard let listener = try? NWListener(using: NWParameters.tcp) else { return nil }
-                let server = LoopbackServer(listener: listener)
-                listener.newConnectionHandler = { connection in server.serve(connection: connection, html: html) }
-                listener.stateUpdateHandler = { [weak server] state in
-                    if case .ready = state { server?.port = listener.port?.rawValue ?? 0 }
-                }
-                return server
-            }
-
-            func start() { listener.start(queue: queue) }
-            func stop() { listener.cancel() }
-
-            private func serve(connection: NWConnection, html: String) {
-                connection.start(queue: queue)
-                connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { _, _, _, error in
-                    if error == nil {
-                        let body = Data(html.utf8)
-                        let head = Data(("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n" +
-                                         "Content-Length: \(body.count)\r\nConnection: close\r\n\r\n").utf8)
-                        connection.send(content: head + body, completion: .contentProcessed { _ in
-                            connection.cancel()
-                        })
-                    } else {
-                        connection.cancel()
-                    }
-                }
-            }
         }
     }
 }
