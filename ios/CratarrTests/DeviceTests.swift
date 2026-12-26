@@ -348,12 +348,139 @@ final class DeviceTests: XCTestCase {
         guard script.contains("localStorage.setItem(\"cratarr-prefs@ann\", \"{\\\"hiddenLibraries\\\":[]}\");") else {
             XCTFail("the person's own were not injected under their key: \(script)"); return
         }
-        guard script.contains("localStorage.setItem('cratarr-who', \"@ann\")") else {
-            XCTFail("the owner was not injected as cratarr-who: \(script)"); return
+        // The page's account.ts JSON.parses `cratarr-who`, so the value stored must be a JSON
+        // string of the BARE name: `"ann"`, not `@ann` (which would parse as a user named @ann).
+        guard script.contains("localStorage.setItem('cratarr-who', \"\\\"ann\\\"\")") else {
+            XCTFail("the owner was not injected as a JSON bare name: \(script)"); return
         }
         let empty = PagePrefsRestore.script(prefs: nil, who: nil, mine: nil)
         guard !empty.contains("cratarr-prefs") else {
             XCTFail("nothing stored must inject no settings: \(empty)"); return
+        }
+        // No owner (nil, or the page's `-`) must store JSON `null`, not a user named `nobody`.
+        guard empty.contains("localStorage.setItem('cratarr-who', \"null\")") else {
+            XCTFail("no owner must inject JSON null for cratarr-who: \(empty)"); return
+        }
+        let dash = PagePrefsRestore.script(prefs: "{\"a\":1}", who: "-", mine: "{}")
+        guard dash.contains("localStorage.setItem('cratarr-who', \"null\")"),
+              dash.contains("cratarr-prefs-") else {
+            XCTFail("the page's `-` owner must be JSON null over the `cratarr-prefs-` key: \(dash)")
+            return
+        }
+    }
+
+    /// The page sends `public` (`app.svelte.ts:144-146`), `server` only as its legacy alias
+    /// (Android MainActivity.kt:717-718 prefers `public`): both land in the public address.
+    func testPublicIsHonouredAndServerRemainsItsAlias() {
+        freshPrefs("public")
+        DeviceSetKind().handle(
+            "{\"type\":\"device-set\",\"public\":\"https://cratarr.example\"}",
+            in: BridgeContext(webView: nil, player: nil))
+        guard Prefs.publicAddress == "https://cratarr.example" else {
+            XCTFail("`public` was ignored: \(String(describing: Prefs.publicAddress))"); return
+        }
+        DeviceSetKind().handle(
+            "{\"type\":\"device-set\",\"server\":\"https://other.example\"}",
+            in: BridgeContext(webView: nil, player: nil))
+        guard Prefs.publicAddress == "https://other.example" else {
+            XCTFail("`server` stopped working as the alias: \(String(describing: Prefs.publicAddress))")
+            return
+        }
+    }
+
+    /// An invalid `public` is refused and named back, exactly like an invalid `local` — never
+    /// swallowed (Android MainActivity.kt:731-750).
+    func testAnInvalidPublicAddressIsRefusedAndNamedBack() {
+        freshPrefs("publicrefused")
+        let html = """
+        <!doctype html><html><body><script>
+        window.__reply = null;
+        CratarrApp.onmessage = function (m) { window.__reply = m.data; };
+        CratarrApp.postMessage('{"type":"device-set","public":"htp://nas"}');
+        </script></body></html>
+        """
+        guard let surface = downloadsSurface(dir: "publicrefused.downloads"),
+              let rig = TestRig.page(html: html, downloads: surface) else {
+            XCTFail("could not start the page rig"); return
+        }
+        defer { rig.tearDown() }
+        guard rig.waitLoaded() else {
+            XCTFail("the page never loaded"); return
+        }
+        guard let reply = rig.waitForReply(containing: "\"app\"") else {
+            XCTFail("the page never received the app answer"); return
+        }
+        guard let data = reply.data(using: .utf8),
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              (object["refused"] as? String) == "htp://nas" else {
+            XCTFail("the refused public address was not named back: \(reply)"); return
+        }
+        guard Prefs.publicAddress == nil else {
+            XCTFail("a refused public address must not be kept: \(String(describing: Prefs.publicAddress))")
+            return
+        }
+    }
+
+    /// JSON `null` is the page's Automatic: it must CLEAR the choice, not be silently ignored
+    /// by the `as? String` read.
+    func testSwitchingBackToAutomaticClearsTheOutputChoice() {
+        freshPrefs("outputnull")
+        Prefs.output = "airplay"
+        DeviceSetKind().handle("{\"type\":\"device-set\",\"output\":null}",
+                               in: BridgeContext(webView: nil, player: nil))
+        guard Prefs.output == nil else {
+            XCTFail("an output null did not clear the choice: \(String(describing: Prefs.output))")
+            return
+        }
+    }
+
+    /// The budget is a number preference: a JSON boolean or a negative number is IGNORED, never
+    /// stored (Android MainActivity.kt:771-774 refuses an out-of-range one the same way).
+    func testAnInvalidSyncBudgetIsIgnored() {
+        freshPrefs("budgetbad")
+        Prefs.syncBudgetGb = 5
+        DeviceSetKind().handle("{\"type\":\"device-set\",\"syncBudgetGb\":-2}",
+                               in: BridgeContext(webView: nil, player: nil))
+        DeviceSetKind().handle("{\"type\":\"device-set\",\"syncBudgetGb\":true}",
+                               in: BridgeContext(webView: nil, player: nil))
+        guard Prefs.syncBudgetGb == 5 else {
+            XCTFail("an invalid budget was stored instead of ignored: \(Prefs.syncBudgetGb)"); return
+        }
+    }
+
+    /// The re-install must land as a `WKUserScript` again — the way the WebShell installs it at
+    /// document start — so a navigation before the relaunch runs the FRESH restore script, not
+    /// the stale one `evaluateJavaScript` leaves behind.
+    func testPagePrefsReinstallsTheRestoreScriptAsAUserScript() {
+        freshPrefs("reinstall")
+        let html = """
+        <!doctype html><html><body><script>
+        window.__reply = null;
+        CratarrApp.onmessage = function (m) { window.__reply = m.data; };
+        </script></body></html>
+        """
+        guard let rig = TestRig.page(html: html) else {
+            XCTFail("could not start the page rig"); return
+        }
+        defer { rig.tearDown() }
+        guard rig.waitLoaded() else {
+            XCTFail("the page never loaded"); return
+        }
+        rig.send("{\"type\":\"page-prefs\",\"prefs\":\"{\\\"theme\\\":\\\"dark\\\"}\",\"mine\":\"{}\",\"who\":\"@bob\"}")
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.5))
+        let scripts = rig.webView.configuration.userContentController.userScripts
+        guard scripts.count == 2 else {
+            XCTFail("the re-install must keep exactly the bridge and restore scripts, got \(scripts.count)")
+            return
+        }
+        guard let restore = scripts.last,
+              restore.injectionTime == .atDocumentStart,
+              restore.isForMainFrameOnly else {
+            XCTFail("the restore script was not re-installed at document start for the main frame")
+            return
+        }
+        guard restore.source.contains("localStorage.setItem('cratarr-who', \"\\\"bob\\\"\")") else {
+            XCTFail("the re-installed script is stale: \(restore.source)"); return
         }
     }
 

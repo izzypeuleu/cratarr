@@ -269,6 +269,22 @@ final class ConnectivityTests: XCTestCase {
         }
     }
 
+    /// The end frame arrives in SCREEN coordinates (`UIKeyboardFrameEndUserInfoKey`): the pure
+    /// conversion must go through the screen's space, so a window that sits away from the
+    /// origin still measures the gap above its own bottom edge.
+    func testTheKeyboardHeightConvertsAFrameFromScreenCoordinates() {
+        // A window parked away from the screen's origin: its bottom edge sits at screen y 920.
+        let windowFrame = CGRect(x: 40, y: 120, width: 390, height: 800)
+        guard KeyboardHeight.height(keyboardFrameOnScreen: CGRect(x: 0, y: 720, width: 390, height: 300),
+                                    windowFrame: windowFrame) == 200 else {
+            XCTFail("a screen-space frame was not measured through the window's own position"); return
+        }
+        guard KeyboardHeight.height(keyboardFrameOnScreen: CGRect(x: 0, y: 920, width: 390, height: 300),
+                                    windowFrame: windowFrame) == 0 else {
+            XCTFail("a dismissal at the window's bottom edge in screen space must add no height"); return
+        }
+    }
+
     // MARK: the registry
 
     /// The page→app kinds lane B adds are registered; `network` and `keyboard` are app→page

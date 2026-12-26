@@ -19,6 +19,13 @@ enum KeyboardHeight {
         guard keyboardFrameInWindow.minY < windowHeight else { return 0 }
         return Int((windowHeight - keyboardFrameInWindow.minY).rounded())
     }
+
+    /// RED stub — the screen→window shift is not built yet: the frame is taken as if it were
+    /// already in window coordinates, which measures the wrong gap for any window that does
+    /// not sit at the screen's origin. The new test pins the right arithmetic and fails here.
+    static func height(keyboardFrameOnScreen: CGRect, windowFrame: CGRect) -> Int {
+        height(keyboardFrameInWindow: keyboardFrameOnScreen, windowHeight: windowFrame.height)
+    }
 }
 
 /// The observer half: `UIKeyboardWillChangeFrameNotification` in the shell, the end frame
