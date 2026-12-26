@@ -94,9 +94,11 @@ final class SystemSheetsUITests: XCTestCase {
                       "the export step's Format card never appeared. Page: \(everything(web))")
         shot(app, "3-export-step", tag: "system-sheets")
 
-        // The export step's action row is named for the request (`ExportStep.svelte:146`: the bare word
-        // `Download` until the preview resolves, then `Download N tracks · about X MB`) and is disabled
-        // disabled until the request is ready — wait for it to be hittable, 120 s: a real encode of 22
+        // The export step's action row is named for the request: its label is `exportLabel(preview, req)`
+        // (`web/src/lib/ExportStep.svelte:148`), the bare word `Download` until the preview resolves, then
+        // `Download N tracks · about X MB` (`web/src/lib/exportChoices.ts:95`). The row is disabled until
+        // the request is ready (`web/src/lib/ExportStep.svelte:150`, `disabled={!ready || starting}`) —
+        // wait for it to be hittable, 120 s: a real encode of 22
         // tracks on a loaded Mac, not a hang.
         let row = exportRow(in: web, within: 120)
         guard let row = row else {
@@ -183,7 +185,8 @@ final class SystemSheetsUITests: XCTestCase {
     ///
     /// The row's real label is `exportLabel(preview, req)` (`web/src/lib/exportChoices.ts:95`): the bare
     /// word `Download` until the preview resolves, then `Download N tracks · about X MB`. Under load the
-    /// bare, still-disabled `Download` (`ExportStep.svelte:146`, `disabled={!ready || starting}`) was
+    /// bare, still-disabled `Download` (`ExportStep.svelte:148`, whose `disabled={!ready || starting}`
+    /// is at `:150`) was
     /// pressed and the press was ignored — so only a *resolved* row counts: it must begin with
     /// `Download` and NOT be exactly that bare word (the playlist-file wording is accepted too), and be
     /// hittable. The press is never retried.
@@ -192,7 +195,7 @@ final class SystemSheetsUITests: XCTestCase {
         while Date() < deadline {
             for query in [web.buttons, web.staticTexts, web.otherElements] {
                 let row = query.matching(NSPredicate(
-                    format: "label BEGINSWITH[c] 'Download' AND label != 'Download' AND label !=[c] 'download'")).firstMatch
+                    format: "label BEGINSWITH[c] 'Download' AND label !=[c] 'download'")).firstMatch
                 if row.exists, row.isHittable { return row }
             }
             Thread.sleep(forTimeInterval: 1)

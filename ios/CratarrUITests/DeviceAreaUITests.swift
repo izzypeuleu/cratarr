@@ -130,36 +130,40 @@ final class DeviceAreaUITests: XCTestCase {
     /// the page to.
     private func openDevicePart(in app: XCUIApplication, _ web: XCUIElement) throws -> String {
         try press(in: web, "More")
-        // The `More` sheet's `Settings` link under load: cheap `.exists` polls on a 45 s deadline, and
-        // when the link sits below the sheet's fold, scroll the sheet the way `pressEntry` does — a
-        // slow swipe of the web view. Absent is concluded only after the deadline *and* the swipes.
+        // The `More` sheet's `Settings` link under load: cheap `.exists` polls on a 45 s deadline. The
+        // sheet first gets a settle window — the old loop's first swipe fired ~0 ms after the `More` tap,
+        // so under load all four could burn while the sheet was still animating (or land on the previous
+        // screen, or read as a dismiss on the backdrop). Poll for `Settings` for up to ~5 s without
+        // touching the page; only then scroll, at most one slow swipe per ~2 s of polling (every 4th
+        // poll of 0.4 s). Absent is concluded only after the deadline *and* the swipes.
         let settingsDeadline = Date().addingTimeInterval(45)
+        var polls = 0
         var swipes = 0
         while Date() < settingsDeadline {
             if shows(in: web, "Settings") { break }
-            if swipes < 4 {
+            if polls >= 12, swipes < 4, polls % 4 == 0 {
                 web.swipeUp(velocity: .slow)
                 swipes += 1
-                Thread.sleep(forTimeInterval: 0.6)
-            } else {
-                Thread.sleep(forTimeInterval: 0.4)
             }
+            Thread.sleep(forTimeInterval: 0.4)
+            polls += 1
         }
         print("DEVICE after More: \(everything(web))")
         try pressAny(in: web, "Settings")
 
-        // The Settings list's device row: 45 s under load, and scrolled to if it sits below the fold.
+        // The Settings list's device row: 45 s under load, with the same settle-then-pace rule as the
+        // sheet above — ~5 s of polling before the first swipe, then at most one swipe per ~2 s.
         let rowDeadline = Date().addingTimeInterval(45)
+        var rowPolls = 0
         var rowSwipes = 0
         while Date() < rowDeadline {
             if deviceRow(in: web) != nil { break }
-            if rowSwipes < 4 {
+            if rowPolls >= 12, rowSwipes < 4, rowPolls % 4 == 0 {
                 web.swipeUp(velocity: .slow)
                 rowSwipes += 1
-                Thread.sleep(forTimeInterval: 0.6)
-            } else {
-                Thread.sleep(forTimeInterval: 0.5)
             }
+            Thread.sleep(forTimeInterval: 0.4)
+            rowPolls += 1
         }
         let row = try XCTUnwrap(deviceRow(in: web),
                                 "the Settings list shows no device row naming Android may stop it. \(everything(web))")
