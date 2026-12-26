@@ -35,14 +35,17 @@ enum TestRig {
         private let kept: KeptSurface?
         private let prober: (any AddressProbing)?
         private let share: (any SharePresenting)?
+        private let export: (any ExportSaving)?
 
         init(bridge: CratarrBridge, downloads: DownloadsSurface?, kept: KeptSurface?,
-             prober: (any AddressProbing)?, share: (any SharePresenting)?) {
+             prober: (any AddressProbing)?, share: (any SharePresenting)?,
+             export: (any ExportSaving)?) {
             self.bridge = bridge
             self.downloads = downloads
             self.kept = kept
             self.prober = prober
             self.share = share
+            self.export = export
         }
 
         func userContentController(_ userContentController: WKUserContentController,
@@ -56,9 +59,14 @@ enum TestRig {
                     body, in: BridgeContext(webView: message.webView, player: nil, prober: prober))
                 return
             }
-            if kind == ShareKind.kind {
+            if let share, kind == ShareKind.kind {
                 ShareKind().handle(
                     body, in: BridgeContext(webView: message.webView, player: nil, share: share))
+                return
+            }
+            if let export, kind == ExportSaveKind.kind {
+                ExportSaveKind().handle(
+                    body, in: BridgeContext(webView: message.webView, player: nil, export: export))
                 return
             }
             if let downloads, Self.isDownloads(kind: kind) {
@@ -106,7 +114,8 @@ enum TestRig {
         private let bridge: CratarrBridge
 
         init?(page html: String, downloads: DownloadsSurface? = nil, kept: KeptSurface? = nil,
-              prober: (any AddressProbing)? = nil, share: (any SharePresenting)? = nil) {
+              prober: (any AddressProbing)? = nil, share: (any SharePresenting)? = nil,
+              export: (any ExportSaving)? = nil) {
             guard let server = LoopbackServer.make(html: html) else { return nil }
             self.server = server
             server.start()
@@ -123,7 +132,7 @@ enum TestRig {
             configuration.userContentController.addUserScript(CratarrBridge.userScript(server: pageURL))
             configuration.userContentController.add(
                 InjectedKinds(bridge: bridge, downloads: downloads, kept: kept,
-                              prober: prober, share: share),
+                              prober: prober, share: share, export: export),
                 name: CratarrBridge.handlerName)
             webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 320, height: 480),
                                 configuration: configuration)
@@ -148,6 +157,23 @@ enum TestRig {
                 RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
             }
             return read("window.__reply")
+        }
+
+        /// The page's answers when it collects them in `window.__replies` (an array): waited for
+        /// until at least `minimum` have landed, then read whole.
+        func waitForReplies(atLeast minimum: Int) -> [String]? {
+            for _ in 0..<60 {
+                if let replies = replies(), replies.count >= minimum { return replies }
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+            }
+            return replies()
+        }
+
+        private func replies() -> [String]? {
+            guard let raw = read("JSON.stringify(window.__replies || [])"),
+                  let data = raw.data(using: .utf8),
+                  let list = (try? JSONSerialization.jsonObject(with: data)) as? [String] else { return nil }
+            return list
         }
 
         func send(_ body: String) {
@@ -217,6 +243,12 @@ enum TestRig {
     @MainActor
     static func page(html: String, share: any SharePresenting) -> PageRig? {
         PageRig(page: html, share: share)
+    }
+
+    /// A rig with the export-save seam the test owns.
+    @MainActor
+    static func page(html: String, export: any ExportSaving) -> PageRig? {
+        PageRig(page: html, export: export)
     }
 
     /// A rig with no injection at all (a kind answered straight from the registry).

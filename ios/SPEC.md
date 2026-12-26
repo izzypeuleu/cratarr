@@ -74,11 +74,11 @@ whole clock, so a report that stops or lies breaks the page's UI, not just its p
 | PB-16 | → | `sleep` | The sleep timer: stop after this long | `Done: testSleepSetsTheTimerAndClearsItAndFiresByTheInjectedClock` |
 | PB-17 | → | `skip_favourites` | Skip what the owner marked, as the crate says | `Done: testSkipFavouritesSetsTheFlagAndDropsBothLanesAhead` |
 | PB-18 | → | `upcoming` | The next tracks the page asks for | `Done: testUpcomingReplacesEverythingAfterThePlayingTrackByTheCrateSplit, testTheCrateAnswersWhereTheUpcomingTracksStart` |
-| PB-19 | → | `direction` | The tape's direction | `Planned: S4` |
-| PB-20 | → | `wind` | Wind the tape: `dir`, `ms`, `full` | `Planned: S4` |
-| PB-21 | → | `mode` | The player's mode (`cratarr`, `device`, `server:<id>`) | `Planned: S4` |
-| PB-22 | → | `preview` | Play a preview stretch | `Planned: S4` |
-| PB-23 | → | `preview-end` | End it and duck out | `Planned: S4` |
+| PB-19 | → | `direction` | The tape's direction | `Done: testDirectionStoresTheKnobAndRefusesWhereNothingCanBeWound` |
+| PB-20 | → | `wind` | Wind the tape: `dir`, `ms`, `full` | `Done: testWindModelsTheHoldAndPhaseStopEndsIt` |
+| PB-21 | → | `mode` | The player's mode (`cratarr`, `device`, `server:<id>`) | `Done: testModeStoresCratarrAndServerAndRefusesDevice` |
+| PB-22 | → | `preview` | Play a preview stretch | `Done: testPreviewHoldsAStretchThatStopsAtItsEnd` |
+| PB-23 | → | `preview-end` | End it and duck out | `Done: testPreviewEndOpEndsTheStretch` |
 | PB-24 | ← | `player` | Report on change and once a second: `index`, `positionMs`, `durationMs`, `paused`, `notStarted`, `endOfTrack`, the tape's fields. Every key must be in `protocol/app.json`'s list for `player`. | `Done: testVisibleEmitsOncePerSecondNoMore, testEveryReportedKeyIsInTheSpec` |
 | PB-25 | → | `player` | The kind itself: one message, `op` choosing which of the twenty-three obligations above it is. Its row is here so the count is a count of kinds, not of ops. | `Done: testModelRoutesPlayerMessagesAndActivatesTheSessionOnce` |
 
@@ -104,8 +104,8 @@ from the answer. Today it asks and hears nothing, so the list is empty forever.
 | KPT-8 | → | `account-downloads-remove` | Remove one account's kept things (asked at sign-out) | `Done: testRemovingAnAccountTakesOnlyItsJobsAndFiles` |
 | KPT-9 | ← | `downloads` | The tracks kept, their bytes, and whose (`who`) | `Done: testDoneJobReportsItsTrackFactsAndState` |
 | KPT-10 | ← | `kept` | The same lists, reported after a change | `Done: testAKeptReportFollowsEveryChange` |
-| KPT-11 | → | `export-save` | Save an export to Files: `token`, `name` (`app.svelte.ts:173`) | `Planned: S4` |
-| KPT-12 | ← | `export-save` | How the save stands: `token`, `state`, `error`. The page has no handler for it (`protocol/README.md`, drift D3): the app emits it, nothing on the page reads it. | `Planned: S4` |
+| KPT-11 | → | `export-save` | Save an export to Files: `token`, `name` (`app.svelte.ts:173`) | `Done: testAnExportSaveHandsTheNamedFileToThePickerAndSaysSo` |
+| KPT-12 | ← | `export-save` | How the save stands: `token`, `state`, `error`. The page has no handler for it (`protocol/README.md`, drift D3): the app emits it, nothing on the page reads it. | `Done: testAnExportSaveWithoutTokenOrNameAnswersFailed, testAnExportSaveHandsTheNamedFileToThePickerAndSaysSo` |
 
 **Never:** a kept list that reports `syncing` while nothing runs, or a budget refusal with no reason the page can
 show (`kept.svelte.ts` says an unreadable list "takes nothing until it starts again").
@@ -182,11 +182,11 @@ rows are `na` rather than parked.
 
 | id | dir | kind | what the app must do | proof |
 |---|---|---|---|---|
-| DCK-1 | → | `snippet` | Play a stretch (`play: {source, id, from, from_ms, to_ms, fade_ms, duck}`), or `stop` | `Planned: S4` |
-| DCK-2 | ← | `snippet` | Where the clip's playhead is (`at_ms`) | `Planned: S4` |
-| DCK-3 | → | `target` | Which output or player the page points at (`to`) | `Planned: S4` |
-| DCK-4 | ← | `target` | What the app's own choice is (`target`, `why`) | `Planned: S4` |
-| DCK-5 | ← | `ramp` | A speed ramp the page draws: `dir`, `effect`, `from`, `full`, `ms` | `Planned: S4` |
+| DCK-1 | → | `snippet` | Play a stretch (`play: {source, id, from, from_ms, to_ms, fade_ms, duck}`), or `stop` | `Done: testASnippetPlayBecomesThePreviewStretchAndStopEndsIt` |
+| DCK-2 | ← | `snippet` | Where the clip's playhead is (`at_ms`) | `Done: testTheClipPlayheadIsReportedAsAtMsAndNullAtItsEnd` |
+| DCK-3 | → | `target` | Which output or player the page points at (`to`) | `Done: testTargetAnswersItsOwnOutputAndSaysWhy` |
+| DCK-4 | ← | `target` | What the app's own choice is (`target`, `why`) | `Done: testTargetAnswersItsOwnOutputAndSaysWhy` |
+| DCK-5 | ← | `ramp` | A speed ramp the page draws: `dir`, `effect`, `from`, `full`, `ms` | `Done: testAWindStartEmitsTheRampAndItsLetGoEmitsTheNullDirEnd` |
 | DCK-6 | ← | `tape` | **Dead:** the page registers a handler, no sender exists in `android/` or `web/src`; the tape's state arrives inside `player` reports (`protocol/README.md`, drift D2) | `na` |
 
 ---
@@ -235,12 +235,12 @@ so its declaration is one of the five without a fixture. It has no row of its ow
 ## The tally
 
 ```
-page → app   36 declared, 32 live:   done 19 · planned 8 · parked 2 · na 3
-app → page   24 declared, 23 live:   done 8 · planned 8 · parked 4 · na 3
-player ops   23:                     done 18 · planned 5
+page → app   36 declared, 32 live:   done 22 · planned 5 · parked 2 · na 3
+app → page   24 declared, 23 live:   done 12 · planned 4 · parked 4 · na 3
+player ops   23:                     done 23 · planned 0
 ```
 
-Counted from this file's own rows: 32 = 19 done + 8 planned + 2 parked + 3 na, and 23 = 8 + 8 + 4 + 3. The check holds them to
+Counted from this file's own rows: 32 = 22 done + 5 planned + 2 parked + 3 na, and 23 = 12 + 4 + 4 + 3. The check holds them to
 `protocol/app.json`; if the page gains a kind, a row is missing and it says so.
 
 `Done` on this file does not mean "works on a phone": `ios/QA.md` holds the checks only ears and a device can

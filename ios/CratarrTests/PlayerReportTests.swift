@@ -478,6 +478,54 @@ final class PlayerReportTests: XCTestCase {
         }
     }
 
+    // MARK: 6 — S4 — the deck ops are reported under the spec's names
+
+    /// The report carries `direction`, `mode` and `rewinding` — the deck's fields, as Android's
+    /// report carries them (PagePlayer.kt :193-201: `direction`, `mode`, `rewinding`) and
+    /// protocol/app.json lists for the player kind. PB-24's key gate runs over the new keys too.
+    func testTheDeckOpsAreReportedUnderTheSpecNames() {
+        let clock = Clock()
+        let emissions = Emissions()
+        let reporter = makeReporter(clock: clock, emissions: emissions)
+        reporter.isVisible = true
+
+        let spec = loadSpec()
+        guard let spec = spec else { return }
+        guard let info = (spec["types"] as? [String: Any])?["player"] as? [String: Any],
+              let listed = info["fields"] as? [String] else {
+            XCTFail("app.json has no types.player.fields")
+            return
+        }
+        for name in ["direction", "mode", "rewinding"] {
+            XCTAssertTrue(listed.contains(name), "app.json does not list \(name) — the spec is the gate, add it there first")
+        }
+
+        var state = playing
+        PlayerOps.apply(["type": "player", "op": "direction", "dir": "R"], to: &state)
+        PlayerOps.apply(["type": "player", "op": "mode", "mode": "server:abc"], to: &state)
+        PlayerOps.apply(["type": "player", "op": "wind", "dir": "back", "ms": 6_000, "full": 0.0], to: &state)
+        reporter.change(to: state)
+
+        guard let report = emissions.last else { return XCTFail("the deck state emitted nothing") }
+        XCTAssertEqual(report["direction"] as? String, "R", "the knob the page was answered")
+        XCTAssertEqual(report["mode"] as? String, "server:abc")
+        XCTAssertEqual(report["rewinding"] as? Bool, true, "a wind standing reports rewinding")
+
+        // The let-go, and the refusal: rewinding back to false, the refused mode's mode still standing.
+        PlayerOps.apply(["type": "player", "op": "wind", "phase": "stop"], to: &state)
+        PlayerOps.apply(["type": "player", "op": "mode", "mode": "device"], to: &state)
+        reporter.change(to: state)
+        guard let quiet = emissions.last else { return XCTFail("the settled state emitted nothing") }
+        XCTAssertEqual(quiet["rewinding"] as? Bool, false)
+        XCTAssertEqual(quiet["mode"] as? String, "server:abc", "a refused mode keeps the one that stands")
+
+        // Every key this report carried is one the spec lists (PB-24's gate, over the deck keys too).
+        for (key, _) in quiet {
+            guard key != "type" else { continue }
+            XCTAssertTrue(listed.contains(key), "key \(key) not in types.player.fields")
+        }
+    }
+
     // MARK: - the spec, from the test bundle (ProtocolConformanceTests's way)
 
     private func loadSpec() -> [String: Any]? {

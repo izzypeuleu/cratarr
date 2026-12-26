@@ -712,6 +712,51 @@ final class AudioControllerTests: XCTestCase {
         XCTAssertEqual(report["paused"] as? Bool, true, "report paused after pause")
     }
 
+    /// S4 / PB-22, PB-23 — the preview holds the standing play while the clip plays (Android's
+    /// `preview`: `controller.pause()`), and `preview-end` lets it go where it stood (Android's
+    /// `previewEnd`: resume only where it was playing before). The clip's own sounding is the audio
+    /// seam's later work; what is proven here is the hold and the let-go, and the report each answers.
+    func testPreviewHoldsTheOutputAndPreviewEndLetsItGo() async {
+        let source = "src"
+        let ids = ["a"]
+        let (bodies, durationMs) = makeBodies(source: source, ids: ids)
+        guard let rig = makeRig(bodies: bodies, durations: [0: durationMs]) else { return }
+        defer { rig.cleanup() }
+        await rig.controller.handle(queueMessage(source: source, ids: ids))
+        rig.output.resumeAnswersHeld = true
+        let before = rig.reports.items.count
+
+        await rig.controller.handle([
+            "type": "player", "op": "preview",
+            "track": ["source": source, "id": "clip", "duration_secs": 3],
+            "positionMs": 1_000,
+        ])
+        XCTAssertEqual(rig.controller.state.preview?.track.id, "clip", "the stretch is held on the state")
+        XCTAssertEqual(rig.output.pauseCalls, 1, "the standing play is held while the clip plays")
+        XCTAssertEqual(rig.output.stops, 0, "a hold is not a stop: the place is kept")
+        XCTAssertEqual(rig.reports.items.count, before + 1, "the preview answers with one report")
+        guard let held = rig.reports.last.flatMap(parsed(_:)) else { XCTFail("report not JSON"); return }
+        XCTAssertEqual(held["paused"] as? Bool, true, "the report says held while the clip plays")
+
+        await rig.controller.handle(["type": "player", "op": "preview-end"])
+        XCTAssertEqual(rig.controller.state.preview, nil, "preview-end takes the stretch away")
+        XCTAssertEqual(rig.output.resumeCalls, 1, "the let-go resumes the held play")
+        XCTAssertEqual(rig.reports.items.count, before + 2, "preview-end answers with one report")
+
+        // The play that stood paused before the hold is not resumed by the let-go.
+        await rig.controller.handle(["type": "player", "op": "pause"])
+        let pausesBefore = rig.output.pauseCalls
+        let resumesBefore = rig.output.resumeCalls
+        await rig.controller.handle([
+            "type": "player", "op": "preview",
+            "track": ["source": source, "id": "clip", "duration_secs": 3],
+            "positionMs": 0,
+        ])
+        await rig.controller.handle(["type": "player", "op": "preview-end"])
+        XCTAssertEqual(rig.output.resumeCalls, resumesBefore, "nothing that stood playing is resumed")
+        XCTAssertEqual(rig.output.pauseCalls, pausesBefore, "a hold of a held play does not pause again")
+    }
+
     func testResumeAfterPauseContinuesFromTheHeldFrameWithoutRescheduling() async {
         let source = "src"
         let ids = ["a"]
@@ -1543,5 +1588,327 @@ final class AudioControllerTests: XCTestCase {
             XCTFail("no report after the boundary"); return
         }
         XCTAssertEqual(report["index"] as? Int, 1, "the page hears c")
+    }
+
+    // MARK: - S4 DCK-5: the ramp the wind phases emit (app → page, no handler asks for it)
+
+    /// StartStop's phases to the page, as Android's PagePlayer rampListener sends them
+    /// (PagePlayer.kt:84): a wind start emits the ramp plan (`dir`, `effect`, `from`, `full`, `ms`),
+    /// and the let-go emits the end marker with `dir` null — no `effect` without a direction,
+    /// exactly the listener's shape.
+    func testAWindStartEmitsTheRampAndItsLetGoEmitsTheNullDirEnd() async {
+        guard let rig = makeRig(bodies: [:], durations: [:]) else { return }
+        defer { rig.cleanup() }
+        let emitted = ReportBox()
+        rig.controller.emitToPage = { emitted.items.append($0) }
+        await rig.controller.handle(["type": "player", "op": "wind",
+                                     "dir": "back", "ms": 2500.0, "full": 30.0])
+        guard emitted.items.count == 1, let start = emitted.items.first.flatMap(parsed(_:)) else {
+            XCTFail("the wind start emitted \(emitted.items.count) messages, expected the ramp"); return
+        }
+        guard (start["type"] as? String) == "ramp", (start["dir"] as? String) == "out" else {
+            XCTFail("the ramp lost its type or direction (protocol dir, review round 1): \(start)"); return
+        }
+        guard (start["effect"] as? Bool) == false, (start["from"] as? Double) == 0.0 else {
+            XCTFail("the ramp's effect/from are \(String(describing: start["effect"]))/\(String(describing: start["from"]))"); return
+        }
+        guard (start["ms"] as? Double) == 2500.0, (start["full"] as? Double) == 30.0 else {
+            XCTFail("the ramp lost the plan the page sent: \(start)"); return
+        }
+        await rig.controller.handle(["type": "player", "op": "wind", "phase": "stop"])
+        guard emitted.items.count == 2, let end = emitted.items.last.flatMap(parsed(_:)) else {
+            XCTFail("the let-go emitted nothing: \(emitted.items.count)"); return
+        }
+        guard (end["type"] as? String) == "ramp", end["dir"] is NSNull else {
+            XCTFail("the let-go's ramp must carry dir null: \(end)"); return
+        }
+    }
+
+    // MARK: - S4 DCK-2: the clip's playhead the page hears as `at_ms`
+
+    /// While a preview stretch stands, the clock's advance reports the playhead as
+    /// `{type:"snippet", at_ms}` — Android's Snippets.listener (PagePlayer.kt:92) — and its end
+    /// reports `at_ms` null. The stretch stopping at its end is the op suite's proof; this is the
+    /// page's view of it.
+    func testTheClipPlayheadIsReportedAsAtMsAndNullAtItsEnd() async {
+        guard let rig = makeRig(bodies: [:], durations: [:]) else { return }
+        defer { rig.cleanup() }
+        let emitted = ReportBox()
+        rig.controller.emitToPage = { emitted.items.append($0) }
+        let track: [String: Any] = ["source": "cratarr", "id": "t1", "duration_secs": 24.0]
+        await rig.controller.handle(["type": "player", "op": "preview",
+                                     "track": track, "positionMs": 4000.0])
+        guard rig.controller.state.preview != nil else {
+            XCTFail("the preview op left no stretch standing"); return
+        }
+        await rig.controller.advancePreview(byMs: 1000)
+        guard emitted.items.count == 1, let beat = emitted.items.first.flatMap(parsed(_:)) else {
+            XCTFail("the advance emitted \(emitted.items.count) messages, expected the playhead"); return
+        }
+        guard (beat["type"] as? String) == "snippet", (beat["at_ms"] as? Double) == 5000.0 else {
+            XCTFail("the playhead is not the snippet's at_ms at 5000: \(beat)"); return
+        }
+        await rig.controller.advancePreview(byMs: 25000)
+        guard rig.controller.state.preview == nil else {
+            XCTFail("the stretch outlived the end its length named"); return
+        }
+        guard emitted.items.count == 2, let last = emitted.items.last.flatMap(parsed(_:)) else {
+            XCTFail("the end emitted nothing: \(emitted.items.count)"); return
+        }
+        guard (last["type"] as? String) == "snippet", last["at_ms"] is NSNull else {
+            XCTFail("the end must carry at_ms null: \(last)"); return
+        }
+    }
+
+    // MARK: - review round 1: the hold dies with the op that interrupts it
+
+    /// A `pause` (or any interrupting op) during a standing preview KILLS the stretch: a lingering
+    /// stretch that outlived the pause must never end later and resume what the pause stopped
+    /// (Android's previewEnd resumes only its own hold).
+    func testAPauseDuringAPreviewKillsTheStretchSoItNeverResumes() async {
+        guard let rig = makeRig(bodies: [:], durations: [:]) else { return }
+        defer { rig.cleanup() }
+        let track: [String: Any] = ["source": "cratarr", "id": "clip", "duration_secs": 24.0]
+        await rig.controller.handle(["type": "player", "op": "preview",
+                                     "track": track, "positionMs": 1000.0])
+        guard rig.controller.state.preview != nil else {
+            XCTFail("the preview op left no stretch standing"); return
+        }
+        await rig.controller.handle(["type": "player", "op": "pause"])
+        guard rig.controller.state.paused, rig.controller.state.preview == nil else {
+            XCTFail("the pause did not take the stretch away: paused \(rig.controller.state.paused)"); return
+        }
+        let resumesBefore = rig.output.resumeCalls
+        rig.output.resumeAnswersHeld = true
+        await rig.controller.advancePreview(byMs: 30_000)
+        guard rig.output.resumeCalls == resumesBefore else {
+            XCTFail("the dead stretch's end resumed the pause: \(rig.output.resumeCalls) resumes"); return
+        }
+        guard rig.controller.state.paused, rig.controller.state.preview == nil else {
+            XCTFail("the dead stretch un-paused the player: \(rig.controller.state.paused)"); return
+        }
+        // A play interrupts the same way: nothing lingering, nothing resuming after it.
+        await rig.controller.handle(["type": "player", "op": "preview",
+                                     "track": track, "positionMs": 0])
+        await rig.controller.handle(["type": "player", "op": "play",
+                                     "tracks": [["source": "cratarr", "id": "t1", "duration_secs": 24.0]]])
+        guard rig.controller.state.preview == nil else {
+            XCTFail("a play left a stretch standing"); return
+        }
+        let resumesAfter = rig.output.resumeCalls
+        rig.output.resumeAnswersHeld = true
+        await rig.controller.advancePreview(byMs: 30_000)
+        guard rig.output.resumeCalls == resumesAfter else {
+            XCTFail("the play's dead stretch resumed behind the play: \(rig.output.resumeCalls)"); return
+        }
+    }
+
+    // MARK: - review round 1: the clip sounds on the standing engine
+
+    /// The stretch plays its own clip through the clip player: fetched by the stretch's source/id
+    /// over the same fetch seam queue playback uses, started with the stretch's window (from_ms to
+    /// to_ms, clamped to what the file really holds — the fake enforces the same invariant the real
+    /// player does, from a duration table given to it, not a hidden one), with the fade and duck
+    /// dressing carried through. The stretch's end stops the clip, clears the hold and resumes the
+    /// music.
+    func testAPreviewPlaysItsClipOnTheEngineAndItsEndStopsIt() async {
+        let (bodies, _) = makeBodies(source: "cratarr", ids: ["music", "clip"])
+        guard !bodies.isEmpty, let rig = makeRig(bodies: bodies, durations: [:]) else { return }
+        defer { rig.cleanup() }
+        let clip = FakeClipPlayer()
+        clip.durations["cratarr/clip"] = 500   // the real file's length, as AVAudioFile would give it
+        rig.controller.clipPlayer = clip
+        // The music must be playing before the preview: a hold of nothing has nothing to let go,
+        // and the stretch's end would legitimately resume nothing (the paused-before branch).
+        await rig.controller.handle(queueMessage(source: "cratarr", ids: ["music"]))
+        rig.output.resumeAnswersHeld = true
+        let track: [String: Any] = ["source": "cratarr", "id": "clip", "duration_secs": 24.0]
+        await rig.controller.handle(["type": "player", "op": "preview",
+                                     "track": track, "positionMs": 0,
+                                     "fade_ms": 300.0, "duck": 0.4])
+        guard clip.broken == nil else {
+            XCTFail("the clip window broke the file's real length: \(String(describing: clip.broken))"); return
+        }
+        guard clip.calls.count == 1, let call = clip.calls.first else {
+            XCTFail("the clip played \(clip.calls.count) times, expected once"); return
+        }
+        guard call.identity == "cratarr/clip", call.fromMs == 0, call.toMs == 500 else {
+            XCTFail("the clip window is not the stretch clamped to the file: \(call)"); return
+        }
+        guard call.fadeMs == 300.0, call.duck == 0.4 else {
+            XCTFail("the fade/duck dressing did not reach the player: \(call)"); return
+        }
+        guard rig.output.levels.contains(0.4) else {
+            XCTFail("the duck never reached the music level: \(rig.output.levels)"); return
+        }
+        rig.output.resumeAnswersHeld = true
+        await rig.controller.advancePreview(byMs: 24_000)
+        guard clip.stops >= 1, rig.controller.state.preview == nil else {
+            XCTFail("the stretch's end did not stop the clip and clear the hold: \(clip.stops)"); return
+        }
+        guard rig.output.resumeCalls == 1, !rig.controller.state.paused else {
+            XCTFail("the end did not resume the music: \(rig.output.resumeCalls) resumes, paused \(rig.controller.state.paused)"); return
+        }
+        guard rig.output.level == 1 else {
+            XCTFail("the duck lingered past the stretch: \(rig.output.level)"); return
+        }
+    }
+
+    // MARK: - review round 2: duck is the music's business, the ramp is cancellable
+
+    /// Blocker, review round 2 — the real player's clip node sounds at its OWN volume: the duck
+    /// lowers the MUSIC (the controller asks `output.setLevel`), never the clip. With `duck: 0`
+    /// the snippet must still sound at full clip volume. Runtime red: today the node's target is
+    /// the duck itself, so `duck: 0` plays the snippet in silence.
+    func testTheRealClipPlayerSoundsTheClipAtItsOwnVolumeWhateverTheDuck() {
+        let dir = makeTempDir("clip")
+        let url = dir.appendingPathComponent("clip.wav")
+        guard writeSweepWav(at: url, sampleRate: 44100.0, frames: 22_050) else {
+            XCTFail("the clip's wav write failed"); return
+        }
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let engine = AVAudioEngine()
+        let player = AVAudioClipPlayer(engine: engine)
+        player.play(url: url, fromMs: 0, toMs: nil, fadeMs: nil, duck: 0)
+        guard player.clipNodeVolume == 1 else {
+            XCTFail("the clip node's own volume followed the duck (\(player.clipNodeVolume)): with duck 0 the snippet plays in silence"); return
+        }
+    }
+
+    /// Important, review round 2 — a stop cancels the fade ramp's scheduled steps: no block keeps
+    /// raising the node's volume after the clip was stopped. The scheduler seam is the test's, so
+    /// the steps are recorded and never fire on their own; running them by hand after the stop
+    /// must change nothing. Runtime red: today the steps run regardless and lift the volume.
+    func testStoppingAFadedClipCancelsItsScheduledRampSteps() {
+        let dir = makeTempDir("clip")
+        let url = dir.appendingPathComponent("clip.wav")
+        guard writeSweepWav(at: url, sampleRate: 44100.0, frames: 22_050) else {
+            XCTFail("the clip's wav write failed"); return
+        }
+        defer { try? FileManager.default.removeItem(at: dir) }
+        final class StepBox { var steps: [(Double, () -> Void)] = [] }
+        let box = StepBox()
+        let engine = AVAudioEngine()
+        let player = AVAudioClipPlayer(engine: engine)
+        player.scheduleStep = { delay, block in box.steps.append((delay, block)) }
+        player.play(url: url, fromMs: 0, toMs: nil, fadeMs: 300, duck: nil)
+        guard box.steps.count == 10 else {
+            XCTFail("the fade scheduled \(box.steps.count) steps, expected 10"); return
+        }
+        player.stop()
+        for (_, block) in box.steps { block() }
+        guard player.clipNodeVolume == 0 else {
+            XCTFail("steps a stop cancelled still lifted the node to \(player.clipNodeVolume)"); return
+        }
+    }
+
+    /// Important, review round 2 — a new play cancels the previous play's ramp steps at its start:
+    /// the second play sets its own volume and the first play's steps never touch the node.
+    /// Runtime red: today the first play's steps run and drag the volume back down.
+    func testANewPlayCancelsThePreviousPlayScheduledRampSteps() {
+        let dir = makeTempDir("clip")
+        let url = dir.appendingPathComponent("clip.wav")
+        guard writeSweepWav(at: url, sampleRate: 44100.0, frames: 22_050) else {
+            XCTFail("the clip's wav write failed"); return
+        }
+        defer { try? FileManager.default.removeItem(at: dir) }
+        final class StepBox { var steps: [(Double, () -> Void)] = [] }
+        let box = StepBox()
+        let engine = AVAudioEngine()
+        let player = AVAudioClipPlayer(engine: engine)
+        player.scheduleStep = { delay, block in box.steps.append((delay, block)) }
+        player.play(url: url, fromMs: 0, toMs: nil, fadeMs: 300, duck: nil)
+        guard box.steps.count == 10 else {
+            XCTFail("the fade scheduled \(box.steps.count) steps, expected 10"); return
+        }
+        player.play(url: url, fromMs: 0, toMs: nil, fadeMs: nil, duck: nil)
+        // Only the first three recorded steps fire — as a stray scheduled block would:
+        for (_, block) in box.steps.prefix(3) { block() }
+        guard player.clipNodeVolume == 1 else {
+            XCTFail("the second play's steps were not cancelled at its start; the node sits at \(player.clipNodeVolume)"); return
+        }
+    }
+
+    // MARK: - review round 2: the duck the page asks for, including zero, and each preview's own
+
+    /// Important, review round 2 — `duck: 0` is a real ask: the page wants the music MUTE under
+    /// the clip. Today the `> 0` guard skips it and the music stays at full volume.
+    func testAPreviewAskingDuckZeroMutesTheMusicUnderTheClip() async {
+        let (bodies, _) = makeBodies(source: "cratarr", ids: ["clip"])
+        guard !bodies.isEmpty, let rig = makeRig(bodies: bodies, durations: [:]) else { return }
+        defer { rig.cleanup() }
+        let clip = FakeClipPlayer()
+        clip.durations["cratarr/clip"] = 500
+        rig.controller.clipPlayer = clip
+        await rig.controller.handle(queueMessage(source: "cratarr", ids: ["music"]))
+        rig.output.resumeAnswersHeld = true
+        let track: [String: Any] = ["source": "cratarr", "id": "clip", "duration_secs": 24.0]
+        await rig.controller.handle(["type": "player", "op": "preview",
+                                     "track": track, "positionMs": 0, "duck": 0.0])
+        guard rig.output.level == 0, rig.output.levels.contains(0) else {
+            XCTFail("a preview with duck 0 never muted the music: level \(rig.output.level), asked \(rig.output.levels)"); return
+        }
+    }
+
+    /// Minor, review round 2 — each preview start sets the duck anew: a second preview with NO
+    /// duck lifts the first preview's duck at once, not when the second ends.
+    func testASecondPreviewWithoutDuckReturnsTheMusicToFull() async {
+        let (bodies, _) = makeBodies(source: "cratarr", ids: ["clip"])
+        guard !bodies.isEmpty, let rig = makeRig(bodies: bodies, durations: [:]) else { return }
+        defer { rig.cleanup() }
+        let clip = FakeClipPlayer()
+        clip.durations["cratarr/clip"] = 500
+        rig.controller.clipPlayer = clip
+        await rig.controller.handle(queueMessage(source: "cratarr", ids: ["music"]))
+        rig.output.resumeAnswersHeld = true
+        let track: [String: Any] = ["source": "cratarr", "id": "clip", "duration_secs": 24.0]
+        await rig.controller.handle(["type": "player", "op": "preview",
+                                     "track": track, "positionMs": 0, "duck": 0.4])
+        guard rig.output.level == 0.4 else {
+            XCTFail("the first preview's duck never landed: \(rig.output.level)"); return
+        }
+        await rig.controller.handle(["type": "player", "op": "preview",
+                                     "track": track, "positionMs": 0, "duck": nil])
+        guard rig.output.level == 1 else {
+            XCTFail("the second preview's no-duck left the music at the first preview's level \(rig.output.level)"); return
+        }
+    }
+
+    /// The clip double, recording what the real `AVAudioClipPlayer` is asked. Its invariant is the
+    /// real one (README house rule 4): it computes the stretch's effective end from a duration
+    /// table HANDED to it — the file's real lengths, what AVAudioFile's frames name — and refuses
+    /// a window that is not inside it, instead of quietly recording one.
+    private final class FakeClipPlayer: ClipPlaying {
+        struct Call: CustomStringConvertible {
+            let identity: String
+            let fromMs: Double
+            let toMs: Double
+            let fadeMs: Double?
+            let duck: Double?
+            var description: String {
+                "clip \(identity) from \(fromMs) to \(toMs) fade \(String(describing: fadeMs)) duck \(String(describing: duck))"
+            }
+        }
+        private(set) var calls: [Call] = []
+        private(set) var stops = 0
+        /// File lengths by `source/id`, given by the test — the table the invariant is computed
+        /// from. Never invented here.
+        var durations: [String: Double] = [:]
+        /// The first window that broke the invariant, if any.
+        private(set) var broken: String?
+
+        func play(url: URL, fromMs: Double, toMs: Double?, fadeMs: Double?, duck: Double?) {
+            let parts = url.path.split(separator: "/").suffix(2)
+            let identity = parts.joined(separator: "/")
+            let fileEnd = durations[identity] ?? 0
+            let end = min(toMs ?? .infinity, fileEnd)
+            guard fromMs.isFinite, fromMs >= 0, end.isFinite, fromMs < end, end > 0 else {
+                if broken == nil { broken = "\(identity): from \(fromMs) to \(String(describing: toMs)) over a \(fileEnd) ms file" }
+                return
+            }
+            calls.append(Call(identity: identity, fromMs: fromMs, toMs: end, fadeMs: fadeMs, duck: duck))
+        }
+
+        func stop() { stops += 1 }
     }
 }

@@ -122,6 +122,9 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
                      now: @escaping () -> TimeInterval,
                      cookies: CookieProviding? = nil) -> PlaybackModel {
         let output = GaplessAudioOutput()
+        // Review round 1 — the clip player is a second node on the SAME engine the queue plays
+        // through: that is how two sounds coexist on one output.
+        let clipPlayer = AVAudioClipPlayer(engine: output.sharedEngine)
         let box = WeakBox<PlaybackModel>()
         // Two sinks, one report. The model's `deliverToPage` is the real delivery — the same
         // `__cratarrDeliver` call the `hello` reply uses, through `CratarrBridge`'s literal
@@ -140,7 +143,15 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
             reporter: reporter,
             // P3.5: the app is the one place levelling is switched on — every level comes from
             // Cratarr's own answer, and a test that passes no source keeps it off.
-            gains: HTTPGainSource(cookies: cookies))
+            gains: HTTPGainSource(cookies: cookies),
+            clipPlayer: clipPlayer)
+        // S4 — the controller's non-report messages (the wind's `ramp`, the clip's `at_ms`) ride
+        // the same road the reports do: the tap, then the model's `deliverToPage` (same-type
+        // access; unset, the emissions die in the controller's guard).
+        controller.emitToPage = { json in
+            sink(json)
+            box.value?.deliverToPage(json)
+        }
         let model = PlaybackModel(
             controller: controller,
             reporter: reporter,
@@ -437,6 +448,18 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
         // The clock is the state's, not the report's alone: the next reader of `state` (a pause, a
         // `previous`, the tile) must see where the item actually is.
         controller.rememberPosition(played)
+        // S4 — a standing preview stretch walks its playhead one tick's worth; the `at_ms` (and
+        // the end's null) go to the page through `emitToPage` (DCK-2).
+        if controller.state.preview != nil {
+            // Review round 1 — through the turnstile, not a free Task: `advancePreview` mutates the
+            // controller's state and its hold, so it must serialize with `handle(_:)` like every
+            // other turn, and the stretch is re-checked INSIDE the turn (a no-red shape: a
+            // concurrency fix has no runtime red).
+            enqueueLater { [weak self] in
+                guard let self, self.controller.state.preview != nil else { return }
+                self.controller.advancePreview(byMs: 1000)
+            }
+        }
         reporter.tick(state: Self.tickState(controller.state, playedMs: played),
                       durationMs: durationMs())
         publishNowPlayingIfChanged()

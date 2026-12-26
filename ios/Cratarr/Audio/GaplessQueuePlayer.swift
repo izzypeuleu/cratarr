@@ -28,6 +28,10 @@ import AVFoundation
 
 public final class GaplessQueuePlayer {
     private let engine = AVAudioEngine()
+
+    /// Review round 1 — the clip player attaches its own node here (a second node on one engine is
+    /// how two sounds coexist). Read-only exposure; nothing else may touch the engine.
+    var sharedEngine: AVAudioEngine { engine }
     private let player = AVAudioPlayerNode()
     /// Kept alive for as long as the queue plays: `scheduleFile` does not retain its file.
     private var openFiles: [AVAudioFile] = []
