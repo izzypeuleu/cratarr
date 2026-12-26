@@ -82,8 +82,8 @@ whole clock, so a report that stops or lies breaks the page's UI, not just its p
 | PB-3 | → | `move` | Move an item, the playing item still playing | `Planned: S8` |
 | PB-4 | → | `remove` | Remove by `index`; the playing item gone, whatever is now at that place starts | `Planned: S8` |
 | PB-5 | → | `jump` | Go to the track at its start | `Planned: S8` |
-| PB-6 | → | `next` | The track after, at its start; at the end, nothing moves | `Planned: S8` |
-| PB-7 | → | `previous` | Back, or restart the current track inside its first three seconds | `Planned: S8` |
+| PB-6 | → | `next` | The track after, at its start; at the end, nothing moves | `Done: testNextGoesToTheTrackAfterAtItsStart, testNextAtTheEndOfTheQueueDoesNotMove` `UI: testNextMovesOnAndStartsTheTrackItReaches` |
+| PB-7 | → | `previous` | Under three seconds in, the track before; past three, the same track again from its start | `Planned: S8` |
 | PB-8 | → | `seek` | Move the audio, not only the report | `Planned: S8` |
 | PB-9 | → | `play` | Resume from where it was held | `Planned: S8` |
 | PB-10 | → | `pause` | Hold the place the sound stopped at — the output is held, not stopped | `Planned: S8` |
@@ -105,6 +105,13 @@ whole clock, so a report that stops or lies breaks the page's UI, not just its p
 
 **Never:** a report that advances while the state is paused, or a position taken from the queue's own clock
 instead of the playing item's (the bug #64 fixed: every track after the first sat at its end).
+
+`PB-7` is `Planned:` for its first half only. Measured 2026-12-26 through `QueueAreaUITests`: a press past the
+three-second threshold restarts the track at 0:00 (`testPreviousPastTheThresholdRestartsTheTrack`), while a press while
+the track is 0.5–2 s in left that same track playing with its clock running — it neither stepped back nor restarted, so
+the press did not reach the app's `previous` at all. Re-tried with the element re-resolved and tapped in one step and
+with `isHittable` asserted; the app's own seam is green (`PlayerReportTests` takes `previous` from track 1 back to 0).
+The loss is between the page and the app, and it is not yet found.
 
 ---
 
@@ -258,7 +265,7 @@ so its declaration is one of the five without a fixture. It has no row of its ow
 ```
 page → app   36 declared, 32 live:   done 18 · planned 9 · parked 2 · na 3
 app → page   24 declared, 23 live:   done 10 · planned 6 · parked 4 · na 3
-player ops   23:                     done 2 · planned 21
+player ops   23:                     done 3 · planned 20
 ```
 
 Counted from this file's own rows: 32 = 18 done + 9 planned + 2 parked + 3 na, and 23 = 10 + 6 + 4 + 3. The check holds them to
