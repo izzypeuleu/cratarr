@@ -52,6 +52,9 @@ targets:
           - audio
         # P0.9: the page is served over plain http from a LAN address.
         NSLocalNetworkUsageDescription: Cratarr plays music from your own server, on your own network.
+        # LOC-1: the page's moment asks where this phone roughly is. Without this key iOS
+        # terminates the app the moment authorization is requested.
+        NSLocationWhenInUseUsageDescription: Your rough place is used only for the page's weather here, and is never sent to Cratarr.
         # Where the server is: a build setting, substituted here, so no machine's address is committed. An
         # unset setting leaves the literal "$(CRATARR_SERVER_URL)", which CratarrConfig treats as "not configured".
         CratarrServerURL: $(CRATARR_SERVER_URL)
