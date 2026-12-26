@@ -89,10 +89,10 @@ whole clock, so a report that stops or lies breaks the page's UI, not just its p
 | PB-10 | → | `pause` | Hold the place the sound stopped at — the output is held, not stopped | `Planned: S8` |
 | PB-11 | → | `toggle` | Flip either way | `Done: testToggleFlipsEitherWay` `UI: testTheOpenPlayerPlaysHoldsAndPlaysAgain` |
 | PB-12 | → | `stop` | Clear the queue, end the play, say so | `Planned: S8` |
-| PB-13 | → | `repeat` | Repeat off / one / all, decided by the crate | `Planned: S8` |
-| PB-14 | → | `radio` | Radio on, with its count and `radioBy` | `Planned: S8` |
-| PB-15 | → | `autoplay` | What plays after the queue ends | `Planned: S8` |
-| PB-16 | → | `sleep` | The sleep timer: stop after this long | `Planned: S8` |
+| PB-13 | → | `repeat` | Repeat off / one / all, decided by the crate | `Done: testRepeatSetsTheModeAndRepeatAllTurnsAutoplayOff, testTheCrateAnswersTheNextRoundOfRepeatAll` `UI: testTheQueueMenuCyclesRepeatAndMoreMusicSaysWhatItChose` |
+| PB-14 | → | `radio` | Radio on, with its count and `radioBy` | `Done: testRadioStoresOnByAndCountAndTurningOffDropsItsInsertsAhead, testTheCrateAnswersWhereRadiosInsertsGo` `UI: testTheQueueMenuCyclesRepeatAndMoreMusicSaysWhatItChose` |
+| PB-15 | → | `autoplay` | What plays after the queue ends | `Done: testAutoplayStoresItsSettingAndStopClearsItAndRepeatAllTurnsItOff, testTheCrateAnswersWhenAutoplayAsksAndHowMuch` `UI: testTheQueueMenuCyclesRepeatAndMoreMusicSaysWhatItChose` |
+| PB-16 | → | `sleep` | The sleep timer: stop after this long | `Done: testSleepSetsTheTimerAndClearsItAndFiresByTheInjectedClock` `UI: testTheSleepTimerIsSetAndTheMoonSaysHowLong` |
 | PB-17 | → | `skip_favourites` | Skip what the owner marked, as the crate says | `Planned: S8` |
 | PB-18 | → | `upcoming` | The next tracks the page asks for | `Planned: S8` |
 | PB-19 | → | `direction` | The tape's direction | `Planned: S8` |
@@ -279,7 +279,7 @@ so its declaration is one of the five without a fixture. It has no row of its ow
 ```
 page → app   36 declared, 32 live:   done 18 · planned 9 · parked 2 · na 3
 app → page   24 declared, 23 live:   done 10 · planned 6 · parked 4 · na 3
-player ops   23:                     done 8 · planned 15
+player ops   23:                     done 12 · planned 11
 ```
 
 Counted from this file's own rows: 32 = 18 done + 9 planned + 2 parked + 3 na, and 23 = 10 + 6 + 4 + 3. The check holds them to
