@@ -11,9 +11,10 @@
 //   2. `ios/ROADMAP.md` greps `ios/QA.md` in its own P3 gate, and the file did not exist.
 //   3. `scripts/rules-ios.sh` said "unstripped HOST build" over a `cargo build --release`.
 //   4. A merge SHA written into the roadmap is a fact; a typo in one is a lie nobody checks by hand.
+//   5. Both docs said "197 tests on `main`" for two PRs after the suite had 202: a count nobody recounts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -67,6 +68,35 @@ test('the roadmap\'s own grep gates find their anchor in ios/QA.md', () => {
 	const qa = read('ios/QA.md');
 	const missing = anchors.filter((anchor) => !qa.includes(anchor));
 	assert.deepEqual(missing, [], `ios/QA.md does not carry these anchors the roadmap greps for: ${missing.join(', ')}`);
+});
+
+test('the test count the iOS docs claim is the count the suite has', () => {
+	// `ios/QA.md` and `ios/ROADMAP.md` both say "<n> tests on `main`". #63 and #64 each added tests and neither
+	// number moved, which is the drift this case exists to stop: the count is a fact about the tree.
+	const files = ['ios/QA.md', 'ios/ROADMAP.md'];
+	const claimed = [];
+	for (const path of files) {
+		for (const match of read(path).matchAll(/(\d+) tests on `main`/g)) {
+			claimed.push({ path, count: Number(match[1]) });
+		}
+	}
+	assert.ok(claimed.length >= 2, 'both iOS docs should still state the count; if that changed, update this guard');
+
+	// Every test body in the suite, the way the suite counts them: one `func test…` per case.
+	const suite = readdirSync(join(repo, 'ios', 'CratarrTests'))
+		.filter((name) => name.endsWith('.swift'))
+		.map((name) => read(join('ios', 'CratarrTests', name)))
+		.join('\n');
+	const actual = [...suite.matchAll(/^\s*func test\w+/gm)].length;
+	assert.ok(actual > 100, `the suite should still have well over a hundred tests; counted ${actual}`);
+
+	const wrong = claimed.filter(({ count }) => count !== actual);
+	assert.deepEqual(
+		wrong,
+		[],
+		`these say a number the suite does not have (the suite has ${actual}): `
+			+ wrong.map(({ path, count }) => `${path} says ${count}`).join('; '),
+	);
 });
 
 test('every merge SHA written into ios/ROADMAP.md is a commit in this repository', () => {
