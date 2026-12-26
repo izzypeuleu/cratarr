@@ -5,8 +5,8 @@ touching the same file. `ios/SPEC.md` holds what the app does now, kind by kind;
 left, and it is not a log: a sprint that lands is deleted from here and its rows in `SPEC.md` lose their
 `Planned:` mark. Nothing in this file says what is done.
 
-Measured on `ios/s2` = `7c68c42c` (2026-12-26): **275 tests**, 0 open PRs. The contract: **32** page → app kinds
-and **23** app → page kinds live, **2 + 2** answered, **12 of 23** `player` ops, **19** kinds with a live
+Measured on `ios/s3` = `c682a888` (2026-12-26): **289 tests**, 0 open PRs. The contract: **32** page → app kinds
+and **23** app → page kinds live, **2 + 2** answered, **18 of 23** `player` ops, **19** kinds with a live
 handler in `Bridge/Kinds/`. `ios/SPEC.md`'s tally is the number that counts.
 
 ## Why this file exists, and why it looks like his
@@ -26,7 +26,6 @@ at once, and a log cannot be read by a machine.
 | | what | size | why it is here and not elsewhere |
 |---|---|---|---|
 | **S2** | the page's Settings is the app's Settings, and sign-out takes a second | L | the page shows its own defaults as facts, and every sign-out blocks 20 s on `signed-out` |
-| **S3** | repeat, radio, autoplay, sleep, skip-favourites, upcoming | M | rides the rules crate already linked (#58); no new file needed |
 | **S4** | preview clips, the deck, export as files | L | needs the per-kind bridge files for the deck and S3's crate seam; and it edits `PlayerOps.swift`, which S3 also edits — not in the same wave |
 | **S5** | kept tracks browsed and played with the server gone | M | needs S1's store; it is what makes the app an app on a phone |
 | **S7** | the tail: scrobbles, plays made here, the moment | S | nothing waits on it |
@@ -55,13 +54,6 @@ like a code failure and is not.
 
 Each has the same shape: what lands, what it closes in `SPEC.md`, the gate that proves it, and anything only the
 owner can answer. **A sprint is one wave (≤ 4 lanes) + one review + one merge on a clean base.**
-
-### S3 — the queue's own rules
-
-- **Closes:** PB-13…PB-18.
-- **Gate:** one test per row of the shared rules table the crate carries (the shape `LevellingTests` already uses:
-  "answers every row of the shared table").
-- **Never:** a rule answered in Swift that the crate already decides (#58's whole point).
 
 ### S4 — the deck and the clips
 

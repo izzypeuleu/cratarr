@@ -154,11 +154,11 @@ public final class PlayerReporter {
 
     /// The `player` message: `type` plus exactly the keys the app can honestly fill
     /// and app.json's types.player.fields lists — index, positionMs, durationMs,
-    /// paused, error, queue. Everything else the fixture shows (`mode`, `radio`,
-    /// `autoplay`, `speedX`, `sleep`, …) is a subsystem this app does not have yet;
-    /// inventing a value for it would be a lie the page believes, so it stays out
-    /// (P1.5's rule runs the other way too: what the spec lists but we cannot fill,
-    /// we omit rather than guess).
+    /// paused, error, queue, and (S3) the six ops' facts: repeat, sleep, radio,
+    /// radioBy, radioCount, autoplay, skipFavourites, carried as Android's report
+    /// carries them (PagePlayer.kt :200-206). What a subsystem has no answer for
+    /// is null, never guessed (P1.5's rule: what the spec lists but we cannot
+    /// fill, we omit or null rather than invent).
     private func emit(_ state: PlayerState, durationMs: Double?) {
         // Whatever spoke — tick, change, visibility sync — restarts the 1 Hz tick
         // clock: the page just heard the truth, so the next tick is due a full
@@ -179,6 +179,28 @@ public final class PlayerReporter {
             "notStarted": notStarted?.json ?? NSNull(),
             // P3.5: what levelling turns it down by; the page clamps anything at 0 or above to 0.
             "levelDb": levelDb,
+            // S3 — the six ops, as Android's report carries them (PagePlayer.kt :200-206), all
+            // names protocol/app.json lists for the player kind. A subsystem off is null, not an
+            // invented value; radio's facts are always carried, as Android's are.
+            "repeat": state.repeatMode.rawValue,
+            "sleep": state.sleep.map { timer -> [String: Any] in
+                ["atMs": timer.atMs ?? NSNull(), "endOfTrack": timer.endOfTrack]
+            } ?? NSNull(),
+            "radio": state.radioOn,
+            "radioBy": state.radioBy,
+            "radioCount": state.radioCount,
+            "skipFavourites": state.skipFavourites,
+            "autoplay": state.autoplay.map { setting -> [String: Any] in
+                [
+                    "mode": setting.mode,
+                    "albums": setting.albums,
+                    "restart": setting.restart,
+                    "seed": setting.seed,
+                    "within": setting.withinJSON.flatMap {
+                        (try? JSONSerialization.jsonObject(with: Data($0.utf8))) ?? NSNull()
+                    } ?? NSNull(),
+                ]
+            } ?? NSNull(),
             "queue": state.queue.map { item in
                 // Only the two identities this state carries. The fixture's queue
                 // items carry names, artists, durations — this app's player state

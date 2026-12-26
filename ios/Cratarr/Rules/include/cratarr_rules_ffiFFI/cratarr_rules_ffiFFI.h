@@ -442,6 +442,11 @@ RustBuffer uniffi_cratarr_rules_ffi_fn_func_sync_take_whole(RustBuffer kind, Rus
 uint32_t uniffi_cratarr_rules_ffi_fn_func_sync_version(RustBuffer kind, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_CRATARR_RULES_FFI_FN_FUNC_UPCOMING_START
+#define UNIFFI_FFIDEF_UNIFFI_CRATARR_RULES_FFI_FN_FUNC_UPCOMING_START
+uint32_t uniffi_cratarr_rules_ffi_fn_func_upcoming_start(int32_t current, uint32_t len, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_FFI_CRATARR_RULES_FFI_RUSTBUFFER_ALLOC
 #define UNIFFI_FFIDEF_FFI_CRATARR_RULES_FFI_RUSTBUFFER_ALLOC
 RustBuffer ffi_cratarr_rules_ffi_rustbuffer_alloc(uint64_t size, RustCallStatus *_Nonnull out_status
@@ -923,6 +928,12 @@ uint16_t uniffi_cratarr_rules_ffi_checksum_func_sync_take_whole(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_CRATARR_RULES_FFI_CHECKSUM_FUNC_SYNC_VERSION
 #define UNIFFI_FFIDEF_UNIFFI_CRATARR_RULES_FFI_CHECKSUM_FUNC_SYNC_VERSION
 uint16_t uniffi_cratarr_rules_ffi_checksum_func_sync_version(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_CRATARR_RULES_FFI_CHECKSUM_FUNC_UPCOMING_START
+#define UNIFFI_FFIDEF_UNIFFI_CRATARR_RULES_FFI_CHECKSUM_FUNC_UPCOMING_START
+uint16_t uniffi_cratarr_rules_ffi_checksum_func_upcoming_start(void
     
 );
 #endif

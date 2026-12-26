@@ -346,7 +346,7 @@ final class PlayerTests: XCTestCase {
         let before = playing()
         for m: [String: Any] in [
             ["type": "snippet", "stop": true],
-            ["type": "player", "op": "sleep", "atMs": 1_000],
+            // (`sleep` left this list in S3: it is one of the six ops now, under SPEC PB-16.)
             ["type": "player", "op": "mode", "mode": "server1"],
             ["type": "player"],
             ["op": "next"],

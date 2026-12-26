@@ -143,4 +143,57 @@ final class RulesTests: XCTestCase {
         XCTAssertFalse(answer.known, "not measured")
         XCTAssertLessThan(answer.factor, 1.0, "and it lowers the track")
     }
+
+    /// Where the tracks after the playing one start (`upcoming_start`): the crate's own unit-test
+    /// answers (`a_clear_keeps_the_playing_track_and_undo_puts_back_what_was_to_come` in
+    /// `server/rules/src/lib.rs`), through the generated binding.
+    func testTheCrateAnswersWhereTheUpcomingTracksStart() {
+        XCTAssertEqual(upcomingStart(current: 2, len: 10), 3, "right after the playing one")
+        XCTAssertEqual(upcomingStart(current: -1, len: 10), 0, "nothing plays: all of it")
+        XCTAssertEqual(upcomingStart(current: 9, len: 5), 5, "past the end: the queue's length")
+    }
+
+    /// Repeat all's next round (`nextRound`): radio.rs's own fixtures, the album's own by place,
+    /// those added by hand not again, with a fixed draw.
+    func testTheCrateAnswersTheNextRoundOfRepeatAll() {
+        let queue = [
+            QueueTrack(key: "c", place: 2, lane: .own),
+            QueueTrack(key: "n", place: 9, lane: .next),
+            QueueTrack(key: "a", place: 0, lane: .own),
+            QueueTrack(key: "r", place: nil, lane: .radio),
+            QueueTrack(key: "b", place: 1, lane: .own),
+        ]
+        XCTAssertEqual(nextRound(queue: queue, playing: 4, shuffled: false, draw: 1), [2, 4, 0],
+                       "the album's own by place, the hand-added one not again")
+        XCTAssertTrue(nextRound(queue: queue, playing: 3, shuffled: false, draw: 1).isEmpty,
+                      "only while the last plays")
+        XCTAssertTrue(nextRound(queue: [], playing: 0, shuffled: false, draw: 1).isEmpty,
+                      "an empty queue: no round")
+    }
+
+    /// Autoplay asks now (`autoplayDue`) and how much it appends (`autoplayBatch`): the crate's
+    /// own answers (`autoplay_asks_when_fewer_than_three_are_left_ahead` in `radio.rs`).
+    func testTheCrateAnswersWhenAutoplayAsksAndHowMuch() {
+        XCTAssertFalse(autoplayDue(count: 0, playing: 0), "an empty queue asks nothing")
+        XCTAssertTrue(autoplayDue(count: 1, playing: 0))
+        XCTAssertTrue(autoplayDue(count: 3, playing: 0), "two left")
+        XCTAssertFalse(autoplayDue(count: 4, playing: 0), "three left")
+        XCTAssertTrue(autoplayDue(count: 4, playing: 1))
+        XCTAssertTrue(autoplayDue(count: 4, playing: 3))
+        XCTAssertEqual(autoplayBatch(), 5, "the crate's DEFAULT_COUNT")
+    }
+
+    /// Where Radio's inserts go (`radioPlace`): radio.rs's own fixtures, after the playing track
+    /// and its hand-added run, none where they would not.
+    func testTheCrateAnswersWhereRadiosInsertsGo() {
+        XCTAssertEqual(radioPlace(lanes: [.own, .own], playing: 0), 1)
+        XCTAssertEqual(radioPlace(lanes: [.own, .next, .next, .own], playing: 0), 3)
+        XCTAssertEqual(radioPlace(lanes: [.own, .next], playing: 0), 2, "at the end")
+        XCTAssertEqual(radioPlace(lanes: [.own, .autoplay], playing: 0), 1, "before Autoplay's")
+        XCTAssertNil(radioPlace(lanes: [.own, .radio, .own], playing: 0), "there already")
+        XCTAssertNil(radioPlace(lanes: [.own, .next, .radio], playing: 0), "after its run too")
+        XCTAssertNil(radioPlace(lanes: [.radio, .own], playing: 0), "only the queue's own get inserts")
+        XCTAssertNil(radioPlace(lanes: [.next, .own], playing: 0))
+        XCTAssertNil(radioPlace(lanes: [.own], playing: 3), "no such place")
+    }
 }
