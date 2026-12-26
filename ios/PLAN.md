@@ -5,8 +5,8 @@ touching the same file. `ios/SPEC.md` holds what the app does now, kind by kind;
 left, and it is not a log: a sprint that lands is deleted from here and its rows in `SPEC.md` lose their
 `Planned:` mark. Nothing in this file says what is done.
 
-Measured on `ios/s3` = `c682a888` (2026-12-26): **289 tests**, 0 open PRs. The contract: **32** page → app kinds
-and **23** app → page kinds live, **2 + 2** answered, **18 of 23** `player` ops, **19** kinds with a live
+Measured on `main` = `0d495ddb` (#72, 2026-12-26): **313 tests**, 0 open PRs. The contract: **32** page → app kinds
+and **23** app → page kinds live, **2 + 2** answered, **23 of 23** `player` ops, **22** kinds with a live
 handler in `Bridge/Kinds/`. `ios/SPEC.md`'s tally is the number that counts.
 
 ## Why this file exists, and why it looks like his
@@ -26,7 +26,6 @@ at once, and a log cannot be read by a machine.
 | | what | size | why it is here and not elsewhere |
 |---|---|---|---|
 | **S2** | the page's Settings is the app's Settings, and sign-out takes a second | L | the page shows its own defaults as facts, and every sign-out blocks 20 s on `signed-out` |
-| **S4** | preview clips, the deck, export as files | L | needs the per-kind bridge files for the deck and S3's crate seam; and it edits `PlayerOps.swift`, which S3 also edits — not in the same wave |
 | **S5** | kept tracks browsed and played with the server gone | M | needs S1's store; it is what makes the app an app on a phone |
 | **S7** | the tail: scrobbles, plays made here, the moment | S | nothing waits on it |
 | **S8** | the count is provable, and the walk is done | S | after the todo set reaches zero, or it proves nothing |
@@ -54,12 +53,6 @@ like a code failure and is not.
 
 Each has the same shape: what lands, what it closes in `SPEC.md`, the gate that proves it, and anything only the
 owner can answer. **A sprint is one wave (≤ 4 lanes) + one review + one merge on a clean base.**
-
-### S4 — the deck and the clips
-
-- **Closes:** PB-19…PB-23, DCK-1…DCK-5, KPT-11, KPT-12.
-- **Gate:** a clip plays and stops at its end; a chosen export lands in Files with the right name.
-- **Never:** a deck control that exists only in the page's drawing.
 
 ### S5 — away from home
 
