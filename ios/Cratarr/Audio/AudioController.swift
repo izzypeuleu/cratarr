@@ -205,9 +205,9 @@ public final class AudioController {
     /// "Typical"), or as it is ("Untouched"). Android reads this from `Prefs.levelUnknown`; the
     /// preference's own wiring is S5's, and until then this controller holds the default choice.
     public var unknownIsTypical = true
-    /// P3.5 — whether the queue was shuffled. The rule needs it for album order; the page's
-    /// `shuffled` flag rides the queue op's `shuffle` field and lands here (repeat all's next
-    /// round asks the crate with it too).
+    /// P3.5 — whether the queue was shuffled. The rule needs it for album order and for repeat
+    /// all's next round. Nothing assigns it today: the page sends shuffle as its own op, which
+    /// this controller does not implement yet (S5), so it stays false until that lands.
     public var shuffled = false
 
     /// S3 — what the device keeps, for Radio's and Autoplay's picks. This app has no rules
@@ -285,7 +285,7 @@ public final class AudioController {
         // S3 — the lanes are asked at the boundary, ahead of need (Radio.kt, Autoplay.kt): the
         // queue grows before the state moves on. A Radio insert lands mid-schedule, which the
         // output's append cannot express, so the caller re-schedules from the item that now plays.
-        let lanesDisturbed = fillLanes()
+        let lanesDisturbed = fillLanes() || scheduledTailIsStale()
         // The last item ends where it ends — unless repeat all turns the queue around (Repeat.kt's
         // next round, appended ahead by the crate's answer) or the lanes filled a tail behind it.
         guard queueIndex + 1 < state.queue.count else {
@@ -314,10 +314,15 @@ public final class AudioController {
         report()
     }
 
-    /// S3 — the sleep timer fired (Sleep.kt's pause): the sound holds, the state says paused, one
-    /// report carries it. The queue keeps its place, so a resume continues where sleep caught it.
+    /// S3 — the sleep timer fired (Sleep.kt's pause): the timer is spent either way — firing it
+    /// pauses AND clears; running out while the play already stands paused ONLY clears — and one
+    /// report carries both facts, so the page sees `sleep: null` beside the pause.
     private func sleepPause() {
-        guard !state.paused else { return }
+        state.sleep = nil
+        guard !state.paused else {
+            report()
+            return
+        }
         state.paused = true
         state.positionMs = output.currentDurationMs() ?? state.positionMs
         output.pause()
@@ -349,8 +354,8 @@ public final class AudioController {
         if state.radioOn, state.queue.indices.contains(state.index) {
             let lanes = state.queue.map(PlayerOps.laneOf)
             if let place = PlayerOps.radioInsertPlace(lanes: lanes, playing: state.index),
-               state.queue.indices.contains(place), place > state.index {
-                let picks = keptPicks(count: state.radioCount)
+               place > state.index, place <= state.queue.count {
+                let picks = keptPicks(count: state.radioCount, lane: "radio")
                 if !picks.isEmpty {
                     state.queue.insert(contentsOf: picks, at: place)
                     disturbed = true
@@ -359,20 +364,38 @@ public final class AudioController {
         }
         if state.autoplay != nil,
            PlayerOps.autoplayDueNow(queueCount: state.queue.count, playing: state.index) {
-            for track in keptPicks(count: PlayerOps.autoplayBatchSize()) {
+            for track in keptPicks(count: PlayerOps.autoplayBatchSize(), lane: "autoplay") {
+                // The tail keeps its step: a track is queued only when its file was taken onto the
+                // standing schedule too — a pick with no file on the device joins neither.
+                guard let url = Store.fileURL(root: storeRoot, source: track.source, id: track.id),
+                      FileManager.default.fileExists(atPath: url.path),
+                      output.append(urls: [url]) == nil else { continue }
                 state.queue.append(track)
-                if let url = Store.fileURL(root: storeRoot, source: track.source, id: track.id),
-                   FileManager.default.fileExists(atPath: url.path) {
-                    _ = output.append(urls: [url])
-                }
             }
         }
         return disturbed
     }
 
+    /// Whether the standing schedule's tail holds slices the state's queue no longer does — a
+    /// lane's tracks a later op dropped, or an `upcoming` that replaced fewer with fewer — left
+    /// there because the six-ops handlers only report. The slices after the playing one are read
+    /// by identity: every scheduled URL must be some queued track's own file, or `movedToItem`
+    /// would land the next boundary on a track the page already struck from the queue. What is
+    /// merely NOT YET prefetched is not stale: only slices the queue cannot account for are.
+    private func scheduledTailIsStale() -> Bool {
+        guard state.queue.indices.contains(state.index) else { return false }
+        let tail = output.scheduledURLs().dropFirst(max(0, state.index - scheduleBase + 1))
+        let queued = Set(state.queue[(state.index + 1)...].compactMap {
+            Store.fileURL(root: storeRoot, source: $0.source, id: $0.id)?.path
+        })
+        return tail.contains { !queued.contains($0.path) }
+    }
+
     /// S3 — the kept document as the crate's pick ask (`picksFromKept`) wants it: `source/id` keys
     /// (the entry's own job key), no artist facts kept. Nothing kept, or no store, answers nothing.
-    private func keptPicks(count: Int) -> [PlayerTrack] {
+    /// `lane` is stamped on every pick — Radio's and Autoplay's own choices carry their lane, so a
+    /// later drop (`dropLane`) and the crate's reads (`QueueLane`) tell them from the queue's own.
+    private func keptPicks(count: Int, lane: String) -> [PlayerTrack] {
         guard let kept else { return [] }
         let entries = kept.entries()
         guard !entries.isEmpty else { return [] }
@@ -385,7 +408,7 @@ public final class AudioController {
             let entry = entries[at]
             let parts = entry.jobKey.split(separator: "/", maxSplits: 1)
             guard parts.count == 2 else { return nil }
-            return PlayerTrack(source: String(parts[0]), id: String(parts[1]), name: entry.name)
+            return PlayerTrack(source: String(parts[0]), id: String(parts[1]), name: entry.name, lane: lane)
         }
     }
 
@@ -497,8 +520,14 @@ public final class AudioController {
         // is carried to the page by the report alone (the house invariant: a reschedule only
         // when the playing item changed). What they choose for AFTER the queue — repeat all's
         // next round, the lanes' fill, sleep's pause — is the track boundary's, in `finish`.
-        case .repeatSet, .radioSet, .autoplaySet, .sleepSet, .skipFavouritesSet, .upcomingReplaced:
+        // Sleep's set is the one exception while the play stands paused (Sleep.kt: a timer that
+        // runs out while the music is paused only clears): the boundary's spent-timer report is
+        // the one that speaks, carrying `sleep: null` — a set report here would be restated by
+        // it a boundary later.
+        case .repeatSet, .radioSet, .autoplaySet, .skipFavouritesSet, .upcomingReplaced:
             report()
+        case .sleepSet:
+            if !state.paused { report() }
         }
         // The audio kept playing while the state's index moved: the schedule's base travels with it,
         // so slice 0 is still the item the output was handed first, and a boundary maps back.

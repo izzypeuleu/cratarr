@@ -8,6 +8,20 @@ import Foundation
 
 /// A queue item: its identity as the page names it (`source`, `id`), plus the names it sent with it.
 ///
+/// The page's own queue items are `LocalTrack`s (`web/src/lib/localPlayer.svelte.ts`) and carry `name`, `artist`,
+/// `album`, `album_id` and `duration_secs`; `hand('queue', …)` sends those objects whole. They are kept here because the
+/// lock screen has nothing else to show a title with -- and deliberately NOT added to the report: the page sent them, so
+/// echoing them back would be traffic for a fact its sender already holds (P3.3's rule: report what we can honestly
+/// fill, nothing else).
+///
+/// Where a title is *supposed* to come from, per decision 0033 ("`POST /api/tracks/describe` … The browser's own player
+/// and the app's notification and lock screen use it, since they need titles before or without the server's state"):
+/// the page has already run that describe over its own queue (`web/src/lib/described.svelte.ts`) and a `LocalTrack`'s
+/// name is required, so the same answer travels inside the message. Named follow-up, not a gap to paper over: a queue
+/// that reaches the app unnamed (another sender, or a track the page never described) shows `source/id`, and asking
+/// describe from the app is the step that would fix it -- Android does exactly that (`Describe.fill`, PlayerService.kt
+/// :636-642).
+///
 /// `lane` — which lane a track lies in (`next`, `last`, `radio`, `autoplay`; nil, the queue's own), as the page's
 /// QueueTrack names it. Radio's inserts, Autoplay's tail and repeat all's reads of the queue (`QueueLane`) decide by
 /// it; the page sent it, so carrying it is carrying the sender's own fact.
@@ -20,6 +34,9 @@ public struct PlayerTrack: Equatable {
     public let albumID: String?
     /// The length the page knew (its `duration_secs`), in milliseconds. nil when the list it came from said nothing.
     public let durationMs: Double?
+    /// The track's place in its album or playlist, as the page's item `n` names it (Android's Repeat.kt reads the
+    /// same field); nil when the page sent none. Repeat all's next round reads it for album order.
+    public let place: UInt32?
     /// The queue lane a rule put this track in; nil when it is one of the queue's own.
     public let lane: String?
 
@@ -30,6 +47,7 @@ public struct PlayerTrack: Equatable {
                 album: String? = nil,
                 albumID: String? = nil,
                 durationMs: Double? = nil,
+                place: UInt32? = nil,
                 lane: String? = nil) {
         self.source = source
         self.id = id
@@ -38,6 +56,7 @@ public struct PlayerTrack: Equatable {
         self.album = album
         self.albumID = albumID
         self.durationMs = durationMs
+        self.place = place
         self.lane = lane
     }
 
@@ -455,13 +474,15 @@ public enum PlayerOps {
         return .autoplaySet(on: true)
     }
 
-    /// The op's `within` as JSON text: null clears it, left out says nothing, an object is kept as
-    /// it came so the report can give it back whole.
-    private static func withinJSON(_ m: [String: Any]) -> String? {
+    /// The op's `within` as JSON text, in two layers: the OUTER nil means the field was left out —
+    /// nothing was said, what stood keeps standing. The inner nil is the page's explicit
+    /// `within: null` — an answer, and it clears. An object is kept as it came so the report can
+    /// give it back whole.
+    private static func withinJSON(_ m: [String: Any]) -> String?? {
         guard m.keys.contains("within") else { return nil }
-        if m["within"] is NSNull { return nil }
+        if m["within"] is NSNull { return .some(nil) }
         guard let data = try? JSONSerialization.data(withJSONObject: m["within"] ?? NSNull()) else { return nil }
-        return String(data: data, encoding: .utf8)
+        return .some(String(data: data, encoding: .utf8))
     }
 
     /// `sleep` — Sleep.set (Sleep.kt), the one app-side rule of the six: at a time (epoch ms) or
@@ -513,9 +534,9 @@ public enum PlayerOps {
     }
 
     /// The state's queue as the crate reads it (`QueueTrack`): `source/id`, its place in its album
-    /// or playlist when the page sent one (`place`), and its lane.
+    /// or playlist when the page sent one (`n`, as Android's Repeat.kt reads it), and its lane.
     public static func queueTracks(of s: PlayerState) -> [QueueTrack] {
-        s.queue.map { QueueTrack(key: "\($0.source)/\($0.id)", place: nil, lane: laneOf($0)) }
+        s.queue.map { QueueTrack(key: "\($0.source)/\($0.id)", place: $0.place, lane: laneOf($0)) }
     }
 
     /// Where the tracks after the playing one start (`upcomingStart`): right after it, or the whole
@@ -579,7 +600,8 @@ public enum PlayerOps {
         return list.compactMap { item in
             guard let source = item["source"] as? String, let id = item["id"] as? String else { return nil }
             // The page's own queue items are LocalTracks and carry these; a sender that names none still gets a track
-            // (`source/id` is its title then), so an older page cannot break the queue.
+            // (`source/id` is its title then), so an older page cannot break the queue. `n` is the item's place in its
+            // album or playlist (Android's Repeat.kt reads the same field for repeat all's album order).
             let seconds = number(item["duration_secs"])?.doubleValue
             return PlayerTrack(
                 source: source,
@@ -591,6 +613,7 @@ public enum PlayerOps {
                 // Non-finite and non-positive lengths are "not known" -- the same rule the reporter applies, so a
                 // duration that cannot be honoured is never shown on the lock screen as 0:00.
                 durationMs: seconds.flatMap { $0.isFinite && $0 > 0 ? $0 * 1000.0 : nil },
+                place: number(item["n"])?.uint32Value,
                 lane: item["lane"] as? String)
         }
     }
