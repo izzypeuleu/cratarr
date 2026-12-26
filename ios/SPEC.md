@@ -84,7 +84,7 @@ whole clock, so a report that stops or lies breaks the page's UI, not just its p
 | PB-5 | → | `jump` | Go to the track at its start | `Planned: S8` |
 | PB-6 | → | `next` | The track after, at its start; at the end, nothing moves | `Done: testNextGoesToTheTrackAfterAtItsStart, testNextAtTheEndOfTheQueueDoesNotMove` `UI: testNextMovesOnAndStartsTheTrackItReaches` |
 | PB-7 | → | `previous` | Three seconds in or less, the track before; past three, the same track again from its start | `Done: testPreviousPastTheRestartThresholdRestartsTheCurrentTrack, testPreviousNearTheStartOfTheTrackGoesToTheTrackBefore, testPreviousOnTheFirstTrackAlwaysRestartsIt, testPreviousAtExactlyTheRestartThresholdStepsBack` `UI: testPreviousPastTheThresholdRestartsTheTrack, testPreviousWithinThreeSecondsGoesToTheTrackBefore` |
-| PB-8 | → | `seek` | Move the audio, not only the report | `Planned: S8` |
+| PB-8 | → | `seek` | Move the audio, not only the report | `Done: testSeekActsOnTheAudioNotOnlyTheReport, testAFlushedSegmentIsNotHeardAndARealEndIs, testABoundaryTheOutputDidNotHearLeavesTheQueueWhereItIs` `UI: testTappingTheWaveMovesThePlay` |
 | PB-9 | → | `play` | Resume from where it was held | `Planned: S8` |
 | PB-10 | → | `pause` | Hold the place the sound stopped at — the output is held, not stopped | `Planned: S8` |
 | PB-11 | → | `toggle` | Flip either way | `Done: testToggleFlipsEitherWay` `UI: testTheOpenPlayerPlaysHoldsAndPlaysAgain` |
@@ -279,7 +279,7 @@ so its declaration is one of the five without a fixture. It has no row of its ow
 ```
 page → app   36 declared, 32 live:   done 18 · planned 9 · parked 2 · na 3
 app → page   24 declared, 23 live:   done 10 · planned 6 · parked 4 · na 3
-player ops   23:                     done 4 · planned 19
+player ops   23:                     done 5 · planned 18
 ```
 
 Counted from this file's own rows: 32 = 18 done + 9 planned + 2 parked + 3 na, and 23 = 10 + 6 + 4 + 3. The check holds them to

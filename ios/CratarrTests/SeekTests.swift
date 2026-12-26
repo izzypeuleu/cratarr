@@ -160,6 +160,28 @@ final class SeekTests: XCTestCase {
         XCTAssertEqual(SeekPlacement.frame(forMs: 50, length: 1000, rate: 0), 0)
     }
 
+    /// A completion is not always a track's end. `player.stop()` — the way every replaced schedule
+    /// begins — flushes the node's queue, and the node then reports the segment scheduled right after
+    /// that flush as played back within a buffer or two. Measured on the simulator, 2026-12-26: a
+    /// seek's own segment (4 241 401 frames, 96 s) reported 49 ms after it was scheduled, the queue
+    /// moved on to the next track, and the page's clock fell back to 0:00 — which is what the owner
+    /// saw as "clicking the waveform does not seek".
+    ///
+    /// The rule is a comparison of the node's own clock, so it is proven here without an engine: half
+    /// of a segment is far above a flush and far below a real end.
+    func testAFlushedSegmentIsNotHeardAndARealEndIs() {
+        // A flush: nothing, or a buffer or two, out of a 96-second segment.
+        XCTAssertFalse(GaplessQueuePlayer.boundaryIsHeard(played: 0, of: 4_241_401))
+        XCTAssertFalse(GaplessQueuePlayer.boundaryIsHeard(played: 2_048, of: 4_241_401))
+        // The node's one-buffer negative artefact is not a boundary either.
+        XCTAssertFalse(GaplessQueuePlayer.boundaryIsHeard(played: -1_024, of: 4_241_401))
+        // A real end: every frame of the segment, and exactly half as the comparison's own edge.
+        XCTAssertTrue(GaplessQueuePlayer.boundaryIsHeard(played: 4_241_401, of: 4_241_401))
+        XCTAssertTrue(GaplessQueuePlayer.boundaryIsHeard(played: 2_120_700, of: 4_241_401))
+        // A segment of no length cannot have been heard, so it is never a boundary.
+        XCTAssertFalse(GaplessQueuePlayer.boundaryIsHeard(played: 0, of: 0))
+    }
+
     // MARK: - b. the player, on a real MP3
 
     /// 25 seeks inside a real MP3: each one schedules the item again from a frame inside the asked

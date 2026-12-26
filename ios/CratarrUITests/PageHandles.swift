@@ -124,6 +124,31 @@ extension XCTestCase {
         return total
     }
 
+    /// How long the playing track is, in seconds, from the same `aria-valuetext` ("1:23 of 4:05"); nil when the page
+    /// does not say, which is what "the length is not known yet" looks like.
+    func duration(in web: XCUIElement) -> Double? {
+        guard let text = wave(in: web).value as? String else { return nil }
+        let parts = text.split(separator: " ").filter { $0 != "of" }
+        return parts.count >= 2 ? seconds(String(parts[1])) : nil
+    }
+
+    /// Waits until the wave's own position satisfies `ok`, or gives up and returns the last reading.
+    ///
+    /// The page's readout is what it is: measured 2026-12-26, across a track change it resets, lags about two seconds
+    /// and can freeze at the old track's time. So a window is waited for rather than slept through — a fixed sleep read
+    /// exactly 3.0 s once under the scheme's four parallel clones, which reads as a wrong answer by the app on a host
+    /// that is merely busy.
+    func waitForPosition(in web: XCUIElement, within seconds: TimeInterval, until ok: (Double) -> Bool) -> Double? {
+        let deadline = Date().addingTimeInterval(seconds)
+        var last = position(in: web)
+        while Date() < deadline {
+            if let p = last, ok(p) { return p }
+            Thread.sleep(forTimeInterval: 0.5)
+            last = position(in: web)
+        }
+        return last
+    }
+
     /// What the screen holds, for a failure a person can read: the first names of every kind that carries one.
     func everything(_ web: XCUIElement) -> String {
         let buttons = web.buttons.allElementsBoundByIndex.prefix(20).map { $0.label }.joined(separator: " | ")

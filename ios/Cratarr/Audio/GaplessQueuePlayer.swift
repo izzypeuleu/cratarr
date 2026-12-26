@@ -42,6 +42,9 @@ public final class GaplessQueuePlayer {
     private var currentIndex = 0
     /// The frame within the current item its segment was scheduled from.
     private var segmentStartFrame: AVAudioFramePosition = 0
+    /// How many frames the current item's standing segment holds — what `heardToItsEnd` compares the
+    /// node's clock against.
+    private var segmentFrameCount: AVAudioFrameCount = 0
     /// What the node's own clock said when the CURRENT item began, in frames.
     ///
     /// `playerTime(forNodeTime:)` counts from when the node started playing, and a track boundary does
@@ -100,6 +103,30 @@ public final class GaplessQueuePlayer {
     /// one buffer negative (its timebase lags the render clock); below zero is an artefact, not a rewind.
     private func playedSinceItemStart(nodeFrames: AVAudioFramePosition) -> AVAudioFramePosition {
         max(0, nodeFrames - itemStartFrame)
+    }
+
+    /// Whether the segment that stands was really heard to its end.
+    ///
+    /// A `.dataPlayedBack` completion is not by itself a track's end: `stop()` — which every replaced
+    /// schedule comes through — flushes the node's queue, and the node reports the segment scheduled
+    /// right after that flush as played back within a buffer or two (measured 2026-12-26: a seek's own
+    /// segment, 4 241 401 frames long, reported 49 ms after it was scheduled). So the node's own clock
+    /// is asked how much of it has actually been played, never the completion.
+    public var heardToItsEnd: Bool {
+        // A clock that cannot be asked is not a refusal: a node that has stopped rendering is also what the
+        // very end of a schedule looks like, so the boundary is believed rather than lost.
+        guard let node = nodeFrames else { return true }
+        return GaplessQueuePlayer.boundaryIsHeard(played: playedSinceItemStart(nodeFrames: node),
+                                                 of: segmentFrameCount)
+    }
+
+    /// Whether a completion belongs to a segment that was really heard: the frames played since it was
+    /// scheduled must be at least half its length. A flush reports a buffer or two out of millions; a
+    /// segment that reached its end reports all of them. Half is the comparison, not a tolerance:
+    /// nothing lies between the two by more than the one buffer a stopped node answers.
+    static func boundaryIsHeard(played: AVAudioFramePosition, of count: AVAudioFrameCount) -> Bool {
+        guard count > 0 else { return false }
+        return played >= AVAudioFramePosition(count) / 2
     }
 
     public init() {
@@ -186,6 +213,7 @@ public final class GaplessQueuePlayer {
         let file = queue[index]
         let start = max(0, min(frame, max(0, file.length - 1)))
         segmentStartFrame = start
+        segmentFrameCount = AVAudioFrameCount(max(0, file.length - start))
         scheduledOffsets.append(start)
         // A new schedule from here on: everything scheduled below is its own generation, and a
         // completion still owed to the schedule this one replaced is stale from this line on.
@@ -246,6 +274,7 @@ public final class GaplessQueuePlayer {
         guard queue.indices.contains(index) else { return }
         currentIndex = index
         segmentStartFrame = 0
+        segmentFrameCount = AVAudioFrameCount(queue[index].length)
         // The node did not restart: its clock has been counting since the queue began, so this item's
         // own position starts where that clock stands at the boundary.
         itemStartFrame = nodeFrames ?? 0
@@ -313,6 +342,7 @@ public final class GaplessQueuePlayer {
         queue.removeAll(keepingCapacity: true)
         currentIndex = 0
         segmentStartFrame = 0
+        segmentFrameCount = 0
         pausedFrame = nil
         heldFrame = nil
         scheduledOffsets.removeAll(keepingCapacity: true)
