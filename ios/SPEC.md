@@ -169,7 +169,7 @@ as facts about a phone that may not even have 20 GB to spare.
 | DEV-5 | → | `network-test` | Ask the app to reach each address it knows | `Done: testAnUnsetAddressAnswersNull, testAPublicProbeAnswered401AnswersSignedOut, testReachableAddressesAnswerTrueWithNoSignOut, testUnreachableAddressesAnswerFalse, testTheNetworkTestAnswerReachesThePageOnItsWebView` |
 | DEV-6 | ← | `network-test` | Answer per address: `local`, `public`, `signedOut` | `Done: testAnUnsetAddressAnswersNull, testAPublicProbeAnswered401AnswersSignedOut, testReachableAddressesAnswerTrueWithNoSignOut, testUnreachableAddressesAnswerFalse, testTheNetworkTestAnswerReachesThePageOnItsWebView` |
 | DEV-7 | → | `battery` | "Allow background listening" (`app.svelte.ts:181`). iOS has no equivalent: answer `batteryAllowed: false` and say so in the page's own words | `Done: testBatteryAnswersNothingAndDoesNotCrash` `UI: testTheBackgroundRowSaysIosMayStopItAndItsSwitchStaysOff` |
-| DEV-8 | ← | `keyboard` | The on-screen keyboard's height, so the page's bottom glass sits above it (`keyboard.svelte.ts:1-20`) | `Done: testTheKeyboardHeightIsTheWindowGapAboveItsFrame, testADismissedKeyboardAtTheWindowBottomAddsNoHeight, testTheKeyboardHeightConvertsAFrameFromScreenCoordinates` `UI: testTheKeyboardLiftsTheBarAboveIt` |
+| DEV-8 | ← | `keyboard` | The on-screen keyboard's height, so the page's bottom glass sits above it (`keyboard.svelte.ts:1-20`) | `Planned: S8` |
 | DEV-9 | → | `share` | Share `title` and `text` through the system sheet (`share.ts:10`) | `Done: testShareHandsTheTitleAndTextToThePresenter, testShareWithoutAWebViewPresentsNothing` `UI: testTheShareMenuOpensTheSystemSheet` |
 
 **Never:** a setting the page can change that the app silently ignores. `device-set.mobileData` is the live
@@ -278,11 +278,11 @@ so its declaration is one of the five without a fixture. It has no row of its ow
 
 ```
 page → app   36 declared, 32 live:   done 23 · planned 4 · parked 2 · na 3
-app → page   24 declared, 23 live:   done 12 · planned 4 · parked 4 · na 3
+app → page   24 declared, 23 live:   done 11 · planned 5 · parked 4 · na 3
 player ops   23:                     done 13 · planned 10
 ```
 
-Counted from this file's own rows: 32 = 23 done + 4 planned + 2 parked + 3 na, and 23 = 12 + 4 + 4 + 3. The check holds them to
+Counted from this file's own rows: 32 = 23 done + 4 planned + 2 parked + 3 na, and 23 = 11 + 5 + 4 + 3. The check holds them to
 `protocol/app.json`; if the page gains a kind, a row is missing and it says so.
 
 `Done` on this file does not mean "works on a phone": `ios/QA.md` holds the checks only ears and a device can

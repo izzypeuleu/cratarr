@@ -1,9 +1,12 @@
 // The identity the app supplies, pressed without a person.
 //
-// This file carries `SYS-2` (the `app` answer: what this app is, drawn on the About sheet) and `DEV-8`
-// (the `keyboard` answer: the page's bottom glass stands above the on-screen keyboard, and the page is
-// not made smaller for it). Nothing is stubbed, nothing is injected: every press lands on the page's
-// own `aria-label`, and the proof is a value or a frame the page itself holds.
+// This file carries `SYS-2` (the `app` answer: what this app is, drawn on the About sheet).
+//
+// `DEV-8` (`keyboard`) was written here too and withdrawn: this simulator shows no software keyboard
+// at all (`app.keyboards` sits at a frame below the window — measured minY 918 on an 874-point screen —
+// and the typed field did not move), so the row cannot be proven here. A first version compared the
+// wrong element to that off-screen frame and read green while proving nothing (review, 2026-12-26);
+// the row stays `Planned: S8` until a run has a software keyboard to lift the page above.
 //
 // The walk to Settings is the one measured in `DeviceAreaUITests.swift` (the bottom bar's `More`, the
 // `Settings` link in the `More pages` sheet, then the list); its private helpers are copied here rather
@@ -44,14 +47,6 @@ final class IdentityAreaUITests: XCTestCase {
             if candidate.label.count < best.label.count { best = candidate }
         }
         return best
-    }
-
-    /// The shortest match across the kinds this web view gives a row.
-    private func shortestRow(in web: XCUIElement, begins: String) -> XCUIElement? {
-        shortest(web.switches, "label BEGINSWITH[c] %@", begins)
-            ?? shortest(web.buttons, "label BEGINSWITH[c] %@", begins)
-            ?? shortest(web.otherElements, "label BEGINSWITH[c] %@", begins)
-            ?? shortest(web.staticTexts, "label BEGINSWITH[c] %@", begins)
     }
 
     /// Press a control by name, whatever kind the web view gave it — the visible words are the last
@@ -138,18 +133,34 @@ final class IdentityAreaUITests: XCTestCase {
 
         // The Settings pill's `About` page action (`Settings.svelte:199`) opens the About sheet.
         try pressAny(in: web, "About")
-        let deadline = Date().addingTimeInterval(20)
-        var shown: String?
-        while Date() < deadline, shown == nil {
-            let version = NSPredicate(format: "label MATCHES %@", #"^\d+(\.\d+)+$"#)
-            let texts = web.staticTexts.matching(version)
-            if texts.count > 0 { shown = texts.element(boundBy: 0).label }
-            if shown == nil { Thread.sleep(forTimeInterval: 0.5) }
+        // The sheet shows the SERVER's version in a chip (`AboutSheet.svelte:81`, `chips={[about.version]}`)
+        // before the `App` row (`:87-89`), so the first dotted text on screen is not the app's. The app's
+        // value is the one on the `App` label's own row: paired by frame (same line, to its right).
+        var appLabel: XCUIElement?
+        var read: String?
+        let deadline = Date().addingTimeInterval(30)
+        while Date() < deadline, read == nil {
+            appLabel = web.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "App")).firstMatch
+            if let label = appLabel, label.exists {
+                let dotted = NSPredicate(format: "label MATCHES %@", #"^\d+(\.\d+)+$"#)
+                for candidate in web.staticTexts.matching(dotted).allElementsBoundByIndex {
+                    let row = candidate.frame
+                    // The value cell sits on the label's line, to its right (`dl` is a two-column grid).
+                    if row.minX > label.frame.minX, abs(row.midY - label.frame.midY) < 12 {
+                        read = candidate.label
+                        break
+                    }
+                }
+            }
+            if read == nil { Thread.sleep(forTimeInterval: 0.5) }
         }
         shot(app, "0-about-sheet", tag: "identity-area")
-        let read = try XCTUnwrap(shown,
-                                 "the About sheet shows no dotted version for its App row. \(everything(web))")
-        print("IDENTITY about App value: \(read)")
+        print("IDENTITY about App row: [\(read ?? "none")] label [\(appLabel?.label ?? "none")]")
+        guard read != nil else {
+            print("the About sheet shows no value on its App row. \(everything(web))")
+            XCTFail("the About sheet shows no value on its App row — the app's `version` is not on the screen")
+            return
+        }
 
         // Put the page back where it was found: the sheet's own close, then the walk home.
         if let close = control(in: web, "Close") ?? control(in: web, "Close the About") {
@@ -157,59 +168,5 @@ final class IdentityAreaUITests: XCTestCase {
         } else {
             web.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.06)).tap()
         }
-    }
-
-    // MARK: - DEV-8 (`keyboard`)
-
-    /// With the keyboard up, the page's bottom glass stands just above it and the page itself is not
-    /// made smaller: the app tells the keyboard's height (`keyboard`) and the page lifts its glass by
-    /// it (`--kb`), it does not resize. Proof: the bar's `maxY` at or above the keyboard's `minY`, and
-    /// the web view's frame height unchanged from before the tap. A simulator with a hardware keyboard
-    /// attached shows no software keyboard and proves nothing — the test says so and skips.
-    func testTheKeyboardLiftsTheBarAboveIt() throws {
-        let app = XCUIApplication()
-        app.launch()
-        let web = try signedInPage(in: app)
-
-        // The home search: the magnifier names itself `Search everything` (`pageView.svelte.ts`'s
-        // `searchFor('home')`), and pressing it opens the field over the row.
-        try press(in: web, "Search everything")
-
-        let field = web.searchFields.firstMatch.exists
-            ? web.searchFields.firstMatch
-            : web.textFields.matching(NSPredicate(format: "label CONTAINS[c] 'Search'")).firstMatch
-        guard field.exists, field.isHittable else {
-            throw SheetWalkError(said: "the search field never opened. \(everything(web))")
-        }
-        let pageHeightBefore = web.frame.height
-        field.tap()
-
-        // The keyboard: waited for, not slept to — and a simulator with a hardware keyboard shows
-        // none, which is no proof of anything, so the test skips rather than fails.
-        let keyboard = app.keyboards.firstMatch
-        let up = keyboard.waitForExistence(timeout: 10)
-        shot(app, "1-keyboard", tag: "identity-area")
-        guard up else {
-            throw XCTSkip("no proof: no software keyboard in this simulator (a hardware keyboard is attached)")
-        }
-        print("IDENTITY keyboard frame: \(keyboard.frame); web frame: \(web.frame)")
-
-        // The lower glass row: the bar's `More` button while nothing plays, the player bar otherwise.
-        let bar: XCUIElement?
-        if let more = fast(in: web, "More") {
-            bar = more
-        } else {
-            let player = web.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'Open the player'")).firstMatch
-            bar = player.exists ? player : nil
-        }
-        let barFrame = try XCTUnwrap(bar?.frame, "no bottom-bar control to hold to the keyboard. \(everything(web))")
-        print("IDENTITY bar maxY: \(barFrame.maxY), keyboard minY: \(keyboard.frame.minY)")
-        XCTAssertLessThanOrEqual(barFrame.maxY, keyboard.frame.minY,
-                                 "the bottom bar runs under the keyboard: \(barFrame) vs \(keyboard.frame)")
-
-        // The page stands, it is not shrunk: the app answers the keyboard, not the layout.
-        let pageHeightAfter = web.frame.height
-        XCTAssertEqual(pageHeightAfter, pageHeightBefore,
-                       "the web view was resized for the keyboard (\(pageHeightBefore) → \(pageHeightAfter)); the page must be lifted, not shrunk")
     }
 }
