@@ -43,9 +43,10 @@ final class DeviceAreaUITests: XCTestCase {
 
     /// The *shortest* element in a query that matches — the payload, not a container. A web view wraps its
     /// children in nodes whose own label joins them, and the tree order puts such a container first
-    /// (`PlayerQueueAreaUITests.shortest`, measured 2026-12-26).
-    private func shortest(_ query: XCUIElementQuery, _ format: String) -> XCUIElement? {
-        let matches = query.matching(NSPredicate(format: format))
+    /// (`PlayerQueueAreaUITests.shortest`, measured 2026-12-26). The predicate's arguments are passed as
+    /// `%@` values, never formatted into the predicate string.
+    private func shortest(_ query: XCUIElementQuery, _ format: String, _ value: String) -> XCUIElement? {
+        let matches = query.matching(NSPredicate(format: format, value))
         guard matches.count > 0 else { return nil }
         var best = matches.element(boundBy: 0)
         for index in 1..<matches.count {
@@ -58,11 +59,10 @@ final class DeviceAreaUITests: XCTestCase {
     /// The shortest match across the kinds this web view gives a row — a container that merely *contains*
     /// the words is longer than the row itself.
     private func shortestRow(in web: XCUIElement, begins: String) -> XCUIElement? {
-        let format = "label BEGINSWITH[c] '%@'"
-        return shortest(web.switches, String(format: format, begins))
-            ?? shortest(web.buttons, String(format: format, begins))
-            ?? shortest(web.otherElements, String(format: format, begins))
-            ?? shortest(web.staticTexts, String(format: format, begins))
+        shortest(web.switches, "label BEGINSWITH[c] %@", begins)
+            ?? shortest(web.buttons, "label BEGINSWITH[c] %@", begins)
+            ?? shortest(web.otherElements, "label BEGINSWITH[c] %@", begins)
+            ?? shortest(web.staticTexts, "label BEGINSWITH[c] %@", begins)
     }
 
     /// Press a control by name, whatever kind the web view gave it — the visible words are the last resort,
@@ -88,21 +88,33 @@ final class DeviceAreaUITests: XCTestCase {
     /// carries `Android may stop it` while `batteryAllowed` is false. `contains`, not `beginsWith`, because
     /// the name is the device's own.
     private func deviceRow(in web: XCUIElement) -> XCUIElement? {
-        let format = "label CONTAINS[c] '%@'"
-        return shortest(web.buttons, String(format: format, "Android may stop it"))
-            ?? shortest(web.switches, String(format: format, "Android may stop it"))
-            ?? shortest(web.otherElements, String(format: format, "Android may stop it"))
-            ?? shortest(web.staticTexts, String(format: format, "Android may stop it"))
+        shortest(web.buttons, "label CONTAINS[c] %@", "Android may stop it")
+            ?? shortest(web.switches, "label CONTAINS[c] %@", "Android may stop it")
+            ?? shortest(web.otherElements, "label CONTAINS[c] %@", "Android may stop it")
+            ?? shortest(web.staticTexts, "label CONTAINS[c] %@", "Android may stop it")
     }
 
-    /// A switch's own on/off, in whatever form this web view gives it — read, not assumed. The value format
-    /// is printed by the probe run; the label may carry the same fact (the page joins name and line, and
-    /// XCTest may append the checked state to a switch's label).
-    private func switchIsOn(_ element: XCUIElement) -> Bool {
-        let value = (element.value as? String)?.trimmingCharacters(in: .whitespaces) ?? ""
-        if value == "1" || value.lowercased() == "true" || value.lowercased() == "on" { return true }
-        if value == "0" || value.lowercased() == "false" || value.lowercased() == "off" { return false }
-        return element.isSelected
+    /// A switch's own on/off, and `nil` when this web view does not say — a `role=switch` carries its
+    /// `aria-checked` as the value, `"1"`/`"0"` (measured 2026-12-26). A state that cannot be read is *not*
+    /// silently "off": that would let a row nobody can see satisfy a test asserting it stays off, and would
+    /// make a restore pass on a switch that never moved.
+    private func switchIsOn(_ element: XCUIElement) -> Bool? {
+        switch (element.value as? String)?.trimmingCharacters(in: .whitespaces) ?? "" {
+        case "1": return true
+        case "0": return false
+        default: return nil
+        }
+    }
+
+    /// Waits until the `Stay ready` switch reads `on`, re-resolved on every poll: the page re-renders the row
+    /// after each press, and a reference taken before a press carries the state from before it.
+    private func waitForStayReady(in web: XCUIElement, on: Bool, within: TimeInterval = 20) -> Bool {
+        let deadline = Date().addingTimeInterval(within)
+        while Date() < deadline {
+            if let now = shortestRow(in: web, begins: "Stay ready"), switchIsOn(now) == on { return true }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        return false
     }
 
     // MARK: - The walk to the Device part
@@ -205,12 +217,9 @@ final class DeviceAreaUITests: XCTestCase {
 
         let found = try XCTUnwrap(shortestRow(in: web, begins: "Stay ready"),
                                   "the Device part shows no Stay ready switch. \(everything(web))")
-        // The state must be *readable*, or this test would pass on a switch whose state no one can see: the
-        // web view gives a `role=switch` its `aria-checked` as the value, `"1"`/`"0"` (measured 2026-12-26).
-        let foundState = (found.value as? String) ?? ""
-        XCTAssertTrue(["0", "1"].contains(foundState),
-                      "the Stay ready switch carries no readable state: [\(foundState)]. \(everything(web))")
-        let onWhenFound = switchIsOn(found)
+        guard let onWhenFound = switchIsOn(found) else {
+            return XCTFail("the Stay ready switch carries no readable state. \(everything(web))")
+        }
         print("DEVICE stay ready found: on=\(onWhenFound) value=\(found.value ?? "nil") label=\(found.label)")
 
         // If the switch was already on, take it off first: the proof below must be a press the *test* made,
@@ -220,15 +229,7 @@ final class DeviceAreaUITests: XCTestCase {
                 return XCTFail("the Stay ready switch is not hittable to take its state back")
             }
             off.tap()
-            let offDeadline = Date().addingTimeInterval(20)
-            while Date() < offDeadline {
-                guard let now = shortestRow(in: web, begins: "Stay ready"), !switchIsOn(now) else {
-                    Thread.sleep(forTimeInterval: 0.5)
-                    continue
-                }
-                break
-            }
-            guard let now = shortestRow(in: web, begins: "Stay ready"), !switchIsOn(now) else {
+            guard waitForStayReady(in: web, on: false) else {
                 return XCTFail("pressing Stay ready never took it off — the app ignored the device-set. \(everything(web))")
             }
         }
@@ -237,25 +238,29 @@ final class DeviceAreaUITests: XCTestCase {
         let press = try XCTUnwrap(shortestRow(in: web, begins: "Stay ready"), "the Stay ready switch is gone")
         XCTAssertTrue(press.isHittable, "the Stay ready switch is not hittable. \(everything(web))")
         press.tap()
-        var turnedOn = false
-        let onDeadline = Date().addingTimeInterval(20)
-        while Date() < onDeadline, !turnedOn {
-            Thread.sleep(forTimeInterval: 0.5)
-            if let now = shortestRow(in: web, begins: "Stay ready") { turnedOn = switchIsOn(now) }
-        }
+        let turnedOn = waitForStayReady(in: web, on: true)
         shot(app, "1-stay-ready-on", tag: "device-area")
         let after = shortestRow(in: web, begins: "Stay ready")
-        print("DEVICE stay ready pressed: on=\(turnedOn) value=\(after?.value ?? "nil") label=\(after?.label ?? "gone")")
+        print("DEVICE stay ready pressed: on=\(String(describing: after.flatMap { switchIsOn($0) })) value=\(after?.value ?? "nil") label=\(after?.label ?? "gone")")
         XCTAssertTrue(turnedOn, "the Stay ready switch never turned on — the app did not apply the change. \(everything(web))")
 
-        // Given back: the switch returns to the state the test found.
-        let restore = try XCTUnwrap(shortestRow(in: web, begins: "Stay ready"), "the Stay ready switch is gone")
-        restore.tap()
-        var restored = switchIsOn(restore) == onWhenFound
-        let restoreDeadline = Date().addingTimeInterval(20)
-        while Date() < restoreDeadline, !restored {
-            Thread.sleep(forTimeInterval: 0.5)
-            if let now = shortestRow(in: web, begins: "Stay ready") { restored = switchIsOn(now) == onWhenFound }
+        // The other direction, which is also how the switch is put back: a control proven one way only is
+        // half-proven (`PB-16`'s sleep timer is held to the same rule). `setDevice({ stayReady: false })` has
+        // to come back as an off switch, or "on" would be a switch this app cannot unset.
+        let release = try XCTUnwrap(shortestRow(in: web, begins: "Stay ready"), "the Stay ready switch is gone")
+        XCTAssertTrue(release.isHittable, "the Stay ready switch is not hittable. \(everything(web))")
+        release.tap()
+        let turnedOff = waitForStayReady(in: web, on: false)
+        print("DEVICE stay ready off: \(turnedOff)")
+        XCTAssertTrue(turnedOff, "the Stay ready switch never turned back off — the app did not apply the change. \(everything(web))")
+
+        // Given back: the press the test made is the one it takes back, and only when the switch is not
+        // already where it was found — pressing unconditionally turned an `on` finding off and then failed
+        // its own restore (review round 1).
+        var restored = true
+        if let now = shortestRow(in: web, begins: "Stay ready"), switchIsOn(now) != onWhenFound, now.isHittable {
+            now.tap()
+            restored = waitForStayReady(in: web, on: onWhenFound)
         }
         print("DEVICE stay ready restored to on=\(onWhenFound): \(restored)")
         XCTAssertTrue(restored, "the Stay ready switch did not return to the state the test found (on=\(onWhenFound))")
@@ -274,29 +279,37 @@ final class DeviceAreaUITests: XCTestCase {
 
         let background = try XCTUnwrap(shortestRow(in: web, begins: "Background"),
                                        "the Device part shows no Background switch. \(everything(web))")
-        print("DEVICE background before: on=\(switchIsOn(background)) value=\(background.value ?? "nil") label=\(background.label)")
-        let rawState = (background.value as? String) ?? ""
-        XCTAssertTrue(["0", "1"].contains(rawState),
-                      "the Background switch carries no readable state: [\(rawState)]. \(everything(web))")
-        XCTAssertFalse(switchIsOn(background),
-                       "the Background switch is on, but the app answers batteryAllowed: false. \(background.label)")
+        print("DEVICE background before: on=\(String(describing: switchIsOn(background))) value=\(background.value ?? "nil") label=\(background.label)")
+        XCTAssertEqual(switchIsOn(background), false,
+                       "the Background switch is on or unreadable, but the app answers batteryAllowed: false. \(background.label)")
         XCTAssertTrue(background.label.contains("Android may stop Cratarr"),
                       "the Background row does not say the page's own words for batteryAllowed: false. \(background.label)")
 
-        // The press must change nothing: on iOS there is no exemption to ask for.
+        // The press must change nothing — and "nothing" is a window, not one reading: a switch that turned on
+        // half a second later would pass a single early poll. Every poll in the window must read off and the
+        // same sentence (review round 1). A row that is briefly gone while the page re-renders is retried, not
+        // read as a change.
         XCTAssertTrue(background.isHittable, "the Background switch is not hittable. \(everything(web))")
         background.tap()
-        var stillOff = false
-        let deadline = Date().addingTimeInterval(15)
-        while Date() < deadline, !stillOff {
+        var stillOff = true
+        var missing = 0
+        let settleDeadline = Date().addingTimeInterval(8)
+        while Date() < settleDeadline {
             Thread.sleep(forTimeInterval: 0.5)
-            if let now = shortestRow(in: web, begins: "Background") {
-                stillOff = !switchIsOn(now) && now.label.contains("Android may stop Cratarr")
+            guard let now = shortestRow(in: web, begins: "Background") else {
+                missing += 1
+                if missing > 2 { stillOff = false; break }
+                continue
+            }
+            missing = 0
+            if switchIsOn(now) != false || !now.label.contains("Android may stop Cratarr") {
+                stillOff = false
+                break
             }
         }
         shot(app, "2-background-press", tag: "device-area")
         let after = shortestRow(in: web, begins: "Background")
-        print("DEVICE background after: on=\(after.map { switchIsOn($0) }.map(String.init) ?? "gone") label=\(after?.label ?? "gone")")
+        print("DEVICE background after: on=\(String(describing: after.flatMap { switchIsOn($0) })) label=\(after?.label ?? "gone")")
         XCTAssertTrue(stillOff,
                       "pressing Background turned it on or changed its line, but iOS answers batteryAllowed: false. \(after?.label ?? "row gone") \(everything(web))")
     }
