@@ -57,6 +57,80 @@ final class KindsTests: XCTestCase {
         return true
     }
 
+    /// The identity's read, scripted: each ask consumes the next answer (the last repeats),
+    /// and the ask count is the test's evidence. nil = the read answered nobody.
+    private final class ScriptedFetcher: MeFetching, @unchecked Sendable {
+        private var answers: [String?]
+        private(set) var calls = 0
+        init(answers: [String?]) { self.answers = answers }
+        func name(cookieHeader: String?, serverBase: URL) async -> String? {
+            defer { calls += 1 }
+            return answers[min(calls, answers.count - 1)]
+        }
+        func script(_ answer: String?) { answers = [answer] }
+    }
+
+    private func identity(fetcher: MeFetching) -> SessionIdentity? {
+        guard let base = URL(string: "http://127.0.0.1:1/") else {
+            XCTFail("could not build fixtures"); return nil
+        }
+        return SessionIdentity(cookies: nil, fetcher: fetcher, serverBase: base)
+    }
+
+    /// A read that failed once (offline, timeout, 5xx) is NOT an answer: the next ask must
+    /// ask the server again, and see the account that is there by then.
+    func testAFailedReadIsNotCachedAndTheNextAskAsksAgain() async {
+        let fetcher = ScriptedFetcher(answers: [nil, "alice"])
+        guard let identity = identity(fetcher: fetcher) else { return }
+        let first = await identity.whoKey()
+        guard fetcher.calls == 1 else {
+            XCTFail("the first ask made \(fetcher.calls) reads, expected 1"); return
+        }
+        let second = await identity.whoKey()
+        guard fetcher.calls == 2 else {
+            XCTFail("a failed read was cached: the second ask made no read (calls=\(fetcher.calls))"); return
+        }
+        guard second == "@alice" else {
+            XCTFail("the retry did not see the account that is there now: \(second)"); return
+        }
+    }
+
+    /// The authoritative not-signed-in answer (nobody) IS an answer: it caches, and the next
+    /// ask makes no read.
+    func testAnAuthoritativeNobodyAnswerCaches() async {
+        let fetcher = ScriptedFetcher(answers: [nil])
+        guard let identity = identity(fetcher: fetcher) else { return }
+        let first = await identity.whoKey()
+        let second = await identity.whoKey()
+        guard fetcher.calls == 1 else {
+            XCTFail("the authoritative answer was not cached: calls=\(fetcher.calls)"); return
+        }
+        guard first == "-", second == "-" else {
+            XCTFail("nobody's key is not -: \(first)/\(second)"); return
+        }
+    }
+
+    /// `invalidate()` forgets the cached read, so the next ask reads again and an account
+    /// switch is visible at the next attribution.
+    func testInvalidateForgetsTheCachedReadSoASwitchIsSeen() async {
+        let fetcher = ScriptedFetcher(answers: ["alice"])
+        guard let identity = identity(fetcher: fetcher) else { return }
+        let before = await identity.whoKey()
+        guard before == "@alice", fetcher.calls == 1 else {
+            XCTFail("the first ask did not read and answer alice: \(before)"); return
+        }
+        fetcher.script("bob")
+        let stillCached = await identity.whoKey()
+        guard stillCached == "@alice", fetcher.calls == 1 else {
+            XCTFail("the cache did not hold between asks: \(stillCached)"); return
+        }
+        identity.invalidate()
+        let after = await identity.whoKey()
+        guard after == "@bob", fetcher.calls == 2 else {
+            XCTFail("invalidate() left the old account cached: \(after), calls=\(fetcher.calls)"); return
+        }
+    }
+
     // MARK: - the registry
 
     /// All four downloads kinds have live handlers, and the generated table carries them.
@@ -159,6 +233,36 @@ final class KindsTests: XCTestCase {
             guard Store.fileURL(root: root, source: "cratarr", id: id).map({ !FileManager.default.fileExists(atPath: $0.path) }) == true else {
                 XCTFail("removeAll left the file of cratarr/\(id)"); return
             }
+        }
+    }
+
+    /// The page sends the bare name it displayed (SyncPart.svelte:49/:90) — the handler must
+    /// normalize it to the store's key form before removing, the way Android's
+    /// `Who.keyOf` does (MainActivity.kt:556). `""` is nobody's key.
+    func testAccountDownloadsRemoveTakesTheBareNamesJobsAndTheEmptyStringTakesNobodys() async {
+        guard let root = makeTempDir("baremove"), let base = URL(string: "http://127.0.0.1:1/") else {
+            XCTFail("could not build fixtures"); return
+        }
+        let surface = DownloadsSurface(manager: DownloadManager(storeRoot: root, transport: NoTransport()),
+                                       serverBase: base, identity: SessionIdentity(fixedWho: "@alice"))
+        for (id, account) in [("a1", "@alice"), ("b1", "@bob"), ("n1", nil)] {
+            guard surface.manager.enqueue(source: "cratarr", id: id, serverBase: surface.serverBase,
+                                          account: account) != nil,
+                  seedFile(root, source: "cratarr", id: id, bytes: 16) else {
+                XCTFail("could not seed cratarr/\(id)"); return
+            }
+        }
+        await surface.accountRemove(body: "{\"type\":\"account-downloads-remove\",\"account\":\"alice\"}",
+                                    in: BridgeContext(webView: nil, player: nil))
+        let left = Set(surface.manager.snapshot().map(\.key))
+        guard left == ["cratarr/b1", "cratarr/n1"] else {
+            XCTFail("the bare name alice did not take exactly alice's jobs: left \(left)"); return
+        }
+        await surface.accountRemove(body: "{\"type\":\"account-downloads-remove\",\"account\":\"\"}",
+                                    in: BridgeContext(webView: nil, player: nil))
+        let after = Set(surface.manager.snapshot().map(\.key))
+        guard after == ["cratarr/b1"] else {
+            XCTFail("the empty string did not take nobody's jobs: left \(after)"); return
         }
     }
 

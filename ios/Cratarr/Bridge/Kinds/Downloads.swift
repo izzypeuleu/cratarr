@@ -90,6 +90,10 @@ final class SessionIdentity {
         guard let name = cachedName ?? nil, !name.isEmpty else { return "-" }
         return "@\(name)"
     }
+
+    /// RED stub: the body (forgetting the cached read) lands with the fix. Empty on purpose,
+    /// so the red tests compile and fail at runtime, not at compile time.
+    func invalidate() {}
 }
 
 /// The `downloads` message the page reads (DownloadedTrack, web/src/lib/app.svelte.ts:83-93):

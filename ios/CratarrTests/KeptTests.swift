@@ -79,10 +79,19 @@ final class KeptTests: XCTestCase {
                                 name: "The Album", on: true, account: "@alice") else {
             XCTFail("the store refused a well-formed keep"); return
         }
+        // Alice's job, another account's job, and a job enqueued signed-out: the shares are
+        // the page's words — the bare name, `here` marking the session's own, and nobody's
+        // job holding no share at all (Android Kept.kt:606-607).
         guard manager.enqueue(source: "cratarr", id: "al-1", serverBase: surface.serverBase,
                               account: "@alice", name: "The Album") != nil,
-              manager.markDone(key: "cratarr/al-1", bytes: 4096, total: 4096) else {
-            XCTFail("could not seed the item's job"); return
+              manager.markDone(key: "cratarr/al-1", bytes: 4096, total: 4096),
+              manager.enqueue(source: "cratarr", id: "al-2", serverBase: surface.serverBase,
+                              account: "@bob") != nil,
+              manager.markDone(key: "cratarr/al-2", bytes: 2048, total: 2048),
+              manager.enqueue(source: "cratarr", id: "al-3", serverBase: surface.serverBase,
+                              account: "-") != nil,
+              manager.markDone(key: "cratarr/al-3", bytes: 512, total: 512) else {
+            XCTFail("could not seed the items' jobs"); return
         }
         let message = KeptReport.message(store: surface.store, jobs: manager.snapshot(),
                                          who: "@alice", running: false, current: nil,
@@ -118,20 +127,41 @@ final class KeptTests: XCTestCase {
               (item["total"] as? Int) == 1 else {
             XCTFail("the kept item lost its identity or its counts: \(item)"); return
         }
-        guard (object["used"] as? Int) == 4096 || (object["used"] as? Int64) == 4096,
+        guard (object["used"] as? Int) == 6656 || (object["used"] as? Int64) == 6656,
               (object["budget"] as? NSNull) != nil,
               (object["running"] as? Bool) == false,
               (object["unreadable"] as? Bool) == false else {
             XCTFail("the answer's scalar fields are wrong: \(object)"); return
         }
-        guard let accounts = object["accounts"] as? [[String: Any]], accounts.count == 1,
-              (accounts[0]["account"] as? String) == "@alice",
+        // The page's words: the bare name (SyncPart.svelte:49 shows the string raw), `here`
+        // marking the session's own share, and no `-` entry (Android Kept.kt:606-607).
+        guard let accounts = object["accounts"] as? [[String: Any]], accounts.count == 2,
+              (accounts[0]["account"] as? String) == "alice",
               (accounts[0]["here"] as? Bool) == true,
-              (accounts[0]["bytes"] as? Int) == 4096 || (accounts[0]["bytes"] as? Int64) == 4096 else {
+              (accounts[0]["bytes"] as? Int) == 4096 || (accounts[0]["bytes"] as? Int64) == 4096,
+              (accounts[1]["account"] as? String) == "bob",
+              (accounts[1]["here"] as? Bool) == false,
+              (accounts[1]["bytes"] as? Int) == 2048 || (accounts[1]["bytes"] as? Int64) == 2048 else {
             XCTFail("the answer's account shares are wrong: \(String(describing: object["accounts"]))"); return
         }
         guard (object["waiting"] as? NSNull) != nil, (object["current"] as? NSNull) != nil else {
             XCTFail("nothing held and nothing syncing: waiting and current must be null"); return
+        }
+    }
+
+    /// Signed out, the answer carries NO account shares at all — Android skips the whole
+    /// array when the page's who is NONE (Kept.kt:605), and the web shows nothing to strip.
+    func testNobodyPageCarriesNoAccountShares() {
+        guard let (surface, _, manager) = surface(who: "-", dir: "nobody") else { return }
+        guard manager.enqueue(source: "cratarr", id: "al-4", serverBase: surface.serverBase,
+                              account: "-") != nil,
+              manager.markDone(key: "cratarr/al-4", bytes: 512, total: 512) else {
+            XCTFail("could not seed the nobody job"); return
+        }
+        let message = KeptReport.message(store: surface.store, jobs: manager.snapshot(),
+                                         who: "-", running: false, current: nil, waiting: nil)
+        guard let accounts = message["accounts"] as? [[String: Any]], accounts.isEmpty else {
+            XCTFail("a nobody page must carry no account shares: \(String(describing: message["accounts"]))"); return
         }
     }
 
