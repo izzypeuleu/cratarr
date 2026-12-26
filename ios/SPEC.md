@@ -78,15 +78,15 @@ whole clock, so a report that stops or lies breaks the page's UI, not just its p
 | id | dir | op / kind | what the app must do | proof |
 |---|---|---|---|---|
 | PB-1 | → | `queue` | Replace the queue, start at `index`, `play: false` loads it held | `Planned: S8` |
-| PB-2 | → | `add` | Append (`index` places it, `now` plays the first added) | `Planned: S8` |
+| PB-2 | → | `add` | Append (`index` places it, `now` plays the first added) | `Done: testAddAppendsAtTheEndByDefaultAndLeavesThePlayAlone` `UI: testTheSameAlbumPlayedAgainAddsNoSecondRow` |
 | PB-3 | → | `move` | Move an item, the playing item still playing | `Planned: S8` |
 | PB-4 | → | `remove` | Remove by `index`; the playing item gone, whatever is now at that place starts | `Planned: S8` |
 | PB-5 | → | `jump` | Go to the track at its start | `Planned: S8` |
 | PB-6 | → | `next` | The track after, at its start; at the end, nothing moves | `Planned: S8` |
 | PB-7 | → | `previous` | Back, or restart the current track inside its first three seconds | `Planned: S8` |
 | PB-8 | → | `seek` | Move the audio, not only the report | `Planned: S8` |
-| PB-9 | → | `play` | Resume from where it was held | `Planned: S8` |
-| PB-10 | → | `pause` | Hold the place the sound stopped at — the output is held, not stopped | `Planned: S8` |
+| PB-9 | → | `play` | Resume from where it was held | `Done: testPlayResumes` `UI: testTheOpenPlayerPlaysHoldsPlaysAgainAndSeeks` |
+| PB-10 | → | `pause` | Hold the place the sound stopped at — the output is held, not stopped | `Done: testPauseHoldsWhereItIs, testPauseHoldsTheOutputInsteadOfStoppingIt` `UI: testTheOpenPlayerPlaysHoldsPlaysAgainAndSeeks` |
 | PB-11 | → | `toggle` | Flip either way | `Planned: S8` |
 | PB-12 | → | `stop` | Clear the queue, end the play, say so | `Planned: S8` |
 | PB-13 | → | `repeat` | Repeat off / one / all, decided by the crate | `Planned: S8` |
@@ -100,8 +100,8 @@ whole clock, so a report that stops or lies breaks the page's UI, not just its p
 | PB-21 | → | `mode` | The player's mode (`cratarr`, `device`, `server:<id>`) | `Planned: S8` |
 | PB-22 | → | `preview` | Play a preview stretch | `Planned: S8` |
 | PB-23 | → | `preview-end` | End it and duck out | `Planned: S8` |
-| PB-24 | ← | `player` | Report on change and once a second: `index`, `positionMs`, `durationMs`, `paused`, `notStarted`, `endOfTrack`, the tape's fields. Every key must be in `protocol/app.json`'s list for `player`. | `Planned: S8` |
-| PB-25 | → | `player` | The kind itself: one message, `op` choosing which of the twenty-three obligations above it is. Its row is here so the count is a count of kinds, not of ops. | `Planned: S8` |
+| PB-24 | ← | `player` | Report on change and once a second: `index`, `positionMs`, `durationMs`, `paused`, `notStarted`, `endOfTrack`, the tape's fields. Every key must be in `protocol/app.json`'s list for `player`. | `Done: testVisibleEmitsOncePerSecondNoMore, testEveryReportedKeyIsInTheSpec` `UI: testTheOpenPlayerPlaysHoldsPlaysAgainAndSeeks` |
+| PB-25 | → | `player` | The kind itself: one message, `op` choosing which of the twenty-three obligations above it is. Its row is here so the count is a count of kinds, not of ops. | `Done: testModelRoutesPlayerMessagesAndActivatesTheSessionOnce` `UI: testTheOpenPlayerPlaysHoldsPlaysAgainAndSeeks` |
 
 **Never:** a report that advances while the state is paused, or a position taken from the queue's own clock
 instead of the playing item's (the bug #64 fixed: every track after the first sat at its end).
@@ -256,8 +256,8 @@ so its declaration is one of the five without a fixture. It has no row of its ow
 ## The tally
 
 ```
-page → app   36 declared, 32 live:   done 17 · planned 10 · parked 2 · na 3
-app → page   24 declared, 23 live:   done 9 · planned 7 · parked 4 · na 3
+page → app   36 declared, 32 live:   done 18 · planned 9 · parked 2 · na 3
+app → page   24 declared, 23 live:   done 10 · planned 6 · parked 4 · na 3
 player ops   23:                     done 0 · planned 23
 ```
 
