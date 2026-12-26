@@ -12,7 +12,7 @@ mechanical part: how to build, run, test, and the traps that cost us hours.
 
 | | |
 |---|---|
-| works, merged | contract conformance (TypeScript, Swift, Kotlin), `CratarrApp` bridge with an origin gate, both addresses + first-run entry, Application Support store, ranged resumable fetch, gapless queue player, player ops state machine, reporter, durable ETag-guarded downloads, `AudioController`, **and the wiring that makes them an app that plays**: the page's `player` messages reach the audio one turn at a time with the session activated once (S1), the phone's session events and the lock-screen tile (S2), an MP3 seek that lands where asked and Cratarr's own level at each track's start, a refused play reported as `NotStarted` (S3), the track boundary and a tile published on change only (P3.2), levelling through the shared rules crate (P6.1), and the page's sign-in carried on the app's own three requests (P2.3) |
+| works, merged | contract conformance (TypeScript, Swift, Kotlin), `CratarrApp` bridge with an origin gate, both addresses + first-run entry, Application Support store, ranged resumable fetch, gapless queue player, player ops state machine, reporter, durable ETag-guarded downloads, `AudioController`, **and the wiring that makes them an app that plays**: the page's `player` messages reach the audio one turn at a time with the session activated once (S1), the phone's session events and the lock-screen tile (S2), an MP3 seek that lands where asked and Cratarr's own level at each track's start, a refused play reported as `NotStarted` (S3), the track boundary and a tile published on change only (P3.2), levelling through the shared rules crate (P6.1), the page's sign-in carried on the app's own three requests (P2.3), **and the clock the page is shown**: the position, the length and a pause's held frame belong to the item that plays, not to the queue (#64) |
 | plays in the simulator | the wiring is merged: a queue the page sends is fetched with the page's sign-in and played gaplessly through `AVAudioEngine`. Whether it *sounds* right is the ear test in **`QA.md`** — its rows are the owner's and stay unsigned until someone listens |
 | not started | modes and shuffle (S5), the kept/download ops and the offline index (S4), export, disk guard, the deck |
 | device-only | background survival, lock screen, car display, the local-network permission prompt, background download handoff |
@@ -77,6 +77,16 @@ symbolicate the source context and stalls for ten minutes in `CoreSymbolication`
 Two more, learned the hard way: a `Double → Int64` conversion **traps** on `NaN`/`∞` (`seek` is guarded for
 that reason), and `JSONSerialization` **aborts the process** on a non-finite number — `try?` cannot catch it,
 so sanitise at the boundary.
+
+**A console line that is not ours.** `Message send exceeds rate-limit threshold and will be dropped.
+{ reporterID=0, rateLimit=32hz }` is `com.apple.audioanalytics`: one burst of ~32 at each `AVAudioEngine`
+start, from the Core Audio analytics reporter failing to reach `audioanalyticsd` in the simulator
+(`Invalidation handler: Connection cannot be formed`). It is not the bridge and nothing of the page's is lost —
+in the same log the app's report to the page is 1.001 s apart. Do not "fix" it by throttling the bridge.
+
+**A big queue means a long silence, and a deaf app while it lasts.** `scheduleFromCurrentAndReport` fetches
+the whole queue before the first note: a 200-track playlist measured 26 s of `pos=0 dur=nil` and 3 GB on disk,
+and a pause pressed meanwhile produced no op at all. Use an album; the fix is named in `ROADMAP.md`.
 
 ## The stand-in iPad (iOS 16.7)
 

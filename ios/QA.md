@@ -1,6 +1,6 @@
 # Cratarr for iPhone — the checks only ears and a device can make
 
-`ios/CratarrTests` proves the code: 197 tests on `main`, every one of them runnable on this Mac with no server, no
+`ios/CratarrTests` proves the code: 202 tests on `main`, every one of them runnable on this Mac with no server, no
 sign-in and no phone. What a test cannot say is whether the result *sounds* right, and what this Mac cannot say is
 whether an app survives the screen locking. This file holds exactly those checks, in the order they can be made, with
 what to listen for and what a simulator can never tell you.
@@ -16,6 +16,27 @@ A row is signed by the owner; an unsigned row is a check nobody has made. Say wh
 | **cannot** | the lock screen (the simulator has none), backgrounding (it does not suspend the app the way a phone does), the car, the local-network prompt, and the background `URLSession` handoff |
 
 So: everything about the *audio* is checkable here; everything about the *phone* is not.
+
+## What the app does now, measured (2026-12-26)
+
+Two things to know before you put the speaker on, both measured on this Mac rather than assumed:
+
+- **The clock is the track's own.** Until #64 the page drew every track after the first at its own end: the
+  position was the frames the whole queue had played (measured `index=1 pos=80000 dur=80000` for an 80 s track,
+  frozen), because `AVAudioPlayerNode`'s clock counts from when the node started and a track boundary does not
+  restart it. It now reports the item's own position, and a pause holds the place the sound stopped at instead
+  of 0:00.
+- **The line that looks like the app flooding the page is not the app.** `Message send exceeds rate-limit
+  threshold and will be dropped. { reporterID=0, rateLimit=32hz }` comes from `com.apple.audioanalytics`, the
+  Core Audio analytics reporter, which cannot reach `audioanalyticsd` in the simulator (`Invalidation handler:
+  Connection cannot be formed`). One burst of ~32 lands at each `AVAudioEngine` start — one play — and it is
+  that reporter's own messages being dropped, not ours. In the same log the app's report to the page is
+  **1.001 s apart**, and a page message is applied the moment it is tapped. Nothing of the page's is lost.
+
+**One thing to work around until it is fixed:** a queue is still fetched whole before the first note, so a big
+queue means minutes of silence and gigabytes in the app's store, and a pause pressed during that wait does not
+arrive (measured: no op at all while the fetch ran). **Start with an album, not a generated playlist**, until
+that is changed.
 
 ## Prerequisites
 
@@ -84,6 +105,8 @@ Let one track end into the next without touching anything.
 | the joins carry no inserted silence (offline render, sample counts) | `AudioFetchTests`' probe gate |
 | the app's own requests carry the page's sign-in | `CookieTests` (a loopback server that answers `401` without it) |
 | the tile is published on change only | `PlaybackWiringTests` (five ticks move the position and publish nothing) |
+| the position, the length and a pause's held frame are the **playing item's**, not the queue's | `ItemClockTests` (a real boundary on the real engine, and a second queue after one) |
+| a pause reports where the sound stopped, and a tick after it does not move that | `ItemClockTests`, `PlaybackWiringTests` |
 
 ## Rows
 

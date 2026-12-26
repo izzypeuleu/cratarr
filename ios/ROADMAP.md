@@ -331,9 +331,18 @@ carries. The slices around it, in the order they landed:
 | P0.x build path | #59 (`72015e58`) | the stand-in iPad can be built for without lowering the product's floor |
 | P3.2 | #60 (`c16ace87`) | the track boundary, and a tile published on change instead of every second |
 | P2.3 | #61 (`a5d8ad7e`) | the page's sign-in, carried on the app's own three requests |
+| the app's own requests | #63 (`acf03e25`) | two main-actor traps around a play (the cookie read, the tile's artwork handler) and a UI test that presses play by itself |
+| P3.3's clock | #64 (`6d96f956`) | the position, the length and a pause's held frame belong to the item that plays, not to the queue |
 
-197 tests on `main`, all green. What is left of the engine is not code: the ear checks in `ios/QA.md` and the
+202 tests on `main`, all green. What is left of the engine is not code: the ear checks in `ios/QA.md` and the
 device rows.
+
+**Measured on 2026-12-26, still open, and it is the next code:** `AudioController.scheduleFromCurrentAndReport`
+fetches EVERY track of the queue before the first note (a 200-track playlist: 26 s of `pos=0 dur=nil` and 13
+tracks — 3 GB — landing on disk), and while that turn runs the app is deaf to the page: a pause pressed
+meanwhile produced no op at all. S1's shape says "a whole track before it plays"; the code downloads the
+whole queue. The fix is the one it names — fetch what plays, and append the next item behind it — not a
+streaming player.
 
 Still the owner's, because they are measurements and not code: the 25/25 ear-check in `ios/QA.md`, the A/B
 loudness check against the web player, and the device rows. The follow-up this paragraph used to name is closed: a
