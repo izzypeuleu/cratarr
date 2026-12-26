@@ -12,6 +12,13 @@ settings:
     SWIFT_VERSION: "6.0"
     CODE_SIGN_STYLE: Automatic
     SWIFT_STRICT_CONCURRENCY: minimal
+    # The rules library ships ONE slice per SDK — `scripts/rules-ios.sh` builds
+    # `aarch64-apple-ios-sim` and `aarch64-apple-ios`, nothing else. A build for "Any iOS Simulator
+    # Device" (the generic destination, and Xcode's default when no device is picked) otherwise asks
+    # for a second, x86_64 slice and fails at link: `Undefined symbols for architecture x86_64` /
+    # `ld: symbol(s) not found for architecture x86_64`. This is an Apple-silicon project, so the
+    # Intel simulator slice is excluded rather than fattening the library to ~150 MB per SDK.
+    EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
 
 targets:
   Cratarr:
