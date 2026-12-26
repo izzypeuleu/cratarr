@@ -63,6 +63,9 @@ struct KeptDocument: Codable, Equatable, Sendable {
     var budgetBytes: Int64?
     var wifiOnly: Bool?
     var requireCharging: Bool?
+    /// The `mobileData: none` rule (D5): downloads are refused on an expensive interface
+    /// entirely, whatever else is allowed. nil = no rule.
+    var noExpensive: Bool?
 }
 
 /// What the schedule needs to know about right now. Injectable so a test holds the weather
@@ -189,6 +192,30 @@ public final class KeptStore: @unchecked Sendable {
         persistLocked()
     }
 
+    /// The schedule's network rules, as the device's settings hold them (S2 DEV-2). nil lifts
+    /// the rule; `true` holds the work while it applies.
+    public func setWifiOnly(_ on: Bool?) {
+        lock.lock()
+        defer { lock.unlock() }
+        doc.wifiOnly = on
+        persistLocked()
+    }
+
+    public func setRequireCharging(_ on: Bool?) {
+        lock.lock()
+        defer { lock.unlock() }
+        doc.requireCharging = on
+        persistLocked()
+    }
+
+    /// `mobileData: none` — nothing downloads on an expensive interface at all.
+    public func setNoExpensive(_ on: Bool?) {
+        lock.lock()
+        defer { lock.unlock() }
+        doc.noExpensive = on
+        persistLocked()
+    }
+
     /// `kept-start-again`: read the document again. What is on the device stays; when the file
     /// decodes now (or was never the problem), the list is live again. Returns whether the list
     /// is readable after the attempt.
@@ -243,9 +270,10 @@ enum KeptReport {
     /// no network → `network`; wifiOnly and not on Wi-Fi → `wifi`; requireCharging and not
     /// charging → `charging`; otherwise nothing holds it. The network rule is judged first —
     /// no connection holds the work whatever the other rules say.
-    static func waitingReason(wifiOnly: Bool?, requireCharging: Bool?,
+    static func waitingReason(wifiOnly: Bool?, requireCharging: Bool?, noExpensive: Bool? = nil,
                               in env: any KeptEnvironment) -> String? {
         if !env.hasNetwork { return "network" }
+        if noExpensive == true && env.isExpensive { return "network" }
         if wifiOnly == true && !(env.isWifi && !env.isExpensive) { return "wifi" }
         if requireCharging == true && !env.isCharging { return "charging" }
         return nil

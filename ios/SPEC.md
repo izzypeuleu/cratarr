@@ -44,7 +44,7 @@ that exist in `web/src`, and evidence is a test body in `ios/CratarrTests`.
 | id | dir | kind | what the app must do | proof |
 |---|---|---|---|---|
 | SYS-1 | → | `hello` | Send the `app` message to the page and start answering: the port is installed for the server's own origin only, a foreign origin gets nothing, and a reply posted before the page assigned `onmessage` is buffered, not dropped. | `Done: testRoundTripRepliesWithAppMessage, testOriginGate, testReplyIsBufferedUntilOnmessageIsAssigned` |
-| SYS-2 | ← | `app` | Report what this app is: `player`, `mode`, `version`, and the device facts the page draws its Settings from (`levelling`, `outputs`, `inUse`, `preferred`, …). Four fields today — `batteryAllowed`, `deviceMusic`, `downloadQuality`, `stayReady` — are the `DEV` rows' job. | `Done: testAppMessageHasExactlyTheFourGuardedFields` |
+| SYS-2 | ← | `app` | Report what this app is: `player`, `mode`, `version`, and the device facts the page draws its Settings from (`levelling`, `outputs`, `inUse`, `preferred`, …). Four fields today — `batteryAllowed`, `deviceMusic`, `downloadQuality`, `stayReady` — are the `DEV` rows' job. | `Done: testAppMessageHasEveryGuardedFieldWithItsType` |
 
 ---
 
@@ -120,15 +120,15 @@ as facts about a phone that may not even have 20 GB to spare.
 
 | id | dir | kind | what the app must do | proof |
 |---|---|---|---|---|
-| DEV-1 | → | `device` | Answer every device fact the page asks for (`app.svelte.ts:185`) | `Planned: S2` |
-| DEV-2 | → | `device-set` | Apply a change and then report it in `app`: `player`, `downloadQuality`, `mobileData`, `syncBudgetGb`, `syncOnlyCharging`, `levelling`, `levelUnknown`, `output`, `ordered`, `order`, `startStop`, `stayReady`, `preferLocal`, `public`, `local`, `server`, `forget` | `Planned: S2` |
-| DEV-3 | → | `page-prefs` | Take the page's own preferences so the next launch opens the way the owner left it (`prefs.svelte.ts:860`) | `Planned: S2` |
-| DEV-4 | ← | `network` | Tell the page when the connection changes: `kind`, `online`, `validated` | `Planned: S2` |
-| DEV-5 | → | `network-test` | Ask the app to reach each address it knows | `Planned: S2` |
-| DEV-6 | ← | `network-test` | Answer per address: `local`, `public`, `signedOut` | `Planned: S2` |
-| DEV-7 | → | `battery` | "Allow background listening" (`app.svelte.ts:181`). iOS has no equivalent: answer `batteryAllowed: false` and say so in the page's own words | `Planned: S2` |
-| DEV-8 | ← | `keyboard` | The on-screen keyboard's height, so the page's bottom glass sits above it (`keyboard.svelte.ts:1-20`) | `Planned: S2` |
-| DEV-9 | → | `share` | Share `title` and `text` through the system sheet (`share.ts:10`) | `Planned: S2` |
+| DEV-1 | → | `device` | Answer every device fact the page asks for (`app.svelte.ts:185`) | `Done: testDeviceAnswersEveryAppFieldThePageTypeGuards` |
+| DEV-2 | → | `device-set` | Apply a change and then report it in `app`: `player`, `downloadQuality`, `mobileData`, `syncBudgetGb`, `syncOnlyCharging`, `levelling`, `levelUnknown`, `output`, `ordered`, `order`, `startStop`, `stayReady`, `preferLocal`, `public`, `local`, `server`, `forget` | `Done: testDeviceSetAppliesTheScalarPrefs, testPlayerComesFromThePrefWithTheDeviceNameAsFallback, testMobileDataIsAppliedToTheKeptRules, testSyncBudgetGbSetsTheKeptBudgetInBytesAndZeroLiftsIt, testSyncOnlyChargingRequiresCharging, testServerIsTheLegacyAliasForPublicAndEmptyLocalClears, testStartStopIsEchoedAsTheStoredObject` |
+| DEV-3 | → | `page-prefs` | Take the page's own preferences so the next launch opens the way the owner left it (`prefs.svelte.ts:860`) | `Done: testPagePrefsPersistsTheDevicePrefsTheOwnPrefsAndTheirOwner, testTheRestoreScriptWritesTheStoredPrefsIntoLocalStorageBeforeThePageRuns` |
+| DEV-4 | ← | `network` | Tell the page when the connection changes: `kind`, `online`, `validated` | `Done: testAWifiPathReportsWifiOnlineAndValidated, testAnUnsatisfiedPathReportsNoneAndOffline, testACellularPathReportsCellular, testAWiredPathReportsEthernet, testAnUnmappedInterfaceReportsOther` |
+| DEV-5 | → | `network-test` | Ask the app to reach each address it knows | `Done: testAnUnsetAddressAnswersNull, testAPublicProbeAnswered401AnswersSignedOut, testReachableAddressesAnswerTrueWithNoSignOut, testUnreachableAddressesAnswerFalse, testTheNetworkTestAnswerReachesThePageOnItsWebView` |
+| DEV-6 | ← | `network-test` | Answer per address: `local`, `public`, `signedOut` | `Done: testAnUnsetAddressAnswersNull, testAPublicProbeAnswered401AnswersSignedOut, testReachableAddressesAnswerTrueWithNoSignOut, testUnreachableAddressesAnswerFalse, testTheNetworkTestAnswerReachesThePageOnItsWebView` |
+| DEV-7 | → | `battery` | "Allow background listening" (`app.svelte.ts:181`). iOS has no equivalent: answer `batteryAllowed: false` and say so in the page's own words | `Done: testBatteryAnswersNothingAndDoesNotCrash` |
+| DEV-8 | ← | `keyboard` | The on-screen keyboard's height, so the page's bottom glass sits above it (`keyboard.svelte.ts:1-20`) | `Done: testTheKeyboardHeightIsTheWindowGapAboveItsFrame, testADismissedKeyboardAtTheWindowBottomAddsNoHeight` |
+| DEV-9 | → | `share` | Share `title` and `text` through the system sheet (`share.ts:10`) | `Done: testShareHandsTheTitleAndTextToThePresenter, testShareWithoutAWebViewPresentsNothing` |
 
 **Never:** a setting the page can change that the app silently ignores. `device-set.mobileData` is the live
 example: the page sends `all|none|notDownloads` and Android reads a boolean named differently, so the control
@@ -140,10 +140,10 @@ never reached either side (`protocol/README.md`, drift D5). On iOS it either wor
 
 | id | dir | kind | what the app must do | proof |
 |---|---|---|---|---|
-| ACC-1 | → | `account` | Learn the signed-in account's name and key the kept things by it (`me.svelte.ts:29`, decision 0101) | `Planned: S2` |
-| ACC-2 | → | `nobody` | Nothing learnt on this device: nobody's (`app.svelte.ts:198`) | `Planned: S2` |
-| ACC-3 | → | `sign-out` | End this address's session for the app's own requests, and, with `remove: true`, the account's kept downloads | `Planned: S2` |
-| ACC-4 | ← | `signed-out` | Say it is done. The page waits `within(done, 20_000)` for this (`signOut.svelte.ts:34`) — unanswered, every sign-out takes twenty seconds | `Planned: S2` |
+| ACC-1 | → | `account` | Learn the signed-in account's name and key the kept things by it (`me.svelte.ts:29`, decision 0101) | `Done: testAccountKindStoresAnAuthoritativeNameWithoutReading, testAccountEmptyNameBecomesNobody` |
+| ACC-2 | → | `nobody` | Nothing learnt on this device: nobody's (`app.svelte.ts:198`) | `Done: testNobodyKindMakesNobodyAndLeavesTheJobs` |
+| ACC-3 | → | `sign-out` | End this address's session for the app's own requests, and, with `remove: true`, the account's kept downloads | `Done: testSignOutGateKeepsALateAccountMessageFromResigning, testSignOutGateStopsTheIdentityReadFromResigning, testSignOutWithRemoveTakesTheAccountKeptJobsOnly` |
+| ACC-4 | ← | `signed-out` | Say it is done. The page waits `within(done, 20_000)` for this (`signOut.svelte.ts:34`) — unanswered, every sign-out takes twenty seconds | `Done: testSignOutAnswersSignedOutOnThePage, testAfterSignOutTheNextAppFetchCarriesNoSessionCookieAndTheKeyIsNobodys` |
 
 **Never:** a sign-out that leaves the app's own requests signed in (the cookie jar is the app's, #61), or one the
 page has to time out.
@@ -235,12 +235,12 @@ so its declaration is one of the five without a fixture. It has no row of its ow
 ## The tally
 
 ```
-page → app   36 declared, 32 live:   done 10 · planned 17 · parked 2 · na 3
-app → page   24 declared, 23 live:   done 4 · planned 12 · parked 4 · na 3
+page → app   36 declared, 32 live:   done 19 · planned 8 · parked 2 · na 3
+app → page   24 declared, 23 live:   done 8 · planned 8 · parked 4 · na 3
 player ops   23:                     done 12 · planned 11
 ```
 
-Counted from this file's own rows: 32 = 2 + 27 + 2 + 1, and 23 = 2 + 16 + 4 + 1. The check holds them to
+Counted from this file's own rows: 32 = 19 done + 8 planned + 2 parked + 3 na, and 23 = 8 + 8 + 4 + 3. The check holds them to
 `protocol/app.json`; if the page gains a kind, a row is missing and it says so.
 
 `Done` on this file does not mean "works on a phone": `ios/QA.md` holds the checks only ears and a device can

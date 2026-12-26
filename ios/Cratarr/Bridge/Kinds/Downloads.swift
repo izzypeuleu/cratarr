@@ -71,6 +71,11 @@ final class SessionIdentity {
     private let fetcher: MeFetching
     /// nil = nothing read yet; `String?` = the read's answer (nil inside = nobody).
     private var cachedName: String??
+    /// The sign-out gate: raised before anything of the session is taken apart, so a late
+    /// `account` message or a late authoritative read cannot sign the identity back in
+    /// (Android's `Sessions.signingOut`, Sessions.kt:99). It stays latched: iOS has no
+    /// page-load session-following flow yet that would clear it (Android's afterLoad does).
+    private var signingOut = false
 
     init(cookies: (any CookieProviding & Sendable)? = nil,
                 fetcher: MeFetching = HTTPMeFetcher(), serverBase: URL) {
@@ -94,18 +99,25 @@ final class SessionIdentity {
     func whoKey() async -> String {
         if let fixedWho { return fixedWho }
         if cachedName == nil {
-            // The header is read here, on the main actor, where WebKit's cookie store answers;
-            // the fetch itself carries only strings, so no cookie jar crosses an await.
-            let meURL = URL(string: "api/me", relativeTo: serverBase) ?? serverBase
-            let header = await cookies?.cookieHeader(for: meURL)
-            do {
-                let name = try await fetcher.name(cookieHeader: header, serverBase: serverBase)
-                // Only an authoritative answer is kept: a read that could not be made says
-                // nothing about who is signed in, and holding it would pin a transient
-                // failure onto every later attribution and report.
-                cachedName = .some(name)
-            } catch {
-                // Not an answer. The cache stays empty, so the next ask asks again.
+            if signingOut {
+                // The gate: a read landing after sign-out began is a late answer, not an
+                // authoritative one — nothing may re-sign the identity (Sessions.signingOut,
+                // MainActivity.kt:534-535). Nobody's stands without asking the server.
+                cachedName = .some(nil)
+            } else {
+                // The header is read here, on the main actor, where WebKit's cookie store answers;
+                // the fetch itself carries only strings, so no cookie jar crosses an await.
+                let meURL = URL(string: "api/me", relativeTo: serverBase) ?? serverBase
+                let header = await cookies?.cookieHeader(for: meURL)
+                do {
+                    let name = try await fetcher.name(cookieHeader: header, serverBase: serverBase)
+                    // Only an authoritative answer is kept: a read that could not be made says
+                    // nothing about who is signed in, and holding it would pin a transient
+                    // failure onto every later attribution and report.
+                    cachedName = .some(name)
+                } catch {
+                    // Not an answer. The cache stays empty, so the next ask asks again.
+                }
             }
         }
         guard let name = cachedName ?? nil, !name.isEmpty else { return "-" }
@@ -118,6 +130,38 @@ final class SessionIdentity {
     func invalidate() {
         guard fixedWho == nil else { return }
         cachedName = nil
+    }
+
+    // MARK: - the page's account messages (ACC-1/2/3)
+
+    /// `account` — the page's authoritative answer about the signed-in name (`me.svelte.ts:32`:
+    /// a bare name; `''` when signed out or when `/api/me` answers 404). Stored the same tier
+    /// as a real `/api/me` 200: it caches, so attributions follow it without another read.
+    /// Refused while the sign-out gate is up.
+    func setAccount(name: String) {
+        guard fixedWho == nil, !signingOut else { return }
+        cachedName = .some(name.isEmpty ? nil : name)
+    }
+
+    /// `nobody` — authoritative nobody, ungated (Android MainActivity.kt:538 does only
+    /// `Who.set(context, null)` here): no downloads are removed by this message.
+    func setNobody() {
+        guard fixedWho == nil else { return }
+        cachedName = .some(nil)
+    }
+
+    /// `sign-out` step 1 — raise the gate FIRST, so an answer landing while the account's
+    /// things are being taken apart cannot re-sign the identity (MainActivity.kt:541-543).
+    func markSigningOut() {
+        guard fixedWho == nil else { return }
+        signingOut = true
+    }
+
+    /// `sign-out` step 4 — the identity becomes nobody's; the gate stays up (iOS has no
+    /// page-load flow that would clear it yet; that is the session-following lane's).
+    func completeSignOut() {
+        guard fixedWho == nil else { return }
+        cachedName = .some(nil)
     }
 }
 

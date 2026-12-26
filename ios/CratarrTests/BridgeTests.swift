@@ -16,12 +16,10 @@ final class BridgeTests: XCTestCase {
 
     // MARK: - a) the reply payload
 
-    func testAppMessageHasExactlyTheFourGuardedFields() {
+    func testAppMessageHasEveryGuardedFieldWithItsType() {
         let message = CratarrBridge.appMessage()
-        guard message.count == 4 else {
-            XCTFail("app message should carry exactly type/version/player/stayReady, got \(message.keys)")
-            return
-        }
+        // The page type-guards every field of the `app` message (app.svelte.ts:209-272); the
+        // answer carries them all, with the types the guards name.
         guard let type = message["type"] as? String, type == "app" else {
             XCTFail("type must be the string \"app\"")
             return
@@ -34,8 +32,12 @@ final class BridgeTests: XCTestCase {
             XCTFail("player must be a string")
             return
         }
-        guard let stayReady = message["stayReady"] as? Bool, stayReady == false else {
-            XCTFail("stayReady must be the boolean false")
+        guard message["stayReady"] is Bool, message["batteryAllowed"] is Bool,
+              message["downloadQuality"] is String, message["mobileData"] is String,
+              message["downloadOverMobile"] is Bool, message["syncBudgetGb"] is Int64,
+              message["syncOnlyCharging"] is Bool, message["levelling"] is Bool,
+              message["levelUnknown"] is String else {
+            XCTFail("the settings fields must carry the page's types, got \(message)")
             return
         }
     }

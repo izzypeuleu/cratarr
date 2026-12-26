@@ -5,9 +5,9 @@ touching the same file. `ios/SPEC.md` holds what the app does now, kind by kind;
 left, and it is not a log: a sprint that lands is deleted from here and its rows in `SPEC.md` lose their
 `Planned:` mark. Nothing in this file says what is done.
 
-Measured on `main` = `e81641cc` (2026-12-26): **227 tests**, 0 open PRs. The contract: **32** page → app kinds
-and **23** app → page kinds live, **2 + 2** answered, **12 of 23** `player` ops. `ios/SPEC.md`'s tally is the
-number that counts.
+Measured on `ios/s2` = `7c68c42c` (2026-12-26): **275 tests**, 0 open PRs. The contract: **32** page → app kinds
+and **23** app → page kinds live, **2 + 2** answered, **12 of 23** `player` ops, **19** kinds with a live
+handler in `Bridge/Kinds/`. `ios/SPEC.md`'s tally is the number that counts.
 
 ## Why this file exists, and why it looks like his
 
@@ -55,14 +55,6 @@ like a code failure and is not.
 
 Each has the same shape: what lands, what it closes in `SPEC.md`, the gate that proves it, and anything only the
 owner can answer. **A sprint is one wave (≤ 4 lanes) + one review + one merge on a clean base.**
-
-### S2 — the page's Settings is the app's Settings
-
-- **Closes:** DEV-1…DEV-9, ACC-1…ACC-4.
-- **Gate:** a round trip per field — the page sets it, the app stores it, the next `app` message reports it — and
-  sign-out answers `signed-out` in under a second with the cookie jar cleared (`testAFetchCarriesThePagesSignIn`
-  is the test that proves the jar is the app's, #61).
-- **Never:** a `device-set` the app ignores (the live example is `mobileData`, `protocol/README.md` drift D5).
 
 ### S3 — the queue's own rules
 

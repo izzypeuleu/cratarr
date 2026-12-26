@@ -71,6 +71,7 @@ final class KeptSurface {
             waiting: KeptReport.waitingReason(
                 wifiOnly: store.document().wifiOnly,
                 requireCharging: store.document().requireCharging,
+                noExpensive: store.document().noExpensive,
                 in: environment))
         guard let data = try? JSONSerialization.data(withJSONObject: message),
               let json = String(data: data, encoding: .utf8) else { return }
@@ -130,6 +131,7 @@ final class KeptSurface {
         let document = store.document()
         let held = KeptReport.waitingReason(wifiOnly: document.wifiOnly,
                                             requireCharging: document.requireCharging,
+                                            noExpensive: document.noExpensive,
                                             in: environment)
         if held == nil {
             let who = await identity.whoKey()
