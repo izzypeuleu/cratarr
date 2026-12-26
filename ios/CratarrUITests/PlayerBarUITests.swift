@@ -24,12 +24,6 @@ import XCTest
 
 final class PlayerBarUITests: XCTestCase {
 
-    /// How long the page may take to appear, over plain http from a server on a simulator's cold start.
-    private let pageTimeout: TimeInterval = 60
-
-    /// Where this run's pictures go. Printed, so the log names them: the simulator's paths are the host's paths.
-    private let shots = URL(fileURLWithPath: NSTemporaryDirectory())
-
     /// The transport: it plays, it holds, and it plays again from where it was held.
     ///
     /// The Play/Pause button is one control flipping either way (`toggle`), so the row this proves is `PB-11`, and the
@@ -39,11 +33,11 @@ final class PlayerBarUITests: XCTestCase {
     func testTheOpenPlayerPlaysHoldsAndPlaysAgain() throws {
         let app = XCUIApplication()
         app.launch()
-        let web = try page(in: app)
+        let web = try signedInPage(in: app)
 
         playFirstCard(in: web)
         openThePlayer(in: web)
-        shot(app, "1-opened")
+        shot(app, "1-opened", tag: "player-bar")
 
         XCTAssertTrue(wave(in: web).waitForExistence(timeout: 20), "the open player shows no wave. \(everything(web))")
         XCTAssertTrue(named(in: web, "Pause").waitForExistence(timeout: 10),
@@ -53,7 +47,7 @@ final class PlayerBarUITests: XCTestCase {
         // It runs while nothing is pressed.
         Thread.sleep(forTimeInterval: 5)
         let ran = try XCTUnwrap(position(in: web), "the wave lost its position while playing")
-        shot(app, "2-five-seconds-later")
+        shot(app, "2-five-seconds-later", tag: "player-bar")
         XCTAssertGreaterThan(ran, looked + 2, "the clock did not run: \(looked) s then \(ran) s after five seconds")
 
         // Pause holds the place: the button turns round and the clock stops.
@@ -63,7 +57,7 @@ final class PlayerBarUITests: XCTestCase {
         let held = try XCTUnwrap(position(in: web), "the wave lost its position when the play was held")
         Thread.sleep(forTimeInterval: 4)
         let stillHeld = try XCTUnwrap(position(in: web), "the wave lost its position while the play was held")
-        shot(app, "3-held")
+        shot(app, "3-held", tag: "player-bar")
         XCTAssertEqual(stillHeld, held, accuracy: 1.5, "the clock ran while the play was held: \(held) s then \(stillHeld) s")
 
         // Play again: it turns back and moves on from where it was held, not from the top.
@@ -71,7 +65,7 @@ final class PlayerBarUITests: XCTestCase {
         XCTAssertTrue(named(in: web, "Pause").waitForExistence(timeout: 10), "pressing Play did not turn the button into Pause")
         Thread.sleep(forTimeInterval: 4)
         let again = try XCTUnwrap(position(in: web), "the wave lost its position after playing again")
-        shot(app, "4-playing-again")
+        shot(app, "4-playing-again", tag: "player-bar")
         XCTAssertGreaterThan(again, stillHeld + 2,
                              "playing again did not move on from where it was held: \(stillHeld) s then \(again) s")
     }
@@ -84,7 +78,7 @@ final class PlayerBarUITests: XCTestCase {
     func testPlayingTheSameRecordAgainLeavesTheSameQueue() throws {
         let app = XCUIApplication()
         app.launch()
-        let web = try page(in: app)
+        let web = try signedInPage(in: app)
 
         // A card's play overlay is named for its record: "Play <record>". The name is kept so the same one can be
         // pressed again after another record has taken the play.
@@ -128,79 +122,11 @@ final class PlayerBarUITests: XCTestCase {
         openThePlayer(in: web)
         let againRows = queueSize(in: web)
         print("PLAYERBAR the same record again: \(againRows) rows (was \(itsRows))")
-        shot(app, "5-same-record-again")
+        shot(app, "5-same-record-again", tag: "player-bar")
         XCTAssertEqual(againRows, itsRows,
                        "playing the same record again left \(againRows) rows where its first play left \(itsRows)")
     }
 
-    // MARK: - the page's own handles
-
-    private func page(in app: XCUIApplication) throws -> XCUIElement {
-        let web = app.webViews.firstMatch
-        guard web.waitForExistence(timeout: pageTimeout) else {
-            XCTFail("the page never appeared; is CRATARR_SERVER_URL set on this build, and is the server up?")
-            throw XCTSkip("no page")
-        }
-        let signedIn = web.staticTexts
-            .containing(NSPredicate(format: "label CONTAINS[c] 'for you' OR label CONTAINS[c] 'Crates'"))
-            .firstMatch
-        guard signedIn.waitForExistence(timeout: pageTimeout) else {
-            throw XCTSkip("the page is showing its sign-in form: sign in once in this simulator (ios/QA.md), then re-run")
-        }
-        return web
-    }
-
-    /// Press the first card's play overlay. `CoverPlay.svelte` names it `Play <label>`, so the name is the contract.
-    private func playFirstCard(in web: XCUIElement) {
-        let first = web.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'Play '")).firstMatch
-        if first.waitForExistence(timeout: 20) {
-            first.tap()
-            return
-        }
-        web.coordinate(withNormalizedOffset: CGVector(dx: 0.30, dy: 0.42)).tap()
-    }
-
-    /// What the bar says plays now: its own name, "Open the player: <track>" (`MiniPlayer.svelte:194`). A record
-    /// taking the play changes this string; nothing else does.
-    private func barLabel(in web: XCUIElement) -> String {
-        web.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'Open the player'")).firstMatch.label
-    }
-
-    /// The bar the page opens when something plays: "Open the player: <track>" (`MiniPlayer.svelte:194`).
-    private func waitForBar(in web: XCUIElement) -> Bool {
-        web.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'Open the player'")).firstMatch
-            .waitForExistence(timeout: 30)
-    }
-
-    /// The bar's own name for itself is the way in: pressing it opens the player.
-    private func openThePlayer(in web: XCUIElement) {
-        let bar = web.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'Open the player'")).firstMatch
-        guard bar.waitForExistence(timeout: 30) else {
-            XCTFail("no player bar appeared after pressing play. \(everything(web))")
-            return
-        }
-        bar.tap()
-    }
-
-    /// Close the open player: its own corner button (`NowPlaying.svelte:514`).
-    private func closeThePlayer(in web: XCUIElement) {
-        let close = named(in: web, "Close the player")
-        if close.exists {
-            close.tap()
-        } else {
-            web.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.04)).tap()
-        }
-        Thread.sleep(forTimeInterval: 1)
-    }
-
-    /// How many rows the open queue holds, counted from the page's own queue sheet.
-    ///
-    /// The sheet is drawn over the page, so both trees are in the accessibility snapshot at once and the sheet has no
-    /// handle this test can lean on (its dialog role is not exposed as one). What it does carry is a name on every row
-    /// — "Menu of <track>" (`QueueSheet.svelte:288`) — and one of its own, "Menu of the queue" (`:352`), which only
-    /// exists while the sheet is open. So the rows are the menus counted with the sheet open, less those on the page
-    /// behind it, less the sheet's own. Counting is used rather than listing: a queue can hold hundreds of rows, and
-    /// one number is one snapshot instead of hundreds.
     private func queueSize(in web: XCUIElement) -> Int {
         let behind = web.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'Menu of '")).count
         openTheQueue(in: web)
@@ -225,54 +151,9 @@ final class PlayerBarUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
     }
 
-    /// The wave is the page's one readout of where the play is: `SeekWave.svelte:434`. It renames itself when the play
-    /// is held — "Track position, paused" — so the name is matched by its beginning, not exactly; an exact match made
-    /// the whole pause step read as "the wave is gone" once (measured 2026-12-26).
-    private func wave(in web: XCUIElement) -> XCUIElement {
-        let slider = web.sliders.matching(NSPredicate(format: "label BEGINSWITH[c] 'Track position'")).firstMatch
-        return slider.exists
-            ? slider
-            : web.progressIndicators.matching(NSPredicate(format: "label BEGINSWITH[c] 'Track position'")).firstMatch
-    }
-
-    /// The wave's own position, in seconds, read from the `aria-valuetext` the page gives a screen reader
-    /// ("1:23 of 4:05"). nil when the wave is not there or does not carry a time it can parse.
-    private func position(in web: XCUIElement) -> Double? {
-        let element = wave(in: web)
-        guard element.exists else { return nil }
-        return seconds(element.value as? String)
-    }
-
-    /// "1:23 of 4:05" (or "1:23") as seconds; nil when any part is not a number, so a placeholder readout cannot pass
-    /// as 0:00 and make a clock that never ran look like a clock at the start.
-    private func seconds(_ text: String?) -> Double? {
-        guard let first = text?.split(separator: " ").first else { return nil }
-        var total: Double = 0
-        for part in first.split(separator: ":") {
-            guard let value = Int(part) else { return nil }
-            total = total * 60 + Double(value)
-        }
-        return total
-    }
-
     /// A control by the page's own `aria-label`, exactly. A web view exposes that name as the element's *label*, not
     /// its identifier, so `web.buttons["Pause"]` (which matches identifiers) finds nothing — measured 2026-12-26.
     private func named(in web: XCUIElement, _ label: String) -> XCUIElement {
         web.buttons.matching(NSPredicate(format: "label ==[c] %@", label)).firstMatch
-    }
-
-    /// What the screen holds, for a failure a person can read: the first names of every kind that carries one.
-    private func everything(_ web: XCUIElement) -> String {
-        let buttons = web.buttons.allElementsBoundByIndex.prefix(20).map { $0.label }.joined(separator: " | ")
-        let texts = web.staticTexts.allElementsBoundByIndex.prefix(20).map { $0.label }.joined(separator: " | ")
-        return "Buttons: \(buttons). Text: \(texts)"
-    }
-
-    /// A picture of what the screen shows right now, written where the host can read it and printed so the log names it.
-    private func shot(_ app: XCUIApplication, _ name: String) {
-        let png = XCUIScreen.main.screenshot().pngRepresentation
-        let url = shots.appendingPathComponent("player-bar-\(name).png")
-        try? png.write(to: url)
-        print("PLAYERBAR shot \(url.path)")
     }
 }

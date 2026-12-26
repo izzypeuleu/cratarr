@@ -83,7 +83,7 @@ whole clock, so a report that stops or lies breaks the page's UI, not just its p
 | PB-4 | → | `remove` | Remove by `index`; the playing item gone, whatever is now at that place starts | `Planned: S8` |
 | PB-5 | → | `jump` | Go to the track at its start | `Planned: S8` |
 | PB-6 | → | `next` | The track after, at its start; at the end, nothing moves | `Done: testNextGoesToTheTrackAfterAtItsStart, testNextAtTheEndOfTheQueueDoesNotMove` `UI: testNextMovesOnAndStartsTheTrackItReaches` |
-| PB-7 | → | `previous` | Under three seconds in, the track before; past three, the same track again from its start | `Planned: S8` |
+| PB-7 | → | `previous` | Three seconds in or less, the track before; past three, the same track again from its start | `Planned: S8` |
 | PB-8 | → | `seek` | Move the audio, not only the report | `Planned: S8` |
 | PB-9 | → | `play` | Resume from where it was held | `Planned: S8` |
 | PB-10 | → | `pause` | Hold the place the sound stopped at — the output is held, not stopped | `Planned: S8` |

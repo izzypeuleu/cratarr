@@ -18,9 +18,6 @@ import XCTest
 
 final class PlaybackUITests: XCTestCase {
 
-    /// How long the page may take to appear, over plain http from a LAN server on a simulator's cold start.
-    private let pageTimeout: TimeInterval = 60
-
     /// The app must survive a play, and the clock the app reports must move. A crash here is the failure this test was
     /// written for: it is `BUG IN CLIENT OF LIBDISPATCH` in the owner's log, three times, and silent until then.
     func testAPlayFromThePageLeavesTheAppRunning() throws {
@@ -29,7 +26,7 @@ final class PlaybackUITests: XCTestCase {
         app.launch()
 
         let web = app.webViews.firstMatch
-        guard web.waitForExistence(timeout: pageTimeout) else {
+        guard web.waitForExistence(timeout: pageAppearTimeout) else {
             XCTFail("the page never appeared; is CRATARR_SERVER_URL set on this build, and is the server up?")
             return
         }
@@ -38,7 +35,7 @@ final class PlaybackUITests: XCTestCase {
         let signedIn = web.staticTexts
             .containing(NSPredicate(format: "label CONTAINS[c] 'for you' OR label CONTAINS[c] 'Crates'"))
             .firstMatch
-        guard signedIn.waitForExistence(timeout: pageTimeout) else {
+        guard signedIn.waitForExistence(timeout: pageAppearTimeout) else {
             throw XCTSkip("the page is showing its sign-in form: sign in once in this simulator (ios/QA.md), then re-run")
         }
 
