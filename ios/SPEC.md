@@ -35,6 +35,7 @@ sign-ins, cached lists — and no screen shows it.
 |---|---|
 | **visible** | `app`, `battery`, `device`, `device-set`, `export-save`, `keyboard`, `page-prefs`, `player`, `ramp`, `share`, `sign-out`, `signed-out`, `snippet`, `target` |
 | **invisible** | `account`, `account-downloads-remove`, `address`, `back`, `device-folders`, `device-index`, `device-library`, `device-library-changed`, `device-music`, `device-plays`, `download`, `download-remove`, `downloads`, `hello`, `index-again`, `index-look`, `kept`, `kept-set`, `kept-sync`, `kept-start-again`, `live`, `location`, `network`, `network-test`, `nobody`, `open`, `scrobblers`, `server-fetch`, `server-fetched`, `servers`, `settings`, `tape` |
+| **invisible rows of a visible kind** | `KPT-12` — the app→page `export-save` state: the page has no handler for it (`protocol/README.md`, drift D3), so no screen reads it. A row listed here is invisible whatever its kind says, which is how a kind that travels both ways keeps one direction dead without losing the other's screen. |
 
 A visible row's mark is `Done: testA, testB` + `UI: testC` in the same proof column — a unit test does not prove a
 row a person can see (three `Done:` rows shipped broken that way on 2026-12-26: no seek, no play/pause, one track
@@ -125,7 +126,7 @@ from the answer. Today it asks and hears nothing, so the list is empty forever.
 | KPT-9 | ← | `downloads` | The tracks kept, their bytes, and whose (`who`) | `Done: testDoneJobReportsItsTrackFactsAndState` |
 | KPT-10 | ← | `kept` | The same lists, reported after a change | `Done: testAKeptReportFollowsEveryChange` |
 | KPT-11 | → | `export-save` | Save an export to Files: `token`, `name` (`app.svelte.ts:173`) | `Planned: S8` |
-| KPT-12 | ← | `export-save` | How the save stands: `token`, `state`, `error`. The page has no handler for it (`protocol/README.md`, drift D3): the app emits it, nothing on the page reads it. | `Planned: S8` |
+| KPT-12 | ← | `export-save` | How the save stands: `token`, `state`, `error`. The page has no handler for it (`protocol/README.md`, drift D3): the app emits it, nothing on the page reads it. | `Done: testAnExportSaveWithoutTokenOrNameAnswersFailed, testAnExportSaveHandsTheNamedFileToThePickerAndSaysSo` |
 
 **Never:** a kept list that reports `syncing` while nothing runs, or a budget refusal with no reason the page can
 show (`kept.svelte.ts` says an unreadable list "takes nothing until it starts again").
@@ -256,11 +257,11 @@ so its declaration is one of the five without a fixture. It has no row of its ow
 
 ```
 page → app   36 declared, 32 live:   done 17 · planned 10 · parked 2 · na 3
-app → page   24 declared, 23 live:   done 8 · planned 8 · parked 4 · na 3
+app → page   24 declared, 23 live:   done 9 · planned 7 · parked 4 · na 3
 player ops   23:                     done 0 · planned 23
 ```
 
-Counted from this file's own rows: 32 = 17 done + 10 planned + 2 parked + 3 na, and 23 = 8 + 8 + 4 + 3. The check holds them to
+Counted from this file's own rows: 32 = 17 done + 10 planned + 2 parked + 3 na, and 23 = 9 + 7 + 4 + 3. The check holds them to
 `protocol/app.json`; if the page gains a kind, a row is missing and it says so.
 
 `Done` on this file does not mean "works on a phone": `ios/QA.md` holds the checks only ears and a device can

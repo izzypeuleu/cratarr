@@ -91,6 +91,11 @@ function proofProblems(id, name, middle, visible, bodies, uiTests) {
 	}
 	if (uiSpan) {
 		const ui = uiSpan.replace(/^`UI: /, '').replace(/`$/, '').split(',').map((s) => s.trim()).filter(Boolean);
+		// An empty span matches the regex above like any other, so it would otherwise pass as a proof that
+		// names nothing at all — the exact lie the rule exists to stop, written in the shape the check expects.
+		if (ui.length === 0) {
+			problems.push(`${id} ${name} carries an empty \`UI:\` span; name the UI test body or drop the span`);
+		}
 		for (const proof of ui) {
 			if (!uiTests.has(proof)) problems.push(`${id} ${name} says UI: ${proof}, and no such UI test body exists in ios/CratarrUITests`);
 		}
@@ -134,7 +139,19 @@ function classification(text) {
 	const names = (label) =>
 		[...text.matchAll(new RegExp(`\\| \\*\\*${label}\\*\\* \\|([^|]*)\\|`, 'g'))]
 			.flatMap((m) => [...m[1].matchAll(/`([a-z0-9_-]+)`/g)].map((n) => n[1]));
-	return { visible: new Set(names('visible')), invisible: new Set(names('invisible')) };
+	const visible = names('visible');
+	const invisible = names('invisible');
+	// One row of a visible kind can still show nothing: a kind that travels both ways may have a dead direction
+	// (KPT-12's app→page `export-save`, which the page has no handler for). The third list names those rows by id.
+	const cell = text.match(/\| \*\*invisible rows of a visible kind\*\* \|([^|]*)\|/)?.[1] ?? '';
+	const overrides = [...cell.matchAll(/`([A-Z]+-\d+)`/g)].map((m) => m[1]);
+	return {
+		visible: new Set(visible),
+		invisible: new Set(invisible),
+		overrides: new Set(overrides),
+		// The raw lists too: a name repeated inside one list is invisible once it is a Set.
+		raw: { visible, invisible, overrides },
+	};
 }
 
 /** The sprints `ios/PLAN.md` lists, by id (`S0`, … `S9`). */
@@ -207,7 +224,14 @@ test('every row carries exactly one mark, and a Done names a test the suite has'
 		// claim one, and a kind on neither list is a proof the guard cannot weigh at all. A `player` op row
 		// names an op, not a kind; it inherits `player`'s classification, the way `isOpRow` maps it.
 		const kind = contract.ops.player.includes(name) ? 'player' : name;
-		const visible = classLists.visible.has(kind) ? true : classLists.invisible.has(kind) ? false : null;
+		// A named exception beats the kind: no screen reads that row, whatever the kind's other direction does.
+		const visible = classLists.overrides.has(id)
+			? false
+			: classLists.visible.has(kind)
+				? true
+				: classLists.invisible.has(kind)
+					? false
+					: null;
 		if (visible === null) {
 			problems.push(`${id} ${kind} is on neither the visible nor the invisible list; the classification covers every kind`);
 			continue;
@@ -222,7 +246,7 @@ test('every row carries exactly one mark, and a Done names a test the suite has'
 
 test('every kind is classified visible or invisible, exactly once', () => {
 	const text = spec();
-	const { visible, invisible } = classification(text);
+	const { visible, invisible, raw } = classification(text);
 	const both = Object.keys(kinds).filter((name) => visible.has(name) && invisible.has(name));
 	const neither = Object.keys(kinds).filter((name) => !visible.has(name) && !invisible.has(name));
 	assert.deepEqual(
@@ -238,6 +262,41 @@ test('every kind is classified visible or invisible, exactly once', () => {
 	// A listed name the contract does not have is a kind nobody can send; the lists classify the contract.
 	const unknown = [...visible, ...invisible].filter((name) => !kinds[name]);
 	assert.deepEqual(unknown, [], `the classification lists ${unknown.join(', ')}, and the contract has no such kind`);
+	// A name twice inside one list is hidden by the Set above; the row it would confuse is not.
+	const repeated = ['visible', 'invisible', 'overrides'].filter(
+		(label) => new Set(raw[label]).size !== raw[label].length,
+	);
+	assert.deepEqual(repeated, [], `the classification lists a name twice: ${repeated.join(', ')}`);
+});
+
+test('an invisible-row exception names a real row of a visible kind', () => {
+	// The exception exists so a dead direction of a visible kind is not handed a screen it cannot reach. It is
+	// only meaningful on such a row: elsewhere it would quietly take a screen away from a kind that shows one.
+	const byId = new Map(rows(spec()).map((r) => [r.id, r]));
+	const { visible, invisible, overrides } = classification(spec());
+	const problems = [];
+	for (const id of overrides) {
+		const row = byId.get(id);
+		if (!row) {
+			problems.push(`${id} is named as an invisible row, and ios/SPEC.md has no such row`);
+			continue;
+		}
+		const kind = contract.ops.player.includes(row.name) ? 'player' : row.name;
+		if (!visible.has(kind) || invisible.has(kind)) {
+			problems.push(`${id} (${row.name}) is named as an invisible row, and its kind is not a visible one`);
+		}
+	}
+	assert.deepEqual(problems, [], `ios/SPEC.md:\n  ${problems.join('\n  ')}`);
+});
+
+test('an empty UI span is reported, not counted as a proof', () => {
+	// `UI: ` with no name matches the span regex; treating it as present would let a visible row be `Done:`
+	// with a proof that names nothing.
+	const problems = proofProblems('X-0', 'fake', ' | `Done: testPlayResumes` `UI: ` ', true, testBodies(), uiBodies());
+	assert.ok(
+		problems.some((p) => p.includes('empty') && p.includes('UI')),
+		`an empty UI span went unchecked (problems: ${JSON.stringify(problems)})`,
+	);
 });
 
 test('a fake second test name fails the guard', () => {
