@@ -47,6 +47,8 @@ final class PlaybackWiringTests: XCTestCase {
         func setLevel(_ factor: Double) { levels.append(factor) }
         func play(urls: [URL]) -> String? { plays.append(urls); return nil }
         func append(urls: [URL]) -> String? { appends.append(urls); return nil }
+        /// What the standing schedule holds: the last `play` slice plus everything appended.
+        func scheduledURLs() -> [URL] { (plays.last ?? []) + appends.flatMap { $0 } }
         func stop() { stops += 1 }
         func pause() { pauseCalls += 1 }
         func resume() -> Bool { return resumeAnswersHeld }

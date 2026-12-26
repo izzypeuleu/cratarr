@@ -38,6 +38,11 @@ public protocol AudioOutput: AnyObject {
     /// only ever lowers). Applied as the player's own volume, so it is not a second gain stage.
     func setLevel(_ factor: Double)
 
+    /// S0 — the files the standing schedule holds, in schedule order. The controller reads it to
+    /// DERIVE what the queue's tail still owes, so the prefetch bookkeeping cannot drift when the
+    /// queue shifts under it; a double that schedules nothing answers an empty list.
+    func scheduledURLs() -> [URL]
+
     /// P3.7 — the track boundary, told once per item that was heard to its end: the generation of
     /// the schedule it belongs to, and the index of the item that FINISHED. Called from the node's
     /// render thread, so it only carries the pair to the caller's own turn — no state here.
@@ -62,6 +67,7 @@ public extension AudioOutput {
     }
     func acceptsBoundary(epoch: UInt64) -> Bool { true }
     func movedToItem(_ index: Int) { }
+    func scheduledURLs() -> [URL] { [] }
 }
 
 /// What the controller needs of a fetcher: one track's bytes into the Store. `TrackFetcher` is the
@@ -158,6 +164,11 @@ public final class GaplessAudioOutput: AudioOutput {
         lengths[currentIndex] = (frames, rate)
         return Double(frames) / rate * 1000
     }
+
+    /// S0 — the schedule's own list: what `play` was handed plus everything `append` has since
+    /// added. This is what the controller's prefetch arithmetic is derived from, so it can never
+    /// disagree with the schedule it describes.
+    public func scheduledURLs() -> [URL] { urls }
 
     /// Read-only accessor for the wiring layer (S1): the played milliseconds of the current item,
     /// from the player's own clock. nil when nothing is playing. The model's 1 Hz tick reads this.
@@ -364,18 +375,32 @@ public final class AudioController {
 
     // MARK: - the machinery
 
-    /// S0 — which prefetch run stands: bumped by every `scheduleFromCurrentAndReport`, so an item
-    /// fetched for a queue the state has since replaced is not appended onto the new schedule.
-    private var prefetchRun = 0
-    /// S0 — which indices of the standing run have been handled: fetched, appended, or given up
-    /// on (a failed fetch is inserted too, so one 404 cannot wedge the loop).
-    private var prefetched: Set<Int> = []
+    /// S0 — the tail items this launch could not fetch, by identity (`source/id`) and the reason:
+    /// what ends the prefetch loop when a track is dead. Keyed by identity and not by index, so a
+    /// queue that shifts (`add`, `remove`, `move` above the playing item) cannot make the loop
+    /// lose or double a track. The playing item's own fetch ignores this map, so playing the
+    /// track asks the server again.
+    private var givenUp: [String: String] = [:]
 
-    /// S0 — the next queue index the prefetch loop should handle: the first after the playing one
-    /// that has not been handled in the standing run. nil when nothing plays or the tail is done.
+    /// S0 — the next queue index the prefetch loop should handle, DERIVED at every call instead
+    /// of kept: the first item after the playing one whose file the standing schedule does not
+    /// already hold and that has not been given up on. Deriving it is what keeps it true when the
+    /// queue shifts under the loop — an `add` or a `remove` of a non-playing item moves every
+    /// index but moves no file — and it cannot offer a file the schedule already holds, so no
+    /// track can be appended twice. nil when nothing plays or the tail is covered.
     public func nextToPrefetch() -> Int? {
         guard state.queue.indices.contains(state.index) else { return nil }
-        for index in (state.index + 1)..<state.queue.count where !prefetched.contains(index) {
+        // The schedule's own list, consumed one occurrence per matching file, so a track held
+        // twice in the queue is still offered for its second place.
+        var held = output.scheduledURLs().map { $0.path }
+        for index in (state.index + 1)..<state.queue.count {
+            let track = state.queue[index]
+            if let url = Store.fileURL(root: storeRoot, source: track.source, id: track.id),
+               let at = held.firstIndex(of: url.path) {
+                held.remove(at: at)
+                continue
+            }
+            if givenUp["\(track.source)/\(track.id)"] != nil { continue }
             return index
         }
         return nil
@@ -386,10 +411,14 @@ public final class AudioController {
     /// so it is returned to the caller and not reported to the page.
     @discardableResult public func prefetch(_ index: Int) async -> String? {
         guard state.queue.indices.contains(index), index != state.index else { return "no such item" }
-        let run = prefetchRun
         let track = state.queue[index]
-        // Inserted FIRST: a failure marks the item handled, so the loop moves past it.
-        prefetched.insert(index)
+        let identity = "\(track.source)/\(track.id)"
+        if let reason = givenUp[identity] { return reason }
+        // Already in the standing schedule: nothing to do — and never a second copy of one file.
+        if let url = Store.fileURL(root: storeRoot, source: track.source, id: track.id),
+           output.scheduledURLs().contains(url) {
+            return nil
+        }
         let url: URL
         if let stored = Store.fileURL(root: storeRoot, source: track.source, id: track.id),
            FileManager.default.fileExists(atPath: stored.path) {
@@ -400,14 +429,25 @@ public final class AudioController {
                                                      serverBase: serverBase, storeRoot: storeRoot)
                 url = result.fileURL
             } catch is CancellationError {
+                // Not remembered: the track stays offered, and the next ask tries it again.
                 return "cancelled"
             } catch {
-                return "fetch failed for \(track.source)/\(track.id): \(error)"
+                let reason = "fetch failed for \(track.source)/\(track.id): \(error)"
+                givenUp[identity] = reason
+                return reason
             }
         }
-        guard prefetchRun == run, state.queue.indices.contains(index),
-              state.queue[index] == track else { return "the queue moved on" }
-        return output.append(urls: [url])
+        // The queue moved between the ask and the append: refused without a mark, and the next
+        // step derives the index afresh.
+        guard state.queue.indices.contains(index), state.queue[index] == track else {
+            return "the queue moved on"
+        }
+        if let failure = output.append(urls: [url]) {
+            let reason = "audio output: \(failure)"
+            givenUp[identity] = reason
+            return reason
+        }
+        return nil
     }
 
     /// Fetches ONLY the item that plays, schedules it — the first note is heard after one fetch —
@@ -433,9 +473,9 @@ public final class AudioController {
             report()
             return
         }
-        // A new prefetch run stands: whatever a previous run still owes is not owed here.
-        prefetchRun &+= 1
-        prefetched.removeAll()
+        // The schedule this builds replaces whatever stood (the output's own list restarts with
+        // the one file), so what the tail still owes is derived afresh from it — no bookkeeping
+        // of ours to reset.
         let track = state.queue[state.index]
         if !isStored(track) {
             do {

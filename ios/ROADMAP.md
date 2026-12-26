@@ -334,7 +334,7 @@ carries. The slices around it, in the order they landed:
 | the app's own requests | #63 (`acf03e25`) | two main-actor traps around a play (the cookie read, the tile's artwork handler) and a UI test that presses play by itself |
 | P3.3's clock | #64 (`6d96f956`) | the position, the length and a pause's held frame belong to the item that plays, not to the queue |
 
-206 tests on `main`, all green. What is left of the engine is not code: the ear checks in `ios/QA.md` and the
+209 tests on `main`, all green. What is left of the engine is not code: the ear checks in `ios/QA.md` and the
 device rows.
 
 **Closed by S0 (2026-12-26).** `AudioController.scheduleFromCurrentAndReport` used to fetch EVERY track of the
@@ -342,7 +342,7 @@ queue before the first note (a 200-track playlist: 26 s of `pos=0 dur=nil` and 3
 that turn ran the app was deaf to the page — a pause pressed meanwhile produced no op at all. It now fetches the
 item that plays and schedules it alone, and `PlaybackModel` prefetches the tail one item per turn and appends
 each file onto the standing schedule. Measured on this Mac with a 200 ms loopback delay and five tracks: one
-request before the first note, then the four remaining files appended in order; the suite went 202 → 206 tests.
+request before the first note, then the four remaining files appended in order; the suite went 202 → 209 tests.
 
 Still the owner's, because they are measurements and not code: the 25/25 ear-check in `ios/QA.md`, the A/B
 loudness check against the web player, and the device rows. The follow-up this paragraph used to name is closed: a

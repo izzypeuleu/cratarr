@@ -283,6 +283,9 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
     /// is its own turn of the turnstile, so a page `pause`, `stop` or new `queue` that arrives
     /// between two steps is applied between them instead of behind the whole queue.
     private func prefetchTheRest() {
+        // A cheap ask stays cheap: a held queue does not fill and a covered tail owes nothing,
+        // so neither of them enqueues a turn that would only return.
+        guard !controller.state.paused, controller.nextToPrefetch() != nil else { return }
         enqueueLater { [weak self] in await self?.prefetchStep() }
     }
 
