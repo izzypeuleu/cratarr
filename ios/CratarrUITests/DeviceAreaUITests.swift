@@ -205,7 +205,11 @@ final class DeviceAreaUITests: XCTestCase {
 
         let found = try XCTUnwrap(shortestRow(in: web, begins: "Stay ready"),
                                   "the Device part shows no Stay ready switch. \(everything(web))")
-        XCTAssertTrue(found.value != nil || found.exists, "the Stay ready row carries no state to read")
+        // The state must be *readable*, or this test would pass on a switch whose state no one can see: the
+        // web view gives a `role=switch` its `aria-checked` as the value, `"1"`/`"0"` (measured 2026-12-26).
+        let foundState = (found.value as? String) ?? ""
+        XCTAssertTrue(["0", "1"].contains(foundState),
+                      "the Stay ready switch carries no readable state: [\(foundState)]. \(everything(web))")
         let onWhenFound = switchIsOn(found)
         print("DEVICE stay ready found: on=\(onWhenFound) value=\(found.value ?? "nil") label=\(found.label)")
 
@@ -271,6 +275,9 @@ final class DeviceAreaUITests: XCTestCase {
         let background = try XCTUnwrap(shortestRow(in: web, begins: "Background"),
                                        "the Device part shows no Background switch. \(everything(web))")
         print("DEVICE background before: on=\(switchIsOn(background)) value=\(background.value ?? "nil") label=\(background.label)")
+        let rawState = (background.value as? String) ?? ""
+        XCTAssertTrue(["0", "1"].contains(rawState),
+                      "the Background switch carries no readable state: [\(rawState)]. \(everything(web))")
         XCTAssertFalse(switchIsOn(background),
                        "the Background switch is on, but the app answers batteryAllowed: false. \(background.label)")
         XCTAssertTrue(background.label.contains("Android may stop Cratarr"),
