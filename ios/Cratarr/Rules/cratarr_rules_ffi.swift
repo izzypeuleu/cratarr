@@ -2885,6 +2885,18 @@ public func syncVersion(kind: SyncKind) -> UInt32  {
     )
 })
 }
+/**
+ * Where the tracks after the playing one start (`rules::upcoming_start`): right after it, or the whole queue when
+ * nothing plays (below 0). A clear keeps the queue up to there.
+ */
+public func upcomingStart(current: Int32, len: UInt32) -> UInt32  {
+    return try!  FfiConverterUInt32.lift(try! rustCall() {
+    uniffi_cratarr_rules_ffi_fn_func_upcoming_start(
+        FfiConverterInt32.lower(current),
+        FfiConverterUInt32.lower(len),$0
+    )
+})
+}
 
 private enum InitializationResult {
     case ok
@@ -3001,6 +3013,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cratarr_rules_ffi_checksum_func_sync_version() != 31718) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cratarr_rules_ffi_checksum_func_upcoming_start() != 39323) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cratarr_rules_ffi_checksum_method_rulesdevice_ask() != 39989) {

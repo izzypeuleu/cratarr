@@ -95,6 +95,13 @@ pub fn jump_place(current: i32, target: u32, len: u32) -> Option<u32> {
     cratarr_rules::jump_place(usize::try_from(current).ok(), target as usize, len as usize).map(|at| at as u32)
 }
 
+/// Where the tracks after the playing one start (`rules::upcoming_start`): right after it, or the whole queue when
+/// nothing plays (below 0). A clear keeps the queue up to there.
+#[uniffi::export]
+pub fn upcoming_start(current: i32, len: u32) -> u32 {
+    cratarr_rules::upcoming_start(usize::try_from(current).ok(), len as usize) as u32
+}
+
 /// The queue a Play now makes, as places: each a place in the queue or, from its length on, the track played again;
 /// `at` the one that starts.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
