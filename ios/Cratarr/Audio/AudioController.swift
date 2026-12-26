@@ -376,19 +376,21 @@ public final class AudioController {
         return disturbed
     }
 
-    /// Whether the standing schedule's tail holds slices the state's queue no longer does — a
-    /// lane's tracks a later op dropped, or an `upcoming` that replaced fewer with fewer — left
-    /// there because the six-ops handlers only report. The slices after the playing one are read
-    /// by identity: every scheduled URL must be some queued track's own file, or `movedToItem`
-    /// would land the next boundary on a track the page already struck from the queue. What is
-    /// merely NOT YET prefetched is not stale: only slices the queue cannot account for are.
+    /// Whether the standing schedule's tail still matches what the queue's tail now demands —
+    /// IN ORDER. The scheduled slices after the playing one must be an ordered prefix of the
+    /// queue's own tail files: a set-membership check cannot see a reorder (an `upcoming` that
+    /// flips the tail, a radio insert landing ahead of the tail, a duplicate that collapsed),
+    /// and the boundary would `movedToItem` onto a slice that plays the wrong track. A SHORTER
+    /// schedule is not stale: what is merely not yet prefetched is `owedTail`'s, and a tail
+    /// longer than the queue demands is always stale — a slice the queue cannot account for.
     private func scheduledTailIsStale() -> Bool {
         guard state.queue.indices.contains(state.index) else { return false }
         let tail = output.scheduledURLs().dropFirst(max(0, state.index - scheduleBase + 1))
-        let queued = Set(state.queue[(state.index + 1)...].compactMap {
+        let expected = state.queue[(state.index + 1)...].compactMap {
             Store.fileURL(root: storeRoot, source: $0.source, id: $0.id)?.path
-        })
-        return tail.contains { !queued.contains($0.path) }
+        }
+        guard tail.count <= expected.count else { return true }
+        return zip(tail, expected).contains { $0.path != $1 }
     }
 
     /// S3 — the kept document as the crate's pick ask (`picksFromKept`) wants it: `source/id` keys
@@ -520,14 +522,11 @@ public final class AudioController {
         // is carried to the page by the report alone (the house invariant: a reschedule only
         // when the playing item changed). What they choose for AFTER the queue — repeat all's
         // next round, the lanes' fill, sleep's pause — is the track boundary's, in `finish`.
-        // Sleep's set is the one exception while the play stands paused (Sleep.kt: a timer that
-        // runs out while the music is paused only clears): the boundary's spent-timer report is
-        // the one that speaks, carrying `sleep: null` — a set report here would be restated by
-        // it a boundary later.
-        case .repeatSet, .radioSet, .autoplaySet, .skipFavouritesSet, .upcomingReplaced:
+        // Sleep's set answers while the play stands paused too (Sleep.kt: setting a timer is an
+        // answer; only a timer RUNNING OUT while paused merely clears, and that clear still
+        // reports `sleep: null` at the boundary's spent timer).
+        case .repeatSet, .radioSet, .autoplaySet, .skipFavouritesSet, .upcomingReplaced, .sleepSet:
             report()
-        case .sleepSet:
-            if !state.paused { report() }
         }
         // The audio kept playing while the state's index moved: the schedule's base travels with it,
         // so slice 0 is still the item the output was handed first, and a boundary maps back.
