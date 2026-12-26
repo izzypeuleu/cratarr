@@ -362,8 +362,10 @@ public final class AudioController {
 
         // Nothing moved: an end-of-queue `next`, a `previous` with nothing playing, an op this
         // machine does not own. The state did not change, so re-reporting would only restate the
-        // last truth the page already has.
-        case .advanced(to: nil), .previous(_, to: nil), .ignored:
+        // last truth the page already has. (S3 RED: the six new cases arrive inert — the ops still
+        // answer `ignored`, so no effect of theirs can be constructed yet; the GREEN commit acts.)
+        case .advanced(to: nil), .previous(_, to: nil), .ignored,
+             .repeatSet, .radioSet, .autoplaySet, .sleepSet, .skipFavouritesSet, .upcomingReplaced:
             break
         }
         // The audio kept playing while the state's index moved: the schedule's base travels with it,

@@ -8,19 +8,9 @@ import Foundation
 
 /// A queue item: its identity as the page names it (`source`, `id`), plus the names it sent with it.
 ///
-/// The page's own queue items are `LocalTrack`s (`web/src/lib/localPlayer.svelte.ts`) and carry `name`, `artist`,
-/// `album`, `album_id` and `duration_secs`; `hand('queue', …)` sends those objects whole. They are kept here because the
-/// lock screen has nothing else to show a title with -- and deliberately NOT added to the report: the page sent them, so
-/// echoing them back would be traffic for a fact its sender already holds (P3.3's rule: report what we can honestly
-/// fill, nothing else).
-///
-/// Where a title is *supposed* to come from, per decision 0033 ("`POST /api/tracks/describe` … The browser's own player
-/// and the app's notification and lock screen use it, since they need titles before or without the server's state"):
-/// the page has already run that describe over its own queue (`web/src/lib/described.svelte.ts`) and a `LocalTrack`'s
-/// name is required, so the same answer travels inside the message. Named follow-up, not a gap to paper over: a queue
-/// that reaches the app unnamed (another sender, or a track the page never described) shows `source/id`, and asking
-/// describe from the app is the step that would fix it -- Android does exactly that (`Describe.fill`, PlayerService.kt
-/// :636-642).
+/// `lane` — which lane a track lies in (`next`, `last`, `radio`, `autoplay`; nil, the queue's own), as the page's
+/// QueueTrack names it. Radio's inserts, Autoplay's tail and repeat all's reads of the queue (`QueueLane`) decide by
+/// it; the page sent it, so carrying it is carrying the sender's own fact.
 public struct PlayerTrack: Equatable {
     public let source: String
     public let id: String
@@ -30,6 +20,8 @@ public struct PlayerTrack: Equatable {
     public let albumID: String?
     /// The length the page knew (its `duration_secs`), in milliseconds. nil when the list it came from said nothing.
     public let durationMs: Double?
+    /// The queue lane a rule put this track in; nil when it is one of the queue's own.
+    public let lane: String?
 
     public init(source: String,
                 id: String,
@@ -37,7 +29,8 @@ public struct PlayerTrack: Equatable {
                 artist: String? = nil,
                 album: String? = nil,
                 albumID: String? = nil,
-                durationMs: Double? = nil) {
+                durationMs: Double? = nil,
+                lane: String? = nil) {
         self.source = source
         self.id = id
         self.name = name
@@ -45,6 +38,7 @@ public struct PlayerTrack: Equatable {
         self.album = album
         self.albumID = albumID
         self.durationMs = durationMs
+        self.lane = lane
     }
 
     /// What to call this item when only its identity is known (`source/id`): a title nothing sent, said honestly.
@@ -59,6 +53,19 @@ public struct PlayerState: Equatable {
     /// How far into the current track, in ms; 0 when nothing plays.
     public var positionMs: Double
     public var paused: Bool
+
+    /// Repeat's mode, as the page's `Repeat` names it. Off until a `repeat` op says otherwise.
+    public var repeatMode: RepeatMode = .off
+    /// The sleep timer, when one stands (Sleep.kt's shape; this app's own timing, S3).
+    public var sleep: SleepTimer?
+    /// Radio: on, what its inserts are like, how many.
+    public var radioOn = false
+    public var radioBy = "track"
+    public var radioCount = 5
+    /// Autoplay's setting; nil while off.
+    public var autoplay: AutoplaySetting?
+    /// Ignore favourites: Radio's and Autoplay's picks leave the hearted out.
+    public var skipFavourites = false
 
     public init(queue: [PlayerTrack] = [], index: Int = -1, positionMs: Double = 0, paused: Bool = true) {
         self.queue = queue
@@ -105,6 +112,66 @@ public enum PlayerEffect: Equatable {
     case stopped
     /// The message was understood by nothing, or named something impossible; the state is untouched.
     case ignored(reason: String)
+    /// `repeat`: the mode set (repeat all turns Autoplay off, as Android's Repeat.set does).
+    case repeatSet(to: RepeatMode)
+    /// `radio`: on, what its inserts are like, how many; off drops its inserts still to come from the state.
+    case radioSet(on: Bool, by: String, count: Int)
+    /// `autoplay`: on with its setting stored, or off (its tail still to come dropped).
+    case autoplaySet(on: Bool)
+    /// `sleep`: the timer set, or cleared (neither a time nor the end of the track leaves one).
+    case sleepSet(on: Bool)
+    /// `skip_favourites`: the flag set; both lanes' tracks still to come dropped, as Android's SkipFavourites.set.
+    case skipFavouritesSet(on: Bool)
+    /// `upcoming`: everything from `from` on replaced by `count` tracks; what plays keeps playing.
+    case upcomingReplaced(from: Int, count: Int)
+}
+
+/// Repeat's mode, as the page (`Repeat`) and Android's Repeat.kt name it.
+public enum RepeatMode: String, Equatable {
+    case off
+    case one
+    case all
+}
+
+/// The sleep timer (Sleep.kt's shape): at a time (epoch ms), or when the playing track ends — the
+/// ONE app-side rule of the six ops, pure timing, no crate rule.
+public struct SleepTimer: Equatable {
+    public var atMs: Int64?
+    public var endOfTrack: Bool
+
+    public init(atMs: Int64?, endOfTrack: Bool) {
+        self.atMs = atMs
+        self.endOfTrack = endOfTrack
+    }
+
+    /// Neither a time nor the end of the track: no timer (Sleep.set's rule).
+    public var isEmpty: Bool { atMs == nil && !endOfTrack }
+
+    /// Whether the clock (epoch ms, injected) has run past the time it names. A timer that waits
+    /// only for the track's end is never at-due — that answer is the track boundary's.
+    public func isDue(at nowMs: Int64) -> Bool {
+        guard let atMs else { return false }
+        return nowMs >= atMs
+    }
+}
+
+/// Autoplay's setting, as the page's `autoplay` op carries it; a field left out keeps the one
+/// that stood (Android's Autoplay.command). `within` is whatever collection object the page sent,
+/// kept as its JSON text so the state stays Equatable and is given back as it came.
+public struct AutoplaySetting: Equatable {
+    public var mode: String
+    public var albums: Bool
+    public var restart: Bool
+    public var seed: [String]
+    public var withinJSON: String?
+
+    public init(mode: String, albums: Bool, restart: Bool, seed: [String], withinJSON: String?) {
+        self.mode = mode
+        self.albums = albums
+        self.restart = restart
+        self.seed = seed
+        self.withinJSON = withinJSON
+    }
 }
 
 /// The twelve player ops, applied to a `PlayerState`. Pure: nothing here touches AVFoundation, a clock or a network.
@@ -315,6 +382,65 @@ public enum PlayerOps {
         return .stopped
     }
 
+    // MARK: - what the rules crate decides (S3)
+
+    /// A queue track's lane, as the crate's `QueueLane` names it; unknown or absent, the queue's own.
+    public static func laneOf(_ track: PlayerTrack) -> QueueLane {
+        switch track.lane {
+        case "next": return .next
+        case "last": return .last
+        case "radio": return .radio
+        case "autoplay": return .autoplay
+        default: return .own
+        }
+    }
+
+    /// The state's queue as the crate reads it (`QueueTrack`): `source/id`, its place in its album
+    /// or playlist when the page sent one (`place`), and its lane.
+    public static func queueTracks(of s: PlayerState) -> [QueueTrack] {
+        s.queue.map { QueueTrack(key: "\($0.source)/\($0.id)", place: nil, lane: laneOf($0)) }
+    }
+
+    /// Where the tracks after the playing one start (`upcomingStart`): right after it, or the whole
+    /// queue when nothing plays.
+    public static func upcomingSplit(current: Int, queueLength: Int) -> Int {
+        Int(upcomingStart(current: Int32(current), len: UInt32(max(0, queueLength))))
+    }
+
+    /// Repeat all's next round (`nextRound`), as places in the queue — empty while the track at
+    /// `playing` is not the last. `draw` seeds the crate's own generator (shuffled rounds).
+    public static func repeatAllRound(for s: PlayerState, playing: Int, shuffled: Bool, draw: UInt64) -> [Int] {
+        nextRound(queue: queueTracks(of: s), playing: UInt32(playing), shuffled: shuffled, draw: draw).map(Int.init)
+    }
+
+    /// Where Radio's inserts go for the track at `playing` (`radioPlace`); nil where they would not.
+    public static func radioInsertPlace(lanes: [QueueLane], playing: Int) -> Int? {
+        radioPlace(lanes: lanes, playing: UInt32(max(0, playing))).map(Int.init)
+    }
+
+    /// Whether Autoplay asks now (`autoplayDue`): fewer than its three tracks left ahead.
+    public static func autoplayDueNow(queueCount: Int, playing: Int) -> Bool {
+        autoplayDue(count: UInt32(max(0, queueCount)), playing: UInt32(max(0, playing)))
+    }
+
+    /// How many tracks Autoplay appends (`autoplayBatch`).
+    public static func autoplayBatchSize() -> Int { Int(autoplayBatch()) }
+
+    /// What comes next with no rules library on the device (`picksFromKept`): of the kept tracks not
+    /// in the queue, at most `count`, at random, `artists` first unless `any`. Places in `kept`.
+    public static func picksFromKeptTracks(_ kept: [KeptPick], queued: [String], artists: [String], any: Bool, count: Int, draw: UInt64) -> [Int] {
+        picksFromKept(kept: kept, queued: queued, artists: artists, any: any,
+                      count: UInt32(max(0, count)), draw: draw).map(Int.init)
+    }
+
+    /// Drops the tracks of `lane` still to come (after what plays) from the queue, as Android's
+    /// Scorer.dropAhead does from its player's timeline: a lane switched off or re-pointed leaves
+    /// nothing of its choosing waiting.
+    public static func dropLane(_ lane: String, from s: inout PlayerState) {
+        guard s.index >= 0, s.index < s.queue.count else { return }
+        s.queue = s.queue.enumerated().filter { $0.offset <= s.index || $0.element.lane != lane }.map { $0.element }
+    }
+
     // MARK: - decoding
 
     /// The message's tracks, as identities (`{source, id}`); one without both is left out, as the page never
@@ -347,7 +473,8 @@ public enum PlayerOps {
                 albumID: item["album_id"] as? String,
                 // Non-finite and non-positive lengths are "not known" -- the same rule the reporter applies, so a
                 // duration that cannot be honoured is never shown on the lock screen as 0:00.
-                durationMs: seconds.flatMap { $0.isFinite && $0 > 0 ? $0 * 1000.0 : nil })
+                durationMs: seconds.flatMap { $0.isFinite && $0 > 0 ? $0 * 1000.0 : nil },
+                lane: item["lane"] as? String)
         }
     }
 }

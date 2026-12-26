@@ -419,6 +419,65 @@ final class PlayerReportTests: XCTestCase {
                                  "reported positionMs diverged from the audio clock by \(maxDivergenceMs) ms")
     }
 
+    // MARK: 5 — the six S3 ops are reported under the spec's names
+
+    /// The report carries repeat, sleep, radio, radioBy, radioCount, autoplay and skipFavourites —
+    /// the fields protocol/app.json lists for the player kind, Android's report at PagePlayer.kt
+    /// :200-206. The ops are applied to the state first, so the report can only carry them if the
+    /// reporter reads them off the state.
+    func testTheSixS3OpsAreReportedUnderTheSpecNames() {
+        let clock = Clock()
+        let emissions = Emissions()
+        let reporter = makeReporter(clock: clock, emissions: emissions)
+        reporter.isVisible = true
+
+        let spec = loadSpec()
+        guard let spec = spec else { return }
+        guard let info = (spec["types"] as? [String: Any])?["player"] as? [String: Any],
+              let listed = info["fields"] as? [String] else {
+            XCTFail("app.json has no types.player.fields")
+            return
+        }
+        for name in ["repeat", "sleep", "radio", "radioBy", "radioCount", "autoplay", "skipFavourites"] {
+            XCTAssertTrue(listed.contains(name), "app.json does not list \(name) — the spec is the gate, add it there first")
+        }
+
+        var state = playing
+        PlayerOps.apply(["type": "player", "op": "repeat", "mode": "all"], to: &state)
+        PlayerOps.apply(["type": "player", "op": "sleep", "atMs": 500_000, "endOfTrack": false], to: &state)
+        PlayerOps.apply(["type": "player", "op": "radio", "on": true, "by": "era", "count": 3], to: &state)
+        PlayerOps.apply(["type": "player", "op": "autoplay", "mode": "random", "seed": ["library/1"]], to: &state)
+        PlayerOps.apply(["type": "player", "op": "skip_favourites", "on": true], to: &state)
+        reporter.change(to: state)
+
+        guard let report = emissions.last else { return XCTFail("the S3 state emitted nothing") }
+        XCTAssertEqual(report["repeat"] as? String, "all")
+        XCTAssertEqual(report["radio"] as? Bool, true)
+        XCTAssertEqual(report["radioBy"] as? String, "era")
+        XCTAssertEqual(report["radioCount"] as? Int, 3)
+        XCTAssertEqual(report["skipFavourites"] as? Bool, true)
+        guard let sleep = report["sleep"] as? [String: Any] else { return XCTFail("sleep reported as \(String(describing: report["sleep"]))") }
+        XCTAssertEqual(sleep["atMs"] as? Int, 500_000)
+        XCTAssertEqual(sleep["endOfTrack"] as? Bool, false)
+        guard let autoplay = report["autoplay"] as? [String: Any] else { return XCTFail("autoplay reported as \(String(describing: report["autoplay"]))") }
+        XCTAssertEqual(autoplay["mode"] as? String, "random")
+        XCTAssertEqual((autoplay["seed"] as? [String]) ?? [], ["library/1"])
+
+        // Off again: nulls, not invented objects (Android's JSONObject.NULL shapes).
+        PlayerOps.apply(["type": "player", "op": "autoplay", "mode": "stop"], to: &state)
+        PlayerOps.apply(["type": "player", "op": "sleep", "atMs": NSNull(), "endOfTrack": false], to: &state)
+        reporter.change(to: state)
+        guard let quiet = emissions.last else { return XCTFail("the cleared state emitted nothing") }
+        XCTAssertTrue(quiet["autoplay"] is NSNull, "autoplay off reports null, got \(String(describing: quiet["autoplay"]))")
+        XCTAssertTrue(quiet["sleep"] is NSNull, "sleep cleared reports null, got \(String(describing: quiet["sleep"]))")
+
+        // Every key this report carried is one the spec lists (PB-24's gate, over the new keys too).
+        for (key, _) in quiet {
+            guard key != "type" else { continue }
+            XCTAssertTrue(listed.contains(key), "key \(key) not in types.player.fields")
+        }
+    }
+
     // MARK: - the spec, from the test bundle (ProtocolConformanceTests's way)
 
     private func loadSpec() -> [String: Any]? {
