@@ -1295,9 +1295,12 @@ final class AudioControllerTests: XCTestCase {
                                 nowMs: { 2_000 }) else { return }
         defer { rig.cleanup() }
         await rig.controller.handle(queueMessage(source: source, ids: ids))
+        // The baseline BEFORE the pause: the pause itself reports, and so does the sleep op's
+        // answer (Sleep.kt: setting a timer answers even while paused) — counting from after
+        // the pause would hide the answer from the exact count.
+        let reportsBefore = rig.reports.items.count
         await rig.controller.handle(["type": "player", "op": "pause"])
         let pauseCallsBefore = rig.output.pauseCalls
-        let reportsBefore = rig.reports.items.count
         await rig.controller.handle(["type": "player", "op": "sleep", "atMs": 1_000])
         await rig.controller.finish(epoch: 0, sliceIndex: 0)
 
@@ -1306,7 +1309,8 @@ final class AudioControllerTests: XCTestCase {
         XCTAssertTrue(rig.controller.state.paused, "still paused — clearing is not an un-pause")
         XCTAssertEqual(rig.controller.state.index, 0, "the boundary did not advance")
         XCTAssertEqual(rig.output.pauseCalls, pauseCallsBefore, "no second pause was asked")
-        XCTAssertEqual(rig.reports.items.count, reportsBefore + 1, "one report so the page sees sleep: null")
+        XCTAssertEqual(rig.reports.items.count, reportsBefore + 3,
+                       "pause + sleep set + boundary clear: three exact reports")
         guard let report = rig.reports.last.flatMap(parsed(_:)) else {
             XCTFail("no report after the spent timer"); return
         }
@@ -1456,5 +1460,88 @@ final class AudioControllerTests: XCTestCase {
         XCTAssertEqual(rig.output.appends.count, 0, "nothing was appended either")
         XCTAssertEqual(rig.output.scheduledURLs().count, rig.controller.state.queue.count,
                        "the schedule holds exactly what the queue holds")
+    }
+
+    /// A sleep op answered while the play stands paused (Sleep.kt: SETTING a timer answers,
+    /// whatever the sound is doing — only a timer RUNNING OUT while paused merely clears): the
+    /// page gets the report with the sleep field set, and the later spent-timer boundary still
+    /// clears and reports `sleep: null`. The report counts are exact, with the baseline taken
+    /// BEFORE the pause — the pause itself speaks too, so counting from after it would misread.
+    func testASleepOpWhilePausedAnswersAndTheSpentTimerStillClearsAtTheBoundary() async {
+        let source = "testsrc"
+        let ids = ["track-one", "track-two"]
+        let (bodies, durationMs) = makeBodies(source: source, ids: ids)
+        guard let rig = makeRig(bodies: bodies, durations: [0: durationMs, 1: durationMs],
+                                nowMs: { 2_000 }) else { return }
+        defer { rig.cleanup() }
+        await rig.controller.handle(queueMessage(source: source, ids: ids))
+        let reportsBefore = rig.reports.items.count
+        await rig.controller.handle(["type": "player", "op": "pause"])
+        await rig.controller.handle(["type": "player", "op": "sleep", "atMs": 1_000])
+        XCTAssertEqual(rig.reports.items.count, reportsBefore + 2,
+                       "the pause and the sleep each report exactly once")
+        guard let setReport = rig.reports.last.flatMap(parsed(_:)) else {
+            XCTFail("no report after the sleep op"); return
+        }
+        guard let sleep = setReport["sleep"] as? [String: Any] else {
+            XCTFail("the paused sleep op answered without the sleep field: \(setReport)"); return
+        }
+        XCTAssertEqual(sleep["atMs"] as? Int, 1_000, "the report carries the timer the op set")
+        XCTAssertEqual(sleep["endOfTrack"] as? Bool, false)
+        XCTAssertTrue(rig.controller.state.paused, "setting the timer is not an un-pause")
+
+        // The boundary while still paused: the due timer only clears — and it reports sleep: null.
+        await rig.controller.finish(epoch: 0, sliceIndex: 0)
+        XCTAssertNil(rig.controller.state.sleep, "the spent timer was cleared")
+        XCTAssertTrue(rig.controller.state.paused, "still paused")
+        XCTAssertEqual(rig.controller.state.index, 0, "the boundary did not advance")
+        XCTAssertEqual(rig.reports.items.count, reportsBefore + 3,
+                       "pause + sleep set + boundary clear: three exact reports")
+        guard let report = rig.reports.last.flatMap(parsed(_:)) else {
+            XCTFail("no report after the spent timer"); return
+        }
+        guard report["sleep"] is NSNull else { XCTFail("the boundary must carry sleep as null"); return }
+    }
+
+    /// A reordered tail marks the standing schedule stale: an `upcoming` that flips the order of
+    /// what comes after the playing track leaves slices the queue still names — only in the
+    /// WRONG ORDER, which a set-membership check cannot see, so the boundary would
+    /// `movedToItem` onto a slice that plays the wrong track. The schedule is re-cut in the
+    /// queue's order, so the next slice the audio plays is the one the queue now demands.
+    func testAReorderedTailIsStaleAndTheBoundaryPlaysTheRightTrack() async {
+        let source = "src"
+        let ids = ["a", "b", "c"]
+        let (bodies, durationMs) = makeBodies(source: source, ids: ids)
+        guard let rig = makeRig(bodies: bodies,
+                                durations: [0: durationMs, 1: durationMs, 2: durationMs]) else { return }
+        defer { rig.cleanup() }
+        await rig.controller.handle(queueMessage(source: source, ids: ids))
+        for index in 1...2 {
+            let failure = await rig.controller.prefetch(index)
+            XCTAssertNil(failure, "track \(index) prefetched: \(failure ?? "")")
+        }
+        XCTAssertEqual(rig.output.scheduledURLs().map { $0.lastPathComponent }, ["a", "b", "c"],
+                       "the whole queue was scheduled")
+
+        // The crate replaces the tail with the same tracks, flipped: b and c both still belong
+        // to the queue — only their order changed.
+        await rig.controller.handle(["type": "player", "op": "upcoming",
+                                     "tracks": [["source": source, "id": "c"], ["source": source, "id": "b"]]])
+        XCTAssertEqual(rig.controller.state.queue.map(\.id), ["a", "c", "b"],
+                       "upcoming replaced the tail flipped")
+
+        await rig.controller.finish(epoch: 0, sliceIndex: 0)
+        XCTAssertEqual(rig.controller.state.index, 1, "the play moved to the queue's next item")
+        XCTAssertEqual(rig.output.scheduledURLs().map { $0.lastPathComponent }, ["c"],
+                       "the stale tail went: the boundary re-cut the schedule from c, never the stale b")
+        // The re-cut tail is owed again: prefetching the queue's next slice appends it in order.
+        let owed = await rig.controller.prefetch(2)
+        XCTAssertNil(owed, "the queue's next slice prefetched: \(owed ?? "")")
+        XCTAssertEqual(rig.output.scheduledURLs().map { $0.lastPathComponent }, ["c", "b"],
+                       "the schedule grows in the queue's flipped order")
+        guard let report = rig.reports.last.flatMap(parsed(_:)) else {
+            XCTFail("no report after the boundary"); return
+        }
+        XCTAssertEqual(report["index"] as? Int, 1, "the page hears c")
     }
 }
