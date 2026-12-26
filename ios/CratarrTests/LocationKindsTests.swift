@@ -60,6 +60,51 @@ final class LocationKindsTests: XCTestCase {
         }
     }
 
+    /// A locked `Waiters<Void>` the test's tasks can add themselves to, and count.
+    private final class WaitersBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var waiters = Waiters<Void>()
+        private var added = 0
+
+        func add(_ c: CheckedContinuation<Void, Never>) {
+            lock.lock()
+            waiters.add(c)
+            added += 1
+            lock.unlock()
+        }
+
+        func resumeAll() {
+            lock.lock()
+            waiters.resumeAll(())
+            lock.unlock()
+        }
+
+        /// How many waiters sit in the list — 0 once `resumeAll` emptied it.
+        func waiterCount() -> Int {
+            lock.lock()
+            defer { lock.unlock() }
+            return waiters.isEmpty ? 0 : added
+        }
+    }
+
+    /// Locked flags the test's resumed tasks set.
+    private final class FlagBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var flags: Set<String> = []
+
+        func mark(_ name: String) {
+            lock.lock()
+            flags.insert(name)
+            lock.unlock()
+        }
+
+        func marked(_ name: String) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return flags.contains(name)
+        }
+    }
+
     // MARK: - the tests
 
     /// LOC-1/LOC-2: a plain ask with a place answers `lat` and `lon` — and prompts nobody.
@@ -145,6 +190,42 @@ final class LocationKindsTests: XCTestCase {
         }
         guard recorder.reports.count == 2, Set(recorder.reports[1].keys) == ["type"] else {
             XCTFail("the ask after a refusal answered \(recorder.reports.last ?? [:])")
+            return
+        }
+    }
+
+    /// The `Waiters` list behind the finder: two continuations added, `resumeAll` resumes
+    /// both and the list is empty afterwards — no continuation is leaked to a second
+    /// concurrent caller.
+    func testWaitersResumesBothWaitersAndEmptiesTheList() async {
+        let box = WaitersBox()
+        let flags = FlagBox()
+        let t1 = Task {
+            await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in box.add(c) }
+            flags.mark("a")
+        }
+        let t2 = Task {
+            await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in box.add(c) }
+            flags.mark("b")
+        }
+        var rounds = 0
+        while box.waiterCount() < 2 && rounds < 100 {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+            rounds += 1
+        }
+        guard box.waiterCount() == 2 else {
+            XCTFail("only \(box.waiterCount()) of two waiters joined the list")
+            return
+        }
+        box.resumeAll()
+        _ = await t1.value
+        _ = await t2.value
+        guard flags.marked("a"), flags.marked("b") else {
+            XCTFail("a waiter was not resumed (a: \(flags.marked("a")), b: \(flags.marked("b")))")
+            return
+        }
+        guard box.waiterCount() == 0 else {
+            XCTFail("the list still holds \(box.waiterCount()) waiters after resumeAll")
             return
         }
     }

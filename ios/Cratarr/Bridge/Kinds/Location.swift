@@ -20,6 +20,27 @@ protocol PlaceFinding: Sendable {
     func place() async -> (lat: Double, lon: Double)?
 }
 
+/// A small list of continuations waiting on one event: every waiter added is resumed exactly
+/// once when the event fires (the delegate, or the timeout) — a second concurrent caller
+/// joins the list instead of overwriting (and leaking) the first continuation.
+struct Waiters<T: Sendable> {
+    private var list: [CheckedContinuation<T, Never>] = []
+
+    mutating func add(_ continuation: CheckedContinuation<T, Never>) {
+        list.append(continuation)
+    }
+
+    mutating func resumeAll(_ value: T) {
+        let waiting = list
+        list = []
+        for continuation in waiting {
+            continuation.resume(returning: value)
+        }
+    }
+
+    var isEmpty: Bool { list.isEmpty }
+}
+
 /// The production finder over CoreLocation: when-in-use only, a fix at most 30 minutes old,
 /// a few seconds at most to answer — the page waits at most 10 s for the whole answer.
 @MainActor
@@ -32,8 +53,12 @@ final class CorePlaceFinder: NSObject, PlaceFinding {
     private static let waitMs: UInt64 = 3_000_000_000
 
     private let manager = CLLocationManager()
-    private var permissionWait: CheckedContinuation<Void, Never>?
-    private var fixWait: CheckedContinuation<CLLocation?, Never>?
+    /// Every caller waiting on the permission or a fix — the continuation is installed
+    /// BEFORE the CoreLocation call is kicked off, so none is ever lost.
+    private var permissionWaiters = Waiters<Void>()
+    private var fixWaiters = Waiters<CLLocation?>()
+    private var permissionTimeout: Task<Void, Never>?
+    private var fixTimeout: Task<Void, Never>?
 
     private override init() {
         super.init()
@@ -42,13 +67,10 @@ final class CorePlaceFinder: NSObject, PlaceFinding {
 
     func askPermission() async {
         guard manager.authorizationStatus == .notDetermined else { return }
-        manager.requestWhenInUseAuthorization()
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            permissionWait = continuation
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: Self.waitMs)
-                self.resumePermissionWait()
-            }
+            permissionWaiters.add(continuation)
+            manager.requestWhenInUseAuthorization()
+            startPermissionTimeout()
         }
     }
 
@@ -59,12 +81,9 @@ final class CorePlaceFinder: NSObject, PlaceFinding {
             return (fix.coordinate.latitude, fix.coordinate.longitude)
         }
         let fix = await withCheckedContinuation { (continuation: CheckedContinuation<CLLocation?, Never>) in
-            fixWait = continuation
+            fixWaiters.add(continuation)
             manager.requestLocation()
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: Self.waitMs)
-                self.resumeFixWait(returning: nil)
-            }
+            startFixTimeout()
         }
         guard let fix else { return nil }
         return (fix.coordinate.latitude, fix.coordinate.longitude)
@@ -77,17 +96,36 @@ final class CorePlaceFinder: NSObject, PlaceFinding {
             && fix.coordinate.longitude.isFinite ? fix : nil
     }
 
-    /// Each continuation resumes at most once — the waiter that loses the race finds nil.
-    private func resumePermissionWait() {
-        guard let continuation = permissionWait else { return }
-        permissionWait = nil
-        continuation.resume()
+    /// One timeout per wait — it resumes every waiter the wait gathered.
+    private func startPermissionTimeout() {
+        guard permissionTimeout == nil else { return }
+        permissionTimeout = Task { @MainActor in
+            do { try await Task.sleep(nanoseconds: Self.waitMs) } catch { return } // cancelled: the event fired
+            self.permissionTimeout = nil
+            self.permissionWaiters.resumeAll(())
+        }
     }
 
-    private func resumeFixWait(returning fix: CLLocation?) {
-        guard let continuation = fixWait else { return }
-        fixWait = nil
-        continuation.resume(returning: fix)
+    private func startFixTimeout() {
+        guard fixTimeout == nil else { return }
+        fixTimeout = Task { @MainActor in
+            do { try await Task.sleep(nanoseconds: Self.waitMs) } catch { return } // cancelled: the event fired
+            self.fixTimeout = nil
+            self.fixWaiters.resumeAll(nil)
+        }
+    }
+
+    /// The event fired (delegate or timeout): everyone waiting goes, the timers with them.
+    private func resumePermissionWaiters() {
+        permissionTimeout?.cancel()
+        permissionTimeout = nil
+        permissionWaiters.resumeAll(())
+    }
+
+    private func resumeFixWaiters(returning fix: CLLocation?) {
+        fixTimeout?.cancel()
+        fixTimeout = nil
+        fixWaiters.resumeAll(fix)
     }
 }
 
@@ -95,15 +133,15 @@ extension CorePlaceFinder: CLLocationManagerDelegate {
     /// CLLocationManager calls its delegate on the thread the manager was made on — the main
     /// thread here — so the hop back into the actor is an assumption, not a wait.
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        MainActor.assumeIsolated { self.resumePermissionWait() }
+        MainActor.assumeIsolated { self.resumePermissionWaiters() }
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        MainActor.assumeIsolated { self.resumeFixWait(returning: locations.last) }
+        MainActor.assumeIsolated { self.resumeFixWaiters(returning: locations.last) }
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        MainActor.assumeIsolated { self.resumeFixWait(returning: nil) }
+        MainActor.assumeIsolated { self.resumeFixWaiters(returning: nil) }
     }
 }
 

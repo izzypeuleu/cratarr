@@ -13,17 +13,27 @@
 // WAY/TRACKING: the account's choice, in a UserDefaults suite of its own (injectable, like
 // Prefs.useDefaults; production uses the "app.cratarr.scrobblers" suite) — never in Prefs.swift.
 //
-// QUEUE: per account, one JSON array of plays, capped at 5000 (the oldest dropped), read and
-// rewritten atomically after every change. The thing that POURS plays into the queue is the
-// app's own player (PlaybackModel.swift) — another lane wires that; do not invent a caller.
+// QUEUE: per account, one JSON document `{plays: [...], sent: {service: [play id...]}}`
+// (QueueDocument), capped at 5000 plays (the oldest dropped), read and rewritten atomically
+// after every change. `sent` is each service's record of the play ids it has already been
+// given — the same shape web (scrobbleDevice.ts) and Android (Scrobblers.kt) keep — so a
+// service with a bigger batch cap never re-sends a play the slower one has not caught up
+// with. A file that still holds the old bare array of plays decodes as plays with nothing
+// sent yet, and is written in the new shape from then on. The thing that POURS plays into
+// the queue is the app's own player (PlaybackModel.swift) — another lane wires that; do not
+// invent a caller.
 //
 // SENDING: `flush()` sends at most one batch per service per flush, and ONLY when tracking is
 // on and the way is "device" — with the way "server", Cratarr's own tracks are Cratarr's to
 // count, so nothing goes out for them. A refusal that names a signed-out condition (Last.fm
 // error 4/9/10/14/26, ListenBrainz 401) marks that service's sign-in `broken` with the
 // service's own message, which is what the page shows; any other failure leaves the plays
-// queued for the next flush. A play leaves the queue only when EVERY service signed in to here
-// (and not broken) has had it — so a service that failed never loses a play to one that went.
+// queued for the next flush. A play leaves the queue only when EVERY service signed in to
+// here (and not broken) has had it — so a service that failed never loses a play to one that
+// went, and a service that answered signed-out counts as one that has NOT had its batch, so
+// nothing it did not get is dropped. The queue file is re-read after the network awaits and
+// the earned `sent` sets are merged into what it now says, so a play enqueued (or tracking
+// turned off) while a request was in flight is never lost or resurrected.
 
 import Foundation
 import CryptoKit
@@ -133,6 +143,14 @@ private struct ScrobblersDocument: Codable, Equatable, Sendable {
     var byWho: [String: [String: ServiceBits]] = [:]
 }
 
+/// The queue file's shape: the plays waiting and, per service, the ids it has already been
+/// given (so a bigger batch cap never re-sends what the slower service has not caught up
+/// with). The old shape — a bare array of plays — decodes into `plays` with nothing sent.
+private struct QueueDocument: Codable, Equatable, Sendable {
+    var plays: [ScrobblePlay] = []
+    var sent: [String: Set<String>] = [:]
+}
+
 public final class ScrobblersStore: @unchecked Sendable {
     /// The queue's cap: Android keeps the same number waiting (Scrobblers.kt, 5000).
     public static let cap = 5000
@@ -174,11 +192,18 @@ public final class ScrobblersStore: @unchecked Sendable {
         bitsLocked(theWho, "listenbrainz", ServiceBits(name: name, broken: nil))
     }
 
-    /// `forget`: the sign-in and its secrets gone; the report says null again.
+    /// `forget`: the sign-in and its secrets gone; the report says null again. Each service's
+    /// fields named in one place — prefix matching misses `lastfm_pending.*` (an underscore,
+    /// not a dot) and leaked the pending key and secret.
+    private static let fieldsPerService: [String: [String]] = [
+        "listenbrainz": ["listenbrainz.token"],
+        "lastfm": ["lastfm.key", "lastfm.secret", "lastfm.session",
+                   "lastfm_pending.key", "lastfm_pending.secret"],
+    ]
+
     public func forget(service: String, who key: String? = nil) async {
         let theWho = await whoOf(key)
-        for field in ["listenbrainz.token", "lastfm.key", "lastfm.secret", "lastfm.session",
-                      "lastfm_pending.key", "lastfm_pending.secret"] where field.hasPrefix("\(service).") {
+        for field in Self.fieldsPerService[service] ?? [] {
             secrets.delete("\(theWho).\(field)")
         }
         dropBits(theWho, service)
@@ -246,47 +271,56 @@ public final class ScrobblersStore: @unchecked Sendable {
         defaults.set(way == "device" ? "device" : "server", forKey: "scrobble_way.\(theWho)")
         defaults.set(tracking, forKey: "scrobble_tracking.\(theWho)")
         if !tracking {
-            writeQueue([], who: theWho)
+            writeQueueDoc(QueueDocument(), who: theWho)
         }
     }
 
     // MARK: the queue
 
     /// A play (or plays) this device's player counted, appended per account, capped at 5000 —
-    /// the oldest dropped. PARK note: the player's half of this is another lane's wiring; no
-    /// caller is invented here.
+    /// the oldest dropped, an id already queued never queued twice. PARK note: the player's
+    /// half of this is another lane's wiring; no caller is invented here.
     public func enqueue(_ plays: [ScrobblePlay]) async {
         guard !plays.isEmpty else { return }
         let key = await who()
-        var all = readQueue(key)
-        all.append(contentsOf: plays)
-        if all.count > Self.cap {
-            all = Array(all.suffix(Self.cap))
+        var doc = readQueueDoc(key)
+        var queued = Set(doc.plays.map { $0.id })
+        for p in plays where !queued.contains(p.id) {
+            doc.plays.append(p)
+            queued.insert(p.id)
         }
-        writeQueue(all, who: key)
+        if doc.plays.count > Self.cap {
+            doc.plays = Array(doc.plays.suffix(Self.cap))
+        }
+        writeQueueDoc(doc, who: key)
     }
 
     /// How many plays wait in this account's queue.
     public func queueCount(who key: String? = nil) async -> Int {
         let theWho = await whoOf(key)
-        return readQueue(theWho).count
+        return readQueueDoc(theWho).plays.count
     }
 
     private func queueURL(_ key: String) -> URL {
         root.appendingPathComponent("scrobble-queue-\(key).json", isDirectory: false)
     }
 
-    private func readQueue(_ key: String) -> [ScrobblePlay] {
-        guard let data = try? Data(contentsOf: queueURL(key)),
-              let decoded = try? JSONDecoder().decode([ScrobblePlay].self, from: data) else {
-            // No queue yet, or an unreadable one: nothing waits, never a crash.
-            return []
+    private func readQueueDoc(_ key: String) -> QueueDocument {
+        guard let data = try? Data(contentsOf: queueURL(key)) else {
+            // No queue yet: nothing waits, never a crash.
+            return QueueDocument()
         }
-        return decoded
+        if let doc = try? JSONDecoder().decode(QueueDocument.self, from: data) { return doc }
+        // The old shape — a bare array of plays — still counts; the new shape is written
+        // from the next write on.
+        if let plays = try? JSONDecoder().decode([ScrobblePlay].self, from: data) {
+            return QueueDocument(plays: plays)
+        }
+        return QueueDocument()
     }
 
-    private func writeQueue(_ plays: [ScrobblePlay], who key: String) {
-        guard let data = try? JSONEncoder().encode(plays) else { return }
+    private func writeQueueDoc(_ doc: QueueDocument, who key: String) {
+        guard let data = try? JSONEncoder().encode(doc) else { return }
         try? data.write(to: queueURL(key), options: .atomic)
     }
 
@@ -304,69 +338,125 @@ public final class ScrobblersStore: @unchecked Sendable {
                 var shown: [String: Any] = ["name": bits.name]
                 if let broken = bits.broken { shown["broken"] = broken } else { shown["broken"] = NSNull() }
                 here[service] = shown
-                if bits.broken == nil { signedIn = true }
+                // A service here at all — even a broken one (a 401 must not make the page say
+                // nothing waits) — means the queue count is the real one.
+                signedIn = true
             } else {
                 here[service] = NSNull()
             }
         }
-        let queued = signedIn ? readQueue(theWho).count : 0
+        let queued = signedIn ? readQueueDoc(theWho).plays.count : 0
         return ["type": "scrobblers", "here": here, "queued": queued]
     }
 
     // MARK: sending
 
     /// What waits, sent: at most one batch per service per flush, only when tracking is on and
-    /// the way is "device". A signed-out refusal marks the sign-in broken; any other failure
-    /// leaves the plays queued. A play leaves only when every signed-in, unbroken service has
-    /// had it — so a service that failed never loses a play to one that went.
+    /// the way is "device", and never a play that service's `sent` record already holds. A
+    /// signed-out refusal marks the sign-in broken and counts as one that has NOT had its
+    /// batch; any other failure stops all dropping this round. A play leaves only when every
+    /// service signed in to here (and not broken) has had it. The queue is re-read after the
+    /// awaits and the earned `sent` sets merged in, so nothing enqueued (or tracking turned
+    /// off) during a request is lost or resurrected.
     public func flush(who key: String? = nil) async {
         let theWho = await whoOf(key)
         guard await tracking(who: theWho), await way(who: theWho) == "device" else { return }
-        let plays = readQueue(theWho)
-        guard !plays.isEmpty else { return }
+        let queue = readQueueDoc(theWho)
+        guard !queue.plays.isEmpty else { return }
         let lbToken = secrets.get("\(theWho).listenbrainz.token")
         let lfKey = secrets.get("\(theWho).lastfm.key")
         let lfSecret = secrets.get("\(theWho).lastfm.secret")
         let lfSession = secrets.get("\(theWho).lastfm.session")
         let bits = allBits(theWho)
-        var sentByService: [String: Set<String>] = [:]
+        let now = Int64(Date().timeIntervalSince1970)
+        let freshWindow = Int64(14 * 86_400)
+
+        // What a service has not had yet: queued plays its `sent` record does not hold.
+        func notYetSent(_ service: String) -> [ScrobblePlay] {
+            let had = queue.sent[service] ?? []
+            return queue.plays.filter { !had.contains($0.id) }
+        }
+
+        var earned: [String: Set<String>] = [:]
+        /// Plays a service that answered signed-out never received: they stay, for it.
+        var blocked = Set<String>()
         var failed = false
 
         if let token = lbToken, bits["listenbrainz"]?.broken == nil {
-            let batch = Array(plays.prefix(1000))
-            let outcome = await listenBrainzSubmit(token: token, plays: batch)
-            switch outcome {
-            case .sent:
-                sentByService["listenbrainz"] = Set(batch.map { $0.id })
-            case .signedOut(let message):
-                setBroken(service: "listenbrainz", reason: message, who: theWho)
-            case .failed:
-                failed = true
+            let batch = Array(notYetSent("listenbrainz").prefix(1000))
+            if !batch.isEmpty {
+                let outcome = await listenBrainzSubmit(token: token, plays: batch)
+                switch outcome {
+                case .sent:
+                    earned["listenbrainz"] = Set(batch.map { $0.id })
+                case .signedOut(let message):
+                    setBroken(service: "listenbrainz", reason: message, who: theWho)
+                    blocked.formUnion(batch.map { $0.id })
+                case .failed:
+                    failed = true
+                }
+                // The world may have moved under the request: tracking off drops the queue
+                // already, so nothing is written back.
+                guard await tracking(who: theWho), await way(who: theWho) == "device" else { return }
             }
         }
         if let key2 = lfKey, let secret = lfSecret, let session = lfSession,
            bits["lastfm"]?.broken == nil {
-            let batch = Array(plays.prefix(50))
-            let outcome = await lastFmScrobble(key: key2, secret: secret, session: session, plays: batch)
-            switch outcome {
-            case .sent:
-                sentByService["lastfm"] = Set(batch.map { $0.id })
-            case .signedOut(let message):
-                setBroken(service: "lastfm", reason: message, who: theWho)
-            case .failed:
-                failed = true
+            // Last.fm keeps no scrobble older than its two weeks: those are un-sendable for
+            // it and never enter its batch or its `sent` record.
+            let sendable = notYetSent("lastfm").filter { now - $0.at <= freshWindow }
+            let batch = Array(sendable.prefix(50))
+            if !batch.isEmpty {
+                let outcome = await lastFmScrobble(key: key2, secret: secret, session: session, plays: batch)
+                switch outcome {
+                case .sent:
+                    earned["lastfm"] = Set(batch.map { $0.id })
+                case .signedOut(let message):
+                    setBroken(service: "lastfm", reason: message, who: theWho)
+                    blocked.formUnion(batch.map { $0.id })
+                case .failed:
+                    failed = true
+                }
+                guard await tracking(who: theWho), await way(who: theWho) == "device" else { return }
             }
         }
 
-        guard !failed, !sentByService.isEmpty else { return }
-        // Every signed-in service got its batch: the plays they all had leave the queue.
-        var gone = Set(sentByService.values.first ?? [])
-        for ids in sentByService.values {
-            gone = gone.intersection(ids)
+        guard !failed else { return }
+        // The queue as it stands NOW — not the stale snapshot from before the awaits.
+        var fresh = readQueueDoc(theWho)
+        for (service, ids) in earned {
+            fresh.sent[service] = (fresh.sent[service] ?? []).union(ids)
         }
-        let rest = plays.filter { !gone.contains($0.id) }
-        if rest.count != plays.count {
-            writeQueue(rest, who: theWho)
+        // The services that, right now, have a secret and are not broken: a play leaves only
+        // when every one of them has it, and never when there is none.
+        let bitsNow = allBits(theWho)
+        var active: [String] = []
+        if lbToken != nil, bitsNow["listenbrainz"]?.broken == nil { active.append("listenbrainz") }
+        if lfKey != nil, lfSecret != nil, lfSession != nil, bitsNow["lastfm"]?.broken == nil {
+            active.append("lastfm")
+        }
+        if !active.isEmpty {
+            var kept: [ScrobblePlay] = []
+            var dropped = false
+            for p in fresh.plays {
+                let had = active.allSatisfy { (fresh.sent[$0] ?? []).contains(p.id) }
+                if had, !blocked.contains(p.id) {
+                    dropped = true
+                } else {
+                    kept.append(p)
+                }
+            }
+            if dropped {
+                // Keep `sent` bounded: only the ids of plays still queued matter now.
+                let stillQueued = Set(kept.map { $0.id })
+                for (service, ids) in fresh.sent {
+                    fresh.sent[service] = ids.intersection(stillQueued)
+                }
+                fresh.plays = kept
+            }
+        }
+        if fresh != queue {
+            writeQueueDoc(fresh, who: theWho)
         }
     }
 
@@ -501,9 +591,14 @@ public final class ScrobblersStore: @unchecked Sendable {
     }
 
     private func setBroken(service: String, reason: String, who key: String) {
-        guard var bits = bitsOf(key, service) else { return }
-        bits.broken = reason
-        bitsLocked(key, service, bits)
+        if var bits = bitsOf(key, service) {
+            bits.broken = reason
+            bitsLocked(key, service, bits)
+        } else {
+            // A first-time sign-in refusing before any bits existed: the page shows
+            // `lastfm: {name: "", broken: "..."}` instead of a bare null.
+            bitsLocked(key, service, ServiceBits(name: "", broken: reason))
+        }
     }
 
     private func load() {

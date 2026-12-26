@@ -66,14 +66,33 @@ final class ScrobblerTests: XCTestCase {
         nonisolated(unsafe) var answer: @Sendable (URLRequest) -> (status: Int, body: Data) = { _ in
             (200, Data("{\"ok\":1}".utf8))
         }
+        /// A test holds the next request in flight (its continuation is kept here) so it can
+        /// enqueue or re-set the way WHILE a flush waits on the answer, then let it go.
+        private var holdNext = false
+        private var held: CheckedContinuation<Void, Never>?
 
         func send(_ request: URLRequest) async -> (status: Int, body: Data) {
             sent.append(request)
+            if holdNext {
+                holdNext = false
+                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                    held = continuation
+                }
+            }
             return answer(request)
         }
 
         func requests() -> [URLRequest] {
             sent
+        }
+
+        func holdTheNextOne() {
+            holdNext = true
+        }
+
+        func release() {
+            held?.resume()
+            held = nil
         }
     }
 
@@ -161,9 +180,33 @@ final class ScrobblerTests: XCTestCase {
         (report?["queued"] as? NSNumber)?.intValue ?? -1
     }
 
-    /// A play to enqueue.
-    private func play(_ id: String, at: Int64 = 1_000) -> ScrobblePlay {
-        ScrobblePlay(id: id, at: at, artist: "Artist", title: "Title", album: "Album", duration_secs: 180)
+    /// A play to enqueue (the artist doubles as an id markers can parse out of a request
+    /// body — neither service's body carries the play's own id).
+    private func play(_ id: String, at: Int64 = 1_000, artist: String = "Artist") -> ScrobblePlay {
+        ScrobblePlay(id: id, at: at, artist: artist, title: "Title", album: "Album", duration_secs: 180)
+    }
+
+    /// Both sign-ins kept, as the flush needs them: ListenBrainz's token, and Last.fm traded
+    /// for a session through the same fake transport.
+    private func keepBoth(_ store: ScrobblersStore, _ surface: ScrobblersSurface,
+                          _ recorder: Recorder, _ transport: FakeTransport) async -> Bool {
+        _ = await handled(surface, recorder,
+                          "{\"type\":\"scrobblers\",\"op\":\"keep\",\"service\":\"listenbrainz\",\"token\":\"lb-tok\",\"name\":\"ann\"}")
+        await store.lastFmPending(key: "lf-key", secret: "lf-secret")
+        let sessionBody = Data("{\"session\":{\"key\":\"sk-1\",\"name\":\"annfm\"}}".utf8)
+        transport.answer = { request in
+            let body = String(data: request.httpBody ?? Data(), encoding: .utf8) ?? ""
+            if body.contains("auth.getSession") {
+                return (200, sessionBody)
+            }
+            return (200, Data("{\"ok\":1}".utf8))
+        }
+        let back = await store.lastFmBack(token: "tok")
+        guard back else {
+            XCTFail("the Last.fm sign-in did not complete")
+            return false
+        }
+        return true
     }
 
     // MARK: - the tests
@@ -346,6 +389,11 @@ final class ScrobblerTests: XCTestCase {
             XCTFail("the refused play was lost: \(await store.queueCount())")
             return
         }
+        // A broken service is still a service signed in here: the page must say what waits.
+        guard queued(report) == 1 else {
+            XCTFail("the report says queued \(queued(report)) with the play still queued")
+            return
+        }
     }
 
     /// The Last.fm signature matches its documented example (auth.getSession, the api key,
@@ -403,6 +451,229 @@ final class ScrobblerTests: XCTestCase {
         }
         guard secrets.value("@ann.lastfm_pending.key") == nil else {
             XCTFail("the pending key survived the sign-in")
+            return
+        }
+    }
+
+    /// (a) ListenBrainz answers signed-out while Last.fm got the batch: the play survives for
+    /// ListenBrainz — nothing it did not receive is dropped — and the report says it waits.
+    func testASignedOutListenBrainzWhileLastfmGotTheBatchPreservesThePlayForIt() async {
+        guard let (store, surface, _, transport, _, recorder, _) = makeRig("signedout") else { return }
+        guard await keepBoth(store, surface, recorder, transport) else { return }
+        transport.answer = { request in
+            let body = String(data: request.httpBody ?? Data(), encoding: .utf8) ?? ""
+            if body.contains("auth.getSession") {
+                return (200, Data("{\"session\":{\"key\":\"sk-1\",\"name\":\"annfm\"}}".utf8))
+            }
+            if request.url?.absoluteString.contains("listenbrainz") == true {
+                return (401, Data("{\"error\":\"invalid token\"}".utf8))
+            }
+            return (200, Data("{\"ok\":1}".utf8))
+        }
+        await store.enqueue([play("t1", artist: "one")])
+        await store.flush()
+        guard await store.queueCount() == 1 else {
+            XCTFail("the play Last.fm got but ListenBrainz never did was dropped: \(await store.queueCount())")
+            return
+        }
+        let report = await handled(surface, recorder, "{\"type\":\"scrobblers\",\"op\":\"list\"}")
+        guard queued(report) == 1 else {
+            XCTFail("the report says queued \(queued(report)), expected 1")
+            return
+        }
+        let lb = here(report)["listenbrainz"] as? [String: Any]
+        guard (lb?["broken"] as? String) == "invalid token" else {
+            XCTFail("ListenBrainz's broken reason is \(String(describing: lb?["broken"]))")
+            return
+        }
+    }
+
+    /// (b) 120 plays with both services across three flushes: ListenBrainz is never sent an
+    /// id it was already sent, and every play eventually leaves the queue.
+    func testOneHundredTwentyPlaysWithBothServicesNeverResendAnIdToEitherServiceAndAllLeave() async {
+        guard let (store, surface, _, transport, _, recorder, _) = makeRig("backlog") else { return }
+        guard await keepBoth(store, surface, recorder, transport) else { return }
+        var plays: [ScrobblePlay] = []
+        let now = Int64(Date().timeIntervalSince1970)
+        for i in 0..<120 {
+            plays.append(play("t\(i)", at: now - 600 + Int64(i), artist: "a\(i)"))
+        }
+        await store.enqueue(plays)
+        var lbSeen = Set<Int>()
+        var lfSeen = Set<Int>()
+        var processed = 0
+        for round in 1...3 {
+            await store.flush()
+            let all = await transport.requests()
+            for request in all[processed...] {
+                guard let bodyData = request.httpBody,
+                      let body = String(data: bodyData, encoding: .utf8) else { continue }
+                var newForService = Set<Int>()
+                let isLB = request.url?.absoluteString.contains("listenbrainz") == true
+                if isLB,
+                   let object = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any],
+                   let payload = object["payload"] as? [[String: Any]] {
+                    for listen in payload {
+                        guard let meta = listen["track_metadata"] as? [String: Any],
+                              let artist = meta["artist_name"] as? String,
+                              artist.hasPrefix("a"), let i = Int(artist.dropFirst()) else { continue }
+                        newForService.insert(i)
+                    }
+                } else if !isLB, body.contains("track.scrobble") {
+                    for pair in body.split(separator: "&") {
+                        guard let eq = pair.firstIndex(of: "=") else { continue }
+                        let key = String(pair[pair.startIndex..<eq]).removingPercentEncoding ?? ""
+                        let value = String(pair[pair.index(after: eq)...]).removingPercentEncoding ?? ""
+                        guard key.hasPrefix("artist"), value.hasPrefix("a"), let i = Int(value.dropFirst()) else { continue }
+                        newForService.insert(i)
+                    }
+                }
+                let seen = isLB ? lbSeen : lfSeen
+                let again = seen.intersection(newForService)
+                guard again.isEmpty else {
+                    XCTFail("flush \(round) re-sent ids \(again.sorted()) to \(isLB ? "ListenBrainz" : "Last.fm")")
+                    return
+                }
+                if isLB { lbSeen.formUnion(newForService) } else { lfSeen.formUnion(newForService) }
+            }
+            processed = all.count
+            if round < 3 {
+                guard await store.queueCount() > 0 else {
+                    XCTFail("the queue emptied after flush \(round), expected Last.fm to still be catching up")
+                    return
+                }
+            }
+        }
+        guard await store.queueCount() == 0 else {
+            XCTFail("\(await store.queueCount()) plays never left the queue after three flushes")
+            return
+        }
+        guard lbSeen.count == 120, lfSeen.count == 120 else {
+            XCTFail("ListenBrainz saw \(lbSeen.count) and Last.fm \(lfSeen.count) of 120 plays")
+            return
+        }
+    }
+
+    /// (c) A play enqueued while a flush is in flight survives it — the queue is re-read
+    /// after the awaits, not overwritten with the stale snapshot.
+    func testAPlayEnqueuedWhileAFlushIsInFlightSurvivesIt() async {
+        guard let (store, surface, _, transport, _, recorder, _) = makeRig("inflight") else { return }
+        _ = await handled(surface, recorder,
+                          "{\"type\":\"scrobblers\",\"op\":\"keep\",\"service\":\"listenbrainz\",\"token\":\"lb-tok\",\"name\":\"ann\"}")
+        await transport.holdTheNextOne()
+        await store.enqueue([play("t1", artist: "first")])
+        let flushTask = Task { await store.flush() }
+        var rounds = 0
+        while await transport.requests().count == 0 && rounds < 100 {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+            rounds += 1
+        }
+        guard await transport.requests().count == 1 else {
+            XCTFail("the flush's request never went out")
+            return
+        }
+        await store.enqueue([play("t2", artist: "second")])
+        await transport.release()
+        await flushTask.value
+        guard await store.queueCount() == 1 else {
+            XCTFail("the play enqueued mid-flush was lost: \(await store.queueCount())")
+            return
+        }
+        // And what waits is the mid-flush play, not the one that already went out.
+        await store.flush()
+        let requests = await transport.requests()
+        guard requests.count == 2 else {
+            XCTFail("the next flush sent \(requests.count - 1) requests, expected one")
+            return
+        }
+        let body = String(data: requests[1].httpBody ?? Data(), encoding: .utf8) ?? ""
+        guard body.contains("second"), !body.contains("first") else {
+            XCTFail("the surviving play is not the mid-flush one (body: \(body.prefix(120)))")
+            return
+        }
+        guard await store.queueCount() == 0 else {
+            XCTFail("the mid-flush play did not leave the queue on the next flush")
+            return
+        }
+    }
+
+    /// (d) `setWay(_, tracking: false)` while a flush is in flight is not undone by it: the
+    /// queue stays dropped, the in-flight answer writes nothing back.
+    func testTrackingOffDuringAFlushDoesNotResurrectTheQueue() async {
+        guard let (store, surface, _, transport, _, recorder, _) = makeRig("trackingoff") else { return }
+        _ = await handled(surface, recorder,
+                          "{\"type\":\"scrobblers\",\"op\":\"keep\",\"service\":\"listenbrainz\",\"token\":\"lb-tok\",\"name\":\"ann\"}")
+        await transport.holdTheNextOne()
+        await store.enqueue([play("t1", artist: "first")])
+        let flushTask = Task { await store.flush() }
+        var rounds = 0
+        while await transport.requests().count == 0 && rounds < 100 {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+            rounds += 1
+        }
+        guard await transport.requests().count == 1 else {
+            XCTFail("the flush's request never went out")
+            return
+        }
+        await store.setWay("device", tracking: false)
+        await transport.release()
+        await flushTask.value
+        guard await store.tracking() == false else {
+            XCTFail("tracking was resurrected by the in-flight flush")
+            return
+        }
+        guard await store.queueCount() == 0 else {
+            XCTFail("tracking off during a flush left \(await store.queueCount()) plays queued")
+            return
+        }
+    }
+
+    /// (e) `forget("lastfm")` deletes the pending key and secret too — prefix matching
+    /// missed `lastfm_pending.*` and leaked them.
+    func testForgetLastfmDeletesThePendingKeyAndSecret() async {
+        guard let (store, _, secrets, _, _, _, _) = makeRig("forgetpending") else { return }
+        await store.lastFmPending(key: "lf-key", secret: "lf-secret")
+        guard secrets.value("@ann.lastfm_pending.key") == "lf-key",
+              secrets.value("@ann.lastfm_pending.secret") == "lf-secret" else {
+            XCTFail("the pending key or secret never landed")
+            return
+        }
+        await store.forget(service: "lastfm")
+        guard secrets.value("@ann.lastfm_pending.key") == nil else {
+            XCTFail("the pending key survived the forget")
+            return
+        }
+        guard secrets.value("@ann.lastfm_pending.secret") == nil else {
+            XCTFail("the pending secret survived the forget")
+            return
+        }
+    }
+
+    /// A first-time Last.fm sign-in refusal (no sign-in bits yet) is not dropped silently:
+    /// the report shows `lastfm: {name: "", broken: <the service's message>}`.
+    func testAFirstTimeLastfmRefusalReportsTheReason() async {
+        guard let (store, surface, _, transport, _, recorder, _) = makeRig("firstrefusal") else { return }
+        transport.answer = { request in
+            let body = String(data: request.httpBody ?? Data(), encoding: .utf8) ?? ""
+            if body.contains("auth.getSession") {
+                return (200, Data("{\"error\":14,\"message\":\"This token has not been authorized\"}".utf8))
+            }
+            return (200, Data("{\"ok\":1}".utf8))
+        }
+        await store.lastFmPending(key: "lf-key", secret: "lf-secret")
+        let back = await store.lastFmBack(token: "tok")
+        guard back == false else {
+            XCTFail("the refused sign-in reported success")
+            return
+        }
+        let report = await handled(surface, recorder, "{\"type\":\"scrobblers\",\"op\":\"list\"}")
+        let lf = here(report)["lastfm"] as? [String: Any]
+        guard (lf?["name"] as? String) == "" else {
+            XCTFail("a first-time refusal shows name \(String(describing: lf?["name"]))")
+            return
+        }
+        guard (lf?["broken"] as? String) == "This token has not been authorized" else {
+            XCTFail("the refusal's reason is \(String(describing: lf?["broken"]))")
             return
         }
     }
