@@ -162,13 +162,13 @@ as facts about a phone that may not even have 20 GB to spare.
 
 | id | dir | kind | what the app must do | proof |
 |---|---|---|---|---|
-| DEV-1 | → | `device` | Answer every device fact the page asks for (`app.svelte.ts:185`) | `Planned: S8` |
-| DEV-2 | → | `device-set` | Apply a change and then report it in `app`: `player`, `downloadQuality`, `mobileData`, `syncBudgetGb`, `syncOnlyCharging`, `levelling`, `levelUnknown`, `output`, `ordered`, `order`, `startStop`, `stayReady`, `preferLocal`, `public`, `local`, `server`, `forget` | `Planned: S8` |
+| DEV-1 | → | `device` | Answer every device fact the page asks for (`app.svelte.ts:185`) | `Done: testDeviceAnswersEveryAppFieldThePageTypeGuards` `UI: testTheDevicePartShowsWhatTheAppSays` |
+| DEV-2 | → | `device-set` | Apply a change and then report it in `app`: `player`, `downloadQuality`, `mobileData`, `syncBudgetGb`, `syncOnlyCharging`, `levelling`, `levelUnknown`, `output`, `ordered`, `order`, `startStop`, `stayReady`, `preferLocal`, `public`, `local`, `server`, `forget` | `Done: testDeviceSetAppliesTheScalarPrefs, testPlayerComesFromThePrefWithTheDeviceNameAsFallback, testMobileDataIsAppliedToTheKeptRules, testSyncBudgetGbSetsTheKeptBudgetInBytesAndZeroLiftsIt, testSyncOnlyChargingRequiresCharging, testServerIsTheLegacyAliasForPublicAndEmptyLocalClears, testStartStopIsEchoedAsTheStoredObject` `UI: testStayReadyTurnsOnAndTheDeviceRowSaysSo` |
 | DEV-3 | → | `page-prefs` | Take the page's own preferences so the next launch opens the way the owner left it (`prefs.svelte.ts:860`) | `Planned: S8` |
 | DEV-4 | ← | `network` | Tell the page when the connection changes: `kind`, `online`, `validated` | `Done: testAWifiPathReportsWifiOnlineAndValidated, testAnUnsatisfiedPathReportsNoneAndOffline, testACellularPathReportsCellular, testAWiredPathReportsEthernet, testAnUnmappedInterfaceReportsOther` |
 | DEV-5 | → | `network-test` | Ask the app to reach each address it knows | `Done: testAnUnsetAddressAnswersNull, testAPublicProbeAnswered401AnswersSignedOut, testReachableAddressesAnswerTrueWithNoSignOut, testUnreachableAddressesAnswerFalse, testTheNetworkTestAnswerReachesThePageOnItsWebView` |
 | DEV-6 | ← | `network-test` | Answer per address: `local`, `public`, `signedOut` | `Done: testAnUnsetAddressAnswersNull, testAPublicProbeAnswered401AnswersSignedOut, testReachableAddressesAnswerTrueWithNoSignOut, testUnreachableAddressesAnswerFalse, testTheNetworkTestAnswerReachesThePageOnItsWebView` |
-| DEV-7 | → | `battery` | "Allow background listening" (`app.svelte.ts:181`). iOS has no equivalent: answer `batteryAllowed: false` and say so in the page's own words | `Planned: S8` |
+| DEV-7 | → | `battery` | "Allow background listening" (`app.svelte.ts:181`). iOS has no equivalent: answer `batteryAllowed: false` and say so in the page's own words | `Done: testBatteryAnswersNothingAndDoesNotCrash` `UI: testTheBackgroundRowSaysIosMayStopItAndItsSwitchStaysOff` |
 | DEV-8 | ← | `keyboard` | The on-screen keyboard's height, so the page's bottom glass sits above it (`keyboard.svelte.ts:1-20`) | `Planned: S8` |
 | DEV-9 | → | `share` | Share `title` and `text` through the system sheet (`share.ts:10`) | `Planned: S8` |
 
@@ -277,12 +277,12 @@ so its declaration is one of the five without a fixture. It has no row of its ow
 ## The tally
 
 ```
-page → app   36 declared, 32 live:   done 18 · planned 9 · parked 2 · na 3
+page → app   36 declared, 32 live:   done 21 · planned 6 · parked 2 · na 3
 app → page   24 declared, 23 live:   done 10 · planned 6 · parked 4 · na 3
 player ops   23:                     done 12 · planned 11
 ```
 
-Counted from this file's own rows: 32 = 18 done + 9 planned + 2 parked + 3 na, and 23 = 10 + 6 + 4 + 3. The check holds them to
+Counted from this file's own rows: 32 = 21 done + 6 planned + 2 parked + 3 na, and 23 = 10 + 6 + 4 + 3. The check holds them to
 `protocol/app.json`; if the page gains a kind, a row is missing and it says so.
 
 `Done` on this file does not mean "works on a phone": `ios/QA.md` holds the checks only ears and a device can
