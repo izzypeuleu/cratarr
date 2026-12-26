@@ -28,15 +28,15 @@ ways is two rows here, because it is two obligations.
 **Visible or invisible.** Every kind is one or the other, and the check fails on a kind that appears in neither list
 or in both, so a new kind cannot arrive unclassified. **Visible** means a person can see its effect without leaving
 the screen they are on: a drawn value, a control's state, a sheet, a sound, a list. **Invisible** means the kind only
-moves data between the page and the app's own stores - identity, cookies, kept bookkeeping, network probes,
-sign-ins, cached lists - and no screen shows it.
+moves data between the page and the app's own stores — identity, cookies, kept bookkeeping, network probes,
+sign-ins, cached lists — and no screen shows it.
 
 | | kinds |
 |---|---|
 | **visible** | `app`, `battery`, `device`, `device-set`, `export-save`, `keyboard`, `page-prefs`, `player`, `ramp`, `share`, `sign-out`, `signed-out`, `snippet`, `target` |
 | **invisible** | `account`, `account-downloads-remove`, `address`, `back`, `device-folders`, `device-index`, `device-library`, `device-library-changed`, `device-music`, `device-plays`, `download`, `download-remove`, `downloads`, `hello`, `index-again`, `index-look`, `kept`, `kept-set`, `kept-sync`, `kept-start-again`, `live`, `location`, `network`, `network-test`, `nobody`, `open`, `scrobblers`, `server-fetch`, `server-fetched`, `servers`, `settings`, `tape` |
 
-A visible row's mark is `Done: testA, testB` + `UI: testC` in the same proof column - a unit test does not prove a
+A visible row's mark is `Done: testA, testB` + `UI: testC` in the same proof column — a unit test does not prove a
 row a person can see (three `Done:` rows shipped broken that way on 2026-12-26: no seek, no play/pause, one track
 queued twice). A visible `Done:` with no `UI:` name fails the check exactly as a `Done:` naming a missing body does,
 and an invisible row that claims a `UI:` name fails it too. A visible row with no UI test yet carries `Planned: S8`,
@@ -54,7 +54,8 @@ a table is what makes the count checkable. Where a kind has a real rule or a kno
 line and the trap is repeated under `Never:`.
 
 Nothing here is invented: fields are `protocol/app.json`'s, the page-side citations are the senders and handlers
-that exist in `web/src`, and evidence is a test body in `ios/CratarrTests`.
+that exist in `web/src`, and evidence is a test body in `ios/CratarrTests`, plus a UI test body in
+`ios/CratarrUITests` where a person can see the row.
 
 ---
 

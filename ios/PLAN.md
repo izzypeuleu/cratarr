@@ -5,7 +5,7 @@ touching the same file. `ios/SPEC.md` holds what the app does now, kind by kind;
 left, and it is not a log: a sprint that lands is deleted from here and its rows in `SPEC.md` lose their
 `Planned:` mark. Nothing in this file says what is done.
 
-Measured on `main` = `5814c00a`: **370 tests**, 0 open PRs, 27 kinds with a live handler. The contract: **32** page → app kinds
+Measured on `main` = `5814c00a`: **370 tests**, **0** open PRs. The contract: **32** page → app kinds
 and **23** app → page kinds live, **2 + 2** answered, **23 of 23** `player` ops, **27** kinds with a live
 handler in `Bridge/Kinds/`. `ios/SPEC.md`'s tally is the number that counts.
 
@@ -53,7 +53,7 @@ owner can answer. **A sprint is one wave (≤ 4 lanes) + one review + one merge 
 
 ### S8 — provable
 
-- **Closes:** the 41 `Planned: S8` rows in `SPEC.md` - every kind a person can see, proven by a named body in `ios/CratarrUITests`. Ten area tests, not fifty per-kind files: each opens one screen once and checks every control on it, and several rows may name the same body. Copy `PlaybackUITests.swift`: controls by the page's own `aria-label`, no stubs, no injected DOM, no test-only app code; one app launch per area; build once (`build-for-testing`) and re-run with `test-without-building`. A test that needs a signed-in page calls `XCTSkip` when the page shows its sign-in form, and a skip is reported as **no proof**, never as a pass.
+- **Closes:** the 41 `Planned: S8` rows in `SPEC.md` — every kind a person can see, proven by a named body in `ios/CratarrUITests`. Ten area tests, not fifty per-kind files: each opens one screen once and checks every control on it, and several rows may name the same body. Copy `PlaybackUITests.swift`: controls by the page's own `aria-label`, no stubs, no injected DOM, no test-only app code; one app launch per area; build once (`build-for-testing`) and re-run with `test-without-building`. A test that needs a signed-in page calls `XCTSkip` when the page shows its sign-in form, and a skip is reported as **no proof**, never as a pass.
 - **Gate:** the spec check green with every visible row `Done:` and carrying a `UI:` body, plus the owner's walk (`ios/QA.md` signed).
 
 ### S9 — ship
