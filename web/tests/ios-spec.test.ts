@@ -380,4 +380,38 @@ test('the counts the spec states are the counts its rows give', () => {
 			`ios/SPEC.md's tally for ${label} does not match its own rows`,
 		);
 	}
+
+	// The `player ops` line and the sentence that recounts the whole block: both state numbers of their own, and
+	// both drifted while only the two direction lines were checked (`PB-1`/`PB-11` went `Done:` and the block still
+	// said `done 0 · planned 23`). A stated count is a fact like any other, so a third of the block cannot be free
+	// to rot.
+	const ops = rows(text).filter(isOpRow);
+	const opLine = text.match(/player ops\s+(\d+):\s+done (\d+) · planned (\d+)/);
+	assert.ok(opLine, 'the tally block still states the player ops line, in the shape this guard reads');
+	const opDone = ops.filter((r) => r.mark.kind === 'done').length;
+	assert.deepEqual(
+		{ rows: Number(opLine[1]), done: Number(opLine[2]), planned: Number(opLine[3]) },
+		{ rows: ops.length, done: opDone, planned: ops.length - opDone },
+		`ios/SPEC.md's player-ops tally does not match its own op rows (${ops.length} rows)`,
+	);
+
+	// `Counted from this file's own rows: 32 = 18 done + 9 planned + 2 parked + 3 na, and 24 = 10 + 6 + 4 + 4.`
+	const counted = text.match(
+		/Counted from this file's own rows: (\d+) = (\d+) done \+ (\d+) planned \+ (\d+) parked \+ (\d+) na, and (\d+) = (\d+) \+ (\d+) \+ (\d+) \+ (\d+)\./,
+	);
+	assert.ok(counted, 'the sentence that recounts the block is still written the way this guard reads it');
+	const said = counted.slice(1).map(Number);
+	const countedRows = (direction) => all.filter((r) => r.direction === direction);
+	assert.deepEqual(
+		[
+			[said[0], said[1], said[2], said[3], said[4]],
+			[said[5], said[6], said[7], said[8], said[9]],
+		],
+		['page→app', 'app→page'].map((direction) => {
+			const list = countedRows(direction);
+			const of = (kind) => list.filter((r) => r.mark.kind === kind).length;
+			return [list.length, of('done'), of('planned'), of('parked'), of('na')];
+		}),
+		'ios/SPEC.md\'s recounted block does not match its own rows',
+	);
 });
