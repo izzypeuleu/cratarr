@@ -146,7 +146,7 @@ from the answer. Today it asks and hears nothing, so the list is empty forever.
 | KPT-8 | → | `account-downloads-remove` | Remove one account's kept things (asked at sign-out) | `Done: testRemovingAnAccountTakesOnlyItsJobsAndFiles` |
 | KPT-9 | ← | `downloads` | The tracks kept, their bytes, and whose (`who`) | `Done: testDoneJobReportsItsTrackFactsAndState` |
 | KPT-10 | ← | `kept` | The same lists, reported after a change | `Done: testAKeptReportFollowsEveryChange` |
-| KPT-11 | → | `export-save` | Save an export to Files: `token`, `name` (`app.svelte.ts:173`) | `Planned: S8` |
+| KPT-11 | → | `export-save` | Save an export to Files: `token`, `name` (`app.svelte.ts:173`) | `Done: testAnExportSaveHandsTheNamedFileToThePickerAndSaysSo, testAnExportSaveRefusesNamesThatLeaveTheTempDirectory` `UI: testTheExportSavesThroughTheFilesPicker` |
 | KPT-12 | ← | `export-save` | How the save stands: `token`, `state`, `error`. The page has no handler for it (`protocol/README.md`, drift D3): the app emits it, nothing on the page reads it. | `Done: testAnExportSaveWithoutTokenOrNameAnswersFailed, testAnExportSaveHandsTheNamedFileToThePickerAndSaysSo` |
 
 **Never:** a kept list that reports `syncing` while nothing runs, or a budget refusal with no reason the page can
@@ -170,7 +170,7 @@ as facts about a phone that may not even have 20 GB to spare.
 | DEV-6 | ← | `network-test` | Answer per address: `local`, `public`, `signedOut` | `Done: testAnUnsetAddressAnswersNull, testAPublicProbeAnswered401AnswersSignedOut, testReachableAddressesAnswerTrueWithNoSignOut, testUnreachableAddressesAnswerFalse, testTheNetworkTestAnswerReachesThePageOnItsWebView` |
 | DEV-7 | → | `battery` | "Allow background listening" (`app.svelte.ts:181`). iOS has no equivalent: answer `batteryAllowed: false` and say so in the page's own words | `Done: testBatteryAnswersNothingAndDoesNotCrash` `UI: testTheBackgroundRowSaysIosMayStopItAndItsSwitchStaysOff` |
 | DEV-8 | ← | `keyboard` | The on-screen keyboard's height, so the page's bottom glass sits above it (`keyboard.svelte.ts:1-20`) | `Planned: S8` |
-| DEV-9 | → | `share` | Share `title` and `text` through the system sheet (`share.ts:10`) | `Planned: S8` |
+| DEV-9 | → | `share` | Share `title` and `text` through the system sheet (`share.ts:10`) | `Done: testShareHandsTheTitleAndTextToThePresenter, testShareWithoutAWebViewPresentsNothing` `UI: testTheShareMenuOpensTheSystemSheet` |
 
 **Never:** a setting the page can change that the app silently ignores. `device-set.mobileData` is the live
 example: the page sends `all|none|notDownloads` and Android reads a boolean named differently, so the control
@@ -277,12 +277,12 @@ so its declaration is one of the five without a fixture. It has no row of its ow
 ## The tally
 
 ```
-page → app   36 declared, 32 live:   done 21 · planned 6 · parked 2 · na 3
+page → app   36 declared, 32 live:   done 23 · planned 4 · parked 2 · na 3
 app → page   24 declared, 23 live:   done 10 · planned 6 · parked 4 · na 3
 player ops   23:                     done 12 · planned 11
 ```
 
-Counted from this file's own rows: 32 = 21 done + 6 planned + 2 parked + 3 na, and 23 = 10 + 6 + 4 + 3. The check holds them to
+Counted from this file's own rows: 32 = 23 done + 4 planned + 2 parked + 3 na, and 23 = 10 + 6 + 4 + 3. The check holds them to
 `protocol/app.json`; if the page gains a kind, a row is missing and it says so.
 
 `Done` on this file does not mean "works on a phone": `ios/QA.md` holds the checks only ears and a device can
