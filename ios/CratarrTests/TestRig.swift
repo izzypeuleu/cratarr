@@ -33,11 +33,16 @@ enum TestRig {
         private let bridge: CratarrBridge
         private let downloads: DownloadsSurface?
         private let kept: KeptSurface?
+        private let prober: (any AddressProbing)?
+        private let share: (any SharePresenting)?
 
-        init(bridge: CratarrBridge, downloads: DownloadsSurface?, kept: KeptSurface?) {
+        init(bridge: CratarrBridge, downloads: DownloadsSurface?, kept: KeptSurface?,
+             prober: (any AddressProbing)?, share: (any SharePresenting)?) {
             self.bridge = bridge
             self.downloads = downloads
             self.kept = kept
+            self.prober = prober
+            self.share = share
         }
 
         func userContentController(_ userContentController: WKUserContentController,
@@ -46,6 +51,16 @@ enum TestRig {
                   let data = body.data(using: .utf8),
                   let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                   let kind = object["type"] as? String else { return }
+            if kind == NetworkTestKind.kind {
+                NetworkTestKind().handle(
+                    body, in: BridgeContext(webView: message.webView, player: nil, prober: prober))
+                return
+            }
+            if kind == ShareKind.kind {
+                ShareKind().handle(
+                    body, in: BridgeContext(webView: message.webView, player: nil, share: share))
+                return
+            }
             if let downloads, Self.isDownloads(kind: kind) {
                 let context = BridgeContext(webView: message.webView, player: nil, downloads: downloads)
                 switch kind {
@@ -90,7 +105,8 @@ enum TestRig {
         private let server: LoopbackServer
         private let bridge: CratarrBridge
 
-        init?(page html: String, downloads: DownloadsSurface? = nil, kept: KeptSurface? = nil) {
+        init?(page html: String, downloads: DownloadsSurface? = nil, kept: KeptSurface? = nil,
+              prober: (any AddressProbing)? = nil, share: (any SharePresenting)? = nil) {
             guard let server = LoopbackServer.make(html: html) else { return nil }
             self.server = server
             server.start()
@@ -106,7 +122,8 @@ enum TestRig {
             let configuration = WKWebViewConfiguration()
             configuration.userContentController.addUserScript(CratarrBridge.userScript(server: pageURL))
             configuration.userContentController.add(
-                InjectedKinds(bridge: bridge, downloads: downloads, kept: kept),
+                InjectedKinds(bridge: bridge, downloads: downloads, kept: kept,
+                              prober: prober, share: share),
                 name: CratarrBridge.handlerName)
             webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 320, height: 480),
                                 configuration: configuration)
@@ -184,6 +201,24 @@ enum TestRig {
     @MainActor
     static func page(html: String, kept: KeptSurface) -> PageRig? {
         PageRig(page: html, kept: kept)
+    }
+
+    /// A rig with the `network-test` prober the test owns (no network).
+    @MainActor
+    static func page(html: String, prober: any AddressProbing) -> PageRig? {
+        PageRig(page: html, prober: prober)
+    }
+
+    /// A rig with the share presenter the test owns.
+    @MainActor
+    static func page(html: String, share: any SharePresenting) -> PageRig? {
+        PageRig(page: html, share: share)
+    }
+
+    /// A rig with no injection at all (a kind answered straight from the registry).
+    @MainActor
+    static func page(html: String) -> PageRig? {
+        PageRig(page: html)
     }
 
     // MARK: - the loopback server

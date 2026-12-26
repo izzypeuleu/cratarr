@@ -32,16 +32,25 @@ struct BridgeContext {
     /// nil = the handler falls back to the app's own `DownloadsSurface` (see
     /// `Kinds/Downloads.swift`); a test injects one through the context instead.
     let downloads: DownloadsSurface?
-    /// nil = the handler falls back to the app's own `KeptSurface` (see `Kinds/Kept.swift`);
-    /// a test injects one through the context instead.
+    /// nil = the handler falls back to the app's own `KeptSurface` (see
+    /// `Kinds/Kept.swift`); a test injects one through the context instead.
     let kept: KeptSurface?
+    /// nil = the handler falls back to the app's own prober (`Kinds/NetworkTest.swift`);
+    /// a test injects canned answers through the context instead.
+    let prober: (any AddressProbing)?
+    /// nil = the handler falls back to the system share sheet (`Kinds/Share.swift`);
+    /// a test injects a recording presenter through the context instead.
+    let share: (any SharePresenting)?
 
     init(webView: WKWebView?, player: PlayerDispatch?, downloads: DownloadsSurface? = nil,
-         kept: KeptSurface? = nil) {
+         kept: KeptSurface? = nil, prober: (any AddressProbing)? = nil,
+         share: (any SharePresenting)? = nil) {
         self.webView = webView
         self.player = player
         self.downloads = downloads
         self.kept = kept
+        self.prober = prober
+        self.share = share
     }
 }
 
@@ -54,6 +63,7 @@ struct BridgeContext {
 enum KindRegistry {
     private static let handlers: [String: any AppKind] = [
         AccountDownloadsRemoveKind.kind: AccountDownloadsRemoveKind(),
+        BatteryKind.kind: BatteryKind(),
         DownloadKind.kind: DownloadKind(),
         DownloadRemoveKind.kind: DownloadRemoveKind(),
         DeviceKind.kind: DeviceKind(),
@@ -64,8 +74,10 @@ enum KindRegistry {
         KeptSetKind.kind: KeptSetKind(),
         KeptStartAgainKind.kind: KeptStartAgainKind(),
         KeptSyncKind.kind: KeptSyncKind(),
+        NetworkTestKind.kind: NetworkTestKind(),
         PagePrefsKind.kind: PagePrefsKind(),
         PlayerKind.kind: PlayerKind(),
+        ShareKind.kind: ShareKind(),
     ]
 
     /// The handler for a kind, or nil for an unimplemented or unknown kind — both drop silently,
