@@ -81,6 +81,26 @@ targets:
         # (`xcodebuild ... GAPLESS_FIXTURES=/path`) so no machine path is committed.
         GaplessFixtures: $(GAPLESS_FIXTURES)
 
+  # P0.7's stand-in until a device exists: a UI test that taps the page's own play control in the simulator and
+  # watches what happens next. The page is the product's real UI, so nothing is stubbed — the tap goes through
+  # `window.CratarrApp` exactly as the owner's finger would, and the app's own audio path follows it. It exists so
+  # that "a play does not kill the app and the clock runs" is a command instead of a person at the Mac.
+  CratarrUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: CratarrUITests
+    dependencies:
+      - target: Cratarr
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.cratarr.ios.uitests
+        TEST_TARGET_NAME: Cratarr
+    info:
+      path: CratarrUITests/Info.plist
+      properties:
+        CFBundleName: CratarrUITests
+
   # P2.4/P2.5: app-hosted unit tests for the CratarrApp bridge and the origin gate.
   CratarrTests:
     type: bundle.unit-test
@@ -152,3 +172,12 @@ schemes:
       config: Debug
       targets:
         - CratarrTests
+  CratarrUITests:
+    build:
+      targets:
+        Cratarr: all
+        CratarrUITests: [test]
+    test:
+      config: Debug
+      targets:
+        - CratarrUITests

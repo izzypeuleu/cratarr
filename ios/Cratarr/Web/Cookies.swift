@@ -85,9 +85,14 @@ public enum CookieHeader {
 /// `WKWebsiteDataStore.default()` is the store `WebShell` gives its web view (`configuration.websiteDataStore =
 /// .default()`), so this is literally the session on screen — persistent across launches, because that store is.
 ///
-/// The default store is reached on the main actor and only when a request needs it: on the iOS 27 SDK
-/// `WKWebsiteDataStore.default()` is main-actor isolated, while this object is built once per launch from an
-/// app-level `static let` that is not. A store handed in (a test's) is used as it is.
+/// **Every read is on the main actor, store handed in or not.** `WKHTTPCookieStore.getAllCookies` is main-actor
+/// isolated in the iOS 27 SDK, and an app that calls it from the cooperative pool — where the controller's turns run —
+/// dies with `BUG IN CLIENT OF LIBDISPATCH: Assertion failed: Block was expected to execute on queue
+/// [com.apple.main-thread]`. The compiler said so first and for free: `Call to main actor-isolated instance method
+/// 'getAllCookies' in a synchronous nonisolated context`.
+///
+/// Not the whole story of that crash, and said here so nobody stops reading: the tile's artwork handler had the same
+/// class of bug and was the one that still trapped afterwards (`NowPlayingArtwork`, in `NowPlaying/NowPlaying.swift`).
 public final class WebViewCookies: CookieProviding, @unchecked Sendable {
     private let injected: WKHTTPCookieStore?
 
@@ -96,16 +101,17 @@ public final class WebViewCookies: CookieProviding, @unchecked Sendable {
     }
 
     public func cookieHeader(for url: URL) async -> String? {
-        let cookies: [HTTPCookie] = await withCheckedContinuation { continuation in
-            let ask: (WKHTTPCookieStore) -> Void = { store in
+        let cookies = await allCookies()
+        return CookieHeader.value(of: cookies, for: url)
+    }
+
+    /// The store's cookies, asked on the main actor — the only actor that may.
+    private func allCookies() async -> [HTTPCookie] {
+        await withCheckedContinuation { (continuation: CheckedContinuation<[HTTPCookie], Never>) in
+            Task { @MainActor in
+                let store = self.injected ?? WKWebsiteDataStore.default().httpCookieStore
                 store.getAllCookies { continuation.resume(returning: $0) }
             }
-            if let injected {
-                ask(injected)
-            } else {
-                Task { @MainActor in ask(WKWebsiteDataStore.default().httpCookieStore) }
-            }
         }
-        return CookieHeader.value(of: cookies, for: url)
     }
 }

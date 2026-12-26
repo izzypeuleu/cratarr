@@ -97,7 +97,11 @@ public protocol RemoteCommandInstalling: AnyObject {
 /// The image, in a box: `UIImage` is not `Sendable`, and the artwork handler the system keeps may run anywhere. The box
 /// says "this travels as one immutable thing", which is what an already-decoded picture is.
 private final class ImageBox: @unchecked Sendable {
-    let image: UIImage
+    /// `nonisolated(unsafe)` because MediaPlayer calls the artwork handler on its OWN serial queue (`accessQueue`, in
+    /// the crash this was found by), and `UIImage` is main-actor isolated in the iOS 27 SDK: reading it there traps in
+    /// `dispatch_assert_queue` before any picture is drawn. The claim the annotation buys is the one the box already
+    /// made in prose — the image is immutable once decoded, and UIKit reads an immutable `UIImage` from any thread.
+    nonisolated(unsafe) let image: UIImage
     init(_ image: UIImage) { self.image = image }
 }
 
@@ -205,13 +209,36 @@ public final class DeviceNowPlaying: NowPlayingPublishing, @unchecked Sendable {
             DispatchQueue.main.async { [weak self] in
                 guard let self, let current = self.last, current.playingKey == key,
                       let image = UIImage(data: data) else { return }
-                let box = ImageBox(image)
-                let sized = MPMediaItemArtwork(boundsSize: image.size) { _ in box.image }
+                let sized = NowPlayingArtwork.make(image: image)
                 self.artwork = (key: key, image: sized)
                 self.centre.nowPlayingInfo = self.info(for: current)
             }
         }
         coverTask?.resume()
+    }
+}
+
+/// The artwork object the tile hands MediaPlayer, and the one place its handler is built.
+///
+/// **The handler must be nonisolated, and that is a bug fix, not a style.** MediaPlayer asks for the picture on its
+/// OWN serial queue (`accessQueue`), so a handler that inherits an actor — which any closure written inside a
+/// main-actor function does — traps in `dispatch_assert_queue` → `_swift_task_checkIsolatedSwift` before a pixel is
+/// drawn. The crash report says it exactly:
+///
+///     thread 5, queue */accessQueue
+///       _dispatch_assert_queue_fail → _swift_task_checkIsolatedSwift
+///       Cratarr  closure #1 in closure #1 in closure #1 in DeviceNowPlaying.startCover(...)
+///       -[MPMediaItemArtwork jpegDataWithSize:] → -[MPNowPlayingInfoCenter _onQueue_pushNowPlayingInfoAndRetry:]
+///
+/// The FIX is the context: a handler built inside a main-actor function inherits that isolation, and a handler built
+/// here does not. `@Sendable` states it, so a future move of this code back into an isolated function cannot
+/// reintroduce the trap silently — measured, though, sabotaging only the `@Sendable` does NOT make the test below fail
+/// (the enum is already nonisolated), which is why the red proof for this fix is the UI test and the crash report, not
+/// the unit test. The unit test guards the context, and it is the version CI can run at all.
+enum NowPlayingArtwork {
+    static func make(image: UIImage) -> MPMediaItemArtwork {
+        let box = ImageBox(image)
+        return MPMediaItemArtwork(boundsSize: image.size) { @Sendable _ in box.image }
     }
 }
 

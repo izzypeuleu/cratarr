@@ -6,3 +6,6 @@ CratarrTests/Info.plist
 
 # Per-lane build output, so parallel lanes do not serialise on one DerivedData.
 build/
+
+# xcodegen writes this from project.yml, like every other target's
+CratarrUITests/Info.plist

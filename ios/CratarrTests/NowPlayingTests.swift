@@ -12,6 +12,25 @@ import XCTest
 
 final class NowPlayingTests: XCTestCase {
 
+    /// The artwork crash, as a test CI can run: MediaPlayer asks for the picture on its own queue, so the handler must
+    /// be callable from one. A one-pixel PNG is enough — what is under test is the handler's isolation, not the picture.
+    ///
+    /// Red on the code before it: a handler that inherits the main actor traps here, and the trap kills the test
+    /// process (`dispatch_assert_queue` → `_swift_task_checkIsolatedSwift`), which is exactly what the app did.
+    func testTheArtworkHandlerCanBeAskedForThePictureOffTheMainThread() async {
+        guard let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8"
+                                        + "z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="),
+              let image = UIImage(data: png) else {
+            XCTFail("the test's own one-pixel PNG did not decode")
+            return
+        }
+        let artwork = NowPlayingArtwork.make(image: image)
+        let drawn = await Task.detached { artwork.image(at: CGSize(width: 8, height: 8)) }.value
+        // The handler answers with the image it was given (the box does the sizing), so "answered" is the claim.
+        XCTAssertNotNil(drawn, "the handler answered off the main thread")
+    }
+
+
     // MARK: - doubles
 
     /// Records what the tile was told, including the "nothing plays" moment.
