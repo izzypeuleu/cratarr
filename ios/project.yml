@@ -201,6 +201,13 @@ schemes:
         Cratarr: all
     run:
       config: Debug
+      # The simulator's console is the bottleneck, not the app: measured 2026-12-26, 1,683 of 2,216 lines
+      # in one session were `Message send exceeds rate-limit threshold … rateLimit=32hz` — the system
+      # logging above 32 Hz (keyboard layout, CoreMedia mixer parameter reads, WebKit accessibility) with
+      # Xcode formatting every line. The app itself has 9 log calls and one 1 Hz clock. This keeps the OS
+      # chatter out of the console so a Debug run feels like the product; delete it to debug a system log.
+      environmentVariables:
+        OS_ACTIVITY_MODE: disable
   GaplessProbe:
     build:
       targets:
