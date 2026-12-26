@@ -28,6 +28,9 @@ at once, and a log cannot be read by a machine.
 |---|---|---|---|
 | **S8** | every visible row has a UI test, the count is provable, and the walk is done | M | after the todo set reaches zero, or it proves nothing |
 | **S9** | it ships: icon, README, one command, the matrix signed | M | last by definition |
+| **S10** | the queue sheet's per-tick work is measured, then cut | S | after S9: it needs a real queue to judge, and it must never block shipping |
+
+
 
 ### Which files a landing owns
 
@@ -61,6 +64,25 @@ owner can answer. **A sprint is one wave (≤ 4 lanes) + one review + one merge 
 
 - Icon and asset catalog (there is none today: the app has no `Assets.xcassets`), `ios/README.md` from a clean
   checkout, one command for the whole check, and the matrix signed or parked.
+
+### S10 — the queue sheet's per-tick work is measured, then cut
+
+- **Closes:** nothing in `SPEC.md` — a performance defect is not a message kind, so the ledger does not move and
+  the acceptance is a **number**, quoted twice.
+- **The suspicion, from the code (not yet measured, so not yet a diagnosis):** `web/src/lib/QueueSheet.svelte`
+  keeps a `listed`/`listedKey` pair precisely because "`np` and `listed` are new objects on every player update",
+  and `loadFavorites` is already memoised on that key — so the sheet is not as naive as it looks. What remains
+  per tick is `count` (a `map` + `every` + `reduce` over the upcoming tracks **and** a
+  `new Date(...).toLocaleTimeString(...)` to update one clock string) and a fresh `lines` array
+  (`withRequests(np.upcoming, …)`), while every row is rendered (`{#each lines …}`, no window).
+  Whether that is what the owner feels is **the question this sprint answers**, not something to assume: the
+  owner's "slower the more tracks are queued" is the report, and a 199-row sheet at 1 Hz may well be innocent.
+- **Gate:** a measuring test FIRST — the sheet on a long queue and on a short one, timing "open" and "press a row"
+  (`XCTClockMetric` in a UI test, or a page-side long-task probe read back through the bridge), both numbers in the
+  PR. Then, only if the long queue is measurably worse: compute the sums on list change, update only the clock text
+  per tick, and render a window of rows.
+- **Never:** change what a row does or how it looks, and if the measured pair does not move, revert rather than
+  keep a cleverer shape. A performance claim without its before/after pair is a story.
 
 ## Parked, with the reason
 
