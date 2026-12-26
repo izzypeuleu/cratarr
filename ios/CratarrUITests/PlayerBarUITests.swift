@@ -93,6 +93,7 @@ final class PlayerBarUITests: XCTestCase {
         let firstLabel = first.label
         first.tap()
         XCTAssertTrue(waitForBar(in: web), "no player bar appeared after pressing play. \(everything(web))")
+        let firstPlaying = barLabel(in: web)
 
         openThePlayer(in: web)
         let itsRows = queueSize(in: web)
@@ -107,6 +108,13 @@ final class PlayerBarUITests: XCTestCase {
         XCTAssertTrue(other.waitForExistence(timeout: 10), "no second record to play. \(everything(web))")
         other.tap()
         Thread.sleep(forTimeInterval: 4)
+        let otherPlaying = barLabel(in: web)
+        XCTAssertNotEqual(otherPlaying, firstPlaying,
+                          "the second record did not take the play: the bar still says \(otherPlaying)")
+        openThePlayer(in: web)
+        let otherRows = queueSize(in: web)
+        print("PLAYERBAR the second record's queue: \(otherRows) rows")
+        closeThePlayer(in: web)
 
         // The first record again, from its own overlay.
         let again = web.buttons.matching(NSPredicate(format: "label ==[c] %@", firstLabel)).firstMatch
@@ -114,6 +122,9 @@ final class PlayerBarUITests: XCTestCase {
                       "the first card is not playable again (\(firstLabel)). \(everything(web))")
         again.tap()
         Thread.sleep(forTimeInterval: 4)
+        let againPlaying = barLabel(in: web)
+        XCTAssertEqual(againPlaying, firstPlaying,
+                       "the first record did not take the play back: the bar says \(againPlaying), not \(firstPlaying)")
         openThePlayer(in: web)
         let againRows = queueSize(in: web)
         print("PLAYERBAR the same record again: \(againRows) rows (was \(itsRows))")
@@ -147,6 +158,12 @@ final class PlayerBarUITests: XCTestCase {
             return
         }
         web.coordinate(withNormalizedOffset: CGVector(dx: 0.30, dy: 0.42)).tap()
+    }
+
+    /// What the bar says plays now: its own name, "Open the player: <track>" (`MiniPlayer.svelte:194`). A record
+    /// taking the play changes this string; nothing else does.
+    private func barLabel(in web: XCUIElement) -> String {
+        web.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'Open the player'")).firstMatch.label
     }
 
     /// The bar the page opens when something plays: "Open the player: <track>" (`MiniPlayer.svelte:194`).
