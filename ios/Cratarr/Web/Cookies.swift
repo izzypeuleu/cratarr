@@ -88,9 +88,11 @@ public enum CookieHeader {
 /// **Every read is on the main actor, store handed in or not.** `WKHTTPCookieStore.getAllCookies` is main-actor
 /// isolated in the iOS 27 SDK, and an app that calls it from the cooperative pool — where the controller's turns run —
 /// dies with `BUG IN CLIENT OF LIBDISPATCH: Assertion failed: Block was expected to execute on queue
-/// [com.apple.main-thread]`. Measured: that is what a play did, about a second after P2.3 let the bytes arrive, three
-/// times, until this hop existed. The compiler said it first (`Call to main actor-isolated instance method
-/// 'getAllCookies' in a synchronous nonisolated context`), which is the cheaper way to find out.
+/// [com.apple.main-thread]`. The compiler said so first and for free: `Call to main actor-isolated instance method
+/// 'getAllCookies' in a synchronous nonisolated context`.
+///
+/// Not the whole story of that crash, and said here so nobody stops reading: the tile's artwork handler had the same
+/// class of bug and was the one that still trapped afterwards (`NowPlayingArtwork`, in `NowPlaying/NowPlaying.swift`).
 public final class WebViewCookies: CookieProviding, @unchecked Sendable {
     private let injected: WKHTTPCookieStore?
 

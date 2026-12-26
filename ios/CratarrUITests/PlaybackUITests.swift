@@ -57,8 +57,9 @@ final class PlaybackUITests: XCTestCase {
             return
         }
 
-        // Twelve seconds of life, checked once: the crash this guards against came about a second in, so a moment of
-        // health is not evidence, and the whole point is that a play no longer kills the app.
+        // Twelve seconds of life, checked once. The crash this guards against came about a second in, so a moment of
+        // health is no evidence — and this test asserts exactly one thing: the app is still running. It does not read
+        // the page's clock (that number is drawn text, not an element).
         Thread.sleep(forTimeInterval: 12)
         XCTAssertEqual(app.state, .runningForeground, "the app died during the play (see the log: libdispatch, audio)")
 
@@ -75,7 +76,8 @@ final class PlaybackUITests: XCTestCase {
     private func tapPlay(in web: XCUIElement) {
         // The page names its own controls for a screen reader, and a name is a better handle than a position: the
         // first control whose label says "play" is the one a finger would find.
-        let named = web.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'play'")).firstMatch
+        // `CoverPlay.svelte` gives its control `aria-label="Play …"`, so the prefix is the page's own contract.
+        let named = web.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'Play '")).firstMatch
         if named.waitForExistence(timeout: 5) {
             named.tap()
             return
