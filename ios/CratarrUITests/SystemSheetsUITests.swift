@@ -35,10 +35,21 @@ final class SystemSheetsUITests: XCTestCase {
         try pressEntry(in: web, beginning: "Share")
 
         // The share sheet is `UIActivityViewController` in the app's own process: its chrome — the
-        // `Copy` activity and the activities' collection — lives in `app`, never in `web`.
-        let copy = app.buttons["Copy"]
-        let activities = app.collectionViews.firstMatch
-        let stood = copy.waitForExistence(timeout: 30) || activities.waitForExistence(timeout: 1)
+        // activity rows — lives in `app`, never in `web`. The sheet speaks the *device's* language, so
+        // the Dutch names are carried too. Cheap `.exists` polls on a deadline: any `UICollectionView`
+        // is satisfied by unrelated collection views, so only share-sheet-specific labels prove it
+        // (and a 30 s `waitForExistence` would burn the budget before the fallback is even tried).
+        let activityNames = ["Copy", "Kopieer", "Save to Files", "Bewaar in Bestanden",
+                             "Print", "Afdrukken", "Reminders", "Herinneringen"]
+        let shareDeadline = Date().addingTimeInterval(30)
+        var stood = false
+        while Date() < shareDeadline, !stood {
+            for name in activityNames {
+                if app.buttons[name].exists
+                    || app.collectionViews.cells[name].exists { stood = true; break }
+            }
+            if !stood { Thread.sleep(forTimeInterval: 0.5) }
+        }
         shot(app, "2-share-sheet", tag: "system-sheets")
         print("APPCHROME share: \(appLabels(app))")
         XCTAssertTrue(stood, "the system share sheet did not stand up. App-level: \(appLabels(app)). Page: \(everything(web))")
@@ -76,7 +87,7 @@ final class SystemSheetsUITests: XCTestCase {
         }
         seg.tap()
         Thread.sleep(forTimeInterval: 1)
-        // The export step's own first card: its format (`ExportStep.svelte:110-120`). Its presence is
+        // The export step's own first card: its format (`ExportStep.svelte:108`). Its presence is
         // what says the two sides are apart, so the row looked for below cannot be the offline one.
         let format = web.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Format")).firstMatch
         XCTAssertTrue(format.waitForExistence(timeout: 20),
@@ -85,8 +96,9 @@ final class SystemSheetsUITests: XCTestCase {
 
         // The export step's action row is named for the request (`ExportStep.svelte:146`: the bare word
         // `Download` until the preview resolves, then `Download N tracks · about X MB`) and is disabled
-        // until the request is ready — wait for it to be hittable, up to a minute.
-        let row = exportRow(in: web, within: 60)
+        // disabled until the request is ready — wait for it to be hittable, 120 s: a real encode of 22
+        // tracks on a loaded Mac, not a hang.
+        let row = exportRow(in: web, within: 120)
         guard let row = row else {
             XCTFail("the export step's Download row never became hittable. Page: \(everything(web)). App-level: \(appLabels(app))")
             return
@@ -95,7 +107,7 @@ final class SystemSheetsUITests: XCTestCase {
 
         // `saveExport` presents `UIDocumentPickerViewController(forExporting:)` in the app's own
         // process: its chrome — `Cancel`, `Save`, the locations — is `app`'s, not `web`'s.
-        let said = waitForFilesPicker(in: app, within: 45)
+        let said = waitForFilesPicker(in: app, within: 120)
         shot(app, "4-files-picker", tag: "system-sheets")
         print("APPCHROME files: \(appLabels(app))")
         print("PICKER-NAME \(said ?? "none")")
@@ -108,27 +120,36 @@ final class SystemSheetsUITests: XCTestCase {
 
     // MARK: - The walk to a record's menu sheet
 
+    /// A walk that cannot go on: the sheet or entry never stood up. Thrown, not `XCTFail`ed, so the
+    /// test stops at the real first failure instead of running on into a misleading second one.
+    private struct SheetWalkError: Error { let said: String }
+
     /// A record's menu: the record view's own top-bar button, named for the record
     /// (`PlaylistView.svelte:2849`, `Menu of <title>`). The home screen's grid tiles carry none —
     /// their menus are row-only (`AlbumShelf.svelte`) — so a tile is pressed first (`View <title>`)
     /// to stand the record up, and the menu is looked for there.
     private func openARecordMenu(in web: XCUIElement) throws {
         let tiles = web.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'View '"))
-        guard tiles.firstMatch.waitForExistence(timeout: 30) else {
-            XCTFail("the home screen offers no record to open ('View …'). \(everything(web))")
-            return
+        guard tiles.firstMatch.exists || tiles.firstMatch.waitForExistence(timeout: 30) else {
+            throw SheetWalkError(said: "the home screen offers no record to open ('View …'). \(everything(web))")
         }
         // The first tile is the home's own status card; the second is a record of the server's.
         let index = tiles.count > 1 ? 1 : 0
         tiles.element(boundBy: index).tap()
         let menu = web.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'Menu of '")).firstMatch
-        guard menu.waitForExistence(timeout: 30) else {
-            XCTFail("the record view shows no menu ('Menu of …'). \(everything(web))")
-            return
+        guard menu.exists || menu.waitForExistence(timeout: 30) else {
+            throw SheetWalkError(said: "the record view shows no menu ('Menu of …'). \(everything(web))")
         }
         menu.tap()
-        Thread.sleep(forTimeInterval: 2)
-        Thread.sleep(forTimeInterval: 1)
+        // Settle: poll for the sheet's first entry instead of two back-to-back sleeps.
+        let firstEntryDeadline = Date().addingTimeInterval(5)
+        while Date() < firstEntryDeadline {
+            if web.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'Share'")).firstMatch.exists
+                || web.staticTexts.matching(NSPredicate(format: "label BEGINSWITH[c] 'Download'")).firstMatch.exists {
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.3)
+        }
     }
 
     /// The same, matched by the entry's beginning — for labels that carry a character (`…`) a hand
@@ -154,16 +175,24 @@ final class SystemSheetsUITests: XCTestCase {
                 Thread.sleep(forTimeInterval: 0.5)
             }
         }
-        XCTFail("the menu shows no entry beginning \(beginning), as button or text. \(everything(web))")
+        throw SheetWalkError(said: "the menu shows no entry beginning \(beginning), as button or text. \(everything(web))")
     }
 
     /// The export step's action row, waited on until it is not only there but hittable — it is disabled
     /// until the preview is ready, and a disabled row's press is ignored.
+    ///
+    /// The row's real label is `exportLabel(preview, req)` (`web/src/lib/exportChoices.ts:95`): the bare
+    /// word `Download` until the preview resolves, then `Download N tracks · about X MB`. Under load the
+    /// bare, still-disabled `Download` (`ExportStep.svelte:146`, `disabled={!ready || starting}`) was
+    /// pressed and the press was ignored — so only a *resolved* row counts: it must begin with
+    /// `Download` and NOT be exactly that bare word (the playlist-file wording is accepted too), and be
+    /// hittable. The press is never retried.
     private func exportRow(in web: XCUIElement, within seconds: TimeInterval) -> XCUIElement? {
         let deadline = Date().addingTimeInterval(seconds)
         while Date() < deadline {
             for query in [web.buttons, web.staticTexts, web.otherElements] {
-                let row = query.matching(NSPredicate(format: "label BEGINSWITH[c] 'Download'")).firstMatch
+                let row = query.matching(NSPredicate(
+                    format: "label BEGINSWITH[c] 'Download' AND label != 'Download' AND label !=[c] 'download'")).firstMatch
                 if row.exists, row.isHittable { return row }
             }
             Thread.sleep(forTimeInterval: 1)
@@ -190,8 +219,10 @@ final class SystemSheetsUITests: XCTestCase {
     /// this list carried both.
     private func waitForFilesPicker(in app: XCUIApplication, within seconds: TimeInterval) -> String? {
         let deadline = Date().addingTimeInterval(seconds)
-        let names = ["Save", "Bewaar", "Cancel", "Annuleer", "On My iPhone", "Op mijn iPhone",
-                     "Recents", "Recent", "iCloud Drive"]
+        // Only Files-picker chrome: `Cancel`/`Annuleer` exist on unrelated modals too, so they are
+        // not proof of *this* picker.
+        let names = ["Save", "Bewaar", "On My iPhone", "Op mijn iPhone",
+                     "iCloud Drive", "Recents", "Recent"]
         while Date() < deadline {
             for name in names where app.buttons[name].exists { return name }
             Thread.sleep(forTimeInterval: 0.5)
@@ -202,7 +233,7 @@ final class SystemSheetsUITests: XCTestCase {
     /// Close a system sheet by its own close control when it has one, else by a tap outside it — near
     /// the top of the screen, where no sheet's own chrome reaches.
     private func dismissSystemSheet(in app: XCUIApplication) {
-        for name in ["Cancel", "Close", "Done"] {
+        for name in ["Cancel", "Close", "Done", "Annuleer", "Sluit", "Gereed"] {
             let close = app.buttons[name].firstMatch
             if close.exists, close.isHittable {
                 close.tap()

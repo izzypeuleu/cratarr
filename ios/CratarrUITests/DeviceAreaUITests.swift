@@ -26,6 +26,10 @@ final class DeviceAreaUITests: XCTestCase {
 
     // MARK: - Looking a control up, in whichever kind the web view gave it
 
+    /// A walk that cannot go on: the sheet or entry never stood up. Thrown, not `XCTFail`ed, so the
+    /// test stops at the real first failure instead of running on into a misleading cascade.
+    private struct SheetWalkError: Error { let said: String }
+
     /// A control by the page's own name, right now, with no wait at all — the probe a polling loop may use,
     /// because each `waitForExistence` in a loop is time the loop's deadline never gets back.
     private func fast(in web: XCUIElement, _ label: String) -> XCUIElement? {
@@ -81,7 +85,9 @@ final class DeviceAreaUITests: XCTestCase {
             }
             if attempt < 3 { Thread.sleep(forTimeInterval: 1.5) }
         }
-        XCTFail("the page shows no \(label) to press, in any kind. \(everything(web))")
+        // Thrown, not `XCTFail`ed and returned: a returned failure lets the test run on into a
+        // misleading cascade of second failures far from the real one.
+        throw SheetWalkError(said: "the page shows no \(label) to press, in any kind. \(everything(web))")
     }
 
     /// The Settings list's device row: named after the device, never `This device` in the app, and its line
@@ -124,16 +130,36 @@ final class DeviceAreaUITests: XCTestCase {
     /// the page to.
     private func openDevicePart(in app: XCUIApplication, _ web: XCUIElement) throws -> String {
         try press(in: web, "More")
-        let settingsDeadline = Date().addingTimeInterval(15)
-        while Date() < settingsDeadline, !shows(in: web, "Settings") {
-            Thread.sleep(forTimeInterval: 0.4)
+        // The `More` sheet's `Settings` link under load: cheap `.exists` polls on a 45 s deadline, and
+        // when the link sits below the sheet's fold, scroll the sheet the way `pressEntry` does — a
+        // slow swipe of the web view. Absent is concluded only after the deadline *and* the swipes.
+        let settingsDeadline = Date().addingTimeInterval(45)
+        var swipes = 0
+        while Date() < settingsDeadline {
+            if shows(in: web, "Settings") { break }
+            if swipes < 4 {
+                web.swipeUp(velocity: .slow)
+                swipes += 1
+                Thread.sleep(forTimeInterval: 0.6)
+            } else {
+                Thread.sleep(forTimeInterval: 0.4)
+            }
         }
         print("DEVICE after More: \(everything(web))")
         try pressAny(in: web, "Settings")
 
-        let rowDeadline = Date().addingTimeInterval(20)
-        while Date() < rowDeadline, deviceRow(in: web) == nil {
-            Thread.sleep(forTimeInterval: 0.5)
+        // The Settings list's device row: 45 s under load, and scrolled to if it sits below the fold.
+        let rowDeadline = Date().addingTimeInterval(45)
+        var rowSwipes = 0
+        while Date() < rowDeadline {
+            if deviceRow(in: web) != nil { break }
+            if rowSwipes < 4 {
+                web.swipeUp(velocity: .slow)
+                rowSwipes += 1
+                Thread.sleep(forTimeInterval: 0.6)
+            } else {
+                Thread.sleep(forTimeInterval: 0.5)
+            }
         }
         let row = try XCTUnwrap(deviceRow(in: web),
                                 "the Settings list shows no device row naming Android may stop it. \(everything(web))")
