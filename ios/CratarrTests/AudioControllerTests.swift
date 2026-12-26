@@ -1754,6 +1754,126 @@ final class AudioControllerTests: XCTestCase {
         }
     }
 
+    // MARK: - review round 2: duck is the music's business, the ramp is cancellable
+
+    /// Blocker, review round 2 — the real player's clip node sounds at its OWN volume: the duck
+    /// lowers the MUSIC (the controller asks `output.setLevel`), never the clip. With `duck: 0`
+    /// the snippet must still sound at full clip volume. Runtime red: today the node's target is
+    /// the duck itself, so `duck: 0` plays the snippet in silence.
+    func testTheRealClipPlayerSoundsTheClipAtItsOwnVolumeWhateverTheDuck() {
+        let dir = makeTempDir("clip")
+        let url = dir.appendingPathComponent("clip.wav")
+        guard writeSweepWav(at: url, sampleRate: 44100.0, frames: 22_050) else {
+            XCTFail("the clip's wav write failed"); return
+        }
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let engine = AVAudioEngine()
+        let player = AVAudioClipPlayer(engine: engine)
+        player.play(url: url, fromMs: 0, toMs: nil, fadeMs: nil, duck: 0)
+        guard player.clipNodeVolume == 1 else {
+            XCTFail("the clip node's own volume followed the duck (\(player.clipNodeVolume)): with duck 0 the snippet plays in silence"); return
+        }
+    }
+
+    /// Important, review round 2 — a stop cancels the fade ramp's scheduled steps: no block keeps
+    /// raising the node's volume after the clip was stopped. The scheduler seam is the test's, so
+    /// the steps are recorded and never fire on their own; running them by hand after the stop
+    /// must change nothing. Runtime red: today the steps run regardless and lift the volume.
+    func testStoppingAFadedClipCancelsItsScheduledRampSteps() {
+        let dir = makeTempDir("clip")
+        let url = dir.appendingPathComponent("clip.wav")
+        guard writeSweepWav(at: url, sampleRate: 44100.0, frames: 22_050) else {
+            XCTFail("the clip's wav write failed"); return
+        }
+        defer { try? FileManager.default.removeItem(at: dir) }
+        final class StepBox { var steps: [(Double, () -> Void)] = [] }
+        let box = StepBox()
+        let engine = AVAudioEngine()
+        let player = AVAudioClipPlayer(engine: engine)
+        player.scheduleStep = { delay, block in box.steps.append((delay, block)) }
+        player.play(url: url, fromMs: 0, toMs: nil, fadeMs: 300, duck: nil)
+        guard box.steps.count == 10 else {
+            XCTFail("the fade scheduled \(box.steps.count) steps, expected 10"); return
+        }
+        player.stop()
+        for (_, block) in box.steps { block() }
+        guard player.clipNodeVolume == 0 else {
+            XCTFail("steps a stop cancelled still lifted the node to \(player.clipNodeVolume)"); return
+        }
+    }
+
+    /// Important, review round 2 — a new play cancels the previous play's ramp steps at its start:
+    /// the second play sets its own volume and the first play's steps never touch the node.
+    /// Runtime red: today the first play's steps run and drag the volume back down.
+    func testANewPlayCancelsThePreviousPlayScheduledRampSteps() {
+        let dir = makeTempDir("clip")
+        let url = dir.appendingPathComponent("clip.wav")
+        guard writeSweepWav(at: url, sampleRate: 44100.0, frames: 22_050) else {
+            XCTFail("the clip's wav write failed"); return
+        }
+        defer { try? FileManager.default.removeItem(at: dir) }
+        final class StepBox { var steps: [(Double, () -> Void)] = [] }
+        let box = StepBox()
+        let engine = AVAudioEngine()
+        let player = AVAudioClipPlayer(engine: engine)
+        player.scheduleStep = { delay, block in box.steps.append((delay, block)) }
+        player.play(url: url, fromMs: 0, toMs: nil, fadeMs: 300, duck: nil)
+        guard box.steps.count == 10 else {
+            XCTFail("the fade scheduled \(box.steps.count) steps, expected 10"); return
+        }
+        player.play(url: url, fromMs: 0, toMs: nil, fadeMs: nil, duck: nil)
+        // Only the first three recorded steps fire — as a stray scheduled block would:
+        for (_, block) in box.steps.prefix(3) { block() }
+        guard player.clipNodeVolume == 1 else {
+            XCTFail("the second play's steps were not cancelled at its start; the node sits at \(player.clipNodeVolume)"); return
+        }
+    }
+
+    // MARK: - review round 2: the duck the page asks for, including zero, and each preview's own
+
+    /// Important, review round 2 — `duck: 0` is a real ask: the page wants the music MUTE under
+    /// the clip. Today the `> 0` guard skips it and the music stays at full volume.
+    func testAPreviewAskingDuckZeroMutesTheMusicUnderTheClip() async {
+        let (bodies, _) = makeBodies(source: "cratarr", ids: ["clip"])
+        guard !bodies.isEmpty, let rig = makeRig(bodies: bodies, durations: [:]) else { return }
+        defer { rig.cleanup() }
+        let clip = FakeClipPlayer()
+        clip.durations["cratarr/clip"] = 500
+        rig.controller.clipPlayer = clip
+        await rig.controller.handle(queueMessage(source: "cratarr", ids: ["music"]))
+        rig.output.resumeAnswersHeld = true
+        let track: [String: Any] = ["source": "cratarr", "id": "clip", "duration_secs": 24.0]
+        await rig.controller.handle(["type": "player", "op": "preview",
+                                     "track": track, "positionMs": 0, "duck": 0.0])
+        guard rig.output.level == 0, rig.output.levels.contains(0) else {
+            XCTFail("a preview with duck 0 never muted the music: level \(rig.output.level), asked \(rig.output.levels)"); return
+        }
+    }
+
+    /// Minor, review round 2 — each preview start sets the duck anew: a second preview with NO
+    /// duck lifts the first preview's duck at once, not when the second ends.
+    func testASecondPreviewWithoutDuckReturnsTheMusicToFull() async {
+        let (bodies, _) = makeBodies(source: "cratarr", ids: ["clip"])
+        guard !bodies.isEmpty, let rig = makeRig(bodies: bodies, durations: [:]) else { return }
+        defer { rig.cleanup() }
+        let clip = FakeClipPlayer()
+        clip.durations["cratarr/clip"] = 500
+        rig.controller.clipPlayer = clip
+        await rig.controller.handle(queueMessage(source: "cratarr", ids: ["music"]))
+        rig.output.resumeAnswersHeld = true
+        let track: [String: Any] = ["source": "cratarr", "id": "clip", "duration_secs": 24.0]
+        await rig.controller.handle(["type": "player", "op": "preview",
+                                     "track": track, "positionMs": 0, "duck": 0.4])
+        guard rig.output.level == 0.4 else {
+            XCTFail("the first preview's duck never landed: \(rig.output.level)"); return
+        }
+        await rig.controller.handle(["type": "player", "op": "preview",
+                                     "track": track, "positionMs": 0, "duck": nil])
+        guard rig.output.level == 1 else {
+            XCTFail("the second preview's no-duck left the music at the first preview's level \(rig.output.level)"); return
+        }
+    }
+
     /// The clip double, recording what the real `AVAudioClipPlayer` is asked. Its invariant is the
     /// real one (README house rule 4): it computes the stretch's effective end from a duration
     /// table HANDED to it — the file's real lengths, what AVAudioFile's frames name — and refuses

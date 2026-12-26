@@ -69,19 +69,19 @@ enum ExportSave {
 
     /// The export's download address: `{server}/api/export/{token}`, the token percent-encoded
     /// exactly as the page encodes it (`web/src/lib/api.ts:1073`, `encodeURIComponent`; Android's
-    /// ExportSave.kt:87). The server is the one the page itself was served from.
+    /// ExportSave.kt:87). The server is the one the page itself was served from, so the address
+    /// LEADS with `/` (review round 2): relative to the current page's path it would ride the
+    /// page's directory (`…/settings/api/export/…` — a 404 from any nested page).
     static func downloadURL(token: String, pageURL: URL?) -> URL? {
         let encoded = token.addingPercentEncoding(
             withAllowedCharacters: CharacterSet(charactersIn:
                 "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()"))
             ?? token
-        return URL(string: "api/export/\(encoded)", relativeTo: pageURL)?.absoluteURL
+        return URL(string: "/api/export/\(encoded)", relativeTo: pageURL)?.absoluteURL
     }
 
     static func json(from object: [String: Any]) -> String? {
-        guard let data = try? JSONSerialization.data(withJSONObject: object),
-              let json = String(data: data, encoding: .utf8) else { return nil }
-        return json
+        BridgeJSON.string(from: object)
     }
 }
 
@@ -121,20 +121,58 @@ enum ExportDownload {
 
 /// The picker's outcome, wired to the bridge at last: a place picked is Android's `done`, backing
 /// out is Android's `cancelled` (ExportSave.kt:137) — a cancellation the page hears, not a silent
-/// nothing. Kept alive by the seam until the answer arrives.
+/// nothing. The registry, not this delegate's creator, keeps it alive; each answer removes the
+/// delegate from the registry, its own last act.
 final class ExportSavePickerDelegate: NSObject, UIDocumentPickerDelegate {
     private let completion: @Sendable (String, String?) -> Void
+    /// The registry that retains this delegate, set by `register`. Weak: the registry owns the
+    /// delegate, never the other way round.
+    weak var registry: ExportSaveDelegateRegistry?
 
     init(completion: @escaping @Sendable (String, String?) -> Void) {
         self.completion = completion
     }
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        registry?.remove(self)
         completion("done", nil)
     }
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        registry?.remove(self)
         completion("cancelled", nil)
+    }
+}
+
+/// Review round 2 — why the registry exists: UIKit holds `UIDocumentPickerViewController.delegate`
+/// WEAKLY, and the seam is made fresh inside the request's Task, so the seam — and the delegate —
+/// died the moment the Task moved on: on a real phone neither `done` nor `cancelled` ever reached
+/// the page. The registry retains every standing dialog's delegate; each delegate removes itself
+/// in its own callback (a dialog answers once), so nothing grows without bound. Shared on purpose:
+/// the registry, not the request, is what lives as long as the dialog does.
+final class ExportSaveDelegateRegistry: @unchecked Sendable {
+    static let shared = ExportSaveDelegateRegistry()
+
+    private var delegates: [ObjectIdentifier: ExportSavePickerDelegate] = [:]
+    private let lock = NSLock()
+
+    /// How many delegates stand — the test reads the contract through this.
+    var count: Int {
+        lock.lock(); defer { lock.unlock() }
+        return delegates.count
+    }
+
+    func register(_ delegate: ExportSavePickerDelegate) {
+        lock.lock()
+        delegates[ObjectIdentifier(delegate)] = delegate
+        delegate.registry = self
+        lock.unlock()
+    }
+
+    func remove(_ delegate: ExportSavePickerDelegate) {
+        lock.lock()
+        delegates.removeValue(forKey: ObjectIdentifier(delegate))
+        lock.unlock()
     }
 }
 
@@ -142,7 +180,7 @@ final class ExportSavePickerDelegate: NSObject, UIDocumentPickerDelegate {
 /// the web view's topmost view controller, seeded with the fetched file. `asCopy: true` — Files
 /// copies the file to where the user picks, and the temporary original stays for the system to
 /// sweep; no temp clean-up of this seam's own is owed.
-/// `@unchecked Sendable`: `delegates` is appended and read on the main thread only.
+/// `@unchecked Sendable`: the registry it touches locks its own map.
 final class DocumentPickerExportSave: NSObject, ExportSaving, @unchecked Sendable {
     func fetch(token: String, pageURL: URL?) async throws -> Data {
         try await ExportDownload.bytes(token: token, pageURL: pageURL)
@@ -157,13 +195,11 @@ final class DocumentPickerExportSave: NSObject, ExportSaving, @unchecked Sendabl
         let picker = UIDocumentPickerViewController(forExporting: [file], asCopy: true)
         let delegate = ExportSavePickerDelegate(completion: completion)
         picker.delegate = delegate
-        delegates.append(delegate)
+        // The registry retains the delegate across the dialog's life, whatever happens to this
+        // seam; the delegate drops itself when the dialog answers.
+        ExportSaveDelegateRegistry.shared.register(delegate)
         presenting.present(picker, animated: true)
     }
-
-    /// The delegate of every standing dialog; a dialog answers once, and the entry dies with the
-    /// seam. Kept by hand: UIKit holds delegates weakly.
-    private var delegates: [ExportSavePickerDelegate] = []
 }
 
 struct ExportSaveKind: AppKind {

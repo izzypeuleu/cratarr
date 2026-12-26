@@ -291,6 +291,74 @@ final class DeckKindsTests: XCTestCase {
         }
     }
 
+    /// Review round 2 — the registry's contract, the unit stand-in for a device-only path
+    /// (No-Red: the rig injects a fake seam, so the real delegate's lifetime never runs in the
+    /// suite): a registered delegate stays retained until its callback fires, and is removed —
+    /// gone, the dialog's answer delivered — after it.
+    func testTheExportSaveRegistryRetainsADelegateUntilItsAnswerAndDropsItAfter() {
+        final class AnswerBox { var state: String? }
+        final class HolderBox { var delegate: ExportSavePickerDelegate? }
+        let answer = AnswerBox()
+        let holder = HolderBox()
+        holder.delegate = ExportSavePickerDelegate { state, _ in answer.state = state }
+        weak var weakDelegate = holder.delegate
+        let registry = ExportSaveDelegateRegistry()
+        if let delegate = holder.delegate { registry.register(delegate) }
+        guard registry.count == 1 else {
+            XCTFail("the registry did not take the delegate: \(registry.count)"); return
+        }
+        let picker = UIDocumentPickerViewController(forExporting: [], asCopy: true)
+        if let delegate = holder.delegate { delegate.documentPickerWasCancelled(picker) }
+        guard answer.state == "cancelled" else {
+            XCTFail("the retained delegate never answered: \(String(describing: answer.state))"); return
+        }
+        guard registry.count == 0 else {
+            XCTFail("the delegate did not drop itself after its answer: \(registry.count) stand"); return
+        }
+        holder.delegate = nil   // the test's own strong reference goes; only the registry's could hold now
+        guard weakDelegate == nil else {
+            XCTFail("the registry kept the answered delegate alive"); return
+        }
+        // The real path's registry, the one `DocumentPickerExportSave` registers into, keeps the
+        // same contract: take, answer, release.
+        let before = ExportSaveDelegateRegistry.shared.count
+        holder.delegate = ExportSavePickerDelegate { _, _ in }
+        weak var weakShared = holder.delegate
+        if let shared = holder.delegate {
+            ExportSaveDelegateRegistry.shared.register(shared)
+            guard ExportSaveDelegateRegistry.shared.count == before + 1 else {
+                XCTFail("the shared registry did not take the delegate: \(ExportSaveDelegateRegistry.shared.count)"); return
+            }
+            shared.documentPicker(picker, didPickDocumentsAt: [])
+        } else {
+            XCTFail("the shared delegate did not build"); return
+        }
+        guard ExportSaveDelegateRegistry.shared.count == before else {
+            XCTFail("the shared registry grew: \(ExportSaveDelegateRegistry.shared.count) stand"); return
+        }
+        holder.delegate = nil
+        guard weakShared == nil else {
+            XCTFail("the shared registry kept the answered delegate alive"); return
+        }
+    }
+
+    /// Review round 2 — the download address leads from the SERVER root (`/api/export/…`, the
+    /// page's own api.ts:1073, Android's `server + /api/export/…`), not from the page's path: from
+    /// a nested page (`…/settings/export`) a relative address would ride the page's directory and
+    /// 404. The token is percent-encoded the way the page encodes it, so a token with `/` and `?`
+    /// stays one path segment.
+    func testTheExportDownloadURLLeadsFromTheServerRootWhateverPageItIsOn() {
+        guard let page = URL(string: "https://cratarr.example/settings/export") else {
+            XCTFail("the nested page URL did not build"); return
+        }
+        guard let url = ExportSave.downloadURL(token: "tk/4?x=1", pageURL: page) else {
+            XCTFail("the download URL did not build"); return
+        }
+        guard url.absoluteString == "https://cratarr.example/api/export/tk%2F4%3Fx%3D1" else {
+            XCTFail("the download address did not lead from the server root: \(url.absoluteString)"); return
+        }
+    }
+
     /// A fetch that does not end in the export's bytes — the token expired, the session refused —
     /// is Android's `failed` with the server's word in `error`, and the picker never stands.
     func testAnExportSaveWhoseFetchFailsSaysFailedAndShowsNoPicker() {

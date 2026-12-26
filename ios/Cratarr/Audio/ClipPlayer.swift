@@ -1,8 +1,8 @@
 // Review round 1 — the preview's clip sounds on the EXISTING engine: a dedicated
 // `AVAudioPlayerNode` beside the queue's node (a second node on one engine is how two sounds
-// coexist; this is not Android's second player, Snippets.kt). The controller asks the seam; the
-// real implementation below wraps the node, tests substitute a recording double that enforces the
-// same window invariant (README house rule 4 — a fake with its own hidden duration table hid a
+// coexist; Android's own Snippets.kt player is a separate player). The controller asks the seam;
+// the real implementation below wraps the node, tests substitute a recording double that enforces
+// the same window invariant (README house rule 4 — a fake with its own hidden duration table hid a
 // real bug once).
 
 import AVFoundation
@@ -28,6 +28,15 @@ public final class AVAudioClipPlayer: NSObject, ClipPlaying {
         engine.attach(node)
     }
 
+    /// The clip node's own volume, as the engine will mix it — the test reads the target a play
+    /// set without reaching into the node.
+    public var clipNodeVolume: Float { node.volume }
+    /// Review round 2 — the fade step's scheduler, injectable so a test records the steps instead
+    /// of waiting on the main queue. Default: the main queue's own asyncAfter.
+    public var scheduleStep: (Double, @escaping () -> Void) -> Void = { delay, block in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: block)
+    }
+
     public func play(url: URL, fromMs: Double, toMs: Double?, fadeMs: Double?, duck: Double?) {
         guard let file = try? AVAudioFile(forReading: url) else { return }
         let rate = file.processingFormat.sampleRate
@@ -40,10 +49,13 @@ public final class AVAudioClipPlayer: NSObject, ClipPlaying {
         node.stop()
         engine.disconnectNodeOutput(node)
         engine.connect(node, to: engine.mainMixerNode, format: file.processingFormat)
-        let target = duck.map { Float(max(0, min(1, $0))) } ?? 1
-        node.volume = target
+        // Review round 2 — the clip sounds at its OWN volume: the duck is the MUSIC's business
+        // (the controller asks `output.setLevel` for that), so the node's target is always full.
+        node.volume = 1
+        // Review round 2 — a new play cancels whatever ramp a previous play left scheduled.
+        cancelRampSteps()
         if let fadeMs, fadeMs.isFinite, fadeMs > 0 {
-            // The clip's own fade-in: its level ramps 0 → target over fade_ms, in coarse steps —
+            // The clip's own fade-in: its level ramps 0 → 1 over fade_ms, in coarse steps —
             // the node offers no scheduled volume ramp, so the ramp is stepped (10 over the fade).
             node.volume = 0
             // The node crosses onto the main queue only here, for these volume steps; the player
@@ -51,8 +63,11 @@ public final class AVAudioClipPlayer: NSObject, ClipPlaying {
             nonisolated(unsafe) let rampNode = node
             for step in 1...10 {
                 let s = Double(step)
-                DispatchQueue.main.asyncAfter(deadline: .now() + fadeMs / 1000 * s / 10.0) {
-                    rampNode.volume = target * Float(s) / 10.0
+                let item = DispatchWorkItem { rampNode.volume = Float(s) / 10.0 }
+                rampSteps.append(item)
+                scheduleStep(fadeMs / 1000 * s / 10.0) {
+                    guard !item.isCancelled else { return }
+                    item.perform()
                 }
             }
         }
@@ -63,6 +78,15 @@ public final class AVAudioClipPlayer: NSObject, ClipPlaying {
     }
 
     public func stop() {
+        cancelRampSteps()
         node.stop()
+    }
+
+    /// The fade's scheduled steps, still pending. Each is cancellable: `stop()` and the start of
+    /// `play(...)` cancel them, so no stray block keeps raising the node's volume after the clip.
+    private var rampSteps: [DispatchWorkItem] = []
+    private func cancelRampSteps() {
+        for item in rampSteps { item.cancel() }
+        rampSteps.removeAll()
     }
 }

@@ -1,5 +1,5 @@
-// Review round 1 (minor) — the one JSON-text helper the answering kinds share. Target, Snippet and
-// AudioController's page emissions use this; ExportSave keeps its own copy for the next brief.
+// Review round 1 (minor) — the one JSON-text helper the answering kinds share. Target, Snippet,
+// ExportSave and AudioController's page emissions all use it.
 
 import Foundation
 

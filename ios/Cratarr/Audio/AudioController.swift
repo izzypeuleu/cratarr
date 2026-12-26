@@ -680,9 +680,14 @@ public final class AudioController {
                         toMs: stretch.endsMs,
                         fadeMs: stretch.fadeMs.flatMap { $0.isFinite ? $0 : nil },
                         duck: stretch.duck)
-        if let duck = stretch.duck, duck > 0, duck < 1 {
+        if let duck = stretch.duck, duck >= 0, duck < 1 {
             output.setLevel(duck)
             duckedForPreview = true
+        } else if duckedForPreview {
+            // Review round 2 — each preview start sets the duck anew: a second preview with no
+            // duck lifts the first preview's duck at once, back to the standing level.
+            duckedForPreview = false
+            output.setLevel(standingLevel)
         }
     }
 

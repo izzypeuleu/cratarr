@@ -3,11 +3,12 @@
 // the preview stretch the player ops already hold (S4, PB-22), and the playhead the page hears
 // back as `{type:"snippet", at_ms}` while it plays.
 //
-// One honest difference from Android, written down: Android plays the snippet on a small player
-// of its own beside the music (Snippets.kt). This app has no second player — the preview hold
-// (PB-22) is the one clip machinery it has — so the ask becomes that stretch: from_ms its start,
-// to_ms (the stretch's end the page picked) its length. The library name `from` and the fade/duck
-// dressing have no receiver here and are not carried; the hold's own let-go is PB-23's.
+// One difference from Android, only in machinery now: Android plays the snippet on a small player
+// of its own beside the music (Snippets.kt); this app sounds the stretch on a dedicated clip node
+// of the standing engine (`AVAudioClipPlayer`, ClipPlayer.swift), driven by the preview hold
+// (PB-22). The library name `from` and the fade/duck dressing ARE carried here: fade_ms ramps the
+// clip's own level in, and duck is the MUSIC's level under the clip (`AudioController.startClip`
+// asks `output.setLevel`). The hold's own let-go is PB-23's.
 //
 // A snippet asked before the player is connected is LET GO: it would sound late, after its menu
 // (the comment at Android's MainActivity.kt:561). No answer exists to send — the kind simply does
