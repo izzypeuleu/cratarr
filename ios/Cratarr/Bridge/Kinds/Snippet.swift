@@ -30,6 +30,10 @@ enum Snippet {
         }
         var message: [String: Any] = ["type": "player", "op": "preview", "track": track]
         message["positionMs"] = max(0, finite(play["from_ms"]) ?? 0)
+        // The DCK-1 dressing rides the op (review round 1): the clip player fades the clip in over
+        // `fade_ms` and the controller ducks the music by `duck` for the stretch.
+        if let fade = finite(play["fade_ms"]) { message["fade_ms"] = fade }
+        if let duck = finite(play["duck"]) { message["duck"] = duck }
         return message
     }
 
@@ -44,9 +48,7 @@ enum Snippet {
     }
 
     static func json(from object: [String: Any]) -> String? {
-        guard let data = try? JSONSerialization.data(withJSONObject: object),
-              let json = String(data: data, encoding: .utf8) else { return nil }
-        return json
+        BridgeJSON.string(from: object)
     }
 
     /// A JSON number that is not a boolean and is finite, as Double.
@@ -74,7 +76,7 @@ struct SnippetKind: AppKind {
         } else {
             return
         }
-        guard let json = Snippet.json(from: message) else { return }
+        guard let json = BridgeJSON.string(from: message) else { return }
         player.send(json)
     }
 }

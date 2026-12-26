@@ -31,7 +31,7 @@ struct TargetKind: AppKind {
         let message: [String: Any] = ["type": "target",
                                       "target": answer.target,
                                       "why": answer.why]
-        guard let json = Snippet.json(from: message) else { return }
+        guard let json = BridgeJSON.string(from: message) else { return }
         webView.evaluateJavaScript(
             "window.__cratarrDeliver(\(CratarrBridge.jsStringLiteral(fromJSON: json)));")
     }

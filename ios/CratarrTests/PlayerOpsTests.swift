@@ -262,7 +262,8 @@ final class PlayerOpsTests: XCTestCase {
 
     /// `wind` — the hold (StartStop.windStart's phases, StartStop.kt :1227-1376): the wind's way
     /// carried with its ramp plan (`ms`, `full`); `phase: "stop"` is the let-go (windStop) and ends
-    /// it. The sounding ramp itself is a later brief — the state and its effect are modelled here.
+    /// it. The sounding ramp (DCK-5) the AudioController emits beside the state, in the page's own
+    /// `out`/`in` words.
     func testWindModelsTheHoldAndPhaseStopEndsIt() {
         let (started, s1) = apply("wind", ["dir": "back", "ms": 6_000, "full": 0.0], to: playing())
         guard started == .windStarted(dir: "back", ms: 6_000, full: 0.0) else {
@@ -309,6 +310,17 @@ final class PlayerOpsTests: XCTestCase {
         guard case .ignored = junk, s4.mode == "cratarr" else {
             fail("mode junk: \(junk), \(s4.mode)"); return
         }
+    }
+
+    /// An unknown wind direction is not silently a rewind: like directionOp/modeOp, the op
+    /// validates and ignores (review round 1) — the wind state keeps whatever stood.
+    func testAWindWithAnUnknownDirectionIsIgnoredNotCoerced() {
+        let (effect, s) = apply("wind", ["dir": "sideways"], to: playing())
+        guard case .ignored(let reason) = effect else {
+            fail("an unknown wind dir became \(effect)"); return
+        }
+        guard s.wind == nil else { fail("the unknown dir left a wind standing: \(String(describing: s.wind))"); return }
+        guard reason.contains("sideways") else { fail("the reason lost the dir: \(reason)"); return }
     }
 
     /// `preview` — a held track from `positionMs` (PagePlayer's preview(track, positionMs)): the

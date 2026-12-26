@@ -225,16 +225,23 @@ public struct WindState: Equatable {
 
 /// S4 (PB-22) — a standing preview stretch: the track held, where it starts, and where it ends (the
 /// length the page knew; nil where it knew none — such a stretch ends at `preview-end`, never by the
-/// clock alone).
+/// clock alone). The DCK-1 `play` dressing rides along: `fade_ms` (the clip's own fade-in) and
+/// `duck` (how far the music yields while the clip sounds, 0…1). `track` carries `source`/`id`,
+/// `atMs` is from_ms, `endsMs` to_ms.
 public struct PreviewStretch: Equatable {
     public var track: PlayerTrack
     public var atMs: Double
     public var endsMs: Double?
+    public var fadeMs: Double?
+    public var duck: Double?
 
-    public init(track: PlayerTrack, atMs: Double, endsMs: Double?) {
+    public init(track: PlayerTrack, atMs: Double, endsMs: Double?,
+                fadeMs: Double? = nil, duck: Double? = nil) {
         self.track = track
         self.atMs = atMs
         self.endsMs = endsMs
+        self.fadeMs = fadeMs
+        self.duck = duck
     }
 }
 
@@ -627,16 +634,20 @@ public enum PlayerOps {
 
     /// `wind` — the hold (StartStop.windStart's phases, StartStop.kt :1227-1376): the way and the
     /// ramp plan (`ms`, `full`) carried as the page sent them; `phase: "stop"` is the let-go
-    /// (windStop) and ends whatever wind stands. The sounding ramp itself is a later brief — the
-    /// ramp message (DCK-5) is deliberately NOT sent yet; the state and the report's `rewinding`
-    /// are what answers now.
+    /// (windStop) and ends whatever wind stands. The sounding ramp itself (DCK-5) the
+    /// AudioController emits beside this state, mapped into the protocol's `out`/`in` words
+    /// (StartStop.kt:780). Like directionOp/modeOp, an unknown direction is not coerced: it is
+    /// `.ignored`, and whatever wind stood keeps standing.
     private static func windOp(_ m: [String: Any], _ s: inout PlayerState) -> PlayerEffect {
         if (m["phase"] as? String) == "stop" {
             s.wind = nil
             return .windStopped
         }
         guard let dirRaw = m["dir"] as? String else { return .ignored(reason: "wind with neither dir nor phase stop") }
-        let dir = dirRaw == "forward" ? "forward" : "back"
+        guard dirRaw == "forward" || dirRaw == "back" else {
+            return .ignored(reason: "wind \(dirRaw) is not one of the deck's winds")
+        }
+        let dir = dirRaw
         let wind = WindState(dir: dir, ms: finite(number(m["ms"])?.doubleValue), full: finite(number(m["full"])?.doubleValue))
         s.wind = wind
         return .windStarted(dir: wind.dir, ms: wind.ms, full: wind.full)
@@ -653,7 +664,10 @@ public enum PlayerOps {
             return .ignored(reason: "preview with no track")
         }
         let atMs = max(0, number(m["positionMs"])?.doubleValue ?? 0)
-        s.preview = PreviewStretch(track: track, atMs: atMs, endsMs: finite(track.durationMs))
+        let fadeMs = finite(number(m["fade_ms"])?.doubleValue)
+        let duck = finite(number(m["duck"])?.doubleValue).map { min(1, max(0, $0)) }
+        s.preview = PreviewStretch(track: track, atMs: atMs, endsMs: finite(track.durationMs),
+                                   fadeMs: fadeMs, duck: duck)
         s.paused = true
         return .previewStarted(track: track, atMs: atMs)
     }

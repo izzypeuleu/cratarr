@@ -87,6 +87,9 @@ extension TrackFetcher: TrackFetching {}
 /// opening is not free and a tick asks for the duration every second.
 public final class GaplessAudioOutput: AudioOutput {
     private let player = GaplessQueuePlayer()
+
+    /// Review round 1 — the engine the clip player hangs its node on (see GaplessQueuePlayer).
+    var sharedEngine: AVAudioEngine { player.sharedEngine }
     private var urls: [URL] = []
     private var lengths: [Int: (frames: AVAudioFramePosition, sampleRate: Double)] = [:]
     /// Which item of the schedule plays now — the index `currentDurationMs` answers for, moved by the
@@ -226,7 +229,8 @@ public final class AudioController {
                 gains: GainSource? = nil,
                 rules: LevellingRules = RulesLevel(),
                 kept: KeptStore? = nil,
-                nowMs: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }) {
+                nowMs: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
+                clipPlayer: ClipPlaying? = nil) {
         self.output = output
         self.fetcher = fetcher
         self.serverBase = serverBase
@@ -236,6 +240,7 @@ public final class AudioController {
         self.rules = rules
         self.kept = kept
         self.nowMs = nowMs
+        self.clipPlayer = clipPlayer
         // P3.7: the output's boundary is handed on, untouched. The caller (the app's model) puts it
         // in the same turnstile a page message takes, because that is where the state it may change
         // lives; a controller with nobody listening simply drops it.
@@ -253,16 +258,31 @@ public final class AudioController {
     /// `__cratarrDeliver` delivery the reporter's sink uses; unset, nothing is emitted.
     public var emitToPage: ((String) -> Void)?
 
+    /// Review round 1 — the preview stretch's clip, sounded on the standing engine through a
+    /// dedicated node (`AVAudioClipPlayer`; the app hands `output.clipPlayer`, a test a recording
+    /// double). nil: the stretch walks its playhead silent, as before the clip sounded.
+    public var clipPlayer: ClipPlaying?
+
+    /// The music level the levelling last decided — what the duck returns to when the stretch ends.
+    private var standingLevel = 1.0
+    /// Whether a stretch's duck is in force on the music level right now.
+    private var duckedForPreview = false
+
     /// S4 — the clip's clock turn: the stretch's playhead walked on by `byMs` of the caller's tick
     /// (the 1 Hz `tick`), the page hearing each step as `at_ms` (DCK-2, Android's Snippets.listener)
     /// and the end as `at_ms` null — with the let-go resuming only what the hold paused (PB-23's
     /// `resumeAfter`, the same rule `preview-end` keeps). Nothing standing: nothing.
     public func advancePreview(byMs: Double) {
+        // Review round 1 — the re-check stands INSIDE the turn (PlaybackModel enqueues this
+        // through the turnstile), so a stretch an interrupting op killed between the tick's
+        // read and this turn cannot end here and resume anything.
+        guard state.preview != nil else { return }
         let effect = PlayerOps.previewAdvance(&state, byMs: byMs)
         switch effect {
         case .previewAdvanced(let atMs):
             emit(Snippet.progressMessage(atMs: atMs))
         case .previewEnded:
+            endPreviewStretch()
             if heldForPreview {
                 heldForPreview = false
                 if output.resume() { state.paused = false }
@@ -277,9 +297,7 @@ public final class AudioController {
     /// S4 — one non-report message to the page (`ramp`, `snippet`), as JSON over the seam the app
     /// layer points at the page's delivery. Nothing set, nothing sent.
     private func emit(_ object: [String: Any]) {
-        guard let emitToPage,
-              let data = try? JSONSerialization.data(withJSONObject: object),
-              let json = String(data: data, encoding: .utf8) else { return }
+        guard let emitToPage, let json = BridgeJSON.string(from: object) else { return }
         emitToPage(json)
     }
 
@@ -479,6 +497,17 @@ public final class AudioController {
         // playing (Android's `resumeAfter`), so the let-go knows what to resume.
         let wasPausedBefore = state.paused
         let effect = PlayerOps.apply(message, to: &state)
+        // Review round 1 — an op that interrupts the standing stretch (a play, a pause, a stop, a
+        // new queue) KILLS it: its clip stops, its duck lifts, the hold goes, so a lingering
+        // stretch can never end later and resume what a later op stopped. Decided by the op's own
+        // name (a pause of an already-paused play answers .ignored, and would slip a shape test),
+        // and only when a stretch stands (a preview or preview-end below manages the hold itself).
+        if state.preview != nil, let op = message["op"] as? String,
+           op == "play" || op == "pause" || op == "stop" || op == "queue" {
+            state.preview = nil
+            heldForPreview = false
+            endPreviewStretch()
+        }
         // Whether this op replaced the audio. If it did not, the schedule still starts where it did,
         // while the state's index may have moved (an insertion or a removal BEFORE the playing item):
         // the schedule's base follows that distance, below, so a boundary's slice index still maps.
@@ -578,7 +607,12 @@ public final class AudioController {
         // emits the end marker with `dir` null — no `effect` without a direction.
         case .windStarted(let dir, let ms, let full):
             report()
-            var ramp: [String: Any] = ["type": "ramp", "dir": dir, "effect": false, "from": 0.0]
+            // The page ramps only `out`/`in` (app.svelte.ts:270) and Android's ramping names only
+            // those two plus a null end (StartStop.kt:780): the deck's own `back`/`forward` map
+            // onto the protocol's words here, or the ramp ends before it began.
+            var ramp: [String: Any] = ["type": "ramp",
+                                       "dir": dir == "forward" ? "in" : "out",
+                                       "effect": false, "from": 0.0]
             if let ms { ramp["ms"] = ms }
             if let full { ramp["full"] = full }
             emit(ramp)
@@ -588,15 +622,20 @@ public final class AudioController {
 
         // The preview: the standing play is held while the clip plays (the op paused the state;
         // the audio holds its frame, never a stop), and the let-go resumes only what was playing
-        // before the hold — Android's previewEnd with its `resumeAfter`. The clip's own sounding
-        // is the audio seam's later work.
-        case .previewStarted:
+        // before the hold — Android's previewEnd with its `resumeAfter`. The clip itself sounds on
+        // the standing engine through the clip player (review round 1), from here.
+        case .previewStarted(let track, _):
             if !wasPausedBefore {
                 output.pause()
                 heldForPreview = true
             }
             report()
+            // Review round 1 — the clip sounds on the standing engine while the music holds.
+            await startClip(for: track)
         case .previewEnded:
+            // The stretch's own let-go (preview-end or the clock's end): the clip stops with it,
+            // the duck lifts, and only a hold THIS stretch made resumes what it paused.
+            endPreviewStretch()
             if heldForPreview {
                 heldForPreview = false
                 if output.resume() { state.paused = false }
@@ -615,6 +654,49 @@ public final class AudioController {
     }
 
     // MARK: - the machinery
+
+    /// Review round 1 — the stretch's clip: fetched by its source/id over the SAME seam queue
+    /// playback uses, then sounded through the clip player with the stretch's window (from_ms to
+    /// to_ms) and the DCK-1 dressing. A failed fetch is not a failed hold: the playhead keeps
+    /// walking, silent (whether the clip actually SOUNDS stays the owner's ear row in ios/QA.md).
+    /// A hold that died while the bytes flew is not sounded either.
+    private func startClip(for track: PlayerTrack) async {
+        guard let clipPlayer, let stretch = state.preview else { return }
+        let url: URL
+        if let stored = Store.fileURL(root: storeRoot, source: track.source, id: track.id),
+           FileManager.default.fileExists(atPath: stored.path) {
+            url = stored
+        } else {
+            do {
+                url = try await fetcher.fetch(source: track.source, id: track.id,
+                                              serverBase: serverBase, storeRoot: storeRoot).fileURL
+            } catch {
+                return
+            }
+        }
+        guard state.preview == stretch else { return }
+        clipPlayer.play(url: url,
+                        fromMs: max(0, stretch.atMs.isFinite ? stretch.atMs : 0),
+                        toMs: stretch.endsMs,
+                        fadeMs: stretch.fadeMs.flatMap { $0.isFinite ? $0 : nil },
+                        duck: stretch.duck)
+        if let duck = stretch.duck, duck > 0, duck < 1 {
+            output.setLevel(duck)
+            duckedForPreview = true
+        }
+    }
+
+    /// Review round 1 — takes a stretch apart: the clip stops, the duck lifts back to the level
+    /// the levelling decided. Whether the hold flag goes is the CALLER's: only a hold this stretch
+    /// made may resume what it paused (preview-end, the clock's end), while an interrupting op
+    /// drops the hold with the stretch.
+    private func endPreviewStretch() {
+        clipPlayer?.stop()
+        if duckedForPreview {
+            duckedForPreview = false
+            output.setLevel(standingLevel)
+        }
+    }
 
     /// S4 — whether the standing play was held BY a preview's hold (so `preview-end` resumes only
     /// what the hold paused — Android's `resumeAfter`), not what stood paused before it.
@@ -810,6 +892,7 @@ public final class AudioController {
     }
 
     private func apply(level: TrackLevel) {
+        standingLevel = level.factor
         output.setLevel(level.factor)
         reporter.setLevel(level.shownDB)
     }
