@@ -45,19 +45,28 @@ final class DeckKindsTests: XCTestCase {
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 
-    /// The export save seam a test owns: it records what it was handed and answers at once, so the
-    /// status the handler gives back is observable without any Files-app UI.
-    private final class RecordingExportSave: ExportSaving {
+    /// The export save seam the test owns: it records what it was handed and answers at once, so
+    /// the status the handler gives back is observable without any Files-app UI. Its fetch hands
+    /// back the export's own bytes — here a marker the test knows — and it answers `done` the way
+    /// the picker's delegate does.
+    /// `@unchecked Sendable`: touched from the test's main actor only.
+    private final class RecordingExportSave: ExportSaving, @unchecked Sendable {
         struct Call {
             let token: String
             let name: String
             let file: URL
         }
+        /// Set to make the fetch fail, so the page hears Android's `failed` with its word.
+        var fetchError: String?
         private(set) var calls: [Call] = []
+        func fetch(token: String, pageURL: URL?) async throws -> Data {
+            if let fetchError { throw ExportFetchError(message: fetchError) }
+            return Data("CRATARR-EXPORT-MARKER-4f2a".utf8)
+        }
         func save(token: String, name: String, file: URL, from presenting: UIViewController?,
-                  completion: @escaping (String, String?) -> Void) {
+                  completion: @escaping @Sendable (String, String?) -> Void) {
             calls.append(Call(token: token, name: name, file: file))
-            completion("asked", nil)
+            completion("done", nil)
         }
     }
 
@@ -220,7 +229,7 @@ final class DeckKindsTests: XCTestCase {
         guard let answer = parse(reply),
               (answer["type"] as? String) == "export-save",
               (answer["token"] as? String) == "tk2",
-              (answer["state"] as? String) == "asked" else {
+              (answer["state"] as? String) == "done" else {
             XCTFail("the handed-off save did not report itself: \(reply)"); return
         }
         guard seam.calls.count == 1 else {
@@ -233,6 +242,86 @@ final class DeckKindsTests: XCTestCase {
         guard call.file.lastPathComponent == "Mix.zip",
               FileManager.default.fileExists(atPath: call.file.path) else {
             XCTFail("the file the picker receives does not carry the right name: \(call.file.lastPathComponent)"); return
+        }
+        // The file is the export itself, not a placeholder: the bytes the fetch seam got for the
+        // token must be the bytes the picker is handed.
+        let marker = Data("CRATARR-EXPORT-MARKER-4f2a".utf8)
+        let handed: Data
+        do {
+            handed = try Data(contentsOf: call.file)
+        } catch {
+            XCTFail("the handed file could not be read: \(error)"); return
+        }
+        guard handed == marker else {
+            XCTFail("the handed file carried \(handed.count) bytes, not the export's \(marker.count): \(String(decoding: handed, as: UTF8.self))"); return
+        }
+        // The seeded original is the system's to leave, but this test's copy is its own litter.
+        try? FileManager.default.removeItem(at: call.file)
+    }
+
+    /// A name that does not stay one file name — `.`, `..`, nothing at all, all whitespace — is
+    /// refused: the seeded file may never land outside the app's temporary directory.
+    func testAnExportSaveRefusesNamesThatLeaveTheTempDirectory() {
+        for name in [".", "..", "", "   "] {
+            guard ExportSave.fileURL(for: name) == nil else {
+                XCTFail("the name \"\(name)\" was not refused: \(String(describing: ExportSave.fileURL(for: name)))"); return
+            }
+        }
+    }
+
+    /// The picker's delegate carries the outcome the page hears: a place picked is Android's
+    /// `done` (ExportSave.kt:137), backing out of the dialog is Android's `cancelled` — heard,
+    /// not a silent nothing.
+    func testTheExportSavePickerDelegateSaysDoneOrCancelled() {
+        final class StateBox {
+            var state: String?
+        }
+        let pickedBox = StateBox()
+        let cancelledBox = StateBox()
+        let picked = ExportSavePickerDelegate { state, _ in pickedBox.state = state }
+        let cancelled = ExportSavePickerDelegate { state, _ in cancelledBox.state = state }
+        let picker = UIDocumentPickerViewController(forExporting: [], asCopy: true)
+        picked.documentPicker(picker, didPickDocumentsAt: [FileManager.default.temporaryDirectory])
+        cancelled.documentPickerWasCancelled(picker)
+        guard pickedBox.state == "done" else {
+            XCTFail("a picked place did not say done: \(String(describing: pickedBox.state))"); return
+        }
+        guard cancelledBox.state == "cancelled" else {
+            XCTFail("a backed-out dialog did not say cancelled: \(String(describing: cancelledBox.state))"); return
+        }
+    }
+
+    /// A fetch that does not end in the export's bytes — the token expired, the session refused —
+    /// is Android's `failed` with the server's word in `error`, and the picker never stands.
+    func testAnExportSaveWhoseFetchFailsSaysFailedAndShowsNoPicker() {
+        let seam = RecordingExportSave()
+        seam.fetchError = "The server answered 404 for the export."
+        let html = """
+        <!doctype html><html><body><script>
+        window.__reply = null;
+        CratarrApp.onmessage = function (m) { window.__reply = m.data; };
+        CratarrApp.postMessage('{"type":"export-save","token":"tk3","name":"Mix.zip"}');
+        </script></body></html>
+        """
+        guard let rig = TestRig.page(html: html, export: seam) else {
+            XCTFail("could not start the page rig"); return
+        }
+        defer { rig.tearDown() }
+        guard rig.waitLoaded() else {
+            XCTFail("the page never loaded"); return
+        }
+        guard let reply = rig.waitForReply(containing: "\"failed\"") else {
+            XCTFail("the page never received the failed status"); return
+        }
+        guard let answer = parse(reply),
+              (answer["type"] as? String) == "export-save",
+              (answer["token"] as? String) == "tk3",
+              (answer["state"] as? String) == "failed",
+              (answer["error"] as? String) == "The server answered 404 for the export." else {
+            XCTFail("the failed fetch did not say so in the server's words: \(reply)"); return
+        }
+        guard seam.calls.isEmpty else {
+            XCTFail("a save whose fetch failed still stood a picker up: \(seam.calls.count) calls"); return
         }
     }
 }

@@ -1,6 +1,6 @@
 # Cratarr for iPhone — the checks only ears and a device can make
 
-`ios/CratarrTests` proves the code: 316 tests on `main`, every one of them runnable on this Mac with no server, no
+`ios/CratarrTests` proves the code: 319 tests on `main`, every one of them runnable on this Mac with no server, no
 sign-in and no phone. What a test cannot say is whether the result *sounds* right, and what this Mac cannot say is
 whether an app survives the screen locking. This file holds exactly those checks, in the order they can be made, with
 what to listen for and what a simulator can never tell you.

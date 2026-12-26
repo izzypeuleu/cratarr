@@ -1,26 +1,32 @@
 // KPT-11/KPT-12 — `export-save`: the page asks to save an export to Files (`token`, `name`,
 // app.svelte.ts:173; Android's handler at MainActivity.kt:773). Token and name are both required;
-// missing either, the answer is the failed one with Android's exact words. Otherwise the named
-// file is handed to the save seam — on iOS, `UIDocumentPickerViewController(forExporting:)`
-// seeded with that name — and how the save stands travels back as the same kind's
-// `{type:"export-save", token, state, error}`.
-//
-// State names: `failed` is Android's; `asked` is this app's word for the hand-off — the picker is
-// standing and the outcome arrives through the Files UI, not through this bridge (Android's
-// progress/done/failed ride its own export worker, which iOS does not have yet). The picker's
-// actual landing in Files is a device walk (`ios/QA.md`) — the suite proves the validation, the
-// statuses and the name handed over, not the Files app.
+// missing either, or a name that is not one file name, the answer is the failed one with Android's
+// exact words. Otherwise the export's bytes are fetched for the token — the same address Android
+// downloads, `{server}/api/export/{token}` (Android's ExportSave.kt:87 `ExportPaths.url`; the
+// page's own `web/src/lib/api.ts:1073`) with the page's sign-in — written under the page's name,
+// and that file is handed to the save seam, `UIDocumentPickerViewController(forExporting:)` with
+// `asCopy: true`. How the save stands travels back as the same kind's
+// `{type:"export-save", token, state, error}` in Android's own vocabulary (ExportSave.kt:137):
+// `done` when the user picked a place, `cancelled` when the user backed out of the picker,
+// `failed` with `error` when the export could not be fetched or the dialog could not stand.
+// (Android's `progress` rides its streaming worker, which iOS does not have yet — iOS fetches
+// whole before the dialog, because `forExporting:` needs the file on disk up front.)
 
 import Foundation
 import WebKit
 import UIKit
 
-/// The seam the save dialog sits behind: a test injects what records, the app injects the system
-/// document picker. `completion` carries the same kind's status (`state`, `error`) and is called
-/// on the main thread; the handler delivers it to the page.
-protocol ExportSaving: AnyObject {
+/// The seam the save sits behind: the export's fetch and the save dialog, so a test injects one
+/// object that does both. `completion` carries the same kind's status (`state`, `error`) and is
+/// called on the main thread; the handler delivers it to the page.
+/// Sendable: the seam crosses into the handler's fetch task (the fetch is async work of its
+/// own); every conformer runs its answers on the main thread.
+protocol ExportSaving: AnyObject, Sendable {
+    /// The export's bytes for `token`, read from `{server}/api/export/{token}` under the page the
+    /// user is on (`pageURL`); throws when the server does not hand the export over.
+    func fetch(token: String, pageURL: URL?) async throws -> Data
     func save(token: String, name: String, file: URL, from presenting: UIViewController?,
-              completion: @escaping (String, String?) -> Void)
+              completion: @escaping @Sendable (String, String?) -> Void)
 }
 
 /// The ask's fields and answers, pure (so the tests read the validation and the statuses).
@@ -40,17 +46,36 @@ enum ExportSave {
         return message
     }
 
-    /// The file the picker is seeded with: the page's own name, path separators flattened to one
-    /// safe name (a name with a slash in it would otherwise plant the file in a folder), written
-    /// empty in the app's temporary directory — `forExporting:` reads its suggested name from it.
-    static func fileURL(for name: String) -> URL {
-        let safe = name
+    /// The page's name as one safe file name: trimmed, path separators flattened, and a name that
+    /// is not a name at all — empty, or `.`/`..`, which would resolve the seeded file to the
+    /// temporary directory itself or its parent — refused.
+    static func sanitized(_ name: String) -> String? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != ".", trimmed != ".." else { return nil }
+        return trimmed
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: ":", with: "_")
-        let url = FileManager.default.temporaryDirectory
+    }
+
+    /// The file the picker is seeded with: the sanitized page name, written in the app's
+    /// temporary directory — the fetch's bytes are written there first, and `asCopy: true` on
+    /// the picker leaves this original in place, so nothing owns a clean-up but the system.
+    /// nil = the name is not one file name (`sanitized` refused it).
+    static func fileURL(for name: String) -> URL? {
+        guard let safe = sanitized(name) else { return nil }
+        return FileManager.default.temporaryDirectory
             .appendingPathComponent(safe)
-        try? Data().write(to: url)
-        return url
+    }
+
+    /// The export's download address: `{server}/api/export/{token}`, the token percent-encoded
+    /// exactly as the page encodes it (`web/src/lib/api.ts:1073`, `encodeURIComponent`; Android's
+    /// ExportSave.kt:87). The server is the one the page itself was served from.
+    static func downloadURL(token: String, pageURL: URL?) -> URL? {
+        let encoded = token.addingPercentEncoding(
+            withAllowedCharacters: CharacterSet(charactersIn:
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()"))
+            ?? token
+        return URL(string: "api/export/\(encoded)", relativeTo: pageURL)?.absoluteURL
     }
 
     static func json(from object: [String: Any]) -> String? {
@@ -60,21 +85,85 @@ enum ExportSave {
     }
 }
 
-/// The real seam: the system document picker, presented over the web view's topmost view
-/// controller, seeded with the named file. The picker's own outcome (done, cancelled) lands in
-/// the Files UI; wiring its delegate back to this bridge is the device walk's follow-up
-/// (`ios/QA.md`), so the hand-off is reported `asked` and nothing is claimed beyond it.
-final class DocumentPickerExportSave: NSObject, ExportSaving {
+/// A fetch that did not end in the export's bytes; its `message` is what the page is told.
+struct ExportFetchError: Error {
+    let message: String
+}
+
+/// The real fetch of the export's bytes: one GET to `{server}/api/export/{token}` with the page's
+/// sign-in (the same seam every app-side fetch uses, `CookieProviding`), the answer's body as the
+/// bytes. A non-2xx — the token's few minutes expired, the session refused — is an error, not an
+/// empty file.
+enum ExportDownload {
+    static func bytes(token: String, pageURL: URL?) async throws -> Data {
+        guard let url = ExportSave.downloadURL(token: token, pageURL: pageURL) else {
+            throw ExportFetchError(message: "The export's address could not be built.")
+        }
+        var request = URLRequest(url: url)
+        let cookies = WebViewCookies()
+        if let header = await cookies.cookieHeader(for: url) {
+            request.setValue(header, forHTTPHeaderField: "Cookie")
+        }
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await URLSession.shared.data(for: request)
+        } catch {
+            throw ExportFetchError(message: "The export could not be fetched: \(error.localizedDescription)")
+        }
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            let code = (response as? HTTPURLResponse)?.statusCode ?? -1
+            throw ExportFetchError(message: "The server answered \(code) for the export.")
+        }
+        return data
+    }
+}
+
+/// The picker's outcome, wired to the bridge at last: a place picked is Android's `done`, backing
+/// out is Android's `cancelled` (ExportSave.kt:137) — a cancellation the page hears, not a silent
+/// nothing. Kept alive by the seam until the answer arrives.
+final class ExportSavePickerDelegate: NSObject, UIDocumentPickerDelegate {
+    private let completion: @Sendable (String, String?) -> Void
+
+    init(completion: @escaping @Sendable (String, String?) -> Void) {
+        self.completion = completion
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        completion("done", nil)
+    }
+
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        completion("cancelled", nil)
+    }
+}
+
+/// The real seam: the export fetched over HTTP, then the system document picker presented over
+/// the web view's topmost view controller, seeded with the fetched file. `asCopy: true` — Files
+/// copies the file to where the user picks, and the temporary original stays for the system to
+/// sweep; no temp clean-up of this seam's own is owed.
+/// `@unchecked Sendable`: `delegates` is appended and read on the main thread only.
+final class DocumentPickerExportSave: NSObject, ExportSaving, @unchecked Sendable {
+    func fetch(token: String, pageURL: URL?) async throws -> Data {
+        try await ExportDownload.bytes(token: token, pageURL: pageURL)
+    }
+
     func save(token: String, name: String, file: URL, from presenting: UIViewController?,
-              completion: @escaping (String, String?) -> Void) {
+              completion: @escaping @Sendable (String, String?) -> Void) {
         guard let presenting else {
             completion("failed", "No app on this device saves a file.")
             return
         }
-        let picker = UIDocumentPickerViewController(forExporting: [file], asCopy: false)
+        let picker = UIDocumentPickerViewController(forExporting: [file], asCopy: true)
+        let delegate = ExportSavePickerDelegate(completion: completion)
+        picker.delegate = delegate
+        delegates.append(delegate)
         presenting.present(picker, animated: true)
-        completion("asked", nil)
     }
+
+    /// The delegate of every standing dialog; a dialog answers once, and the entry dies with the
+    /// seam. Kept by hand: UIKit holds delegates weakly.
+    private var delegates: [ExportSavePickerDelegate] = []
 }
 
 struct ExportSaveKind: AppKind {
@@ -89,10 +178,33 @@ struct ExportSaveKind: AppKind {
             deliver(ExportSave.failed(token: token), to: context.webView)
             return
         }
+        guard let file = ExportSave.fileURL(for: name) else {
+            deliver(ExportSave.status(token: token, state: "failed", error: "Nothing to save."), to: context.webView)
+            return
+        }
         let seam = context.export ?? DocumentPickerExportSave()
-        let file = ExportSave.fileURL(for: name)
-        seam.save(token: token, name: name, file: file, from: ShareSheet.topmost(from: context.webView)) { state, error in
-            self.deliver(ExportSave.status(token: token, state: state, error: error), to: context.webView)
+        // The fetch runs off the context (Sendable pieces only: the seam, the strings, the file),
+        // and every delivery hops back to the main actor where the handler lives.
+        let pageURL = context.webView?.url
+        let presenting = ShareSheet.topmost(from: context.webView)
+        let webView = context.webView
+        // Android fetches after the dialog (its worker writes into the document the user made);
+        // iOS fetches first, because `forExporting:` needs the file on disk before the dialog
+        // stands. A fetch that fails is Android's `failed` with the server's word in `error`.
+        Task { @MainActor in
+            do {
+                let data = try await seam.fetch(token: token, pageURL: pageURL)
+                try data.write(to: file, options: .atomic)
+            } catch {
+                let message = (error as? ExportFetchError)?.message ?? "The export could not be fetched."
+                self.deliver(ExportSave.status(token: token, state: "failed", error: message), to: webView)
+                return
+            }
+            seam.save(token: token, name: name, file: file, from: presenting) { [weak webView] state, error in
+                Task { @MainActor in
+                    self.deliver(ExportSave.status(token: token, state: state, error: error), to: webView)
+                }
+            }
         }
     }
 
