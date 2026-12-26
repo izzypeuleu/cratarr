@@ -35,7 +35,7 @@ sign-ins, cached lists — and no screen shows it.
 |---|---|
 | **visible** | `app`, `battery`, `device`, `device-set`, `export-save`, `keyboard`, `page-prefs`, `player`, `ramp`, `share`, `sign-out`, `signed-out`, `snippet`, `target` |
 | **invisible** | `account`, `account-downloads-remove`, `address`, `back`, `device-folders`, `device-index`, `device-library`, `device-library-changed`, `device-music`, `device-plays`, `download`, `download-remove`, `downloads`, `hello`, `index-again`, `index-look`, `kept`, `kept-set`, `kept-sync`, `kept-start-again`, `live`, `location`, `network`, `network-test`, `nobody`, `open`, `scrobblers`, `server-fetch`, `server-fetched`, `servers`, `settings`, `tape` |
-| **invisible rows of a visible kind** | `KPT-12` — the app→page `export-save` state: the page has no handler for it (`protocol/README.md`, drift D3), so no screen reads it. A row listed here is invisible whatever its kind says, which is how a kind that travels both ways keeps one direction dead without losing the other's screen. |
+| **invisible rows of a visible kind** | `KPT-12` — the app→page `export-save` state: the page has no handler for it (`protocol/README.md`, drift D3), so no screen reads it. `PB-9` (`play`) and `PB-10` (`pause`) — never sent from any control: the page's own senders are `toggle, next, previous, seek, jump, add, move, remove, queue, direction, wind, repeat, radio, autoplay, sleep, skip_favourites` (the `hand(...)` calls in `localPlayer.svelte.ts`), and the control a finger presses produces `toggle` (`:2446`). `PB-12` (`stop`) — sent only inside `stop()`, on an output handover (`localPlayer.svelte.ts:2624`). `PB-18` (`upcoming`) — sent only when the page replaces what is upcoming (`localPlayer.svelte.ts:2143`), an internal caller. `DEV-3` (`page-prefs`) — the page also writes its own `localStorage` (`prefs.svelte.ts:854`), so "the next launch opens the way you left it" happens whether or not the app took the preferences, and no screen tells the two apart. A row listed here is invisible whatever its kind says, which is how a kind that travels both ways keeps one direction dead without losing the other's screen. |
 
 A visible row's mark is `Done: testA, testB` + `UI: testC` in the same proof column — a unit test does not prove a
 row a person can see (three `Done:` rows shipped broken that way on 2026-12-26: no seek, no play/pause, one track
@@ -86,16 +86,16 @@ whole clock, so a report that stops or lies breaks the page's UI, not just its p
 | PB-6 | → | `next` | The track after, at its start; at the end, nothing moves | `Done: testNextGoesToTheTrackAfterAtItsStart, testNextAtTheEndOfTheQueueDoesNotMove` `UI: testNextMovesOnAndStartsTheTrackItReaches` |
 | PB-7 | → | `previous` | Three seconds in or less, the track before; past three, the same track again from its start | `Done: testPreviousPastTheRestartThresholdRestartsTheCurrentTrack, testPreviousNearTheStartOfTheTrackGoesToTheTrackBefore, testPreviousOnTheFirstTrackAlwaysRestartsIt, testPreviousAtExactlyTheRestartThresholdStepsBack` `UI: testPreviousPastTheThresholdRestartsTheTrack, testPreviousWithinThreeSecondsGoesToTheTrackBefore` |
 | PB-8 | → | `seek` | Move the audio, not only the report | `Done: testSeekActsOnTheAudioNotOnlyTheReport, testAFlushedSegmentIsNotHeardAndARealEndIs, testABoundaryTheOutputDidNotHearLeavesTheQueueWhereItIs` `UI: testTappingTheWaveMovesThePlay` |
-| PB-9 | → | `play` | Resume from where it was held | `Planned: S8` |
-| PB-10 | → | `pause` | Hold the place the sound stopped at — the output is held, not stopped | `Planned: S8` |
+| PB-9 | → | `play` | Resume from where it was held | `Done: testPlayResumes` |
+| PB-10 | → | `pause` | Hold the place the sound stopped at — the output is held, not stopped | `Done: testPauseHoldsWhereItIs, testPauseHoldsTheOutputInsteadOfStoppingIt` |
 | PB-11 | → | `toggle` | Flip either way | `Done: testToggleFlipsEitherWay` `UI: testTheOpenPlayerPlaysHoldsAndPlaysAgain` |
-| PB-12 | → | `stop` | Clear the queue, end the play, say so | `Planned: S8` |
+| PB-12 | → | `stop` | Clear the queue, end the play, say so | `Done: testStopClearsTheQueueAndEndsThePlay` |
 | PB-13 | → | `repeat` | Repeat off / one / all, decided by the crate | `Done: testRepeatSetsTheModeAndRepeatAllTurnsAutoplayOff, testTheCrateAnswersTheNextRoundOfRepeatAll` `UI: testTheQueueMenuCyclesRepeatAndMoreMusicSaysWhatItChose` |
 | PB-14 | → | `radio` | Radio on, with its count and `radioBy` | `Done: testRadioStoresOnByAndCountAndTurningOffDropsItsInsertsAhead, testTheCrateAnswersWhereRadiosInsertsGo` `UI: testTheQueueMenuCyclesRepeatAndMoreMusicSaysWhatItChose` |
 | PB-15 | → | `autoplay` | What plays after the queue ends | `Done: testAutoplayStoresItsSettingAndStopClearsItAndRepeatAllTurnsItOff, testTheCrateAnswersWhenAutoplayAsksAndHowMuch` `UI: testTheQueueMenuCyclesRepeatAndMoreMusicSaysWhatItChose` |
 | PB-16 | → | `sleep` | The sleep timer: stop after this long | `Done: testSleepSetsTheTimerAndClearsItAndFiresByTheInjectedClock` `UI: testTheSleepTimerIsSetAndTheMoonSaysHowLong` |
 | PB-17 | → | `skip_favourites` | Skip what the owner marked, as the crate says | `Planned: S8` |
-| PB-18 | → | `upcoming` | The next tracks the page asks for | `Planned: S8` |
+| PB-18 | → | `upcoming` | The next tracks the page asks for | `Done: testUpcomingReplacesEverythingAfterThePlayingTrackByTheCrateSplit, testTheCrateAnswersWhereTheUpcomingTracksStart` |
 | PB-19 | → | `direction` | The tape's direction | `Planned: S11` |
 | PB-20 | → | `wind` | Wind the tape: `dir`, `ms`, `full` | `Planned: S11` |
 | PB-21 | → | `mode` | The player's mode (`cratarr`, `device`, `server:<id>`) | `Planned: S8` |
@@ -165,7 +165,7 @@ as facts about a phone that may not even have 20 GB to spare.
 |---|---|---|---|---|
 | DEV-1 | → | `device` | Answer every device fact the page asks for (`app.svelte.ts:185`) | `Done: testDeviceAnswersEveryAppFieldThePageTypeGuards` `UI: testTheDevicePartShowsWhatTheAppSays` |
 | DEV-2 | → | `device-set` | Apply a change and then report it in `app`: `player`, `downloadQuality`, `mobileData`, `syncBudgetGb`, `syncOnlyCharging`, `levelling`, `levelUnknown`, `output`, `ordered`, `order`, `startStop`, `stayReady`, `preferLocal`, `public`, `local`, `server`, `forget` | `Done: testDeviceSetAppliesTheScalarPrefs, testPlayerComesFromThePrefWithTheDeviceNameAsFallback, testMobileDataIsAppliedToTheKeptRules, testSyncBudgetGbSetsTheKeptBudgetInBytesAndZeroLiftsIt, testSyncOnlyChargingRequiresCharging, testServerIsTheLegacyAliasForPublicAndEmptyLocalClears, testStartStopIsEchoedAsTheStoredObject` `UI: testStayReadyTurnsOnAndTheDeviceRowSaysSo` |
-| DEV-3 | → | `page-prefs` | Take the page's own preferences so the next launch opens the way the owner left it (`prefs.svelte.ts:860`) | `Planned: S8` |
+| DEV-3 | → | `page-prefs` | Take the page's own preferences so the next launch opens the way the owner left it (`prefs.svelte.ts:860`) | `Done: testPagePrefsPersistsTheDevicePrefsTheOwnPrefsAndTheirOwner, testTheRestoreScriptWritesTheStoredPrefsIntoLocalStorageBeforeThePageRuns` |
 | DEV-4 | ← | `network` | Tell the page when the connection changes: `kind`, `online`, `validated` | `Done: testAWifiPathReportsWifiOnlineAndValidated, testAnUnsatisfiedPathReportsNoneAndOffline, testACellularPathReportsCellular, testAWiredPathReportsEthernet, testAnUnmappedInterfaceReportsOther` |
 | DEV-5 | → | `network-test` | Ask the app to reach each address it knows | `Done: testAnUnsetAddressAnswersNull, testAPublicProbeAnswered401AnswersSignedOut, testReachableAddressesAnswerTrueWithNoSignOut, testUnreachableAddressesAnswerFalse, testTheNetworkTestAnswerReachesThePageOnItsWebView` |
 | DEV-6 | ← | `network-test` | Answer per address: `local`, `public`, `signedOut` | `Done: testAnUnsetAddressAnswersNull, testAPublicProbeAnswered401AnswersSignedOut, testReachableAddressesAnswerTrueWithNoSignOut, testUnreachableAddressesAnswerFalse, testTheNetworkTestAnswerReachesThePageOnItsWebView` |
@@ -278,12 +278,12 @@ so its declaration is one of the five without a fixture. It has no row of its ow
 ## The tally
 
 ```
-page → app   36 declared, 32 live:   done 23 · planned 4 · parked 2 · na 3
+page → app   36 declared, 32 live:   done 24 · planned 3 · parked 2 · na 3
 app → page   24 declared, 23 live:   done 11 · planned 5 · parked 4 · na 3
-player ops   23:                     done 13 · planned 10
+player ops   23:                     done 17 · planned 6
 ```
 
-Counted from this file's own rows: 32 = 23 done + 4 planned + 2 parked + 3 na, and 23 = 11 + 5 + 4 + 3. The check holds them to
+Counted from this file's own rows: 32 = 24 done + 3 planned + 2 parked + 3 na, and 23 = 11 + 5 + 4 + 3. The check holds them to
 `protocol/app.json`; if the page gains a kind, a row is missing and it says so.
 
 `Done` on this file does not mean "works on a phone": `ios/QA.md` holds the checks only ears and a device can
