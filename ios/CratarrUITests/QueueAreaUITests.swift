@@ -187,20 +187,27 @@ final class QueueAreaUITests: XCTestCase {
         web.buttons.matching(NSPredicate(format: "label MATCHES %@", ".*[0-9]+:[0-9][0-9]$"))
     }
 
+    /// The sheet's own head control: it exists exactly while the sheet is up. Asked of a plain query, never of
+    /// `control(in:)` — that one waits ten seconds for a button that is *gone*, which is what closing the sheet makes
+    /// happen, so it stalled every close by ten seconds and pushed the jump's own reading to 13 s (measured; review of #85).
+    private func queueSheetIsOpen(in web: XCUIElement) -> Bool {
+        web.buttons.matching(NSPredicate(format: "label ==[c] 'Menu of the queue'")).firstMatch.exists
+    }
+
     /// The open player's queue sheet, opened by its own "Queue" control, and open when its own menu is there.
     private func openTheQueue(in web: XCUIElement) throws {
         XCTAssertTrue(wave(in: web).waitForExistence(timeout: 20), "the open player shows no wave. \(everything(web))")
         try press(in: web, "Queue")
-        XCTAssertTrue(control(in: web, "Menu of the queue") != nil,
-                      "the queue sheet did not open. \(everything(web))")
+        let menu = web.buttons.matching(NSPredicate(format: "label ==[c] 'Menu of the queue'")).firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 10), "the queue sheet did not open. \(everything(web))")
     }
 
     /// Away from the sheet: a press on the backdrop above it is the sheet's own `onclose`.
     private func closeTheQueue(in web: XCUIElement) {
         web.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.03)).tap()
         let deadline = Date().addingTimeInterval(6)
-        while Date() < deadline, control(in: web, "Menu of the queue") != nil {
-            Thread.sleep(forTimeInterval: 0.5)
+        while Date() < deadline, queueSheetIsOpen(in: web) {
+            Thread.sleep(forTimeInterval: 0.3)
         }
     }
 
@@ -242,6 +249,7 @@ final class QueueAreaUITests: XCTestCase {
         closeTheQueue(in: web)
         let now = playingName(in: web)
         print("QUEUEAREA jump: \(before) -> \(now), pressed \(label)")
+        XCTAssertFalse(now.isEmpty, "the player bar carries no name after the jump. \(everything(web))")
         XCTAssertNotEqual(now, before, "the queue row's press did not change what plays: the bar still says \(now)")
         XCTAssertTrue(label.hasPrefix(now), "the row pressed was \(label), but \(now) plays")
 
@@ -249,7 +257,7 @@ final class QueueAreaUITests: XCTestCase {
         print("QUEUEAREA jump: \(beforeJump) s in, after the jump \(atStart) s")
         XCTAssertLessThan(atStart, beforeJump,
                           "the track jumped to did not start over: \(beforeJump) s before the press, \(atStart) s after it")
-        XCTAssertLessThan(atStart, 25, "the track jumped to is not near its beginning: \(atStart) s in")
+        XCTAssertLessThan(atStart, 12, "the track jumped to is not near its beginning: \(atStart) s in")
     }
 
     /// `PB-4`: a coming track's row, swiped left, is gone from the queue.
@@ -312,23 +320,27 @@ final class QueueAreaUITests: XCTestCase {
         XCTAssertGreaterThan(rows.count, 3, "the queue is too short to move a track in")
         let moved = rows.element(boundBy: 2)
         let label = moved.label
-        let first = String(label.split(separator: " ").first ?? "")
-        XCTAssertFalse(first.isEmpty, "the row carries no name: \(label)")
+        XCTAssertFalse(label.isEmpty, "the row carries no name")
 
-        // The rows' own ⋮ follow them in the same order, after the sheet's own menu: row `i` is menu `i + 1`.
+        // The rows' own ⋮ follow them in the same order, after the sheet's own menu: row `i` is menu `i + 1`. The whole
+        // title is taken from the menu's own name so the mapping is checked, not assumed — a leading word would let a
+        // *different* track with the same first word pass every assertion below (review of #85).
         let menu = web.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'Menu of '")).element(boundBy: 3)
         XCTAssertTrue(menu.exists, "the third coming row shows no menu. \(everything(web))")
-        XCTAssertTrue(menu.label.contains(first), "the menu found is \(menu.label), not \(first)'s")
+        let title = String(menu.label.dropFirst("Menu of ".count))
+        XCTAssertFalse(title.isEmpty, "the menu found carries no name: \(menu.label)")
+        XCTAssertTrue(label.hasPrefix(title), "the menu found is \(menu.label), not the third row's \(label)")
+
         menu.tap()
         try press(in: web, "Play next")
         let deadline = Date().addingTimeInterval(15)
-        while Date() < deadline, !queueRows(in: web).element(boundBy: 0).label.hasPrefix(first) {
+        while Date() < deadline, queueRows(in: web).element(boundBy: 0).label != label {
             Thread.sleep(forTimeInterval: 0.5)
         }
         shot(app, "3-put-next", tag: "queue-area")
         let top = queueRows(in: web).element(boundBy: 0).label
         print("QUEUEAREA move: \(label) -> top is \(top), playing \(playing)")
-        XCTAssertTrue(top.hasPrefix(first), "the moved track is not the first to come: \(top)")
+        XCTAssertEqual(top, label, "the moved track is not the first to come: \(top)")
 
         closeTheQueue(in: web)
         XCTAssertEqual(playingName(in: web), playing,
