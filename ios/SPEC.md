@@ -43,7 +43,7 @@ that exist in `web/src`, and evidence is a test body in `ios/CratarrTests`.
 
 | id | dir | kind | what the app must do | proof |
 |---|---|---|---|---|
-| SYS-1 | → | `hello` | Send the `app` message to the page and start answering: the port is installed for the server's own origin only, a foreign origin gets nothing, and a reply posted before the page assigned `onmessage` is buffered, not dropped. | `Done: testRoundTripRepliesWithAppMessage`, `testOriginGate`, `testReplyIsBufferedUntilOnmessageIsAssigned` |
+| SYS-1 | → | `hello` | Send the `app` message to the page and start answering: the port is installed for the server's own origin only, a foreign origin gets nothing, and a reply posted before the page assigned `onmessage` is buffered, not dropped. | `Done: testRoundTripRepliesWithAppMessage, testOriginGate, testReplyIsBufferedUntilOnmessageIsAssigned` |
 | SYS-2 | ← | `app` | Report what this app is: `player`, `mode`, `version`, and the device facts the page draws its Settings from (`levelling`, `outputs`, `inUse`, `preferred`, …). Four fields today — `batteryAllowed`, `deviceMusic`, `downloadQuality`, `stayReady` — are the `DEV` rows' job. | `Done: testAppMessageHasExactlyTheFourGuardedFields` |
 
 ---
@@ -65,7 +65,7 @@ whole clock, so a report that stops or lies breaks the page's UI, not just its p
 | PB-7 | → | `previous` | Back, or restart the current track inside its first three seconds | `Done: testPreviousNearTheStartOfTheTrackGoesToTheTrackBefore` |
 | PB-8 | → | `seek` | Move the audio, not only the report | `Done: testSeekActsOnTheAudioNotOnlyTheReport` |
 | PB-9 | → | `play` | Resume from where it was held | `Done: testPlayResumes` |
-| PB-10 | → | `pause` | Hold the place the sound stopped at — the output is held, not stopped | `Done: testPauseHoldsWhereItIs`, `testPauseHoldsTheOutputInsteadOfStoppingIt` |
+| PB-10 | → | `pause` | Hold the place the sound stopped at — the output is held, not stopped | `Done: testPauseHoldsWhereItIs, testPauseHoldsTheOutputInsteadOfStoppingIt` |
 | PB-11 | → | `toggle` | Flip either way | `Done: testToggleFlipsEitherWay` |
 | PB-12 | → | `stop` | Clear the queue, end the play, say so | `Done: testStopClearsTheQueueAndEndsThePlay` |
 | PB-13 | → | `repeat` | Repeat off / one / all, decided by the crate | `Planned: S3` |
@@ -79,7 +79,7 @@ whole clock, so a report that stops or lies breaks the page's UI, not just its p
 | PB-21 | → | `mode` | The player's mode (`cratarr`, `device`, `server:<id>`) | `Planned: S4` |
 | PB-22 | → | `preview` | Play a preview stretch | `Planned: S4` |
 | PB-23 | → | `preview-end` | End it and duck out | `Planned: S4` |
-| PB-24 | ← | `player` | Report on change and once a second: `index`, `positionMs`, `durationMs`, `paused`, `notStarted`, `endOfTrack`, the tape's fields. Every key must be in `protocol/app.json`'s list for `player`. | `Done: testVisibleEmitsOncePerSecondNoMore`, `testEveryReportedKeyIsInTheSpec` |
+| PB-24 | ← | `player` | Report on change and once a second: `index`, `positionMs`, `durationMs`, `paused`, `notStarted`, `endOfTrack`, the tape's fields. Every key must be in `protocol/app.json`'s list for `player`. | `Done: testVisibleEmitsOncePerSecondNoMore, testEveryReportedKeyIsInTheSpec` |
 | PB-25 | → | `player` | The kind itself: one message, `op` choosing which of the twenty-three obligations above it is. Its row is here so the count is a count of kinds, not of ops. | `Done: testModelRoutesPlayerMessagesAndActivatesTheSessionOnce` |
 
 **Never:** a report that advances while the state is paused, or a position taken from the queue's own clock
@@ -105,7 +105,7 @@ from the answer. Today it asks and hears nothing, so the list is empty forever.
 | KPT-9 | ← | `downloads` | The tracks kept, their bytes, and whose (`who`) | `Planned: S1` |
 | KPT-10 | ← | `kept` | The same lists, reported after a change | `Planned: S1` |
 | KPT-11 | → | `export-save` | Save an export to Files: `token`, `name` (`app.svelte.ts:173`) | `Planned: S4` |
-| KPT-12 | ← | `export-save` | How the save stands: `token`, `state`, `error` | `Planned: S4` |
+| KPT-12 | ← | `export-save` | How the save stands: `token`, `state`, `error`. The page has no handler for it (`protocol/README.md`, drift D3): the app emits it, nothing on the page reads it. | `Planned: S4` |
 
 **Never:** a kept list that reports `syncing` while nothing runs, or a budget refusal with no reason the page can
 show (`kept.svelte.ts` says an unreadable list "takes nothing until it starts again").

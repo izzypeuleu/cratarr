@@ -61,6 +61,25 @@ function markOf(middle) {
 const markCount = (middle) =>
 	[/`Done: [^`]+`/, /`Planned: S\d+`/, /`parked`/, /`na`/].filter((r) => r.test(middle)).length;
 
+/**
+ * The proof problems a `Done:` row carries: every name in the span must be a test body the suite has, and
+ * nothing may stray outside it — the whole proof list lives inside the one `Done:` span, so a name written
+ * as a separate backticked token is a proof the guard cannot see (and would silently stop checking).
+ */
+function proofProblems(id, name, middle, bodies) {
+	const problems = [];
+	// `middle` spans the "what" and "proof" columns; only the proof column (after the last `|`) may carry marks.
+	const column = middle.slice(middle.lastIndexOf('|') + 1);
+	const span = column.match(/`Done: [^`]*`/)?.[0] ?? '';
+	for (const proof of span.replace(/^`Done: |`$/g, '').split(',').map((s) => s.trim())) {
+		if (proof && !bodies.has(proof)) problems.push(`${id} ${name} says Done: ${proof}, and no such test body exists`);
+	}
+	const rest = column.replace(span, '');
+	const stray = rest.match(/`([^`]+)`/);
+	if (stray) problems.push(`${id} ${name} has a proof token outside the Done span: ${stray[0]} (put every proof name inside the one \`Done: a, b, c\` span)`);
+	return problems;
+}
+
 const spec = () => {
 	const path = 'ios/SPEC.md';
 	assert.ok(existsSync(join(repo, path)), `${path} does not exist; the app's contract is unwritten`);
@@ -79,7 +98,7 @@ function testBodies() {
 /** The sprints `ios/PLAN.md` lists, by id (`A`, `S0`, … `S9`). */
 function sprints() {
 	const plan = read('ios/PLAN.md');
-	return new Set([...plan.matchAll(/^### (A|S\d) —/gm)].map((m) => m[1]));
+	return new Set([...plan.matchAll(/^### (A|S\d+) —/gm)].map((m) => m[1]));
 }
 
 test('every live kind has a row, and every row is a live kind', () => {
@@ -101,6 +120,22 @@ test('every live kind has a row, and every row is a live kind', () => {
 		`ios/SPEC.md has no row for ${absent.length} live kind(s): ${absent.join(', ')}`,
 	);
 
+	// The Map above silently overwrites a duplicate (direction, name) row; say so instead of guessing which one wins.
+	const firstOf = new Map();
+	const dupes = [];
+	for (const r of all) {
+		if (isOpRow(r)) continue;
+		const key = `${r.direction} ${r.name}`;
+		if (firstOf.has(key)) dupes.push(`${key} has two rows: ${firstOf.get(key)} and ${r.id}`);
+		else firstOf.set(key, r.id);
+	}
+	assert.deepEqual(dupes, [], `ios/SPEC.md rows a kind twice: ${dupes.join('; ')}`);
+
+	const idCount = new Map();
+	for (const r of all) idCount.set(r.id, (idCount.get(r.id) ?? 0) + 1);
+	const dupIds = [...idCount].filter(([, n]) => n > 1).map(([id]) => id);
+	assert.deepEqual(dupIds, [], `ios/SPEC.md repeats row id(s): ${dupIds.join(', ')}`);
+
 	// And the other way: a row for something the contract does not have, or for the wrong direction, is a rule
 	// nobody can keep.
 	const wrong = all
@@ -121,19 +156,26 @@ test('every row carries exactly one mark, and a Done names a test the suite has'
 		}
 		const mark = markOf(middle);
 		if (mark.kind === 'unknown') {
-			problems.push(`${id} ${name} has no mark (Done:, Planned: S<n>, or na)`);
+			problems.push(`${id} ${name} has no mark (Done:, Planned: S<n>, parked, or na)`);
 			continue;
 		}
-		if (mark.kind === 'done') {
-			for (const proof of mark.proof.split(',').map((s) => s.trim())) {
-				if (!bodies.has(proof)) problems.push(`${id} ${name} says Done: ${proof}, and no such test body exists`);
-			}
-		}
+		if (mark.kind === 'done') problems.push(...proofProblems(id, name, middle, bodies));
 		if (mark.kind === 'planned' && !sprints().has(mark.sprint)) {
 			problems.push(`${id} ${name} says Planned: ${mark.sprint}, and ios/PLAN.md lists no such sprint`);
 		}
 	}
 	assert.deepEqual(problems, [], `ios/SPEC.md:\n  ${problems.join('\n  ')}`);
+});
+
+test('a fake second test name fails the guard', () => {
+	// The proof list lives inside one `Done:` span; a name after the first used to sit outside every match.
+	const bodies = testBodies();
+	const middle = ' | `Done: testPlayResumes`, `testNoSuchTestAnywhere` ';
+	const problems = proofProblems('X-0', 'fake', middle, bodies);
+	assert.ok(
+		problems.some((p) => p.includes('testNoSuchTestAnywhere')),
+		`a fake second test name went unchecked (problems: ${JSON.stringify(problems)})`,
+	);
 });
 
 test('every player op has a row', () => {
