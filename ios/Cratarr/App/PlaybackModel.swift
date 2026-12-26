@@ -253,10 +253,11 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
         if starts, !sessionActivated, session.activatePlayback() {
             sessionActivated = true
         }
-        // The clock, taken BEFORE the op moves the state: these three end the sound, and a pause that
-        // reports 0 ms is the page drawing 0:00 over a track held at 0:12.
+        // The clock, taken BEFORE the op moves the state: these ops end the sound or read the position
+        // they are given, and a pause that reports 0 ms is the page drawing 0:00 over a track held at
+        // 0:12. `previous` needs it too: its three-second rule decides restart-versus-back from it.
         switch message["op"] as? String {
-        case "pause", "toggle", "stop": controller.rememberPosition(playedMs())
+        case "pause", "toggle", "previous": controller.rememberPosition(playedMs())
         default: break
         }
         await controller.handle(message)

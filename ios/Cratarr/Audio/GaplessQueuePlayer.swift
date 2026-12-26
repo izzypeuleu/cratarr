@@ -44,7 +44,8 @@ public final class GaplessQueuePlayer {
     /// not restart it: the node simply plays the next segment it was handed. So the item's own position
     /// is what the node has rendered since this item began, not since the node did — measured on a
     /// 96 s track followed by an 80 s one, the second item reported 96 s and stayed clamped at its end.
-    /// Everything that restarts the node (`play`, `seek`, `resume`, `stop`) sets this to 0 with it.
+    /// Everything that restarts the node (`play`, `pause`, `seek`, `resume`, `stop`) sets this to 0 with
+    /// it — `cancelSchedule()` is that one place.
     private var itemStartFrame: AVAudioFramePosition = 0
     /// The frame pause() remembered; resume() schedules from it. nil when not paused.
     private var pausedFrame: AVAudioFramePosition?
@@ -203,6 +204,12 @@ public final class GaplessQueuePlayer {
         epoch &+= 1
         scheduleEpoch = epoch
         player.stop()
+        // `player.stop()` takes the node's clock back to 0 with the schedule it just cleared, so the
+        // item's own baseline goes with it. One choke point (`play`, `pause`, `seek`, `resume` and
+        // `stop` all come through here) rather than five places that each have to remember: a
+        // baseline left over from the queue before clamped the position back to 0 for the first
+        // seconds of the next item (`testASecondQueueAfterABoundaryCountsFromItsOwnStart`).
+        itemStartFrame = 0
     }
 
     public func movedToItem(_ index: Int) {
