@@ -1,15 +1,16 @@
 // The player bar, pressed without a person.
 //
-// This is the area test the owner's order asks for: one launch of the app, then every control the player shows,
-// pressed and read back — not fifty files of one assertion each, and not a unit test standing in for a finger.
-// It exists because the owner pressed three of these by hand and found them broken while their unit tests were green
-// (`~/.hermes/notes/cratarr/OWNER-NOTES.md`, B2a–c): the wave does not seek, play and pause change nothing, and one
-// track opens more than once. A unit test proves the machine; only this proves the seam between the page and the app.
+// This is the area test the owner's order asks for: one launch of the app, then the controls the player bar shows,
+// pressed and read back — not fifty files of one assertion each, and not a unit test standing in for a finger. It
+// exists because the owner pressed these by hand and found them broken while their unit tests were green (his notes
+// of 2026-12-26: play and pause changed nothing, the wave did not seek, one track opened more than once). A unit test
+// proves the machine; only a tap on the page inside the app proves the seam between them.
 //
 // Nothing is stubbed, nothing is injected and no test-only code runs in the product: the taps land on the page's own
-// controls, found by the names it gives them for a screen reader (`aria-label`), and everything after the tap is the
-// app's real bridge and its real audio path. The page sends `{type: "player", op: …}`, the app's `PlaybackModel`
-// applies it, and the app reports back through `window.__cratarrDeliver`; the bar's own state is what is asserted.
+// controls, found by the names it gives a screen reader (`aria-label`), and everything after the tap is the app's real
+// bridge and its real audio path. Which op each control sends is not guessed here — it is what the page sends:
+// the Play/Pause button sends `toggle` (`web/src/lib/localPlayer.svelte.ts:2446`) and a card's overlay sends `queue`
+// (`:2209`), which is why `ios/SPEC.md` names `PB-11` and `PB-1` and not `play`, `pause` or `add`.
 //
 // It needs a signed-in session in the simulator's copy of the app (`ios/QA.md`). Without one the page shows its sign-in
 // form, the test skips, and a skip is *no proof* — never a pass.
@@ -17,7 +18,7 @@
 // What this cannot prove, measured 2026-12-26: a press on the wave. XCTest's synthetic press on a web view arrives as a
 // pointer with no travel and a client x of 0, so it seeks to the start whatever coordinate it is given; a long drag is
 // read by the page as the skip gesture. Both looked like "the seek did nothing" or landed at 0:00 — a harness limit, not
-// the app's. The seek's own op is proven by the unit test; its finger stays unproven here, and so does PB-8.
+// the app's. The seek's own op is proven by the unit test; its finger stays unproven here, and so does `PB-8`.
 
 import XCTest
 
@@ -29,13 +30,17 @@ final class PlayerBarUITests: XCTestCase {
     /// Where this run's pictures go. Printed, so the log names them: the simulator's paths are the host's paths.
     private let shots = URL(fileURLWithPath: NSTemporaryDirectory())
 
-    /// The whole transport, on the open player: it plays, it holds, it plays again, and the wave moves the sound.
-    func testTheOpenPlayerPlaysHoldsPlaysAgainAndSeeks() throws {
+    /// The transport: it plays, it holds, and it plays again from where it was held.
+    ///
+    /// The Play/Pause button is one control flipping either way (`toggle`), so the row this proves is `PB-11`, and the
+    /// clock and the button's own name are the report it proves (`PB-24`). Both `MiniPlayer` and the open `NowPlaying`
+    /// expose a control with the same `aria-label`s and both run the same handler, so which of the two a query finds
+    /// cannot change the verdict; the wave exists only in the open player, so the position read is the overlay's.
+    func testTheOpenPlayerPlaysHoldsAndPlaysAgain() throws {
         let app = XCUIApplication()
         app.launch()
         let web = try page(in: app)
 
-        // 1. Something plays, and the open player is where the bar leads.
         playFirstCard(in: web)
         openThePlayer(in: web)
         shot(app, "1-opened")
@@ -43,47 +48,40 @@ final class PlayerBarUITests: XCTestCase {
         XCTAssertTrue(wave(in: web).waitForExistence(timeout: 20), "the open player shows no wave. \(everything(web))")
         XCTAssertTrue(named(in: web, "Pause").waitForExistence(timeout: 10),
                       "the open player shows no Pause button. \(everything(web))")
-        let looked = position(in: web)
-        XCTAssertNotNil(looked, "the wave carries no position (aria-valuetext). \(everything(web))")
+        let looked = try XCTUnwrap(position(in: web), "the wave carries no position (aria-valuetext). \(everything(web))")
 
-        // 2. It runs: the page's own clock moves while nothing is pressed.
+        // It runs while nothing is pressed.
         Thread.sleep(forTimeInterval: 5)
-        let ran = position(in: web)
+        let ran = try XCTUnwrap(position(in: web), "the wave lost its position while playing")
         shot(app, "2-five-seconds-later")
-        if let looked, let ran {
-            XCTAssertGreaterThan(ran, looked + 2, "the clock did not run: \(looked) s then \(ran) s after five seconds")
-        }
+        XCTAssertGreaterThan(ran, looked + 2, "the clock did not run: \(looked) s then \(ran) s after five seconds")
 
-        // 3. Pause holds the place: the button turns round, and the clock stops.
+        // Pause holds the place: the button turns round and the clock stops.
         named(in: web, "Pause").tap()
         XCTAssertTrue(named(in: web, "Play").waitForExistence(timeout: 10), "pressing Pause did not turn the button into Play")
         Thread.sleep(forTimeInterval: 1)
-        let held = position(in: web)
+        let held = try XCTUnwrap(position(in: web), "the wave lost its position when the play was held")
         Thread.sleep(forTimeInterval: 4)
-        let stillHeld = position(in: web)
+        let stillHeld = try XCTUnwrap(position(in: web), "the wave lost its position while the play was held")
         shot(app, "3-held")
-        if let held, let stillHeld {
-            XCTAssertEqual(stillHeld, held, accuracy: 1.5, "the clock ran while the play was held: \(held) s then \(stillHeld) s")
-        }
+        XCTAssertEqual(stillHeld, held, accuracy: 1.5, "the clock ran while the play was held: \(held) s then \(stillHeld) s")
 
-        // 4. Play again: it moves on from where it was held, not from the top.
+        // Play again: it turns back and moves on from where it was held, not from the top.
         named(in: web, "Play").tap()
         XCTAssertTrue(named(in: web, "Pause").waitForExistence(timeout: 10), "pressing Play did not turn the button into Pause")
         Thread.sleep(forTimeInterval: 4)
-        let again = position(in: web)
+        let again = try XCTUnwrap(position(in: web), "the wave lost its position after playing again")
         shot(app, "4-playing-again")
-        if let stillHeld, let again {
-            XCTAssertGreaterThan(again, stillHeld + 2, "playing again did not move on from where it was held: \(stillHeld) s then \(again) s")
-        }
-
+        XCTAssertGreaterThan(again, stillHeld + 2,
+                             "playing again did not move on from where it was held: \(stillHeld) s then \(again) s")
     }
 
-    /// The same album, played again while it is already in the queue, adds no row twice — the owner's B2c.
+    /// The same record, played again, leaves the queue as it was — the owner's "one track opens more than once".
     ///
-    /// His words: open one track a few times, count the rows. Done the way a finger does it: play a record, play
-    /// another, then play the first again. It is in the queue already, so the queue may not grow a second copy —
-    /// and the count is the page's own, read from the rows inside the queue sheet it draws.
-    func testTheSameAlbumPlayedAgainAddsNoSecondRow() throws {
+    /// A card's overlay sends `queue`, which replaces the queue rather than appending to it, so re-opening a record must
+    /// land on that record's own rows and not on its rows plus another copy. The count is the page's own, read from the
+    /// rows inside the queue sheet it draws.
+    func testPlayingTheSameRecordAgainLeavesTheSameQueue() throws {
         let app = XCUIApplication()
         app.launch()
         let web = try page(in: app)
@@ -96,27 +94,32 @@ final class PlayerBarUITests: XCTestCase {
         first.tap()
         XCTAssertTrue(waitForBar(in: web), "no player bar appeared after pressing play. \(everything(web))")
 
-        // Another record plays, so the first one's overlay says Play again.
-        let other = web.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'Play '")).firstMatch
+        openThePlayer(in: web)
+        let itsRows = queueSize(in: web)
+        print("PLAYERBAR the first record's queue: \(itsRows) rows")
+        XCTAssertGreaterThan(itsRows, 0, "the queue shows no rows after a record started")
+
+        // Another record is what the page plays next; the first one's overlay says Play again by then.
+        closeThePlayer(in: web)
+        let other = web.buttons
+            .matching(NSPredicate(format: "label BEGINSWITH[c] 'Play ' AND label !=[c] %@", firstLabel))
+            .firstMatch
         XCTAssertTrue(other.waitForExistence(timeout: 10), "no second record to play. \(everything(web))")
         other.tap()
         Thread.sleep(forTimeInterval: 4)
-        openThePlayer(in: web)
-        let withTwo = queueSize(in: web)
-        print("PLAYERBAR queue after two records: \(withTwo) rows")
-        XCTAssertGreaterThan(withTwo, 0, "the queue shows no rows after two records played")
 
-        // The first record again: it is in the queue already, so the count may not grow.
-        closeThePlayer(in: web)
+        // The first record again, from its own overlay.
         let again = web.buttons.matching(NSPredicate(format: "label ==[c] %@", firstLabel)).firstMatch
-        XCTAssertTrue(again.waitForExistence(timeout: 10), "the first card is not playable again (\(firstLabel)). \(everything(web))")
+        XCTAssertTrue(again.waitForExistence(timeout: 10),
+                      "the first card is not playable again (\(firstLabel)). \(everything(web))")
         again.tap()
         Thread.sleep(forTimeInterval: 4)
         openThePlayer(in: web)
-        let withAgain = queueSize(in: web)
-        print("PLAYERBAR queue after the same record again: \(withAgain) rows (was \(withTwo))")
-        shot(app, "7-same-record-again")
-        XCTAssertEqual(withAgain, withTwo, "playing the same record again added \(withAgain - withTwo) rows to the queue")
+        let againRows = queueSize(in: web)
+        print("PLAYERBAR the same record again: \(againRows) rows (was \(itsRows))")
+        shot(app, "5-same-record-again")
+        XCTAssertEqual(againRows, itsRows,
+                       "playing the same record again left \(againRows) rows where its first play left \(itsRows)")
     }
 
     // MARK: - the page's own handles
@@ -138,9 +141,9 @@ final class PlayerBarUITests: XCTestCase {
 
     /// Press the first card's play overlay. `CoverPlay.svelte` names it `Play <label>`, so the name is the contract.
     private func playFirstCard(in web: XCUIElement) {
-        let named = web.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'Play '")).firstMatch
-        if named.waitForExistence(timeout: 10) {
-            named.tap()
+        let first = web.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'Play '")).firstMatch
+        if first.waitForExistence(timeout: 20) {
+            first.tap()
             return
         }
         web.coordinate(withNormalizedOffset: CGVector(dx: 0.30, dy: 0.42)).tap()
@@ -152,7 +155,7 @@ final class PlayerBarUITests: XCTestCase {
             .waitForExistence(timeout: 30)
     }
 
-    /// The mini bar's own name for itself: "Open the player: <track>" (`MiniPlayer.svelte:194`).
+    /// The bar's own name for itself is the way in: pressing it opens the player.
     private func openThePlayer(in web: XCUIElement) {
         let bar = web.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'Open the player'")).firstMatch
         guard bar.waitForExistence(timeout: 30) else {
@@ -160,6 +163,17 @@ final class PlayerBarUITests: XCTestCase {
             return
         }
         bar.tap()
+    }
+
+    /// Close the open player: its own corner button (`NowPlaying.svelte:514`).
+    private func closeThePlayer(in web: XCUIElement) {
+        let close = named(in: web, "Close the player")
+        if close.exists {
+            close.tap()
+        } else {
+            web.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.04)).tap()
+        }
+        Thread.sleep(forTimeInterval: 1)
     }
 
     /// How many rows the open queue holds, counted from the page's own queue sheet.
@@ -183,66 +197,45 @@ final class PlayerBarUITests: XCTestCase {
         return max(0, withSheet - behind - 1)
     }
 
+    private func openTheQueue(in web: XCUIElement) {
+        let queue = named(in: web, "Queue")
+        if queue.waitForExistence(timeout: 10) { queue.tap() }
+    }
+
     /// Close the queue sheet: the page closes it on a press of the backdrop above it (`QueueSheet.svelte:298`).
     private func closeTheQueue(in web: XCUIElement) {
         web.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.04)).tap()
         Thread.sleep(forTimeInterval: 1)
     }
 
-    /// Close the open player: its own corner button (`NowPlaying.svelte:514`).
-    private func closeThePlayer(in web: XCUIElement) {
-        let close = named(in: web, "Close the player")
-        if close.exists { close.tap() } else { closeTheQueue(in: web) }
-        Thread.sleep(forTimeInterval: 1)
-    }
-
-    /// The wave is the page's one readout of where the play is: `SeekWave.svelte:434`.
+    /// The wave is the page's one readout of where the play is: `SeekWave.svelte:434`. It renames itself when the play
+    /// is held — "Track position, paused" — so the name is matched by its beginning, not exactly; an exact match made
+    /// the whole pause step read as "the wave is gone" once (measured 2026-12-26).
     private func wave(in web: XCUIElement) -> XCUIElement {
-        let slider = web.sliders["Track position"].firstMatch
-        return slider.exists ? slider : web.progressIndicators["Track position"].firstMatch
+        let slider = web.sliders.matching(NSPredicate(format: "label BEGINSWITH[c] 'Track position'")).firstMatch
+        return slider.exists
+            ? slider
+            : web.progressIndicators.matching(NSPredicate(format: "label BEGINSWITH[c] 'Track position'")).firstMatch
     }
 
     /// The wave's own position, in seconds, read from the `aria-valuetext` the page gives a screen reader
-    /// ("1:23 of 4:05"). nil when the wave is not there or carries no value.
+    /// ("1:23 of 4:05"). nil when the wave is not there or does not carry a time it can parse.
     private func position(in web: XCUIElement) -> Double? {
         let element = wave(in: web)
         guard element.exists else { return nil }
         return seconds(element.value as? String)
     }
 
-    /// A line in a file beside the pictures, because a test's stdout is not always in the log and a number that cannot
-    /// be read is a number that was not measured.
-    private func diagnostic(_ line: String) {
-        let url = shots.appendingPathComponent("player-bar-diagnostics.txt")
-        let text = line + "\n"
-        if let handle = try? FileHandle(forWritingTo: url) {
-            handle.seekToEndOfFile()
-            handle.write(text.data(using: .utf8) ?? Data())
-            try? handle.close()
-        } else {
-            try? text.write(to: url, atomically: true, encoding: .utf8)
-        }
-    }
-
-    /// The now-playing title: the heading the player shows over its controls.
-    private func trackTitle(in web: XCUIElement) -> String {
-        web.staticTexts.allElementsBoundByIndex
-            .map { $0.label }
-            .filter { !$0.isEmpty && $0.count > 2 }
-            .first ?? ""
-    }
-
-    private func openTheQueue(in web: XCUIElement) {
-        let queue = named(in: web, "Queue")
-        if queue.waitForExistence(timeout: 10) { queue.tap() }
-    }
-
-    /// "1:23 of 4:05" (or "1:23") as seconds.
+    /// "1:23 of 4:05" (or "1:23") as seconds; nil when any part is not a number, so a placeholder readout cannot pass
+    /// as 0:00 and make a clock that never ran look like a clock at the start.
     private func seconds(_ text: String?) -> Double? {
         guard let first = text?.split(separator: " ").first else { return nil }
-        let parts = first.split(separator: ":").map { Int($0) ?? 0 }
-        guard !parts.isEmpty else { return nil }
-        return Double(parts.reduce(0) { $0 * 60 + $1 })
+        var total: Double = 0
+        for part in first.split(separator: ":") {
+            guard let value = Int(part) else { return nil }
+            total = total * 60 + Double(value)
+        }
+        return total
     }
 
     /// A control by the page's own `aria-label`, exactly. A web view exposes that name as the element's *label*, not
