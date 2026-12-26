@@ -83,7 +83,7 @@ whole clock, so a report that stops or lies breaks the page's UI, not just its p
 | PB-4 | → | `remove` | Remove by `index`; the playing item gone, whatever is now at that place starts | `Planned: S8` |
 | PB-5 | → | `jump` | Go to the track at its start | `Planned: S8` |
 | PB-6 | → | `next` | The track after, at its start; at the end, nothing moves | `Done: testNextGoesToTheTrackAfterAtItsStart, testNextAtTheEndOfTheQueueDoesNotMove` `UI: testNextMovesOnAndStartsTheTrackItReaches` |
-| PB-7 | → | `previous` | Three seconds in or less, the track before; past three, the same track again from its start | `Planned: S8` |
+| PB-7 | → | `previous` | Three seconds in or less, the track before; past three, the same track again from its start | `Done: testPreviousPastTheRestartThresholdRestartsTheCurrentTrack, testPreviousNearTheStartOfTheTrackGoesToTheTrackBefore, testPreviousOnTheFirstTrackAlwaysRestartsIt, testPreviousAtExactlyTheRestartThresholdStepsBack` `UI: testPreviousPastTheThresholdRestartsTheTrack, testPreviousWithinThreeSecondsGoesToTheTrackBefore` |
 | PB-8 | → | `seek` | Move the audio, not only the report | `Planned: S8` |
 | PB-9 | → | `play` | Resume from where it was held | `Planned: S8` |
 | PB-10 | → | `pause` | Hold the place the sound stopped at — the output is held, not stopped | `Planned: S8` |
@@ -106,7 +106,7 @@ whole clock, so a report that stops or lies breaks the page's UI, not just its p
 **Never:** a report that advances while the state is paused, or a position taken from the queue's own clock
 instead of the playing item's (the bug #64 fixed: every track after the first sat at its end).
 
-`PB-7` is `Planned:` for its first half only, and its rule is measured end to end even so. On 2026-12-26, in the
+`PB-7` is proven by a finger on both halves, and its rule was measured end to end before that. On 2026-12-26, in the
 simulator against a real server, the app's own log carried the press all the way through — the play held at 0 ms on the
 track after the first, then:
 
@@ -120,10 +120,12 @@ interaction ~2–3 s, so a press aimed at a running track's first second landed 
 threshold, where restarting the same track is the correct answer — and the page was seen to lag a change by up to two
 seconds, so a restart looked like nothing at all.
 
-What the row still owes is the finger: its proof of record is a `CratarrUITests` body, and on 2026-12-26 the runner died
-before it could press (`signal kill before establishing connection`, six runs, the two bodies that passed when #81
-merged among them, with the host's `testmanagerd` crashing at 15:16 and 15:19). A test that skips or cannot run is no
-proof, so the row stays `Planned: S8`; the body is written and waits for a host whose runner stays up.
+So the three-second window is **made, not timed**: `testPreviousWithinThreeSecondsGoesToTheTrackBefore` holds the play,
+moves on while held — `next` on a held queue lands the track after at 0:00 and stays held — and presses Previous, so the
+position the app reads is 0 whatever the tap latency is. The bar's name is the proof: it says the first track again.
+Both halves now carry a `CratarrUITests` body, and the bodies wait for the page's clock instead of sleeping a fixed
+time: the scheme's four parallel clones made a four-second sleep read exactly 3.0 s once in three runs, which is a false
+red on a busy host, not a wrong answer by the app.
 
 ---
 
@@ -277,7 +279,7 @@ so its declaration is one of the five without a fixture. It has no row of its ow
 ```
 page → app   36 declared, 32 live:   done 18 · planned 9 · parked 2 · na 3
 app → page   24 declared, 23 live:   done 10 · planned 6 · parked 4 · na 3
-player ops   23:                     done 3 · planned 20
+player ops   23:                     done 4 · planned 19
 ```
 
 Counted from this file's own rows: 32 = 18 done + 9 planned + 2 parked + 3 na, and 23 = 10 + 6 + 4 + 3. The check holds them to
