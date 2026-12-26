@@ -1,6 +1,6 @@
 # Cratarr for iPhone — the checks only ears and a device can make
 
-`ios/CratarrTests` proves the code: 202 tests on `main`, every one of them runnable on this Mac with no server, no
+`ios/CratarrTests` proves the code: 206 tests on `main`, every one of them runnable on this Mac with no server, no
 sign-in and no phone. What a test cannot say is whether the result *sounds* right, and what this Mac cannot say is
 whether an app survives the screen locking. This file holds exactly those checks, in the order they can be made, with
 what to listen for and what a simulator can never tell you.
@@ -33,10 +33,12 @@ Two things to know before you put the speaker on, both measured on this Mac rath
   that reporter's own messages being dropped, not ours. In the same log the app's report to the page is
   **1.001 s apart**, and a page message is applied the moment it is tapped. Nothing of the page's is lost.
 
-**One thing to work around until it is fixed:** a queue is still fetched whole before the first note, so a big
-queue means minutes of silence and gigabytes in the app's store, and a pause pressed during that wait does not
-arrive (measured: no op at all while the fetch ran). **Start with an album, not a generated playlist**, until
-that is changed.
+**The first note no longer waits for the queue.** Measured on this Mac (a loopback server delaying every request
+by 200 ms, five tracks): one fetch before the first note, where it used to be five, and the rest of the queue is
+fetched behind the sound — one item per turn, appended onto the standing schedule, so the join is still made in
+the schedule. A pause pressed while the tail arrives is felt between two items instead of behind all of them, a
+held queue stops filling, and a track that cannot be fetched behind the playing one is stepped over rather than
+stopping the sound. So a generated playlist is now a fair thing to press play on.
 
 ## Prerequisites
 

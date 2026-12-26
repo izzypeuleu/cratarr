@@ -5,7 +5,7 @@ touching the same file. `ios/SPEC.md` holds what the app does now, kind by kind;
 left, and it is not a log: a sprint that lands is deleted from here and its rows in `SPEC.md` lose their
 `Planned:` mark. Nothing in this file says what is done.
 
-Measured on `main` = `e3193d15` (2026-12-26): **202 tests**, 0 open PRs. The contract: **32** page → app kinds
+Measured on `main` = `279c16fb` (2026-12-26): **206 tests**, 0 open PRs. The contract: **32** page → app kinds
 and **23** app → page kinds live, **2 + 2** answered, **12 of 23** `player` ops. `ios/SPEC.md`'s tally is the
 number that counts.
 
@@ -25,13 +25,11 @@ at once, and a log cannot be read by a machine.
 
 | | what | size | why it is here and not elsewhere |
 |---|---|---|---|
-| **S0** | the player stops lying: the rate-limit flood, and the queue that is fetched whole before the first note | M | every later ear check is read against this player. The clock and the pause are fixed (#64); a 200-track queue still measured **26 s of `pos=0 dur=nil` and 3 GB on disk** before its first note (#65, quoted from #64's body) |
 | **S1** | Downloads works: keep a track, watch it fill, remove it, refuse to fill the phone | L | the page draws this surface today and hears nothing (`Downloads.svelte:22-27`) |
 | **S2** | the page's Settings is the app's Settings, and sign-out takes a second | L | the page shows its own defaults as facts, and every sign-out blocks 20 s on `signed-out` |
 | **S3** | repeat, radio, autoplay, sleep, skip-favourites, upcoming | M | rides the rules crate already linked (#58); no new file needed |
 | **S4** | preview clips, the deck, export as files | L | needs the per-kind bridge files for the deck and S3's crate seam; and it edits `PlayerOps.swift`, which S3 also edits — not in the same wave |
 | **S5** | kept tracks browsed and played with the server gone | M | needs S1's store; it is what makes the app an app on a phone |
-| **S6** | a second server plays, and the mode switch is real | L | per-server cookie jars, and `Cookies.swift` is S2's; after S2, one lane |
 | **S7** | the tail: scrobbles, plays made here, the moment | S | nothing waits on it |
 | **S8** | the count is provable, and the walk is done | S | after the todo set reaches zero, or it proves nothing |
 | **S9** | it ships: icon, README, one command, the matrix signed | M | last by definition |
@@ -40,17 +38,17 @@ at once, and a log cannot be read by a machine.
 
 A sprint **adds** its own files. These are the only shared ones, and who may touch them when:
 
-| file | S1 | S2 | S3 | S4 | S5 | S6 | S7 |
-|---|---|---|---|---|---|---|---|
-| `Bridge/CratarrBridge.swift` | — | — | — | — | — | — | — |
-| `Bridge/Kinds/<kind>.swift` | new | new | new | new | new | new | new |
-| `App/PlaybackModel.swift` | — | — | edit | — | edit | — | — |
-| `Audio/PlayerOps.swift` | — | — | edit | edit | — | — | — |
-| `Web/Cookies.swift` | — | edit | — | — | — | edit | — |
-| `Prefs/Prefs.swift` | — | edit | — | — | — | — | — |
+| file | S1 | S2 | S3 | S4 | S5 | S7 |
+|---|---|---|---|---|---|---|
+| `Bridge/CratarrBridge.swift` | — | — | — | — | — | — |
+| `Bridge/Kinds/<kind>.swift` | new | new | new | new | new | new |
+| `App/PlaybackModel.swift` | — | — | edit | — | edit | — |
+| `Audio/PlayerOps.swift` | — | — | edit | edit | — | — |
+| `Web/Cookies.swift` | — | edit | — | — | — | — |
+| `Prefs/Prefs.swift` | — | edit | — | — | — | — |
 
-Read it as: **S3 and S4 never in the same wave** (`PlayerOps.swift`); **S2 before S6** (`Cookies.swift`); **S1
-before S5** (the store). Everything else is disjoint and may run together — one iOS job per simulator, though:
+Read it as: **S3 and S4 never in the same wave** (`PlayerOps.swift`); **S1 before S5** (the store). Everything
+else is disjoint and may run together — one iOS job per simulator, though:
 two agents on one simulator produce "Test crashed with signal kill before establishing connection", which looks
 like a code failure and is not.
 
@@ -58,16 +56,6 @@ like a code failure and is not.
 
 Each has the same shape: what lands, what it closes in `SPEC.md`, the gate that proves it, and anything only the
 owner can answer. **A sprint is one wave (≤ 4 lanes) + one review + one merge on a clean base.**
-
-### S0 — the player that lies
-
-- **Lands:** (1) the flood is measured before it is fixed — a test that counts what the reporter sends in five
-  seconds of playing; (2) a queue plays its first track before the whole queue arrives, and a pause sent while it
-  fetches is felt.
-- **Closes:** no `SPEC.md` row; both are defects against `PB-1`/`PB-24`, whose `Never:` lines name them.
-- **Gate:** the counting test, and a queue of 20 tracks whose first note starts in under two seconds on this Mac
-  (the 26 s / 3 GB figure above is the failing side of the same measurement).
-- **Owner:** the ear. `ios/QA.md` checks 1–4 are the ones this sprint makes meaningful.
 
 ### S1 — what this device keeps
 
@@ -103,13 +91,6 @@ owner can answer. **A sprint is one wave (≤ 4 lanes) + one review + one merge 
 - **Gate:** aeroplane mode, cold start, a search that resolves against the index on disk.
 - **Owner:** the ear, away from the house.
 
-### S6 — a second server
-
-- **Closes:** SRV-1…SRV-4.
-- **Gate:** two servers, two sign-ins, each server's kept things its own; the mode switch moves the player.
-- **Why it is late:** it needs a decision about what "one app, two libraries" means for the kept store, and it is
-  the most expensive item here. It stays in scope; it is the one to cut if the app must arrive sooner.
-
 ### S7 — the tail
 
 - **Closes:** LOC-1…LOC-6.
@@ -139,7 +120,7 @@ owner can answer. **A sprint is one wave (≤ 4 lanes) + one review + one merge 
 ## What only the owner can do
 
 `P0.6` on the device, `P0.7` background survival, `P0.8` the tile, `P0.10` the car, every unsigned row in
-`ios/QA.md`, `P7.3`'s walk, and the decision behind S6. A lane never waits on these: it names them and moves on.
+`ios/QA.md`, and `P7.3`'s walk. A lane never waits on these: it names them and moves on.
 
 ## How a lane ends
 

@@ -151,7 +151,7 @@ The bridge's two sides are `Cratarr/Bridge/CratarrBridge.swift` and, on the serv
 message the page sends arrives as a `[String: Any]` the controller hands to `PlayerOps`.
 
 **P8.4 stays open until slice S7.** This file is written now because it is what the next person needs
-first; it is finished when S1–S6 have landed and its status table can say the app plays music.
+first; it is finished when S1–S5 and S7 have landed and its status table can say the app plays music.
 
 ## House rules for anyone working here
 
