@@ -222,7 +222,7 @@ final class AccountTests: XCTestCase {
     /// ACC-4: the bare `{type:'signed-out'}` answer arrives on the message's own web view
     /// through `__cratarrDeliver` — local-only, so it lands fast (the page waits
     /// `within(done, 20_000)`, signOut.svelte.ts:34).
-    func testSignOutAnswersSignedOutOnThePage() async {
+    func testSignOutAnswersSignedOutOnThePage() {
         guard let root = makeTempDir("page") else { XCTFail("no root"); return }
         let identity = SessionIdentity(fixedWho: "@alice")
         let surface = DownloadsSurface(manager: DownloadManager(storeRoot: root, transport: TestRig.NoTransport()),
@@ -240,8 +240,15 @@ final class AccountTests: XCTestCase {
         guard rig.waitLoaded() else {
             XCTFail("the page never loaded"); return
         }
-        await surface.signOut(body: "{\"type\":\"sign-out\",\"remove\":false}",
-                              in: BridgeContext(webView: rig.webView, player: nil, downloads: surface))
+        // A sync test (the rig's waits drive the main runloop); the handler's Task is awaited
+        // through an expectation filled by the same runloop.
+        let handled = XCTestExpectation(description: "sign-out handled")
+        Task { @MainActor in
+            await surface.signOut(body: "{\"type\":\"sign-out\",\"remove\":false}",
+                                  in: BridgeContext(webView: rig.webView, player: nil, downloads: surface))
+            handled.fulfill()
+        }
+        XCTWaiter().wait(for: [handled], timeout: 10)
         guard let reply = rig.waitForReply(containing: "signed-out") else {
             XCTFail("the page never received the signed-out answer"); return
         }

@@ -17,14 +17,21 @@ extension DownloadsSurface {
     /// a BARE name, `''` when signed out or when `/api/me` answers 404). Stored as an
     /// authoritative answer — the same tier as a real `/api/me` 200, so it caches.
     func setAccount(body: String) async {
-        // RED STUB: the identity is not told yet.
+        guard let data = body.data(using: .utf8),
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return
+        }
+        // The page sends a BARE name, `''` when signed out (me.svelte.ts:32,:46); a missing
+        // field reads as `''`, the way Android's `optString(name, "")` does.
+        let name = object["name"] as? String ?? ""
+        await identity.setAccount(name: name)
     }
 
     /// `nobody` — the device learns nothing: identity becomes authoritative nobody. Android
     /// does ONLY `Who.set(context, null)` (MainActivity.kt:538) — no downloads are removed
     /// here, whoever they belonged to.
     func nobody() async {
-        // RED STUB.
+        await identity.setNobody()
     }
 
     /// `sign-out` — Android's order (MainActivity.kt:541-553), mirrored: (1) mark signing-out
@@ -36,7 +43,25 @@ extension DownloadsSurface {
     /// waits `within(done, 20_000)`, signOut.svelte.ts:34). Android flushes plays/scrobblers
     /// before removing; iOS has neither yet (S7's tail).
     func signOut(body: String, in context: BridgeContext) async {
-        // RED STUB.
+        let remove: Bool
+        if let data = body.data(using: .utf8),
+           let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            remove = object["remove"] as? Bool == true
+        } else {
+            remove = false
+        }
+        identity.markSigningOut()
+        let oldKey = await identity.whoKey()
+        if remove {
+            _ = manager.remove(account: oldKey)
+        }
+        identity.completeSignOut()
+        guard let webView = context.webView else { return }
+        let message: [String: Any] = ["type": "signed-out"] // bare — the contract lists no fields
+        guard let data = try? JSONSerialization.data(withJSONObject: message),
+              let json = String(data: data, encoding: .utf8) else { return }
+        try? await webView.evaluateJavaScript(
+            "window.__cratarrDeliver(\(CratarrBridge.jsStringLiteral(fromJSON: json)));")
     }
 }
 
