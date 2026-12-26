@@ -75,6 +75,7 @@ final class ItemClockTests: XCTestCase {
         guard (try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)) != nil else {
             XCTFail("no temp dir"); return
         }
+        defer { try? FileManager.default.removeItem(at: dir) }
         let first = dir.appendingPathComponent("first.wav")
         let second = dir.appendingPathComponent("second.wav")
         guard writeTone(at: first, seconds: 2), writeTone(at: second, seconds: 5) else {
@@ -128,6 +129,56 @@ final class ItemClockTests: XCTestCase {
                           + "\(held) frames = \(Double(held) / 44100) s")
     }
 
+    /// Everything that restarts the node (`play`, `seek`, `resume`, `stop`) restarts its clock with it,
+    /// so the item's own baseline must go back to 0 there. Measured before this test: a second queue
+    /// started after a boundary carried the first queue's baseline (2 s of frames) into the new node,
+    /// `playedSinceItemStart` clamped to 0, and the position stayed at 0:00 for the first two seconds
+    /// of every item — which is worse than a wrong number: it is a clock that does not move.
+    func testASecondQueueAfterABoundaryCountsFromItsOwnStart() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("itemclock-" + UUID().uuidString)
+        guard (try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)) != nil else {
+            XCTFail("no temp dir"); return
+        }
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let first = dir.appendingPathComponent("first.wav")
+        let second = dir.appendingPathComponent("second.wav")
+        guard writeTone(at: first, seconds: 2), writeTone(at: second, seconds: 5) else {
+            XCTFail("could not write the fixtures"); return
+        }
+        let player = GaplessQueuePlayer()
+        if let failure = player.play(urls: [first, second]) {
+            XCTFail("play refused: \(failure)"); return
+        }
+        let fired = Handoff<(UInt64, Int)>()
+        player.onItemFinished = { epoch, index in fired.put((epoch, index)) }
+        let deadline = Date().addingTimeInterval(20)
+        var boundary: (UInt64, Int)?
+        while Date() < deadline, boundary == nil {
+            boundary = fired.take()
+            if boundary == nil { Thread.sleep(forTimeInterval: 0.05) }
+        }
+        guard let boundary, player.acceptsBoundary(epoch: boundary.0) else {
+            player.stop()
+            XCTFail("no boundary to test the reset against")
+            return
+        }
+        player.movedToItem(boundary.1 + 1)
+        Thread.sleep(forTimeInterval: 0.2)
+
+        // A second queue: `play` stops the node (its clock back to 0) and schedules from frame 0.
+        if let failure = player.play(urls: [second]) {
+            player.stop(); XCTFail("second play refused: \(failure)"); return
+        }
+        Thread.sleep(forTimeInterval: 0.3)
+        let after = player.currentPositionMs ?? -1
+        player.stop()
+
+        XCTAssertGreaterThan(after, 100,
+                             "a new queue after a boundary must count from its own start: a baseline left over "
+                             + "from the queue before it clamps the position back to 0, and it answered \(after) ms")
+        XCTAssertLessThan(after, 900, "and it must be inside the item: it answered \(after) ms")
+    }
+
     // MARK: - the position the page is told
 
     /// An output the test drives, with no engine behind it.
@@ -155,6 +206,7 @@ final class ItemClockTests: XCTestCase {
         // The item is already in the store, so the play needs no fetch and no engine: this test is
         // about the number, not the sound.
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("itemclock-store-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
         guard let file = Store.fileURL(root: root, source: "s", id: "a") else { XCTFail("no store path"); return }
         guard (try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
                                                         withIntermediateDirectories: true)) != nil,
