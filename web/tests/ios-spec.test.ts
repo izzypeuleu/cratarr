@@ -71,6 +71,10 @@ function proofProblems(id, name, middle, bodies) {
 	// `middle` spans the "what" and "proof" columns; only the proof column (after the last `|`) may carry marks.
 	const column = middle.slice(middle.lastIndexOf('|') + 1);
 	const span = column.match(/`Done: [^`]*`/)?.[0] ?? '';
+	// A row marked Done: whose span is not in the last column would otherwise check nothing at all.
+	if (!span) {
+		problems.push(`${id} ${name} is marked Done: and no \`Done: a, b, c\` span sits in the proof column`);
+	}
 	for (const proof of span.replace(/^`Done: |`$/g, '').split(',').map((s) => s.trim())) {
 		if (proof && !bodies.has(proof)) problems.push(`${id} ${name} says Done: ${proof}, and no such test body exists`);
 	}
