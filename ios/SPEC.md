@@ -170,9 +170,9 @@ rows are `na` rather than parked.
 
 | id | dir | kind | what the app must do | proof |
 |---|---|---|---|---|
-| IDX-1 | → | `index-look` | Search the index kept on the device (`told` = what to look for) | `Planned: S5` |
-| IDX-2 | → | `index-again` | Build or refresh it | `Planned: S5` |
-| IDX-3 | ← | `device-index` | The index's `at`, `covers`, `metered`, `parts`, `rev` | `Planned: S5` |
+| IDX-1 | → | `index-look` | Search the index kept on the device (`told` = what to look for) | `Done: testALookAsksForWhatMovedAndEmitsTheDeviceIndex` |
+| IDX-2 | → | `index-again` | Build or refresh it | `Done: testAnIndexAgainTriesWhatStoppedAndEmits` |
+| IDX-3 | ← | `device-index` | The index's `at`, `covers`, `metered`, `parts`, `rev` | `Done: testTheDeviceIndexReportCarriesThePartsAndTheKeptRevs` |
 
 **Never:** an index that answers a stale `rev` as if it were current.
 
@@ -235,12 +235,12 @@ so its declaration is one of the five without a fixture. It has no row of its ow
 ## The tally
 
 ```
-page → app   36 declared, 32 live:   done 22 · planned 5 · parked 2 · na 3
-app → page   24 declared, 23 live:   done 12 · planned 4 · parked 4 · na 3
+page → app   36 declared, 32 live:   done 24 · planned 3 · parked 2 · na 3
+app → page   24 declared, 23 live:   done 13 · planned 3 · parked 4 · na 3
 player ops   23:                     done 23 · planned 0
 ```
 
-Counted from this file's own rows: 32 = 22 done + 5 planned + 2 parked + 3 na, and 23 = 12 + 4 + 4 + 3. The check holds them to
+Counted from this file's own rows: 32 = 24 done + 3 planned + 2 parked + 3 na, and 23 = 13 + 3 + 4 + 3. The check holds them to
 `protocol/app.json`; if the page gains a kind, a row is missing and it says so.
 
 `Done` on this file does not mean "works on a phone": `ios/QA.md` holds the checks only ears and a device can

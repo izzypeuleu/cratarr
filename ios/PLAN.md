@@ -5,8 +5,8 @@ touching the same file. `ios/SPEC.md` holds what the app does now, kind by kind;
 left, and it is not a log: a sprint that lands is deleted from here and its rows in `SPEC.md` lose their
 `Planned:` mark. Nothing in this file says what is done.
 
-Measured on `ios/s4` = `11656fd5` (#73, 2026-12-26): **326 tests**, 1 open PR. The contract: **32** page → app kinds
-and **23** app → page kinds live, **2 + 2** answered, **23 of 23** `player` ops, **22** kinds with a live
+Measured on `ios/s5` (this branch, on `main` = `a6ac1cbe`): **340 tests**, 1 open PR. The contract: **32** page → app kinds
+and **23** app → page kinds live, **2 + 2** answered, **23 of 23** `player` ops, **24** kinds with a live
 handler in `Bridge/Kinds/`. `ios/SPEC.md`'s tally is the number that counts.
 
 ## Why this file exists, and why it looks like his
@@ -25,8 +25,6 @@ at once, and a log cannot be read by a machine.
 
 | | what | size | why it is here and not elsewhere |
 |---|---|---|---|
-| **S2** | the page's Settings is the app's Settings, and sign-out takes a second | L | the page shows its own defaults as facts, and every sign-out blocks 20 s on `signed-out` |
-| **S5** | kept tracks browsed and played with the server gone | M | needs S1's store; it is what makes the app an app on a phone |
 | **S7** | the tail: scrobbles, plays made here, the moment | S | nothing waits on it |
 | **S8** | the count is provable, and the walk is done | S | after the todo set reaches zero, or it proves nothing |
 | **S9** | it ships: icon, README, one command, the matrix signed | M | last by definition |
@@ -35,17 +33,17 @@ at once, and a log cannot be read by a machine.
 
 A sprint **adds** its own files. These are the only shared ones, and who may touch them when:
 
-| file | S1 | S2 | S3 | S4 | S5 | S7 |
-|---|---|---|---|---|---|---|
-| `Bridge/CratarrBridge.swift` | — | — | — | — | — | — |
-| `Bridge/Kinds/<kind>.swift` | new | new | new | new | new | new |
-| `App/PlaybackModel.swift` | — | — | edit | — | edit | — |
-| `Audio/PlayerOps.swift` | — | — | edit | edit | — | — |
-| `Web/Cookies.swift` | — | edit | — | — | — | — |
-| `Prefs/Prefs.swift` | — | edit | — | — | — | — |
+| file | S1 | S2 | S3 | S4 | S7 |
+|---|---|---|---|---|---|
+| `Bridge/CratarrBridge.swift` | — | — | — | — | — |
+| `Bridge/Kinds/<kind>.swift` | new | new | new | new | new |
+| `App/PlaybackModel.swift` | — | — | edit | — | — |
+| `Audio/PlayerOps.swift` | — | — | edit | edit | — |
+| `Web/Cookies.swift` | — | edit | — | — | — |
+| `Prefs/Prefs.swift` | — | edit | — | — | — |
 
-Read it as: **S3 and S4 never in the same wave** (`PlayerOps.swift`); **S1 before S5** (the store). Everything
-else is disjoint and may run together — one iOS job per simulator, though:
+Read it as: **S3 and S4 never in the same wave** (`PlayerOps.swift`); `PlaybackModel.swift` is S3's.
+Everything else is disjoint and may run together — one iOS job per simulator, though:
 two agents on one simulator produce "Test crashed with signal kill before establishing connection", which looks
 like a code failure and is not.
 
@@ -53,12 +51,6 @@ like a code failure and is not.
 
 Each has the same shape: what lands, what it closes in `SPEC.md`, the gate that proves it, and anything only the
 owner can answer. **A sprint is one wave (≤ 4 lanes) + one review + one merge on a clean base.**
-
-### S5 — away from home
-
-- **Closes:** IDX-1…IDX-3.
-- **Gate:** aeroplane mode, cold start, a search that resolves against the index on disk.
-- **Owner:** the ear, away from the house.
 
 ### S7 — the tail
 
@@ -83,7 +75,9 @@ owner can answer. **A sprint is one wave (≤ 4 lanes) + one review + one merge 
 - **Live sound** (`live`): the visuals' own audio path; not in scope until the visuals are.
 - **`back`**: Android's hardware back button. iOS has none; the page's navigation does not need one. `na`.
 - **CarPlay, Announce, Sync Play, remote volume/output**: not planned here; each is its own decision.
-- **TestFlight**: the cable works, so it ships on the cable. Revisit when the owner asks.
+- **The page's read of the kept index** (`/__device/index`): the app keeps and reports the index (S5), but
+  `WKURLSchemeHandler` cannot intercept `http`, so letting the page read what is kept needs a serving decision — a
+  scheme handler that proxies the whole page, or a loopback server. One of the two, decided, then built.
 - **A second radio player, AirPlay routing, gapless in the page's own player**: not this app's job — the page's.
 
 ## What only the owner can do

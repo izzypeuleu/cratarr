@@ -334,7 +334,7 @@ carries. The slices around it, in the order they landed:
 | the app's own requests | #63 (`acf03e25`) | two main-actor traps around a play (the cookie read, the tile's artwork handler) and a UI test that presses play by itself |
 | P3.3's clock | #64 (`6d96f956`) | the position, the length and a pause's held frame belong to the item that plays, not to the queue |
 
-326 tests on `main`, all green. What is left of the engine is not code: the ear checks in `ios/QA.md` and the
+340 tests on `main`, all green. What is left of the engine is not code: the ear checks in `ios/QA.md` and the
 device rows.
 
 **Closed by S0 (2026-12-26).** `AudioController.scheduleFromCurrentAndReport` used to fetch EVERY track of the

@@ -63,6 +63,8 @@ struct WebShell: UIViewRepresentable {
         let keyboard = KeyboardObserver()
         keyboard.start(webView: view)
         context.coordinator.keyboard = keyboard
+        // S5: the device index's first look and its report, started with the page.
+        IndexSurface.shared.start(view)
         playback?.pageDidAppear(in: view)
         playback?.startClock()
         view.load(URLRequest(url: server))
@@ -77,6 +79,8 @@ struct WebShell: UIViewRepresentable {
         coordinator.netState?.stop()
         coordinator.keyboard?.stop()
         coordinator.playback?.pageDidDisappear()
+        // The one scheduled first look goes with the shell: it must not fire into nothing.
+        IndexSurface.shared.stop()
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
