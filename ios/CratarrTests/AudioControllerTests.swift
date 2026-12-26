@@ -273,7 +273,8 @@ final class AudioControllerTests: XCTestCase {
     /// The whole rig: server, temp store root, reporter with a fixed clock and a recording sink,
     /// controller with the fake output. The server is stopped by the returned block — `defer` in
     /// every test.
-    private func makeRig(bodies: [String: Data], durations: [Int: Double])
+    private func makeRig(bodies: [String: Data], durations: [Int: Double],
+                         kept: KeptStore? = nil, nowMs: @escaping () -> Int64 = { 0 })
         -> (server: LoopbackHTTPServer, root: URL, output: FakeOutput, reports: ReportBox,
             controller: AudioController, cleanup: () -> Void)? {
         guard let server = LoopbackHTTPServer(bodies: bodies), server.start() else {
@@ -291,7 +292,9 @@ final class AudioControllerTests: XCTestCase {
             fetcher: TrackFetcher(),
             serverBase: server.baseURL,
             storeRoot: root,
-            reporter: reporter)
+            reporter: reporter,
+            kept: kept,
+            nowMs: nowMs)
         return (server, root, output, reports, controller, { [weak server] in server?.stop() })
     }
 
@@ -832,7 +835,9 @@ final class AudioControllerTests: XCTestCase {
         guard let rig = makeRig(bodies: bodies, durations: [0: durationMs]) else { return }
         defer { rig.cleanup() }
         await rig.controller.handle(["type": "prefs", "op": "set"])
-        await rig.controller.handle(["type": "player", "op": "sleep"])
+        // (`sleep` was an unknown op when this test was written; in S3 it is one of the six, so
+        // an op the machine still does not own stands in for it.)
+        await rig.controller.handle(["type": "player", "op": "volume"])
         XCTAssertEqual(rig.reports.items.count, 0, "ignored messages say nothing")
         XCTAssertEqual(rig.output.plays.count, 0, "ignored messages touch no audio")
         XCTAssertEqual(rig.controller.state, PlayerState(), "ignored messages move nothing")
@@ -1168,5 +1173,123 @@ final class AudioControllerTests: XCTestCase {
                        "the adapter's own list grew by exactly what it took")
         let stopped = GaplessQueuePlayer()
         XCTAssertNotNil(stopped.append(urls: [a]), "nothing scheduled: nothing to append to")
+    }
+
+    // MARK: - S3: the six ops at the track boundary
+
+    /// Repeat all at the last item's boundary (Repeat.kt): the crate's next round is appended
+    /// onto the queue and the first of the round plays — the play does not stop at the end.
+    func testRepeatAllWrapsTheQueueIntoItsNextRoundAtTheLastItemsBoundary() async {
+        let source = "testsrc"
+        let ids = ["track-one", "track-two"]
+        let (bodies, durationMs) = makeBodies(source: source, ids: ids)
+        guard let rig = makeRig(bodies: bodies, durations: [0: durationMs, 1: durationMs]) else { return }
+        defer { rig.cleanup() }
+        await rig.controller.handle(queueMessage(source: source, ids: ids))
+        await rig.controller.finish(epoch: 0, sliceIndex: 0)
+        XCTAssertEqual(rig.controller.state.index, 1, "the play reached the last item")
+        await rig.controller.handle(["type": "player", "op": "repeat", "mode": "all"])
+
+        await rig.controller.finish(epoch: 0, sliceIndex: 1)
+
+        XCTAssertEqual(rig.controller.state.queue.map(\.id), ["track-one", "track-two", "track-one", "track-two"],
+                       "the next round was appended onto the queue")
+        XCTAssertEqual(rig.controller.state.index, 2, "the first of the round plays")
+        XCTAssertFalse(rig.controller.state.paused, "repeat all does not stop the play")
+        XCTAssertEqual(rig.output.plays.count, 2,
+                       "the playing item changed, so the schedule was rebuilt from it")
+        guard let raw = rig.reports.last, let report = parsed(raw) else {
+            XCTFail("no report after the wrap"); return
+        }
+        XCTAssertEqual(report["index"] as? Int, 2, "the page hears the round's first item")
+        XCTAssertEqual(report["repeat"] as? String, "all", "and repeat's own fact rides the report")
+    }
+
+    /// Sleep (Sleep.kt): the end-of-track half pauses at the boundary itself; the at_ms half is
+    /// the injected clock's — not yet due, the play goes on; due, the sound holds where it is.
+    func testSleepFiresByTheInjectedClockAndAtTheTracksEnd() async {
+        let source = "testsrc"
+        let ids = ["track-one", "track-two"]
+        let (bodies, durationMs) = makeBodies(source: source, ids: ids)
+
+        // endOfTrack: the boundary is the answer, whatever the clock says.
+        guard let endRig = makeRig(bodies: bodies, durations: [0: durationMs, 1: durationMs],
+                                   nowMs: { 0 }) else { return }
+        defer { endRig.cleanup() }
+        await endRig.controller.handle(queueMessage(source: source, ids: ids))
+        await endRig.controller.handle(["type": "player", "op": "sleep", "endOfTrack": true])
+        await endRig.controller.finish(epoch: 0, sliceIndex: 0)
+        XCTAssertEqual(endRig.controller.state.index, 0, "the play did not move on")
+        XCTAssertTrue(endRig.controller.state.paused, "the sound held where it was")
+        XCTAssertEqual(endRig.output.pauseCalls, 1, "the output was paused, not stopped")
+        XCTAssertEqual(endRig.output.plays.count, 1, "nothing was re-scheduled")
+
+        // at_ms not yet due (injected clock says 0, timer says 1 000): the boundary advances as ever.
+        guard let earlyRig = makeRig(bodies: bodies, durations: [0: durationMs, 1: durationMs],
+                                     nowMs: { 0 }) else { return }
+        defer { earlyRig.cleanup() }
+        await earlyRig.controller.handle(queueMessage(source: source, ids: ids))
+        await earlyRig.controller.handle(["type": "player", "op": "sleep", "atMs": 1_000])
+        await earlyRig.controller.finish(epoch: 0, sliceIndex: 0)
+        XCTAssertEqual(earlyRig.controller.state.index, 1, "not due: the play went on")
+        XCTAssertFalse(earlyRig.controller.state.paused, "and it still sounds")
+
+        // at_ms due (clock 2 000 past 1 000): the boundary pauses instead of advancing.
+        guard let dueRig = makeRig(bodies: bodies, durations: [0: durationMs, 1: durationMs],
+                                   nowMs: { 2_000 }) else { return }
+        defer { dueRig.cleanup() }
+        await dueRig.controller.handle(queueMessage(source: source, ids: ids))
+        await dueRig.controller.handle(["type": "player", "op": "sleep", "atMs": 1_000])
+        await dueRig.controller.finish(epoch: 0, sliceIndex: 0)
+        XCTAssertEqual(dueRig.controller.state.index, 0, "the play did not move on")
+        XCTAssertTrue(dueRig.controller.state.paused, "the timer paused the play")
+        guard let raw = dueRig.reports.last, let report = parsed(raw) else {
+            XCTFail("no report after the sleep fired"); return
+        }
+        XCTAssertEqual(report["paused"] as? Bool, true, "the page hears the pause")
+    }
+
+    /// Autoplay (Autoplay.kt) at a boundary: when it is due (fewer than its three tracks ahead),
+    /// its batch is picked from the device's kept document (`picksFromKept`) and appended — the
+    /// stored file onto the standing schedule's tail, the track onto the queue — and the play
+    /// continues into it instead of stopping at what was the last item.
+    func testAutoplayFillsItsTailFromTheKeptStoreWhenItIsDue() async {
+        let source = "testsrc"
+        let ids = ["track-one"]
+        let (bodies, durationMs) = makeBodies(source: source, ids: ids)
+        // The kept store over its own throwaway root; the track's FILE must be in the controller's
+        // store root, which the rig makes — so the store is kept, then the rig, then the wav.
+        let keptStore = KeptStore(storeRoot: makeTempDir("kept"))
+        XCTAssertTrue(keptStore.set(kind: "track", source: source, id: "kept-one", name: "kept one",
+                                    on: true, account: nil), "the kept track was kept")
+        guard let rig = makeRig(bodies: bodies, durations: [0: durationMs],
+                                kept: keptStore, nowMs: { 0 }) else { return }
+        defer { rig.cleanup() }
+        // The kept track's file is on the device, at Store's own layout.
+        guard let keptURL = Store.fileURL(root: rig.root, source: source, id: "kept-one") else {
+            XCTFail("store refused the kept track's path"); return
+        }
+        try? FileManager.default.createDirectory(at: keptURL.deletingLastPathComponent(),
+                                                 withIntermediateDirectories: true)
+        guard writeSweepWav(at: keptURL, sampleRate: 44100.0, frames: 22_050) else {
+            XCTFail("the kept track's wav write failed"); return
+        }
+
+        await rig.controller.handle(queueMessage(source: source, ids: ids))
+        await rig.controller.handle(["type": "player", "op": "autoplay", "mode": "similar"])
+        await rig.controller.finish(epoch: 0, sliceIndex: 0)
+
+        XCTAssertEqual(rig.controller.state.queue.map(\.id), ["track-one", "kept-one"],
+                       "the kept track was appended onto the queue")
+        XCTAssertEqual(rig.controller.state.index, 1, "the play continued into it")
+        XCTAssertFalse(rig.controller.state.paused, "the fill does not pause the play")
+        guard let appended = rig.output.appends.last?.first else {
+            XCTFail("nothing was appended onto the schedule"); return
+        }
+        XCTAssertEqual(appended, keptURL, "the appended file is the kept track's own")
+        guard let raw = rig.reports.last, let report = parsed(raw) else {
+            XCTFail("no report after the fill"); return
+        }
+        XCTAssertEqual(report["index"] as? Int, 1, "the page hears the filled track")
     }
 }
