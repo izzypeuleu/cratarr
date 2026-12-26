@@ -145,6 +145,13 @@ final class IndexSurface {
         }
     }
 
+    /// The shell is gone: the scheduled first look must not fire into nothing — cancelled here,
+    /// beside the other stops the dismantle does.
+    func stop() {
+        firstLook?.cancel()
+        firstLook = nil
+    }
+
     /// `index-look` — one look, `told` saying the log already said something moved.
     func look(told: Bool, in context: BridgeContext) async {
         if let view = context.webView { webView = view }

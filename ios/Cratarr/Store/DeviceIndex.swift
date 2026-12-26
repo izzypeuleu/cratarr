@@ -127,11 +127,20 @@ struct IndexFiles {
             .appendingPathComponent("\(file.lastPathComponent).new", isDirectory: false)
         try data.write(to: aside, options: .atomic)
         let manager = FileManager.default
-        if manager.fileExists(atPath: file.path),
-           let done = try? manager.replaceItemAt(file, withItemAt: aside) {
-            _ = done
+        if manager.fileExists(atPath: file.path) {
+            do {
+                _ = try manager.replaceItemAt(file, withItemAt: aside)
+            } catch {
+                try? manager.removeItem(at: aside)
+                throw error
+            }
         } else {
-            try manager.moveItem(at: aside, to: file)
+            do {
+                try manager.moveItem(at: aside, to: file)
+            } catch {
+                try? manager.removeItem(at: aside)
+                throw error
+            }
         }
     }
 }
@@ -154,6 +163,10 @@ final class DeviceIndex {
     private var parts: [String: SyncPart] = [:]
     /// What the last look left, by part name; empty before one (the report then reads the disk).
     private var facts: [String: IndexFacts] = [:]
+    /// The account the in-memory `parts`/`facts` belong to. They are keyed by part name only, so
+    /// a `who` that changes must drop them first (review finding: otherwise the next account
+    /// inherits the previous one's `SyncPart` and reports its stops as its own).
+    private var partsWho: String?
     /// The looks, one after another.
     private var chain: Task<Void, Never>?
 
@@ -218,6 +231,13 @@ final class DeviceIndex {
     /// with nothing on disk is left out — only what was actually kept is reported, never a fake 0.
     func reportJSON() async -> [String: Any] {
         let whoNow = await who()
+        if partsWho != whoNow {
+            // The parts in memory were another account's look: they are its stops and losses,
+            // not this one's (review finding) — take the disk instead.
+            parts.removeAll()
+            facts.removeAll()
+            partsWho = whoNow
+        }
         let index = files.stands(whoNow, name: "index")
         let covers = files.stands(whoNow, name: "covers")
         var reported: [String: IndexFacts]
@@ -233,9 +253,9 @@ final class DeviceIndex {
         }
         let partList = INDEX_PARTS.filter { $0.name != "own" }.compactMap { def -> [String: Any]? in
             guard let fact = reported[def.name] else { return nil }
-            // From the last look: the rule says whether it is paused. From the disk: it was not
+            // From the last look, as the facts already hold it. From the disk: it was not
             // fetching when this process last saw it, and nothing here says it is now.
-            let paused = facts.isEmpty ? false : syncPaused(part: parts[def.name] ?? freshPart())
+            let paused = fact.paused
             return ["whole": fact.whole, "stopped": fact.stopped, "paused": paused, "asks": fact.asks]
         }
         return [
@@ -251,6 +271,8 @@ final class DeviceIndex {
     /// The kept index bytes and their `at`, for the page's read path later.
     func keptIndex() async -> (bytes: Data, at: Int64)? {
         let whoNow = await who()
+        // Nobody is signed in (or `/api/me` could not be read): nothing was ever kept for `-`.
+        guard !whoNow.isEmpty, whoNow != "-" else { return nil }
         let file = files.bytes(whoNow, name: "index")
         guard let bytes = try? Data(contentsOf: file), let stands = files.stands(whoNow, name: "index"),
               let at = stands.at else {
@@ -263,6 +285,17 @@ final class DeviceIndex {
 
     private func lookNow(told: Bool) async {
         let whoNow = await who()
+        // A look asks nothing for nobody: `-` is signed out, or `/api/me` could not be read —
+        // fetching then would store four parts under `<root>/-/` (Android guards the same way,
+        // `DeviceIndex.kt:187`, `who != Who.NONE`).
+        guard !whoNow.isEmpty, whoNow != "-" else { return }
+        if partsWho != whoNow {
+            // The parts in memory were another account's look (review finding): drop them
+            // before this one reads or writes them.
+            parts.removeAll()
+            facts.removeAll()
+            partsWho = whoNow
+        }
         var moved = told
         if !moved {
             moved = await self.moved(who: whoNow)
@@ -305,7 +338,9 @@ final class DeviceIndex {
                 return step
             }
             let got: Got
-            if step == .whole {
+            if def.kind == .covers && step == .changes {
+                got = await coversChanges(def: def, who: who, kept: kept)
+            } else if step == .whole {
                 got = await whole(def)
             } else {
                 got = await changes(def, who: who, kept: kept)
@@ -329,7 +364,11 @@ final class DeviceIndex {
             if got.outcome == .took && wrote { return .rest }
             // The storage refused it: nothing was taken, and a fetch at once would only be refused again.
             if got.outcome == .took {
-                parts[def.name] = syncAfter(part: part, outcome: .failed, now: now())
+                let rolledBack = syncAfter(part: part, outcome: .failed, now: now())
+                parts[def.name] = rolledBack
+                // The facts follow the rollback: what is on disk is not what was fetched.
+                facts[def.name] = IndexFacts(whole: rolledBack.whole, stopped: rolledBack.stopped,
+                                             paused: syncPaused(part: rolledBack), asks: false)
             }
             turn += 1
         }
@@ -395,8 +434,31 @@ final class DeviceIndex {
         return Got(outcome: taken.outcome)
     }
 
-    private func freshPart() -> SyncPart {
-        SyncPart(whole: true, stopped: false, lost: 0, failed: 0, tried: nil, started: started)
+    /// The covers' changes step, for `def.kind == .covers` only: the rule reads only the feed's
+    /// 16-byte head and brings back no bytes (`device_index.rs`, `SyncKind::Covers`), so
+    /// applying it as the other parts are would write the new rev into `covers.json` while
+    /// `covers.bin` still holds the old bundle — an index that answers a stale rev as if it
+    /// were current. A feed that says the covers moved costs the whole bundle, and only then.
+    private func coversChanges(def: IndexedDef, who: String, kept: IndexStands) async -> Got {
+        let file = files.bytes(who, name: def.name)
+        guard let rev = kept.rev, FileManager.default.fileExists(atPath: file.path) else {
+            return Got(outcome: .startAgain)
+        }
+        let got = await open("\(def.feed)?since=\(rev)")
+        if let ended = syncAnswer(status: got.status.map(UInt16.init), whole: false) {
+            // A non-nil answer means no bytes to read; `.took` is the feed saying nothing moved.
+            return ended == .took ? Got(outcome: .took, rev: kept.rev, at: kept.at) : Got(outcome: ended)
+        }
+        guard let feed = got.bytes else { return Got(outcome: .lost) }
+        // The head alone is what the rule reads of a covers feed.
+        let taken = syncTakeChanges(kind: .covers, kept: Data(), feed: Data(feed.prefix(16)))
+        if taken.outcome != .took { return Got(outcome: taken.outcome) }
+        guard let feedRev = taken.rev, feedRev != rev else {
+            // The feed says nothing moved: what is kept stands.
+            return Got(outcome: .took, rev: kept.rev, at: kept.at)
+        }
+        // Something moved, and a delta cannot be applied to one blob: the whole bundle it is.
+        return await whole(def)
     }
 
     private static let nothing = IndexStands(rev: nil, at: nil, wants: nil,

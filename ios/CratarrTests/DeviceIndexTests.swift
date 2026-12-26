@@ -93,6 +93,17 @@ final class DeviceIndexTests: XCTestCase {
         syncTakeWhole(kind: .index, bytes: whole).rev
     }
 
+    /// A covers bundle's head, as the rule reads it: `CRXV`, the version (1, little-endian) and
+    /// the rev (little-endian) — the 16 bytes `covers_rev` is, per the rule's `COVERS_HEAD`.
+    private func coversHead(_ rev: Int64) -> Data {
+        var head = Data("CRXV".utf8)
+        var version = UInt32(1).littleEndian
+        withUnsafeBytes(of: &version) { head.append(contentsOf: $0) }
+        var number = rev.littleEndian
+        withUnsafeBytes(of: &number) { head.append(contentsOf: $0) }
+        return head
+    }
+
     /// A look that fetches, past the rule's first-seconds wait.
     private func firstLook(_ index: DeviceIndex, rig: Rig) async {
         rig.tick += 60_000
@@ -154,8 +165,8 @@ final class DeviceIndexTests: XCTestCase {
         ])
         guard let first = revOf(whole) else { return }
         await firstLook(index, rig: rig)
-        guard let taken = revOf(whole) != nil ? Optional(syncTakeChanges(kind: .index, kept: whole, feed: changes)) : nil,
-              taken.outcome == .took, let newRev = taken.rev, let newBytes = taken.bytes else {
+        let taken = syncTakeChanges(kind: .index, kept: whole, feed: changes)
+        guard taken.outcome == .took, let newRev = taken.rev, let newBytes = taken.bytes else {
             XCTFail("the rule refused the feed the test itself serves"); return
         }
         guard rig.count("/api/index") == 1 else {
@@ -184,7 +195,7 @@ final class DeviceIndexTests: XCTestCase {
     /// `open` answers status nil: the part is NOT stopped, and the kept bytes are untouched.
     func testALostConnectionWaitsAndIsNotAFailure() async {
         guard let (index, rig, _) = makeIndex("lost"),
-              let whole = fixture("index-whole"), let changes = fixture("index-changes") else { return }
+              let whole = fixture("index-whole") else { return }
         rig.answers.append(contentsOf: [
             (prefix: "/api/index/changes?since=", fetched: IndexFetched(status: nil, bytes: nil)),
             (prefix: "/api/index", fetched: IndexFetched(status: 200, bytes: whole)),
@@ -209,7 +220,6 @@ final class DeviceIndexTests: XCTestCase {
         guard let keptAfter = (await index.keptIndex()), keptAfter.bytes == keptBefore.bytes else {
             XCTFail("the kept bytes were touched by a lost connection"); return
         }
-        _ = changes
     }
 
     /// The fetch answers bytes whose version word is newer than the rule reads: the part comes
@@ -307,6 +317,91 @@ final class DeviceIndexTests: XCTestCase {
         let parts = partsOf(report)
         guard parts.isEmpty else {
             XCTFail("an empty device reported parts: \(parts)"); return
+        }
+    }
+
+    /// Signed out (`-`, or `/api/me` unread): a look asks nothing at all, and the report is the
+    /// honest empty one — no four parts stored under `-`.
+    func testALookForNobodyAsksNothing() async {
+        guard let (index, rig, _) = makeIndex("nobody") else { return }
+        rig.who = "-"
+        await firstLook(index, rig: rig)
+        guard rig.hits.isEmpty else {
+            XCTFail("a look for nobody fetched \(rig.hits)"); return
+        }
+        let report = await index.reportJSON()
+        guard report["at"] is NSNull, report["rev"] is NSNull, report["covers"] is NSNull else {
+            XCTFail("nobody's report carried \([report["at"], report["rev"], report["covers"]]), expected nulls"); return
+        }
+        let parts = partsOf(report)
+        guard parts.isEmpty else {
+            XCTFail("nobody's report carried parts: \(parts)"); return
+        }
+    }
+
+    /// The covers' feed answers a newer rev: the feed was asked, but the rev never moves ahead of
+    /// the bytes — the whole bundle is fetched and kept, and the report carries the whole's rev.
+    func testCoversChangesFetchTheWholeBundleRatherThanAdvanceAStaleRev() async {
+        guard let (index, rig, root) = makeIndex("coverslook"), let whole = fixture("index-whole") else { return }
+        let coversRev: Int64 = 7
+        let bundle = coversHead(coversRev) + Data(repeating: 9, count: 32)
+        let newerHead = coversHead(coversRev + 1)
+        // The feed prefix first: the covers whole shares its path prefix.
+        rig.answers.append(contentsOf: [
+            (prefix: "/api/index/covers/changes?since=", fetched: IndexFetched(status: 200, bytes: newerHead)),
+            (prefix: "/api/index/covers", fetched: IndexFetched(status: 200, bytes: bundle)),
+            (prefix: "/api/index", fetched: IndexFetched(status: 200, bytes: whole)),
+        ])
+        await firstLook(index, rig: rig)
+        guard rig.count("/api/index/covers") == 1 else {
+            XCTFail("the covers whole was fetched \(rig.count("/api/index/covers")) times first"); return
+        }
+        rig.tick += 60_000
+        await index.look(told: true)
+        guard rig.hits.contains("/api/index/covers/changes?since=\(coversRev)") else {
+            XCTFail("the told look did not ask the covers feed: \(rig.hits)"); return
+        }
+        guard rig.count("/api/index/covers") == 2 else {
+            XCTFail("a moved covers feed did not cost the whole: \(rig.hits)"); return
+        }
+        let keptBytes = IndexFiles(root: root).bytes("@ann", name: "covers")
+        guard let kept = try? Data(contentsOf: keptBytes), kept == bundle else {
+            XCTFail("the kept covers are not the whole bundle served for /api/index/covers"); return
+        }
+        let report = await index.reportJSON()
+        guard (report["covers"] as? NSNumber)?.int64Value == coversRev else {
+            XCTFail("the report's covers is \(String(describing: report["covers"])), expected the whole's rev \(coversRev)"); return
+        }
+    }
+
+    /// The parts held in memory belong to the account that looked: after the `who` changes, the
+    /// next account does not inherit the first one's stopped part.
+    func testAnotherAccountDoesNotInheritWhatTheFirstHeld() async {
+        guard let (index, rig, root) = makeIndex("inherit"),
+              let newer = fixtureOfANewerVersion("index-whole"), let whole = fixture("index-whole") else { return }
+        rig.answers.append((prefix: "/api/index", fetched: IndexFetched(status: 200, bytes: newer)))
+        await firstLook(index, rig: rig)
+        let report = await index.reportJSON()
+        let parts = partsOf(report)
+        guard parts.count == 3, (parts[0]["stopped"] as? Bool) == true else {
+            XCTFail("the first account's part did not stop: \(parts)"); return
+        }
+        rig.answers.removeAll()
+        rig.answers.append((prefix: "/api/index", fetched: IndexFetched(status: 200, bytes: whole)))
+        rig.who = "@bob"
+        rig.tick += 60_000
+        await index.look(told: true)
+        guard rig.count("/api/index") == 2 else {
+            XCTFail("@bob's look did not fetch its own whole: \(rig.hits)"); return
+        }
+        let bobBytes = IndexFiles(root: root).bytes("@bob", name: "index")
+        guard let bobsKept = try? Data(contentsOf: bobBytes), bobsKept == whole else {
+            XCTFail("@bob's kept bytes are not the real whole"); return
+        }
+        let bobsReport = await index.reportJSON()
+        let bobsParts = partsOf(bobsReport)
+        guard bobsParts.count == 3, (bobsParts[0]["stopped"] as? Bool) == false else {
+            XCTFail("@bob inherited the first account's stop: \(bobsParts)"); return
         }
     }
 }

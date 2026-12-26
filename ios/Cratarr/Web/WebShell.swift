@@ -79,6 +79,8 @@ struct WebShell: UIViewRepresentable {
         coordinator.netState?.stop()
         coordinator.keyboard?.stop()
         coordinator.playback?.pageDidDisappear()
+        // The one scheduled first look goes with the shell: it must not fire into nothing.
+        IndexSurface.shared.stop()
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
