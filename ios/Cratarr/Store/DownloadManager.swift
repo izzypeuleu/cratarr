@@ -101,8 +101,12 @@ public struct DownloadJob: Codable, Equatable, Sendable {
     public let id: String
     /// The base the endpoint `/api/file/<source>/<id>` hangs off.
     public let serverBase: URL
-    // STUB (RED): compile-present only. `enqueue` does not store these yet.
+    /// The account whose download this is, as the app's session identity named it at enqueue
+    /// (`@name`, or `-` for nobody's) — the same string the `downloads` answer carries as `who`.
+    /// nil only for a queue document an older app wrote.
     public let account: String?
+    /// The track as the page described it at `download`; carried back verbatim in the
+    /// `downloads` answer (DownloadedTrack). nil for a legacy queue document.
     public let name: String?
     public let artist: String?
     public let album: String?
@@ -111,7 +115,9 @@ public struct DownloadJob: Codable, Equatable, Sendable {
     public var etag: String?
     /// Bytes of this file already in the Store.
     public var bytesOnDisk: Int64
-    // STUB (RED): never recorded yet — no percent can exist.
+    /// The total the last response named for this file (a `206`'s Content-Range, a `200`'s
+    /// Content-Length): nil when no response ever named one, and then the download has no
+    /// percent — none is invented.
     public var totalBytes: Int64?
     public var state: State
     /// Why the last attempt did not finish, if it did not.
@@ -126,16 +132,25 @@ public struct DownloadJob: Codable, Equatable, Sendable {
         self.source = source
         self.id = id
         self.serverBase = serverBase
-        self.account = nil
-        self.name = nil
-        self.artist = nil
-        self.album = nil
-        self.albumId = nil
+        self.account = account
+        self.name = name
+        self.artist = artist
+        self.album = album
+        self.albumId = albumId
         self.etag = etag
         self.bytesOnDisk = bytesOnDisk
-        self.totalBytes = nil
+        self.totalBytes = totalBytes
         self.state = state
         self.lastError = lastError
+    }
+    /// The job re-described: the identity and the track facts of the newest enqueue. `lets` copy,
+    /// the transfer state (`etag`, `bytesOnDisk`, `totalBytes`, `lastError`) is carried as it is.
+    func withTrackFacts(account: String?, name: String?, artist: String?,
+                        album: String?, albumId: String?) -> DownloadJob {
+        DownloadJob(source: source, id: id, serverBase: serverBase, account: account,
+                    name: name, artist: artist, album: album, albumId: albumId,
+                    etag: etag, bytesOnDisk: bytesOnDisk, totalBytes: totalBytes,
+                    state: state, lastError: lastError)
     }
 }
 
@@ -164,13 +179,14 @@ public final class DownloadManager: @unchecked Sendable {
     // MARK: - queue
 
     /// Adds a job (or re-arms a pending/failed one). Done jobs stay done: enqueueing a finished
-    /// download again is a no-op. Returns the job as queued, or nil when Store refuses the
-    /// source/id — a page-supplied id that could escape the store never becomes a job.
+    /// download again is a no-op. The account and the track facts are whatever the page described
+    /// and the session identity named at THIS enqueue — a re-armed job takes the newest telling.
+    /// Returns the job as queued, or nil when Store refuses the source/id — a page-supplied id
+    /// that could escape the store never becomes a job.
     @discardableResult
     public func enqueue(source: String, id: String, serverBase: URL, account: String? = nil,
                         name: String? = nil, artist: String? = nil, album: String? = nil,
                         albumId: String? = nil) -> DownloadJob? {
-        // STUB (RED): the identity and the track facts are accepted and dropped.
         guard Store.pathComponents(source: source, id: id) != nil else { return nil }
         lock.lock()
         defer { lock.unlock() }
@@ -178,12 +194,16 @@ public final class DownloadManager: @unchecked Sendable {
         if var existing = jobs[key] {
             if existing.state == .done { return existing }
             existing.state = .pending
+            existing = existing.withTrackFacts(account: account, name: name, artist: artist,
+                                               album: album, albumId: albumId)
             jobs[key] = existing
             persistLocked()
             return existing
         }
-        let job = DownloadJob(source: source, id: id, serverBase: serverBase,
-                              etag: nil, bytesOnDisk: 0, state: .pending, lastError: nil)
+        let job = DownloadJob(source: source, id: id, serverBase: serverBase, account: account,
+                              name: name, artist: artist, album: album, albumId: albumId,
+                              etag: nil, bytesOnDisk: 0, totalBytes: nil, state: .pending,
+                              lastError: nil)
         jobs[key] = job
         persistLocked()
         return job
@@ -248,22 +268,57 @@ public final class DownloadManager: @unchecked Sendable {
         }
     }
 
-    /// STUB (RED): takes nothing.
+    /// `account-downloads-remove`: takes the jobs (and their files) whose stored account equals
+    /// `key` — the same `@name`/`-` string the jobs were attributed with at enqueue. A job
+    /// enqueued signed-out (nil) is NOT taken here: only its own ids or `removeAll` take it.
     @discardableResult
     public func remove(account key: String) -> [String] {
-        return []
+        withLock {
+            var removed: [String] = []
+            for (jobKey, job) in jobs where job.account == key {
+                if let url = Store.fileURL(root: root, source: job.source, id: job.id) {
+                    try? FileManager.default.removeItem(at: url)
+                }
+                jobs.removeValue(forKey: jobKey)
+                removed.append(jobKey)
+            }
+            persistLocked()
+            return removed
+        }
     }
 
-    /// STUB (RED): takes nothing.
+    /// `download-remove` with `all`: every job and its file goes, whoever holds it.
     @discardableResult
     public func removeAll() -> [String] {
-        return []
+        withLock {
+            var removed: [String] = []
+            for job in jobs.values {
+                if let url = Store.fileURL(root: root, source: job.source, id: job.id) {
+                    try? FileManager.default.removeItem(at: url)
+                }
+                removed.append(job.key)
+            }
+            jobs.removeAll()
+            persistLocked()
+            return removed
+        }
     }
 
-    /// STUB (RED): refuses every key.
+    /// Marks a job done, as a finished transfer would. Test seam (and the 416-completion path's
+    /// shape): the byte count and the named total are recorded together. Returns false for a key
+    /// that is not a live job.
     @discardableResult
     public func markDone(key jobKey: String, bytes: Int64, total: Int64?) -> Bool {
-        return false
+        withLock {
+            guard var job = jobs[jobKey] else { return false }
+            job.state = .done
+            job.bytesOnDisk = bytes
+            if let total { job.totalBytes = total }
+            job.lastError = nil
+            jobs[jobKey] = job
+            persistLocked()
+            return true
+        }
     }
 
     // MARK: - persistence
@@ -342,7 +397,7 @@ public final class DownloadManager: @unchecked Sendable {
         /// replaces UNCONDITIONALLY, nil included: a `200` put a whole different file on disk, so
         /// whatever validator the previous file had must not survive attached to these bytes.
         enum ValidatorUpdate { case merge(String?), set(String?) }
-        let finish: (DownloadJob.State, ValidatorUpdate, String?, Int64?) -> Void = { [weak self] state, etagUpdate, error, bytes in
+        let finish: (DownloadJob.State, ValidatorUpdate, String?, Int64?, Int64?) -> Void = { [weak self] state, etagUpdate, error, bytes, total in
             guard let self else { return }
             self.lock.lock()
             defer { self.lock.unlock() }
@@ -358,13 +413,17 @@ public final class DownloadManager: @unchecked Sendable {
                 }
                 existing.lastError = error
                 if let bytes { existing.bytesOnDisk = bytes }
+                // Only a response that NAMED a total records one — none is invented. The last
+                // naming stands: a later response without a total (an error, a failed attempt)
+                // does not unlearn what the server said the file's size is.
+                if let total { existing.totalBytes = total }
                 self.jobs[key] = existing
                 self.persistLocked()
             }
         }
 
         guard let fileURL = Store.fileURL(root: root, source: job.source, id: job.id) else {
-            finish(.failed, .merge(nil), String(describing: DownloadManagerError.cannotPlaceInStore(source: job.source, id: job.id)), nil)
+            finish(.failed, .merge(nil), String(describing: DownloadManagerError.cannotPlaceInStore(source: job.source, id: job.id)), nil, nil)
             return
         }
         try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(),
@@ -428,18 +487,18 @@ public final class DownloadManager: @unchecked Sendable {
             // Nothing was written that survives as valid state the queue doesn't know about: the
             // partial file from before the attempt is intact, which is the resume input. No
             // response arrived, so no validator update either.
-            finish(.pending, .merge(nil), String(describing: error), nil)
+            finish(.pending, .merge(nil), String(describing: error), nil, nil)
             return
         }
         guard let head = received.head else {
-            finish(.pending, .merge(nil), "transport delivered no response head", nil)
+            finish(.pending, .merge(nil), "transport delivered no response head", nil, nil)
             return
         }
 
         switch head.statusCode {
         case 206:
             guard let written = received.appended else {
-                finish(.pending, .merge(nil), "a 206 answered without a body file", nil)
+                finish(.pending, .merge(nil), "a 206 answered without a body file", nil, nil)
                 return
             }
             let onDisk = offset + written
@@ -448,13 +507,14 @@ public final class DownloadManager: @unchecked Sendable {
                 // The connection closed before the declared total: keep the bytes, keep the ETag,
                 // stay pending — the next attempt asks for the rest under the same validator.
                 finish(.pending, .merge(head.etag),
-                       "connection closed early: \(onDisk) of \(parsed.total) bytes", onDisk)
+                       "connection closed early: \(onDisk) of \(parsed.total) bytes", onDisk, parsed.total)
                 return
             }
-            finish(.done, .merge(head.etag), nil, onDisk)
+            finish(.done, .merge(head.etag), nil, onDisk,
+                   head.contentRange.flatMap(Self.parseContentRange)?.total)
         case 200:
             guard let onDisk = received.replaced else {
-                finish(.pending, .merge(nil), "a 200 answered without a body file", nil)
+                finish(.pending, .merge(nil), "a 200 answered without a body file", nil, nil)
                 return
             }
             if let expected = head.contentLength, onDisk != expected {
@@ -462,25 +522,25 @@ public final class DownloadManager: @unchecked Sendable {
                 // about these bytes: record whatever THIS response carried, nil included.
                 finish(.pending, .set(head.etag),
                        String(describing: DownloadManagerError.shortBody(expected: expected, got: onDisk)),
-                       onDisk)
+                       onDisk, head.contentLength)
                 return
             }
             // The whole NEW file is on disk: its validator replaces the old one unconditionally —
             // a proxy stripping the ETag must not leave the previous file's validator attached.
-            finish(.done, .set(head.etag), nil, onDisk)
+            finish(.done, .set(head.etag), nil, onDisk, head.contentLength)
         case 416:
             // A crash after the last byte was written but before `.done` persisted leaves a
             // COMPLETE file asking `bytes=<total>-`; the server answers 416 with
             // `Content-Range: bytes */<total>` (serve/files.rs). That is completion, not failure:
             // mark done. Anything else on 416 keeps the ordinary failure path.
             if let total = head.contentRange.flatMap(Self.parseUnsatisfiableRange), offset == total {
-                finish(.done, .merge(nil), nil, offset)
+                finish(.done, .merge(nil), nil, offset, head.contentRange.flatMap(Self.parseUnsatisfiableRange))
             } else {
                 finish(.pending, .merge(nil),
-                       String(describing: DownloadManagerError.serverStatus(416)), nil)
+                       String(describing: DownloadManagerError.serverStatus(416)), nil, nil)
             }
         case let code:
-            finish(.pending, .merge(nil), String(describing: DownloadManagerError.serverStatus(code)), nil)
+            finish(.pending, .merge(nil), String(describing: DownloadManagerError.serverStatus(code)), nil, nil)
         }
     }
 

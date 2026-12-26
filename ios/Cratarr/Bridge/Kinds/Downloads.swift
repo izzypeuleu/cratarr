@@ -1,30 +1,62 @@
-// STUB (RED) — the page's Downloads surface. Same public API as the implementation, empty
-// behaviour: the handlers answer nothing, the report is always empty, the manager members the
-// tests touch are compile-present but do nothing. The GREEN commit replaces this file whole.
+// KPT-1/6/7/8/9 — the page's Downloads surface: the `downloads` ask answered (tracks, bytes,
+// `who`), `download` enqueued, `download-remove` (ids or all), `account-downloads-remove`.
+//
+// Every answer travels the way the `hello` reply does: `__cratarrDeliver` on the message's own
+// web view, a JSON string escaped as a JS literal. The `downloads` ask is answered on arrival,
+// and each of this surface's own operations (an enqueue, a removal, an account's removal)
+// re-emits the report, so the page's list moves without asking again. The `kept` re-emits are
+// another surface's (`kept` is not answered here).
+//
+// Whose: the app's session identity. The one sign-in this app has is the page's, in the web
+// view's cookie store (#61), so the identity is read the way the app's own requests carry it —
+// `/api/me` asked with those cookies against the configured server — and never from a string the
+// caller supplies. Each job is attributed at enqueue with the SAME identity the answer will
+// name, as the key `@name` (or `-` for nobody's), the shape Android's `Who.keyOf` uses.
 
 import Foundation
 import WebKit
 
-/// Where the signed-in account's name comes from. Stub: answers nobody.
+/// Where the signed-in account's name comes from. The cookie header is already taken (on the
+/// main actor, where WebKit's store answers); the fetch itself needs nothing but strings, so a
+/// test can answer without a server. nil name = nobody (no session, or a server with sign-in
+/// off — `/api/me` answering 404 — or the read failing).
 protocol MeFetching: Sendable {
     func name(cookieHeader: String?, serverBase: URL) async -> String?
 }
 
+/// The real read: Cratarr's `/api/me`, the same read the page makes (web/src/lib/me.svelte.ts).
 struct HTTPMeFetcher: MeFetching {
     init() {}
 
     func name(cookieHeader: String?, serverBase: URL) async -> String? {
-        return nil
+        guard let url = URL(string: "api/me", relativeTo: serverBase) else { return nil }
+        var request = URLRequest(url: url)
+        if let cookieHeader {
+            request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
+        }
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return nil
+        }
+        return object["name"] as? String
     }
 }
 
-/// The app's session identity. Stub: a fixed who, or nobody's.
+/// The app's session identity, read once and cached until asked for again. Who a download is
+/// attributed to at enqueue and who the `downloads` answer names come from this one place.
 @MainActor
 final class SessionIdentity {
+    /// Fixed, for a test or a caller that already knows: the key is used as it is, no read.
     private let fixedWho: String?
+    /// Sendable-constrained on purpose: the jar crosses an await to read `/api/me`, and
+    /// `CookieProviding` alone promises nothing about that (`WebViewCookies` is @unchecked
+    /// Sendable, so the real jar fits).
     private let cookies: (any CookieProviding & Sendable)?
     private let serverBase: URL
     private let fetcher: MeFetching
+    /// nil = nothing read yet; `String?` = the read's answer (nil inside = nobody).
+    private var cachedName: String??
 
     init(cookies: (any CookieProviding & Sendable)? = nil,
                 fetcher: MeFetching = HTTPMeFetcher(), serverBase: URL) {
@@ -34,35 +66,92 @@ final class SessionIdentity {
         self.fetcher = fetcher
     }
 
+    /// The test fixture: the key stands in for a session, no read is made.
     init(fixedWho: String?) {
         self.fixedWho = fixedWho
         self.cookies = nil
         self.serverBase = URL(string: "http://127.0.0.1:1/")!
         self.fetcher = HTTPMeFetcher()
+        self.cachedName = .some(nil)
     }
 
+    /// Whose the device's things are now: `@name`, or `-` for nobody's — the key Android's
+    /// `Who.keyOf` uses, which is what a job's `account` is stored as.
     func whoKey() async -> String {
-        return fixedWho ?? "-"
+        if let fixedWho { return fixedWho }
+        if cachedName == nil {
+            // The header is read here, on the main actor, where WebKit's cookie store answers;
+            // the fetch itself carries only strings, so no cookie jar crosses an await.
+            let meURL = URL(string: "api/me", relativeTo: serverBase) ?? serverBase
+            let header = await cookies?.cookieHeader(for: meURL)
+            let name = await fetcher.name(cookieHeader: header, serverBase: serverBase)
+            cachedName = .some(name)
+        }
+        guard let name = cachedName ?? nil, !name.isEmpty else { return "-" }
+        return "@\(name)"
     }
 }
 
-/// The `downloads` message the page reads. Stub: always the empty report.
+/// The `downloads` message the page reads (DownloadedTrack, web/src/lib/app.svelte.ts:83-93):
+/// the tracks kept, their bytes, whose they are. Pure, so the shape is held to its own test.
 enum DownloadsReport {
+    /// One job as the page's DownloadedTrack. A track that is on this device is one the owner
+    /// chose (`manual`), and a job with no total from any response carries no percent — none is
+    /// invented.
     static func track(_ job: DownloadJob) -> [String: Any] {
-        return [:]
+        var download: [String: Any] = [
+            "id": job.key,
+            "state": state(of: job),
+            "bytes": job.bytesOnDisk,
+        ]
+        if let total = job.totalBytes, total > 0 {
+            download["percent"] = Double(job.bytesOnDisk) * 100.0 / Double(total)
+        }
+        var track: [String: Any] = [
+            "source": job.source,
+            "id": job.id,
+            "manual": true,
+            "download": download,
+        ]
+        track["name"] = job.name ?? NSNull()
+        track["artist"] = job.artist ?? NSNull()
+        track["album"] = job.album ?? NSNull()
+        track["album_id"] = job.albumId ?? NSNull()
+        return track
     }
 
+    /// The queue's state in the page's own words: `waiting` is a job the queue has not picked up
+    /// (or put back), `downloading` one mid-transfer.
+    private static func state(of job: DownloadJob) -> String {
+        switch job.state {
+        case .pending: return "waiting"
+        case .running: return "downloading"
+        case .done: return "done"
+        case .failed: return "failed"
+        }
+    }
+
+    /// The whole message: the jobs whose stored account is `who` (an account sees only what it
+    /// holds, decision 0101), their bytes summed, and `who` itself back as it was named.
     static func message(jobs: [DownloadJob], who: String) -> [String: Any] {
+        let theirs = jobs.filter { $0.account == who }.sorted { $0.key < $1.key }
+        let tracks = theirs.map(track)
+        let bytes = theirs.reduce(Int64(0)) { $0 + $1.bytesOnDisk }
         return [
             "type": "downloads",
-            "tracks": [[String: Any]](),
-            "bytes": 0,
+            "tracks": tracks,
+            "bytes": bytes,
             "who": who,
         ]
     }
 }
 
-/// One downloads surface for one app. Stub: nothing is answered, nothing is enqueued or removed.
+/// One downloads surface for one app: the queue, the identity, and the answering.
+///
+/// The bridge knows nothing of downloads — it hands every handler its `BridgeContext`, and a
+/// context without a surface falls back to the app's own instance, built the way
+/// `PlaybackModel.shared` is (the resolved address, the Store root, the web view's cookie jar).
+/// That fallback is the production wiring; a test injects its own through the context.
 @MainActor
 final class DownloadsSurface {
     let manager: DownloadManager
@@ -75,6 +164,7 @@ final class DownloadsSurface {
         self.identity = identity
     }
 
+    /// The app's own surface. One per process, like `PlaybackModel.shared`.
     static let shared: DownloadsSurface = {
         let resolution = AppAddress.resolve(
             stored: Prefs.preferredAddress(),
@@ -94,69 +184,119 @@ final class DownloadsSurface {
                                       serverBase: base))
     }()
 
+    /// The page's message, delivered the way `hello`'s reply is: a JS string literal into
+    /// `__cratarrDeliver` on this web view. No view, no answer — nothing to deliver to.
     func emit(in context: BridgeContext) async {
-        return
+        guard let webView = context.webView else { return }
+        let who = await identity.whoKey()
+        let message = DownloadsReport.message(jobs: manager.snapshot(), who: who)
+        guard let data = try? JSONSerialization.data(withJSONObject: message),
+              let json = String(data: data, encoding: .utf8) else { return }
+        try? await webView.evaluateJavaScript(
+            "window.__cratarrDeliver(\(CratarrBridge.jsStringLiteral(fromJSON: json)));")
     }
 
+    // MARK: - the kinds' bodies, re-parsed here (AppKind hands the RAW JSON STRING)
+
+    /// `downloads` — the ask, answered.
     func answer(in context: BridgeContext) async {
-        return
+        await emit(in: context)
     }
 
+    /// `download` — enqueue each track the page described, attributed to the session identity.
     func download(body: String, in context: BridgeContext) async {
-        return
+        guard let data = body.data(using: .utf8),
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let tracks = object["tracks"] as? [[String: Any]] else { return }
+        let who = await identity.whoKey()
+        for track in tracks {
+            guard let source = track["source"] as? String,
+                  let id = track["id"] as? String else { continue }
+            let name = track["name"] as? String
+            let artist = track["artist"] as? String
+            let album = track["album"] as? String
+            let albumId = track["album_id"] as? String
+            manager.enqueue(source: source, id: id, serverBase: serverBase, account: who,
+                            name: name, artist: artist, album: album, albumId: albumId)
+        }
+        manager.start()
+        await emit(in: context)
     }
 
+    /// `download-remove` — these ids (their files with them), or everything with `all: true`.
     func remove(body: String, in context: BridgeContext) async {
-        return
+        guard let data = body.data(using: .utf8),
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+        if object["all"] as? Bool == true {
+            manager.removeAll()
+        } else if let ids = object["ids"] as? [String] {
+            manager.remove(ids: ids)
+        } else {
+            return
+        }
+        await emit(in: context)
     }
 
+    /// `account-downloads-remove` — one account's downloads go (decision 0101), the jobs whose
+    /// stored account is the message's. Jobs enqueued signed-out stay until `all` or their ids.
     func accountRemove(body: String, in context: BridgeContext) async {
-        return
+        guard let data = body.data(using: .utf8),
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let account = object["account"] as? String else { return }
+        manager.remove(account: account)
+        await emit(in: context)
     }
 }
 
-// MARK: - the four kinds (registered nowhere yet: no live handler answers them)
+// MARK: - the four kinds
 
-/// `downloads` — stub: the ask is dropped.
+/// `downloads` — the page asks for what this device keeps; it is answered on arrival and again
+/// after each of this surface's own changes.
 struct DownloadsKind: AppKind {
     static let kind = "downloads"
 
     init() {}
 
     func handle(_ body: String, in context: BridgeContext) {
-        return
+        let surface = context.downloads ?? DownloadsSurface.shared
+        Task { await surface.answer(in: context) }
     }
 }
 
-/// `download` — stub: nothing is enqueued.
+/// `download` — keep these tracks on this device, in the quality the settings say (the queue's
+/// own fetch asks the configured server; a quality choice arrives with the settings surface).
 struct DownloadKind: AppKind {
     static let kind = "download"
 
     init() {}
 
     func handle(_ body: String, in context: BridgeContext) {
-        return
+        let surface = context.downloads ?? DownloadsSurface.shared
+        Task { await surface.download(body: body, in: context) }
     }
 }
 
-/// `download-remove` — stub: nothing is removed.
+/// `download-remove` — take downloads off the device: these (by their download id), or all.
 struct DownloadRemoveKind: AppKind {
     static let kind = "download-remove"
 
     init() {}
 
     func handle(_ body: String, in context: BridgeContext) {
-        return
+        let surface = context.downloads ?? DownloadsSurface.shared
+        Task { await surface.remove(body: body, in: context) }
     }
 }
 
-/// `account-downloads-remove` — stub: nothing is removed.
+/// `account-downloads-remove` — one account's downloads go; asked at the account's sign-out from
+/// the settings page (SyncPart), not at sign-out itself.
 struct AccountDownloadsRemoveKind: AppKind {
     static let kind = "account-downloads-remove"
 
     init() {}
 
     func handle(_ body: String, in context: BridgeContext) {
-        return
+        let surface = context.downloads ?? DownloadsSurface.shared
+        Task { await surface.accountRemove(body: body, in: context) }
     }
 }

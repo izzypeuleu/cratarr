@@ -29,7 +29,8 @@ struct BridgeContext {
     let webView: WKWebView?
     /// nil = no audio behind this bridge; a player message is dropped.
     let player: PlayerDispatch?
-    // STUB (RED): lends nothing yet — no handler reads it.
+    /// nil = the handler falls back to the app's own `DownloadsSurface` (see
+    /// `Kinds/Downloads.swift`); a test injects one through the context instead.
     let downloads: DownloadsSurface?
 
     init(webView: WKWebView?, player: PlayerDispatch?, downloads: DownloadsSurface? = nil) {
@@ -47,6 +48,10 @@ struct BridgeContext {
 @MainActor
 enum KindRegistry {
     private static let handlers: [String: any AppKind] = [
+        AccountDownloadsRemoveKind.kind: AccountDownloadsRemoveKind(),
+        DownloadKind.kind: DownloadKind(),
+        DownloadRemoveKind.kind: DownloadRemoveKind(),
+        DownloadsKind.kind: DownloadsKind(),
         HelloKind.kind: HelloKind(),
         PlayerKind.kind: PlayerKind(),
     ]

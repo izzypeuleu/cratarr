@@ -174,11 +174,11 @@ final class KindsTests: XCTestCase {
         // j2: a 200 with no Content-Length — no total, so no percent.
         struct Plan { let head: DownloadResponseHead; let body: Data? }
         let plans: [String: Plan] = [
-            "p1": Plan(head: DownloadResponseHead(statusCode: 206, etag: nil,
+            "cratarr/p1": Plan(head: DownloadResponseHead(statusCode: 206, etag: nil,
                                                   contentRange: "bytes 0-49/100",
                                                   contentLength: 50),
                        body: Data(repeating: 1, count: 50)),
-            "p2": Plan(head: DownloadResponseHead(statusCode: 200, etag: nil,
+            "cratarr/p2": Plan(head: DownloadResponseHead(statusCode: 200, etag: nil,
                                                   contentRange: nil, contentLength: nil),
                        body: Data(repeating: 2, count: 10)),
         ]
@@ -202,7 +202,9 @@ final class KindsTests: XCTestCase {
         let manager = DownloadManager(storeRoot: root,
                                       transport: PlannedTransport(plans: plans))
         manager.enqueue(source: "cratarr", id: "p1", serverBase: base, account: "@alice")
-        manager.enqueue(source: "cratarr", id: "p2", serverBase: base, account: "@alice")
+        // j2 is another account's, so `who` is what keeps it off alice's page.
+        manager.enqueue(source: "cratarr", id: "p2", serverBase: base, account: "@bob")
+        manager.start()
         await manager.waitUntilIdle()
         let jobs = manager.snapshot()
         guard jobs.count == 2 else {
@@ -297,15 +299,13 @@ final class KindsTests: XCTestCase {
         CratarrApp.postMessage('{"type":"downloads"}');
         </script></body></html>
         """
-        guard let rig = PageRig(page: html) else {
+        guard let rig = PageRig(page: html, downloads: surface) else {
             XCTFail("could not start the page rig"); return
         }
         defer { rig.tearDown() }
         guard rig.waitLoaded() else {
             XCTFail("the page never loaded"); return
         }
-        DownloadsKind().handle("{\"type\":\"downloads\"}",
-                               in: BridgeContext(webView: rig.webView, player: nil, downloads: surface))
         guard let reply = rig.waitForReply(containing: "\"downloads\"") else {
             XCTFail("the page never received the downloads answer"); return
         }
@@ -338,15 +338,13 @@ final class KindsTests: XCTestCase {
         CratarrApp.postMessage('{"type":"download-remove","all":true}');
         </script></body></html>
         """
-        guard let rig = PageRig(page: html) else {
+        guard let rig = PageRig(page: html, downloads: surface) else {
             XCTFail("could not start the page rig"); return
         }
         defer { rig.tearDown() }
         guard rig.waitLoaded() else {
             XCTFail("the page never loaded"); return
         }
-        DownloadRemoveKind().handle("{\"type\":\"download-remove\",\"all\":true}",
-                                    in: BridgeContext(webView: rig.webView, player: nil, downloads: surface))
         guard let reply = rig.waitForReply(containing: "\"downloads\"") else {
             XCTFail("no downloads report followed the remove"); return
         }
@@ -362,6 +360,36 @@ final class KindsTests: XCTestCase {
 
     // MARK: - the page rig (BridgeTests' LoopbackServer shape, local to this file)
 
+    /// The message handler a rig registers when the test owns the surface: the downloads kinds
+    /// are answered with the injected context, everything else is forwarded to the real bridge —
+    /// the same dispatch `CratarrBridge` does, but no `DownloadsSurface.shared` is built or read.
+    @MainActor
+    private final class InjectedDownloads: NSObject, WKScriptMessageHandler {
+        private let bridge: CratarrBridge
+        private let downloads: DownloadsSurface
+
+        init(bridge: CratarrBridge, downloads: DownloadsSurface) {
+            self.bridge = bridge
+            self.downloads = downloads
+        }
+
+        func userContentController(_ userContentController: WKUserContentController,
+                                   didReceive message: WKScriptMessage) {
+            guard let body = message.body as? String,
+                  let data = body.data(using: .utf8),
+                  let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let kind = object["type"] as? String else { return }
+            let context = BridgeContext(webView: message.webView, player: nil, downloads: downloads)
+            switch kind {
+            case DownloadsKind.kind: DownloadsKind().handle(body, in: context)
+            case DownloadKind.kind: DownloadKind().handle(body, in: context)
+            case DownloadRemoveKind.kind: DownloadRemoveKind().handle(body, in: context)
+            case AccountDownloadsRemoveKind.kind: AccountDownloadsRemoveKind().handle(body, in: context)
+            default: bridge.userContentController(userContentController, didReceive: message)
+            }
+        }
+    }
+
     @MainActor
     private final class PageRig {
         let webView: WKWebView
@@ -370,7 +398,7 @@ final class KindsTests: XCTestCase {
         private let loaded = XCTestExpectation(description: "page loaded")
         private var didLoad = false
 
-        init?(page html: String) {
+        init?(page html: String, downloads: DownloadsSurface? = nil) {
             guard let server = LoopbackServer.make(html: html) else { return nil }
             self.server = server
             server.start()
@@ -385,7 +413,16 @@ final class KindsTests: XCTestCase {
             bridge = CratarrBridge(server: pageURL)
             let configuration = WKWebViewConfiguration()
             configuration.userContentController.addUserScript(CratarrBridge.userScript(server: pageURL))
-            configuration.userContentController.add(bridge, name: CratarrBridge.handlerName)
+            // A surface the rig owns is injected the way the app would wire it: the downloads
+            // kinds are dispatched with a context carrying it, so `.shared` (the machine's real
+            // identity) is never touched by a test. Every other kind goes to the real bridge.
+            if let downloads {
+                configuration.userContentController.add(
+                    InjectedDownloads(bridge: bridge, downloads: downloads),
+                    name: CratarrBridge.handlerName)
+            } else {
+                configuration.userContentController.add(bridge, name: CratarrBridge.handlerName)
+            }
             webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 320, height: 480),
                                 configuration: configuration)
             webView.load(URLRequest(url: pageURL))
