@@ -47,11 +47,21 @@ struct BridgeContext {
     /// nil = the handler falls back to the app's own `IndexSurface` (`Kinds/Index.swift`);
     /// a test injects one through the context instead.
     let index: IndexSurface?
+    /// nil = the handler falls back to the app's own `LocationSurface` (`Kinds/Location.swift`);
+    /// a test injects one through the context instead.
+    let location: LocationSurface?
+    /// nil = the handler falls back to the app's own `DevicePlaysSurface`
+    /// (`Kinds/DevicePlays.swift`); a test injects one through the context instead.
+    let plays: DevicePlaysSurface?
+    /// nil = the handler falls back to the app's own `ScrobblersSurface`
+    /// (`Kinds/Scrobblers.swift`); a test injects one through the context instead.
+    let scrobblers: ScrobblersSurface?
 
     init(webView: WKWebView?, player: PlayerDispatch?, downloads: DownloadsSurface? = nil,
          kept: KeptSurface? = nil, prober: (any AddressProbing)? = nil,
          share: (any SharePresenting)? = nil, export: (any ExportSaving)? = nil,
-         index: IndexSurface? = nil) {
+         index: IndexSurface? = nil, location: LocationSurface? = nil,
+         plays: DevicePlaysSurface? = nil, scrobblers: ScrobblersSurface? = nil) {
         self.webView = webView
         self.player = player
         self.downloads = downloads
@@ -60,6 +70,9 @@ struct BridgeContext {
         self.share = share
         self.export = export
         self.index = index
+        self.location = location
+        self.plays = plays
+        self.scrobblers = scrobblers
     }
 }
 
@@ -78,6 +91,7 @@ enum KindRegistry {
         DownloadRemoveKind.kind: DownloadRemoveKind(),
         DeviceKind.kind: DeviceKind(),
         DeviceSetKind.kind: DeviceSetKind(),
+        DevicePlaysKind.kind: DevicePlaysKind(),
         DownloadsKind.kind: DownloadsKind(),
         HelloKind.kind: HelloKind(),
         IndexAgainKind.kind: IndexAgainKind(),
@@ -86,12 +100,14 @@ enum KindRegistry {
         KeptSetKind.kind: KeptSetKind(),
         KeptStartAgainKind.kind: KeptStartAgainKind(),
         KeptSyncKind.kind: KeptSyncKind(),
+        LocationKind.kind: LocationKind(),
         NetworkTestKind.kind: NetworkTestKind(),
         NobodyKind.kind: NobodyKind(),
         PagePrefsKind.kind: PagePrefsKind(),
         PlayerKind.kind: PlayerKind(),
         ExportSaveKind.kind: ExportSaveKind(),
         ShareKind.kind: ShareKind(),
+        ScrobblersKind.kind: ScrobblersKind(),
         SignOutKind.kind: SignOutKind(),
         SnippetKind.kind: SnippetKind(),
         TargetKind.kind: TargetKind(),

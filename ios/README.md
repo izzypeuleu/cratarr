@@ -14,7 +14,7 @@ mechanical part: how to build, run, test, and the traps that cost us hours.
 |---|---|
 | works, merged | contract conformance (TypeScript, Swift, Kotlin), `CratarrApp` bridge with an origin gate, both addresses + first-run entry, Application Support store, ranged resumable fetch, gapless queue player, player ops state machine, reporter, durable ETag-guarded downloads, `AudioController`, **and the wiring that makes them an app that plays**: the page's `player` messages reach the audio one turn at a time with the session activated once (S1), the phone's session events and the lock-screen tile (S2), an MP3 seek that lands where asked and Cratarr's own level at each track's start, a refused play reported as `NotStarted` (S3), the track boundary and a tile published on change only (P3.2), levelling through the shared rules crate (P6.1), the page's sign-in carried on the app's own three requests (P2.3), **and the clock the page is shown**: the position, the length and a pause's held frame belong to the item that plays, not to the queue (#64) |
 | plays in the simulator | the wiring is merged: a queue the page sends is fetched with the page's sign-in and played gaplessly through `AVAudioEngine`. Whether it *sounds* right is the ear test in **`QA.md`** — its rows are the owner's and stay unsigned until someone listens |
-| not started | modes and shuffle, the listening tail (S7), shipping (S9), the disk guard |
+| not started | modes and shuffle, shipping (S9), the disk guard |
 | device-only | background survival, lock screen, car display, the local-network permission prompt, background download handoff |
 
 ## Prerequisites
@@ -150,8 +150,8 @@ The bridge's two sides are `Cratarr/Bridge/CratarrBridge.swift` and, on the serv
 `web/src/lib/app.svelte.ts` and `web/src/lib/views/*`. A message the app sends is a key in `app.json`; a
 message the page sends arrives as a `[String: Any]` the controller hands to `PlayerOps`.
 
-**P8.4 stays open until slice S7.** This file is written now because it is what the next person needs
-first; it is finished when S1–S5 and S7 have landed and its status table can say the app plays music.
+**P8.4 stays open until slice S9.** This file is written now because it is what the next person needs
+first; it is finished when S8 and S9 have landed and its status table can say the app plays music.
 
 ## House rules for anyone working here
 

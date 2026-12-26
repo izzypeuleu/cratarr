@@ -1,6 +1,6 @@
 # Cratarr for iPhone — the checks only ears and a device can make
 
-`ios/CratarrTests` proves the code: 340 tests on `main`, every one of them runnable on this Mac with no server, no
+`ios/CratarrTests` proves the code: 370 tests on `main`, every one of them runnable on this Mac with no server, no
 sign-in and no phone. What a test cannot say is whether the result *sounds* right, and what this Mac cannot say is
 whether an app survives the screen locking. This file holds exactly those checks, in the order they can be made, with
 what to listen for and what a simulator can never tell you.
@@ -109,6 +109,8 @@ Let one track end into the next without touching anything.
 | the tile is published on change only | `PlaybackWiringTests` (five ticks move the position and publish nothing) |
 | the position, the length and a pause's held frame are the **playing item's**, not the queue's | `ItemClockTests` (a real boundary on the real engine, and a second queue after one) |
 | a pause reports where the sound stopped, and a tick after it does not move that | `ItemClockTests`, `PlaybackWiringTests` |
+| the device's own scrobble sign-ins, the report the page draws, and what waits | `ScrobblerTests` (a fake transport; the Keychain is an in-memory one) |
+| the place the page asks for, and what this device played here | `LocationKindsTests`, `DevicePlaysTests` |
 
 ## Rows
 
@@ -123,3 +125,5 @@ Let one track end into the next without touching anything.
 | 7 | lock screen, on a device | | | |
 | 8 | background survival, on a device | | | |
 | 9 | the car, on a device | | | |
+| 10 | a ListenBrainz sign-in kept here, a scrobble from the app arriving (needs the owner's token) | | | |
+| 11 | a Last.fm sign-in completing through its own page and coming back to the app (needs the owner's key) | | | |
