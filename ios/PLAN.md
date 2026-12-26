@@ -5,7 +5,7 @@ touching the same file. `ios/SPEC.md` holds what the app does now, kind by kind;
 left, and it is not a log: a sprint that lands is deleted from here and its rows in `SPEC.md` lose their
 `Planned:` mark. Nothing in this file says what is done.
 
-Measured on `ios/s5` (this branch, on `main` = `a6ac1cbe`): **337 tests**, 1 open PR. The contract: **32** page → app kinds
+Measured on `ios/s5` (this branch, on `main` = `a6ac1cbe`): **340 tests**, 1 open PR. The contract: **32** page → app kinds
 and **23** app → page kinds live, **2 + 2** answered, **23 of 23** `player` ops, **24** kinds with a live
 handler in `Bridge/Kinds/`. `ios/SPEC.md`'s tally is the number that counts.
 
@@ -75,7 +75,9 @@ owner can answer. **A sprint is one wave (≤ 4 lanes) + one review + one merge 
 - **Live sound** (`live`): the visuals' own audio path; not in scope until the visuals are.
 - **`back`**: Android's hardware back button. iOS has none; the page's navigation does not need one. `na`.
 - **CarPlay, Announce, Sync Play, remote volume/output**: not planned here; each is its own decision.
-- **TestFlight**: the cable works, so it ships on the cable. Revisit when the owner asks.
+- **The page's read of the kept index** (`/__device/index`): the app keeps and reports the index (S5), but
+  `WKURLSchemeHandler` cannot intercept `http`, so letting the page read what is kept needs a serving decision — a
+  scheme handler that proxies the whole page, or a loopback server. One of the two, decided, then built.
 - **A second radio player, AirPlay routing, gapless in the page's own player**: not this app's job — the page's.
 
 ## What only the owner can do
