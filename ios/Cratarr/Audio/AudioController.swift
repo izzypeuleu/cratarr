@@ -382,17 +382,19 @@ public final class AudioController {
     /// track asks the server again.
     private var givenUp: [String: String] = [:]
 
-    /// S0 — the next queue index the prefetch loop should handle, DERIVED at every call instead
-    /// of kept: the first item after the playing one whose file the standing schedule does not
-    /// already hold and that has not been given up on. Deriving it is what keeps it true when the
+    /// S0 — the queue indices after the playing one whose file the standing schedule does not
+    /// hold, DERIVED at every call instead of kept. Deriving it is what keeps it true when the
     /// queue shifts under the loop — an `add` or a `remove` of a non-playing item moves every
-    /// index but moves no file — and it cannot offer a file the schedule already holds, so no
-    /// track can be appended twice. nil when nothing plays or the tail is covered.
-    public func nextToPrefetch() -> Int? {
-        guard state.queue.indices.contains(state.index) else { return nil }
-        // The schedule's own list, consumed one occurrence per matching file, so a track held
-        // twice in the queue is still offered for its second place.
-        var held = output.scheduledURLs().map { $0.path }
+    /// index but moves no file — and matching by OCCURRENCE is what keeps a track held twice in
+    /// the queue honest: it needs one scheduled copy per place, and both answers (what is owed,
+    /// whether this index is owed) come from this one function, so they cannot disagree.
+    ///
+    /// The schedule's own first slice is the item that plays now; it never covers a later place,
+    /// so the accounting starts after it.
+    private func owedTail() -> [Int] {
+        guard state.queue.indices.contains(state.index) else { return [] }
+        var held = output.scheduledURLs().dropFirst().map { $0.path }
+        var owed: [Int] = []
         for index in (state.index + 1)..<state.queue.count {
             let track = state.queue[index]
             if let url = Store.fileURL(root: storeRoot, source: track.source, id: track.id),
@@ -401,10 +403,14 @@ public final class AudioController {
                 continue
             }
             if givenUp["\(track.source)/\(track.id)"] != nil { continue }
-            return index
+            owed.append(index)
         }
-        return nil
+        return owed
     }
+
+    /// S0 — the next queue index the prefetch loop should handle: the head of the owed tail.
+    /// nil when nothing plays or the tail is covered.
+    public func nextToPrefetch() -> Int? { owedTail().first }
 
     /// S0 — fetches ONE queue item ahead of the playing one and appends its file to the standing
     /// schedule. A prefetch failure is NOT a play that did not start (the play already started),
@@ -414,11 +420,10 @@ public final class AudioController {
         let track = state.queue[index]
         let identity = "\(track.source)/\(track.id)"
         if let reason = givenUp[identity] { return reason }
-        // Already in the standing schedule: nothing to do — and never a second copy of one file.
-        if let url = Store.fileURL(root: storeRoot, source: track.source, id: track.id),
-           output.scheduledURLs().contains(url) {
-            return nil
-        }
+        // Not owed (its file is already in the standing schedule): nothing to do. The same
+        // derivation `nextToPrefetch` answers from, so a track held twice in the queue is
+        // appended once per place and never twice for one.
+        guard owedTail().contains(index) else { return nil }
         let url: URL
         if let stored = Store.fileURL(root: storeRoot, source: track.source, id: track.id),
            FileManager.default.fileExists(atPath: stored.path) {

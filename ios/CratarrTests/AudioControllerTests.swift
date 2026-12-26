@@ -167,6 +167,7 @@ final class AudioControllerTests: XCTestCase {
 
         func play(urls: [URL]) -> String? {
             plays.append(urls)
+            appends.removeAll()   // a new schedule replaces the old, as the real output's list does
             scheduleLive = true
             cursor = 0
             return nil
@@ -1023,6 +1024,39 @@ final class AudioControllerTests: XCTestCase {
         // Removing a queued item that was already fetched leaves no hole: the tail stays covered.
         await rig.controller.handle(["type": "player", "op": "remove", "index": 2])
         XCTAssertNil(rig.controller.nextToPrefetch(), "nothing is owed after the removal")
+    }
+
+    /// A track held twice in the queue needs one scheduled copy per place: the derivation counts
+    /// OCCURRENCES, so the second place is appended too — and the item that plays now never
+    /// covers a later place (a queue that returns to its first track at the end).
+    func testThePrefetchCoversATrackHeldTwiceAndAQueueThatReturns() async {
+        let source = "src"
+        let (bodies, durationMs) = makeBodies(source: source, ids: ["a", "b"])
+        guard let rig = makeRig(bodies: bodies, durations: [0: durationMs, 1: durationMs]) else { return }
+        defer { rig.cleanup() }
+
+        // [a, b, b]: the second b is a second place, not a covered one — the old `contains` guard
+        // absorbed it, which left the loop asking for the same place forever.
+        await rig.controller.handle(queueMessage(source: source, ids: ["a", "b", "b"]))
+        XCTAssertEqual(rig.controller.nextToPrefetch(), 1, "the tail starts at the first b")
+        let first = await rig.controller.prefetch(1)
+        XCTAssertNil(first, "the first b appended")
+        XCTAssertEqual(rig.controller.nextToPrefetch(), 2, "the second place is still owed")
+        let second = await rig.controller.prefetch(2)
+        XCTAssertNil(second, "and it is appended too, not absorbed by the first")
+        XCTAssertNil(rig.controller.nextToPrefetch(), "the loop ends")
+        XCTAssertEqual(rig.output.appends.count, 2, "two places, two copies")
+
+        // [a, b, a]: the item that plays is never a spare copy for the queue's return to it.
+        await rig.controller.handle(queueMessage(source: source, ids: ["a", "b", "a"]))
+        let one = await rig.controller.prefetch(1)
+        XCTAssertNil(one, "b appended")
+        XCTAssertEqual(rig.controller.nextToPrefetch(), 2,
+                       "the return to a is owed: what plays now covers no later place")
+        let two = await rig.controller.prefetch(2)
+        XCTAssertNil(two, "a's file is already in the store, so it is appended without a fetch")
+        XCTAssertNil(rig.controller.nextToPrefetch(), "the loop ends")
+        XCTAssertEqual(rig.output.appends.count, 2, "one copy per place here too")
     }
 
     /// A cancellation is a pause in the world, not a verdict on the track: it comes back as a

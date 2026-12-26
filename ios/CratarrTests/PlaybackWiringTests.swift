@@ -45,7 +45,11 @@ final class PlaybackWiringTests: XCTestCase {
         /// P3.5: every level asked for, in order — 1.0 is "nothing turned down".
         private(set) var levels: [Double] = []
         func setLevel(_ factor: Double) { levels.append(factor) }
-        func play(urls: [URL]) -> String? { plays.append(urls); return nil }
+        func play(urls: [URL]) -> String? {
+            plays.append(urls)
+            appends.removeAll()   // a new schedule replaces the old, as the real output's list does
+            return nil
+        }
         func append(urls: [URL]) -> String? { appends.append(urls); return nil }
         /// What the standing schedule holds: the last `play` slice plus everything appended.
         func scheduledURLs() -> [URL] { (plays.last ?? []) + appends.flatMap { $0 } }
