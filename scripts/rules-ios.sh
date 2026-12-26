@@ -73,7 +73,7 @@ if ! cmp -s "$tmp/cratarr_rules_ffiFFI.modulemap" "$kept_include/module.modulema
 fi
 
 if [ "$changed" = 1 ]; then
-  echo "The rules bridge changed, so its Swift is written anew: ios/Cratarr/Rules/. Build again." >&2
+  echo "The rules bridge changed, so its Swift is written anew: ios/Cratarr/Rules/. Build again (this exit 1 is expected: it stops a build that already read the old header)." >&2
   exit 1
 fi
 

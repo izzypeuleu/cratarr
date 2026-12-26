@@ -37,6 +37,47 @@ targets:
         "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": $(inherited) $(SRCROOT)/build/rules/aarch64-apple-ios-sim
         "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": $(inherited) $(SRCROOT)/build/rules/aarch64-apple-ios
         OTHER_LDFLAGS: $(inherited) -lcratarr_rules_ffi
+        # The rules library ships ONE slice per SDK — `scripts/rules-ios.sh` builds
+        # `aarch64-apple-ios-sim` and `aarch64-apple-ios`, nothing else. A build for "Any iOS Simulator
+        # Device" (the generic destination, and Xcode's default when no device is picked) otherwise asks
+        # for a second, x86_64 slice and fails at link: `Undefined symbols for architecture x86_64`.
+        # Apple-silicon only, so the Intel simulator slice is excluded here rather than fattening the
+        # library to ~150 MB per SDK.
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+        # The pre-build step below runs a script from the repo, which has to write into ios/build;
+        # Xcode's script sandbox would block both.
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+    preBuildScripts:
+      # The rules archive is not kept in git (~75 MB per SDK), so a checkout can link one built
+      # before the Rust side changed. That failure is `Undefined symbol:
+      # _uniffi_cratarr_rules_ffi_fn_func_<name>` — it reads like a Swift bug and is not: the .a is
+      # older than the source. Nothing in the build said so; now it does, and it rebuilds first.
+      - name: rules archive is not stale
+        basedOnDependencyAnalysis: false
+        script: |
+          set -eu
+          export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+          ROOT="$SRCROOT/.."
+          SIM="$SRCROOT/build/rules/aarch64-apple-ios-sim/libcratarr_rules_ffi.a"
+          DEV="$SRCROOT/build/rules/aarch64-apple-ios/libcratarr_rules_ffi.a"
+          if [ ! -f "$SIM" ] || [ ! -f "$DEV" ]; then
+            echo "note: rules archive missing — building it (scripts/rules-ios.sh)"
+            bash "$ROOT/scripts/rules-ios.sh"
+            exit 0
+          fi
+          # Which SDK gets linked depends on the destination, so the older archive decides.
+          OLDEST="$SIM"
+          if [ "$DEV" -ot "$SIM" ]; then OLDEST="$DEV"; fi
+          # Everything cargo would notice: sources, the manifests, the uniffi config. Rust unit tests
+          # under */tests/* and generated code under a local */target/* never change the exported ABI,
+          # so neither forces a relink.
+          NEWER=$(find "$ROOT/server/rules" "$ROOT/server/rules-ffi" \
+                    \( -name '*.rs' -o -name 'Cargo.toml' -o -name 'Cargo.lock' -o -name 'uniffi.toml' \) \
+                    -not -path '*/tests/*' -not -path '*/target/*' -newer "$OLDEST" -print -quit 2>/dev/null || true)
+          if [ -n "$NEWER" ]; then
+            echo "note: $NEWER is newer than the linked archive — rebuilding it (scripts/rules-ios.sh)"
+            bash "$ROOT/scripts/rules-ios.sh"
+          fi
     info:
       path: Cratarr/Info.plist
       properties:
@@ -141,6 +182,9 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: app.cratarr.ios.tests
         TEST_HOST: $(BUILT_PRODUCTS_DIR)/Cratarr.app/Cratarr
         BUNDLE_LOADER: $(TEST_HOST)
+        # Loaded into the host app, so it must carry the same slices: the app is arm64-only for the
+        # simulator, and an x86_64 test bundle cannot be loaded into an arm64 host.
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
         # P6.1: the tests call the crate's bindings through the app's own seam, so the C half of
         # the bindings has to be reachable here as well (the symbols come from the app binary the
         # test bundle loads, not from a second copy of the library).
