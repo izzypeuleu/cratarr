@@ -264,10 +264,41 @@ fn listenbrainz(v: &serde_json::Value) -> Option<Listen> {
     })
 }
 
+/// The most one import's files may unpack to together. A full ListenBrainz or Spotify export is a fraction of this
+/// (about 400 bytes a listen, so a million listens is around 400 MB), while the route's own 256 MB bounds the
+/// compressed body alone and a megabyte of deflate unpacks a thousandfold (decision 0067).
+const UNPACKED: u64 = 256 << 20;
+
+/// One entry's bytes, deflated or not, refused once this import's files would unpack past `left`.
+fn unpacked_bytes<R: std::io::Read>(entry: &mut R, deflated: bool, declared: u64, left: u64, name: &str) -> Result<Vec<u8>> {
+    if declared > left {
+        bail!("{name} unpacks past the {} MB an import holds", UNPACKED >> 20);
+    }
+    let mut raw = Vec::new();
+    entry.read_to_end(&mut raw)?;
+    if !deflated {
+        if raw.len() as u64 > left {
+            bail!("{name} unpacks past the {} MB an import holds", UNPACKED >> 20);
+        }
+        return Ok(raw);
+    }
+    // One byte past what is left, so a file that unpacks further is told apart from one that fits exactly.
+    let mut data = Vec::new();
+    flate2::read::DeflateDecoder::new(&raw[..])
+        .take(left + 1)
+        .read_to_end(&mut data)
+        .context("a file in the zip could not be unpacked")?;
+    if data.len() as u64 > left {
+        bail!("{name} unpacks past the {} MB an import holds", UNPACKED >> 20);
+    }
+    Ok(data)
+}
+
 /// ListenBrainz's export: a zip of JSON-lines files (`listens/2024/1.jsonl`); deflated entries inflated here.
 fn listenbrainz_zip(bytes: &[u8]) -> Result<Vec<Listen>> {
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).context("not a zip file Cratarr can read")?;
     let mut out = Vec::new();
+    let mut left = UNPACKED;
     for i in 0..zip.len() {
         let mut f = zip.by_index_raw(i)?;
         let name = f.name()?.to_lowercase();
@@ -275,15 +306,9 @@ fn listenbrainz_zip(bytes: &[u8]) -> Result<Vec<Listen>> {
             continue;
         }
         let deflated = f.compression() == zip::CompressionMethod::DEFLATE;
-        let mut raw = Vec::new();
-        f.read_to_end(&mut raw)?;
-        let data = if deflated {
-            let mut d = Vec::new();
-            flate2::read::DeflateDecoder::new(&raw[..]).read_to_end(&mut d).context("a file in the zip could not be unpacked")?;
-            d
-        } else {
-            raw
-        };
+        let declared = f.size();
+        let data = unpacked_bytes(&mut f, deflated, declared, left, &name)?;
+        left -= data.len() as u64;
         let text = String::from_utf8_lossy(&data);
         let t = text.trim_start();
         if t.starts_with('[') {
@@ -300,19 +325,14 @@ fn listenbrainz_zip(bytes: &[u8]) -> Result<Vec<Listen>> {
 fn unzip(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).context("not a zip file Cratarr can read")?;
     let mut out = Vec::new();
+    let mut left = UNPACKED;
     for i in 0..zip.len() {
         let mut f = zip.by_index_raw(i)?;
         let name = f.name()?.to_string();
         let deflated = f.compression() == zip::CompressionMethod::DEFLATE;
-        let mut raw = Vec::new();
-        f.read_to_end(&mut raw)?;
-        let data = if deflated {
-            let mut d = Vec::new();
-            flate2::read::DeflateDecoder::new(&raw[..]).read_to_end(&mut d).context("a file in the zip could not be unpacked")?;
-            d
-        } else {
-            raw
-        };
+        let declared = f.size();
+        let data = unpacked_bytes(&mut f, deflated, declared, left, &name)?;
+        left -= data.len() as u64;
         out.push((name, data));
     }
     Ok(out)
