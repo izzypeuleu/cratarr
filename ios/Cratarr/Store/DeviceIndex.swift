@@ -191,8 +191,13 @@ final class DeviceIndex {
 
     /// The person's tap: what stopped tries again, and looks now.
     func tryAgain() async {
-        // RED: nothing stopped is cleared and nothing is fetched yet.
-        await onChain { }
+        await onChain {
+            for (name, part) in self.parts where part.stopped {
+                self.parts[name] = SyncPart(whole: part.whole, stopped: false, lost: part.lost,
+                                            failed: part.failed, tried: part.tried, started: part.started)
+            }
+            await self.lookNow(told: false)
+        }
     }
 
     private func onChain(_ work: @escaping @MainActor () async -> Void) async {
@@ -212,12 +217,6 @@ final class DeviceIndex {
     /// reads them. Before a look has run in this process, the parts come from the disk; a part
     /// with nothing on disk is left out — only what was actually kept is reported, never a fake 0.
     func reportJSON() async -> [String: Any] {
-        // RED: the report's shape only — nothing reads the disk yet.
-        return ["type": "device-index", "at": NSNull(), "rev": NSNull(), "covers": NSNull(),
-                "metered": network() == .metered, "parts": [[String: Any]]()]
-    }
-
-    private func reportJSONReal() async -> [String: Any] {
         let whoNow = await who()
         let index = files.stands(whoNow, name: "index")
         let covers = files.stands(whoNow, name: "covers")
@@ -251,14 +250,28 @@ final class DeviceIndex {
 
     /// The kept index bytes and their `at`, for the page's read path later.
     func keptIndex() async -> (bytes: Data, at: Int64)? {
-        // RED: nothing is kept yet.
-        return nil
+        let whoNow = await who()
+        let file = files.bytes(whoNow, name: "index")
+        guard let bytes = try? Data(contentsOf: file), let stands = files.stands(whoNow, name: "index"),
+              let at = stands.at else {
+            return nil
+        }
+        return (bytes, at)
     }
 
     // MARK: - one look
 
     private func lookNow(told: Bool) async {
-        // RED: the fetch is not written yet — the look does nothing at all.
+        let whoNow = await who()
+        var moved = told
+        if !moved {
+            moved = await self.moved(who: whoNow)
+        }
+        for def in INDEX_PARTS {
+            // Covers' feed builds nothing, and asking it is what sets the maker going: it is
+            // asked at every look. `own` is the stale one and asks nothing of the log.
+            _ = await bringUp(def, who: whoNow, told: moved || def.name == "covers")
+        }
     }
 
     /// What the log says of the rows held: one small answer, where their feeds are each a whole
