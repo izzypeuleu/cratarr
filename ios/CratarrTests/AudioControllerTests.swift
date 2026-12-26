@@ -1059,6 +1059,33 @@ final class AudioControllerTests: XCTestCase {
         XCTAssertEqual(rig.output.appends.count, 2, "one copy per place here too")
     }
 
+    /// After a track boundary the playing slice is no longer the schedule's first: its own copy
+    /// stays scheduled, so the derivation must consume every slice up to and including it —
+    /// otherwise the queue's next place is absorbed by the playing slice and never appended.
+    func testAfterABoundaryTheQueuesNextPlaceIsStillOwed() async {
+        let source = "src"
+        let (bodies, durationMs) = makeBodies(source: source, ids: ["a", "b"])
+        guard let rig = makeRig(bodies: bodies, durations: [0: durationMs, 1: durationMs]) else { return }
+        defer { rig.cleanup() }
+
+        // [a, b, b]: the first b is appended for place 1; place 2 is NOT prefetched yet.
+        await rig.controller.handle(queueMessage(source: source, ids: ["a", "b", "b"]))
+        XCTAssertEqual(rig.controller.nextToPrefetch(), 1, "the tail starts at the first b")
+        let first = await rig.controller.prefetch(1)
+        XCTAssertNil(first, "the first b appended")
+
+        // The boundary moves the playing slice past the schedule's first without touching `urls`.
+        await rig.controller.finish(epoch: 0, sliceIndex: 0)
+        XCTAssertEqual(rig.controller.state.index, 1, "the boundary moved to item 1")
+
+        XCTAssertEqual(rig.controller.nextToPrefetch(), 2,
+                       "the second b is still owed after the boundary")
+        let second = await rig.controller.prefetch(2)
+        XCTAssertNil(second, "and it is appended, not absorbed by the playing slice")
+        XCTAssertNil(rig.controller.nextToPrefetch(), "the loop ends")
+        XCTAssertEqual(rig.output.appends.count, 2, "one copy per place")
+    }
+
     /// A cancellation is a pause in the world, not a verdict on the track: it comes back as a
     /// reason but leaves nothing remembered, so the next ask tries the track again. A real
     /// failure (a 404) is remembered by identity, and that is what ends the loop.
