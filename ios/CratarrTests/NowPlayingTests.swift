@@ -218,7 +218,9 @@ final class NowPlayingTests: XCTestCase {
 
         guard let item = rig.publisher.last else { XCTFail("the tile was never told anything"); return }
         XCTAssertTrue(item.isPaused, "paused")
-        XCTAssertEqual(item.positionMs, 0, accuracy: 0.001, "a paused tile does not take the clock's 4321")
+        // The tile shows the place the pause holds (the clock's 4 321 ms), not 0 — the same number the
+        // page is told, so the lock screen and the page cannot disagree about where a held track stands.
+        XCTAssertEqual(item.positionMs, 4_321.0, accuracy: 0.001, "a paused tile keeps the held position")
     }
 
     /// Nothing playing takes the tile away rather than leaving the last track on it.

@@ -243,6 +243,19 @@ public final class AudioController {
         report()
     }
 
+    /// Keeps the state's own position where the audio clock says the playing item is.
+    ///
+    /// The report is a VIEW of the state (`PlayerState.withPosition`), so a position that lives only in
+    /// that copy is gone for the next reader: a pause reported `positionMs: 0` while the sound was held
+    /// at 0:12 — the page drew 0:00 — and `previous`'s three-second rule reads the same field, so every
+    /// track behaved as if it had just started. Not while paused (a held item has not advanced) and not
+    /// without an item (there is no clock to ask).
+    public func rememberPosition(_ playedMs: Double?) {
+        guard state.index >= 0, state.index < state.queue.count, !state.paused,
+              let playedMs, playedMs.isFinite, playedMs >= 0 else { return }
+        state.positionMs = playedMs
+    }
+
     /// One page message, end to end. Returns only after the audio acted, so a caller (or a test)
     /// can read `state` and the report right after.
     public func handle(_ message: [String: Any]) async {

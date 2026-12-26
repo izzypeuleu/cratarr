@@ -253,6 +253,13 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
         if starts, !sessionActivated, session.activatePlayback() {
             sessionActivated = true
         }
+        // The clock, taken BEFORE the op moves the state: these ops end the sound or read the position
+        // they are given, and a pause that reports 0 ms is the page drawing 0:00 over a track held at
+        // 0:12. `previous` needs it too: its three-second rule decides restart-versus-back from it.
+        switch message["op"] as? String {
+        case "pause", "toggle", "previous": controller.rememberPosition(playedMs())
+        default: break
+        }
         await controller.handle(message)
         publishNowPlaying()
     }
@@ -391,7 +398,11 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
     /// the system CANNOT extrapolate changed — the item, the pause state, the duration — and after
     /// every turn of its own (a seek, a pause from the page, a boundary).
     func tick() {
-        reporter.tick(state: Self.tickState(controller.state, playedMs: playedMs()),
+        let played = playedMs()
+        // The clock is the state's, not the report's alone: the next reader of `state` (a pause, a
+        // `previous`, the tile) must see where the item actually is.
+        controller.rememberPosition(played)
+        reporter.tick(state: Self.tickState(controller.state, playedMs: played),
                       durationMs: durationMs())
         publishNowPlayingIfChanged()
     }

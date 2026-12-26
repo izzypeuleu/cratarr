@@ -403,9 +403,20 @@ final class PlaybackWiringTests: XCTestCase {
         guard let position = report["positionMs"] as? NSNumber else {
             XCTFail("the tick report carries no positionMs"); return
         }
-        XCTAssertEqual(position.doubleValue, 0, accuracy: 0.001,
-                       "a paused state keeps its position; the clock's 4321 must not leak in")
-        XCTAssertEqual(report["paused"] as? Bool, true, "the tick report says paused")
+        // The pause held the place the sound stopped at — the clock's 4 321 ms — and a later tick must
+        // not move it: a held file has not advanced. (Before the state ever carried that position, a
+        // pause reported 0 ms, which the page drew as 0:00 over a track held at 0:04.)
+        XCTAssertEqual(position.doubleValue, 4_321.0, accuracy: 0.001,
+                       "the pause holds the position the sound stopped at")
+        rig.time.t += 10
+        rig.model.tick()
+        guard let again = parsed(rig.reports.last),
+              let held = (again["positionMs"] as? NSNumber)?.doubleValue else {
+            XCTFail("the second tick produced no report"); return
+        }
+        XCTAssertEqual(held, 4_321.0, accuracy: 0.001,
+                       "a paused state keeps its position; a later clock answer must not leak in")
+        XCTAssertEqual(again["paused"] as? Bool, true, "the tick report says paused")
     }
 
     /// The pure tick rule: playing advances, paused keeps, an empty queue has no clock to ask.
