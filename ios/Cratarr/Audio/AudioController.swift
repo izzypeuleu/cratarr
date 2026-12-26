@@ -389,11 +389,12 @@ public final class AudioController {
     /// the queue honest: it needs one scheduled copy per place, and both answers (what is owed,
     /// whether this index is owed) come from this one function, so they cannot disagree.
     ///
-    /// The schedule's own first slice is the item that plays now; it never covers a later place,
-    /// so the accounting starts after it.
+    /// The schedule's playing slice is slice `state.index - scheduleBase`; every slice before
+    /// and including it is consumed, so what plays now covers no later place and the accounting
+    /// starts after the playing one.
     private func owedTail() -> [Int] {
         guard state.queue.indices.contains(state.index) else { return [] }
-        var held = output.scheduledURLs().dropFirst().map { $0.path }
+        var held = output.scheduledURLs().dropFirst(max(0, state.index - scheduleBase + 1)).map { $0.path }
         var owed: [Int] = []
         for index in (state.index + 1)..<state.queue.count {
             let track = state.queue[index]
