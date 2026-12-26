@@ -1,0 +1,245 @@
+# iOS — the contract, kind by kind
+
+What the iPhone app must answer, one row per message kind, so that "is the app finished?" is a count and not an
+opinion. `ios/PLAN.md` holds what comes next and in what order; this file holds what the app does now.
+
+**The surface is enumerated.** `protocol/app.json` describes every message that travels over `window.CratarrApp`:
+46 type names, **60 kinds** (direction × type), and ten `op` values that are not kinds. A name that travels both
+ways is two rows here, because it is two obligations.
+
+| | declared | live (a sender exists) | where |
+|---|---|---|---|
+| kinds, page → app | 36 | 32 | this file, `→` rows |
+| kinds, app → page | 24 | 23 | this file, `←` rows |
+| `player` ops | — | 23 | `PB` below |
+| kinds with a fixture | — | 55 | `protocol/fixtures/` |
+| declarations with no sender in `web/src` | 5 | — | `address`, `open`, `settings`, `network`'s page half, `tape` — all named in `NA` |
+
+**Marks.** A row carries exactly one:
+
+- **`Done:`** and the test that proves it. The test must exist and pass: a `Done:` whose test is missing is a lie
+  the check catches.
+- **`Planned: S<n>`** — the sprint in `PLAN.md` that closes it. A `Planned:` naming a sprint that file does not
+  list fails the same check.
+- **`na`** — the page sends it, iOS has nothing to answer, and the reason is written down.
+- **`parked`** — a whole feature the app does not have yet, with the reason and the decision it waits on.
+
+**The check.** `web/tests/ios-spec.test.ts` (landing A) holds this file against `protocol/app.json` and the tree:
+every live kind has a row here, every `Done:` names a test body the suite has, every `Planned:` names a sprint in
+`PLAN.md`, and no row is unmarked. It lives in the page's runner, not in `ios/CratarrTests`, because the iOS
+suite runs inside the app on a simulator and cannot read the repository — the reason `ios-docs.test.ts` gives for
+the same choice.
+
+**Why rows and not prose.** Every row is an obligation of the same shape ("answer this, with these fields"), and
+a table is what makes the count checkable. Where a kind has a real rule or a known trap, the row says it in one
+line and the trap is repeated under `Never:`.
+
+Nothing here is invented: fields are `protocol/app.json`'s, the page-side citations are the senders and handlers
+that exist in `web/src`, and evidence is a test body in `ios/CratarrTests`.
+
+---
+
+## SYS — the port and the shell
+
+| id | dir | kind | what the app must do | proof |
+|---|---|---|---|---|
+| SYS-1 | → | `hello` | Send the `app` message to the page and start answering: the port is installed for the server's own origin only, a foreign origin gets nothing, and a reply posted before the page assigned `onmessage` is buffered, not dropped. | `Done: testRoundTripRepliesWithAppMessage`, `testOriginGate`, `testReplyIsBufferedUntilOnmessageIsAssigned` |
+| SYS-2 | ← | `app` | Report what this app is: `player`, `mode`, `version`, and the device facts the page draws its Settings from (`levelling`, `outputs`, `inUse`, `preferred`, …). Four fields today — `batteryAllowed`, `deviceMusic`, `downloadQuality`, `stayReady` — are the `DEV` rows' job. | `Done: testAppMessageHasExactlyTheFourGuardedFields` |
+
+---
+
+## PB — playback
+
+The page's player calls (`{type:'player', op:…}`, camelCase) are the app's own player's commands; what the player
+does goes back as a `player` report. Twelve of the twenty-three ops are answered; the reports are the page's
+whole clock, so a report that stops or lies breaks the page's UI, not just its play button.
+
+| id | dir | op / kind | what the app must do | proof |
+|---|---|---|---|---|
+| PB-1 | → | `queue` | Replace the queue, start at `index`, `play: false` loads it held | `Done: testQueueReplacesTheQueueAndStartsAtTheIndexGiven` |
+| PB-2 | → | `add` | Append (`index` places it, `now` plays the first added) | `Done: testAddAppendsAtTheEndByDefaultAndLeavesThePlayAlone` |
+| PB-3 | → | `move` | Move an item, the playing item still playing | `Done: testMoveMovesTheItemAndKeepsThePlayingItemPlaying` |
+| PB-4 | → | `remove` | Remove by `index`; the playing item gone, whatever is now at that place starts | `Done: testRemoveOfAPrecedingTrackShiftsTheIndexBack` |
+| PB-5 | → | `jump` | Go to the track at its start | `Done: testJumpGoesToTheTrackAtItsStartPlaying` |
+| PB-6 | → | `next` | The track after, at its start; at the end, nothing moves | `Done: testNextGoesToTheTrackAfterAtItsStart` |
+| PB-7 | → | `previous` | Back, or restart the current track inside its first three seconds | `Done: testPreviousNearTheStartOfTheTrackGoesToTheTrackBefore` |
+| PB-8 | → | `seek` | Move the audio, not only the report | `Done: testSeekActsOnTheAudioNotOnlyTheReport` |
+| PB-9 | → | `play` | Resume from where it was held | `Done: testPlayResumes` |
+| PB-10 | → | `pause` | Hold the place the sound stopped at — the output is held, not stopped | `Done: testPauseHoldsWhereItIs`, `testPauseHoldsTheOutputInsteadOfStoppingIt` |
+| PB-11 | → | `toggle` | Flip either way | `Done: testToggleFlipsEitherWay` |
+| PB-12 | → | `stop` | Clear the queue, end the play, say so | `Done: testStopClearsTheQueueAndEndsThePlay` |
+| PB-13 | → | `repeat` | Repeat off / one / all, decided by the crate | `Planned: S3` |
+| PB-14 | → | `radio` | Radio on, with its count and `radioBy` | `Planned: S3` |
+| PB-15 | → | `autoplay` | What plays after the queue ends | `Planned: S3` |
+| PB-16 | → | `sleep` | The sleep timer: stop after this long | `Planned: S3` |
+| PB-17 | → | `skip_favourites` | Skip what the owner marked, as the crate says | `Planned: S3` |
+| PB-18 | → | `upcoming` | The next tracks the page asks for | `Planned: S3` |
+| PB-19 | → | `direction` | The tape's direction | `Planned: S4` |
+| PB-20 | → | `wind` | Wind the tape: `dir`, `ms`, `full` | `Planned: S4` |
+| PB-21 | → | `mode` | The player's mode (`cratarr`, `device`, `server:<id>`) | `Planned: S4` |
+| PB-22 | → | `preview` | Play a preview stretch | `Planned: S4` |
+| PB-23 | → | `preview-end` | End it and duck out | `Planned: S4` |
+| PB-24 | ← | `player` | Report on change and once a second: `index`, `positionMs`, `durationMs`, `paused`, `notStarted`, `endOfTrack`, the tape's fields. Every key must be in `protocol/app.json`'s list for `player`. | `Done: testVisibleEmitsOncePerSecondNoMore`, `testEveryReportedKeyIsInTheSpec` |
+| PB-25 | → | `player` | The kind itself: one message, `op` choosing which of the twenty-three obligations above it is. Its row is here so the count is a count of kinds, not of ops. | `Done: testModelRoutesPlayerMessagesAndActivatesTheSessionOnce` |
+
+**Never:** a report that advances while the state is paused, or a position taken from the queue's own clock
+instead of the playing item's (the bug #64 fixed: every track after the first sat at its end).
+
+---
+
+## KPT — what this device keeps
+
+The page's Downloads tab asks on open and after every change ( `Downloads.svelte:22-27`), and draws "This device"
+from the answer. Today it asks and hears nothing, so the list is empty forever.
+
+| id | dir | kind | what the app must do | proof |
+|---|---|---|---|---|
+| KPT-1 | → | `downloads` | Answer the tracks kept and their bytes (`askDownloads`, `web/src/lib/app.svelte.ts:177`) | `Planned: S1` |
+| KPT-2 | → | `kept` | Answer the lists and how each stands: `accounts`, `budget`, `current`, `items`, `running`, `unreadable`, `used`, `waiting` (`kept.svelte.ts:89`) | `Planned: S1` |
+| KPT-3 | → | `kept-set` | Keep or drop one item: `kind`, `source`, `id`, `name`, `on` (`kept.svelte.ts:78`) | `Planned: S1` |
+| KPT-4 | → | `kept-sync` | Sync now, the schedule's rules (Wi-Fi, charging) still holding (`kept.svelte.ts:102`) | `Planned: S1` |
+| KPT-5 | → | `kept-start-again` | A list that could not be read, read again (`kept.svelte.ts:83`) | `Planned: S1` |
+| KPT-6 | → | `download` | Download these tracks now (`app.svelte.ts:170`) | `Planned: S1` |
+| KPT-7 | → | `download-remove` | Remove these ids, or `all` (`app.svelte.ts:179`) | `Planned: S1` |
+| KPT-8 | → | `account-downloads-remove` | Remove one account's kept things (asked at sign-out) | `Planned: S1` |
+| KPT-9 | ← | `downloads` | The tracks kept, their bytes, and whose (`who`) | `Planned: S1` |
+| KPT-10 | ← | `kept` | The same lists, reported after a change | `Planned: S1` |
+| KPT-11 | → | `export-save` | Save an export to Files: `token`, `name` (`app.svelte.ts:173`) | `Planned: S4` |
+| KPT-12 | ← | `export-save` | How the save stands: `token`, `state`, `error` | `Planned: S4` |
+
+**Never:** a kept list that reports `syncing` while nothing runs, or a budget refusal with no reason the page can
+show (`kept.svelte.ts` says an unreadable list "takes nothing until it starts again").
+
+---
+
+## DEV — the app's Settings and the page's
+
+The page renders its "This device" Settings from the `app` message and sends every change back as `device-set`.
+With nothing answered, the page shows its own defaults — `syncBudgetGb: 20`, `mobileData`, `addresses: false` —
+as facts about a phone that may not even have 20 GB to spare.
+
+| id | dir | kind | what the app must do | proof |
+|---|---|---|---|---|
+| DEV-1 | → | `device` | Answer every device fact the page asks for (`app.svelte.ts:185`) | `Planned: S2` |
+| DEV-2 | → | `device-set` | Apply a change and then report it in `app`: `player`, `downloadQuality`, `mobileData`, `syncBudgetGb`, `syncOnlyCharging`, `levelling`, `levelUnknown`, `output`, `ordered`, `order`, `startStop`, `stayReady`, `preferLocal`, `public`, `local`, `server`, `forget` | `Planned: S2` |
+| DEV-3 | → | `page-prefs` | Take the page's own preferences so the next launch opens the way the owner left it (`prefs.svelte.ts:860`) | `Planned: S2` |
+| DEV-4 | ← | `network` | Tell the page when the connection changes: `kind`, `online`, `validated` | `Planned: S2` |
+| DEV-5 | → | `network-test` | Ask the app to reach each address it knows | `Planned: S2` |
+| DEV-6 | ← | `network-test` | Answer per address: `local`, `public`, `signedOut` | `Planned: S2` |
+| DEV-7 | → | `battery` | "Allow background listening" (`app.svelte.ts:181`). iOS has no equivalent: answer `batteryAllowed: false` and say so in the page's own words | `Planned: S2` |
+| DEV-8 | ← | `keyboard` | The on-screen keyboard's height, so the page's bottom glass sits above it (`keyboard.svelte.ts:1-20`) | `Planned: S2` |
+| DEV-9 | → | `share` | Share `title` and `text` through the system sheet (`share.ts:10`) | `Planned: S2` |
+
+**Never:** a setting the page can change that the app silently ignores. `device-set.mobileData` is the live
+example: the page sends `all|none|notDownloads` and Android reads a boolean named differently, so the control
+never reached either side (`protocol/README.md`, drift D5). On iOS it either works or the row does not exist.
+
+---
+
+## ACC — whose this device is
+
+| id | dir | kind | what the app must do | proof |
+|---|---|---|---|---|
+| ACC-1 | → | `account` | Learn the signed-in account's name and key the kept things by it (`me.svelte.ts:29`, decision 0101) | `Planned: S2` |
+| ACC-2 | → | `nobody` | Nothing learnt on this device: nobody's (`app.svelte.ts:198`) | `Planned: S2` |
+| ACC-3 | → | `sign-out` | End this address's session for the app's own requests, and, with `remove: true`, the account's kept downloads | `Planned: S2` |
+| ACC-4 | ← | `signed-out` | Say it is done. The page waits `within(done, 20_000)` for this (`signOut.svelte.ts:34`) — unanswered, every sign-out takes twenty seconds | `Planned: S2` |
+
+**Never:** a sign-out that leaves the app's own requests signed in (the cookie jar is the app's, #61), or one the
+page has to time out.
+
+---
+
+## SRV — more than one Cratarr
+
+| id | dir | kind | what the app must do | proof |
+|---|---|---|---|---|
+| SRV-1 | → | `servers` | `op: list`, `keep`, `forget` — the addresses the app holds (`servers.svelte.ts:20-23`) | `Planned: S6` |
+| SRV-2 | ← | `servers` | The list, each with its `id` and whether it is `signedOut` | `Planned: S6` |
+| SRV-3 | → | `server-fetch` | Fetch `url` with `method`, `headers`, `body` on that server's sign-in (CORS cannot be solved in the page) | `Planned: S6` |
+| SRV-4 | ← | `server-fetched` | The answer, by `id` | `Planned: S6` |
+
+**Never:** one cookie jar for two servers. Per-server sessions and per-server kept things are the same rule
+(decision 0101), and this sprint is where it is paid.
+
+---
+
+## IDX — the index away from home
+
+| id | dir | kind | what the app must do | proof |
+|---|---|---|---|---|
+| IDX-1 | → | `index-look` | Search the index kept on the device (`told` = what to look for) | `Planned: S5` |
+| IDX-2 | → | `index-again` | Build or refresh it | `Planned: S5` |
+| IDX-3 | ← | `device-index` | The index's `at`, `covers`, `metered`, `parts`, `rev` | `Planned: S5` |
+
+**Never:** an index that answers a stale `rev` as if it were current.
+
+---
+
+## DCK — the deck, the clips, the tape
+
+| id | dir | kind | what the app must do | proof |
+|---|---|---|---|---|
+| DCK-1 | → | `snippet` | Play a stretch (`play: {source, id, from, from_ms, to_ms, fade_ms, duck}`), or `stop` | `Planned: S4` |
+| DCK-2 | ← | `snippet` | Where the clip's playhead is (`at_ms`) | `Planned: S4` |
+| DCK-3 | → | `target` | Which output or player the page points at (`to`) | `Planned: S4` |
+| DCK-4 | ← | `target` | What the app's own choice is (`target`, `why`) | `Planned: S4` |
+| DCK-5 | ← | `ramp` | A speed ramp the page draws: `dir`, `effect`, `from`, `full`, `ms` | `Planned: S4` |
+| DCK-6 | ← | `tape` | **Dead:** the page registers a handler, no sender exists in `android/` or `web/src`; the tape's state arrives inside `player` reports (`protocol/README.md`, drift D2) | `na` |
+
+---
+
+## LOC — the place and the listening tail
+
+| id | dir | kind | what the app must do | proof |
+|---|---|---|---|---|
+| LOC-1 | → | `location` | The page's "moment here": is this place known, and may it be asked | `Planned: S7` |
+| LOC-2 | ← | `location` | `lat`, `lon` | `Planned: S7` |
+| LOC-3 | → | `device-plays` | The plays made on this device (`localHome.svelte.ts:26`) | `Planned: S7` |
+| LOC-4 | ← | `device-plays` | `plays`, as the page's own list | `Planned: S7` |
+| LOC-5 | → | `scrobblers` | `op: list`, `keep`, `forget`, `lastfm`, `way` — what this device scrobbles with | `Planned: S7` |
+| LOC-6 | ← | `scrobblers` | `here`, `queued` | `Planned: S7` |
+
+---
+
+## Parked — a whole feature the app does not have
+
+| id | dir | kind | why it waits | mark |
+|---|---|---|---|---|
+| PARK-1 | → | `device-music` | Local mode: the phone's own files. A scanner, a folder picker and a permission engine of its own; the page gates the whole surface behind `deviceMusic: 'granted'`, which this app never says. Waiting on a decision, not on effort. | `parked` |
+| PARK-2 | ← | `device-library` | Local mode's answer: what the phone holds. | `parked` |
+| PARK-3 | ← | `device-library-changed` | Local mode's change notice. | `parked` |
+| PARK-4 | ← | `device-folders` | Local mode's folder picker (`op: folder`, `folders`). | `parked` |
+| PARK-5 | → | `live` | Live sound / the visuals' own audio path. Not in a sprint until the visuals are in scope on iOS. | `parked` |
+| PARK-6 | ← | `live` | The same, back: the meter and the ticks the page draws. | `parked` |
+
+---
+
+## Not applicable — answered with nothing, on purpose
+
+| id | dir | kind | why | mark |
+|---|---|---|---|---|
+| NA-1 | → | `back` | Android's hardware back. iOS has no such button, and the page's own navigation does not need one; a swipe is Safari's, not the page's. | `na` |
+| NA-2 | ← | `back` | The same, back: the page's answer to a back it will never be sent. | `na` |
+| NA-3 | → | `address` | A dead path: Android handles it, `web/src` contains no sender (`protocol/README.md`, drift D1). | `na` |
+| NA-4 | → | `open` | No sender in `web/src` today; documented in `protocol/app.json`'s `needs-review`. | `na` |
+| NA-5 | → | `settings` | No sender in `web/src` today; same list. | `na` |
+
+`network`'s page → app half belongs here too: the page never sends it, only receives it (its `←` row, `DEV-4`),
+so its declaration is one of the five without a fixture. It has no row of its own because it is not a live kind.
+
+---
+
+## The tally
+
+```
+page → app   36 declared, 32 live:   done 2 · planned 27 · parked 2 · na 1
+app → page   24 declared, 23 live:   done 2 · planned 16 · parked 4 · na 1
+player ops   23:                     done 12 · planned 11
+```
+
+Counted from this file's own rows: 32 = 2 + 27 + 2 + 1, and 23 = 2 + 16 + 4 + 1. The check holds them to
+`protocol/app.json`; if the page gains a kind, a row is missing and it says so.
+
+`Done` on this file does not mean "works on a phone": `ios/QA.md` holds the checks only ears and a device can
+make, and an unsigned row there is a check nobody made.
