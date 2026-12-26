@@ -19,6 +19,9 @@ settings:
     # `ld: symbol(s) not found for architecture x86_64`. This is an Apple-silicon project, so the
     # Intel simulator slice is excluded rather than fattening the library to ~150 MB per SDK.
     EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
+    # The pre-build step above runs a script from the repo, which needs to write into ios/build;
+    # Xcode's script sandbox would block both.
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
 
 targets:
   Cratarr:
@@ -44,6 +47,30 @@ targets:
         "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": $(inherited) $(SRCROOT)/build/rules/aarch64-apple-ios-sim
         "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": $(inherited) $(SRCROOT)/build/rules/aarch64-apple-ios
         OTHER_LDFLAGS: $(inherited) -lcratarr_rules_ffi
+    preBuildScripts:
+      # The rules archive is not kept in git (~75 MB per SDK), so a checkout can link one built
+      # before the Rust side changed. That failure is `Undefined symbol:
+      # _uniffi_cratarr_rules_ffi_fn_func_<name>` — it reads like a Swift bug and is not: the .a is
+      # older than the source. Nothing in the build said so; now it does, and it rebuilds first.
+      - name: rules archive is not stale
+        basedOnDependencyAnalysis: false
+        script: |
+          set -eu
+          export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+          ROOT="$SRCROOT/.."
+          SIM="$SRCROOT/build/rules/aarch64-apple-ios-sim/libcratarr_rules_ffi.a"
+          DEV="$SRCROOT/build/rules/aarch64-apple-ios/libcratarr_rules_ffi.a"
+          if [ ! -f "$SIM" ] || [ ! -f "$DEV" ]; then
+            echo "note: rules archive missing — building it (scripts/rules-ios.sh)"
+            bash "$ROOT/scripts/rules-ios.sh"
+            exit 0
+          fi
+          OLDEST=$(ls -t "$SIM" "$DEV" | tail -1)
+          NEWER=$(find "$ROOT/server/rules" "$ROOT/server/rules-ffi" -name '*.rs' -newer "$OLDEST" -print -quit 2>/dev/null || true)
+          if [ -n "$NEWER" ]; then
+            echo "note: $NEWER is newer than the linked archive — rebuilding it (scripts/rules-ios.sh)"
+            bash "$ROOT/scripts/rules-ios.sh"
+          fi
     info:
       path: Cratarr/Info.plist
       properties:
