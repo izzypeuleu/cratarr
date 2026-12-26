@@ -106,12 +106,24 @@ whole clock, so a report that stops or lies breaks the page's UI, not just its p
 **Never:** a report that advances while the state is paused, or a position taken from the queue's own clock
 instead of the playing item's (the bug #64 fixed: every track after the first sat at its end).
 
-`PB-7` is `Planned:` for its first half only. Measured 2026-12-26 through `QueueAreaUITests`: a press past the
-three-second threshold restarts the track at 0:00 (`testPreviousPastTheThresholdRestartsTheTrack`), while a press while
-the track is 0.5–2 s in left that same track playing with its clock running — it neither stepped back nor restarted, so
-the press did not reach the app's `previous` at all. Re-tried with the element re-resolved and tapped in one step and
-with `isHittable` asserted; the app's own seam is green (`PlayerReportTests` takes `previous` from track 1 back to 0).
-The loss is between the page and the app, and it is not yet found.
+`PB-7` is `Planned:` for its first half only, and its rule is measured end to end even so. On 2026-12-26, in the
+simulator against a real server, the app's own log carried the press all the way through — the play held at 0 ms on the
+track after the first, then:
+
+    op=next     idx=0 queue=200 paused=1 posMs=6107
+    op=previous idx=1 queue=200 paused=1 posMs=0
+    tick pos=0  idx=0 paused=1
+
+`PlayerOps.previous` read `positionMs = 0` and moved the index back from 1 to 0, so page → bridge → state answered the
+rule. What read as "Previous does nothing" was the harness: resolving a control in this web view costs ~1.1 s and one
+interaction ~2–3 s, so a press aimed at a running track's first second landed at 4 539 ms — past the three-second
+threshold, where restarting the same track is the correct answer — and the page was seen to lag a change by up to two
+seconds, so a restart looked like nothing at all.
+
+What the row still owes is the finger: its proof of record is a `CratarrUITests` body, and on 2026-12-26 the runner died
+before it could press (`signal kill before establishing connection`, six runs, the two bodies that passed when #81
+merged among them, with the host's `testmanagerd` crashing at 15:16 and 15:19). A test that skips or cannot run is no
+proof, so the row stays `Planned: S8`; the body is written and waits for a host whose runner stays up.
 
 ---
 
