@@ -127,17 +127,21 @@ public final class KeptStore: @unchecked Sendable {
         self.docURL = storeRoot.appendingPathComponent("kept.json", isDirectory: false)
         self.unreadable = false
         self.doc = KeptDocument()
-        // RED STUB: load() does not run yet.
+        load()
     }
 
     /// The entries as they were kept, oldest first — the order the budget shrinks them in.
     public func entries() -> [KeptEntry] {
-        [] // RED STUB
+        lock.lock()
+        defer { lock.unlock() }
+        return doc.items.sorted { $0.since == $1.since ? $0.key < $1.key : $0.since < $1.since }
     }
 
     /// The document's own facts (budget, rules), for the report and the sync.
     func document() -> KeptDocument {
-        KeptDocument() // RED STUB
+        lock.lock()
+        defer { lock.unlock() }
+        return doc
     }
 
     /// `kept-set`: keep one item (attributed with the session identity's key at THIS keep) or
@@ -146,12 +150,32 @@ public final class KeptStore: @unchecked Sendable {
     @discardableResult
     public func set(kind: String, source: String, id: String, name: String,
                     on: Bool, account: String?) -> Bool {
-        false // RED STUB
+        guard !unreadable else { return false }
+        lock.lock()
+        defer { lock.unlock() }
+        if on {
+            guard Store.pathComponents(source: source, id: id) != nil else { return false }
+            if let at = doc.items.firstIndex(where: { $0.key == "\(kind):\(source)/\(id)" }) {
+                doc.items[at].name = name
+                doc.items[at].account = account
+            } else {
+                doc.items.append(KeptEntry(kind: kind, source: source, id: id, name: name,
+                                           since: Int64(Date().timeIntervalSince1970 * 1000),
+                                           account: account))
+            }
+        } else {
+            doc.items.removeAll { $0.key == "\(kind):\(source)/\(id)" }
+        }
+        persistLocked()
+        return true
     }
 
     /// The budget, in bytes. nil = unlimited.
     public func setBudget(_ bytes: Int64?) {
-        // RED STUB
+        lock.lock()
+        defer { lock.unlock() }
+        doc.budgetBytes = bytes
+        persistLocked()
     }
 
     /// `kept-start-again`: read the document again. What is on the device stays; when the file
@@ -159,12 +183,17 @@ public final class KeptStore: @unchecked Sendable {
     /// is readable after the attempt.
     @discardableResult
     public func startAgain() -> Bool {
-        false // RED STUB
+        load()
+        return !unreadable
     }
 
     /// A sync's verdict on one item's budget. Internal: the surface writes it, the report reads it.
     func setBudgetRefused(jobKey: String, refused: Bool) {
-        // RED STUB
+        lock.lock()
+        defer { lock.unlock() }
+        guard let at = doc.items.firstIndex(where: { $0.jobKey == jobKey }) else { return }
+        doc.items[at].budgetRefused = refused
+        persistLocked()
     }
 
     // MARK: - persistence
@@ -205,14 +234,64 @@ enum KeptReport {
     /// no connection holds the work whatever the other rules say.
     static func waitingReason(wifiOnly: Bool?, requireCharging: Bool?,
                               in env: any KeptEnvironment) -> String? {
-        nil // RED STUB
+        if !env.hasNetwork { return "network" }
+        if wifiOnly == true && !(env.isWifi && !env.isExpensive) { return "wifi" }
+        if requireCharging == true && !env.isCharging { return "charging" }
+        return nil
     }
 
     /// One kept item as the page's KeptItem. The counts come from the download job this item
     /// keeps: an S1 kept item is one job (`kept-set` enqueues it), so `total`/`done`/`failed`
     /// and `over_budget` are counts over that one job.
     static func item(_ entry: KeptEntry, job: DownloadJob?, budget: Int64?) -> [String: Any] {
-        ["type": "kept"] // RED STUB
+        var kept: [String: Any] = [
+            "key": entry.key,
+            "kind": entry.kind,
+            "source": entry.source,
+            "id": entry.id,
+            "name": entry.name,
+            "since": entry.since,
+            "bytes": job?.bytesOnDisk ?? Int64(0),
+        ]
+        var total = 0
+        var done = 0
+        var failed = 0
+        var over = 0
+        var state = "waiting"
+        var error: String? = nil
+        if let job {
+            total = 1
+            switch job.state {
+            case .done:
+                done = 1
+                state = "done"
+            case .running:
+                state = "syncing"
+            case .pending:
+                state = "waiting"
+            case .failed:
+                failed = 1
+                state = "error"
+                error = job.lastError
+            }
+        }
+        if entry.budgetRefused == true {
+            over = 1
+            state = "error"
+            // The gate: a refusal carries a reason the page can show.
+            if let budget {
+                error = "over the budget of \(budget) bytes"
+            } else {
+                error = "over the budget"
+            }
+        }
+        kept["total"] = total
+        kept["done"] = done
+        kept["failed"] = failed
+        kept["over_budget"] = over
+        kept["state"] = state
+        kept["error"] = error ?? NSNull()
+        return kept
     }
 
     /// The whole message. `used` is the bytes on the device in all (kept and downloaded); each
@@ -221,6 +300,28 @@ enum KeptReport {
     /// account is `here`.
     static func message(store: KeptStore, jobs: [DownloadJob], who: String,
                         running: Bool, current: String?, waiting: String?) -> [String: Any] {
-        ["type": "kept"] // RED STUB
+        let document = store.document()
+        let byKey = Dictionary(jobs.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+        let items = store.entries().map { item($0, job: byKey[$0.jobKey], budget: document.budgetBytes) }
+        let used = jobs.reduce(Int64(0)) { $0 + $1.bytesOnDisk }
+        var shares: [String: Int64] = [:]
+        for job in jobs {
+            let key = job.account ?? "-"
+            shares[key] = (shares[key] ?? 0) + job.bytesOnDisk
+        }
+        let accounts = shares.keys.sorted().map { key in
+            ["account": key, "bytes": shares[key] ?? Int64(0), "here": key == who]
+        }
+        return [
+            "type": "kept",
+            "items": items,
+            "used": used,
+            "budget": document.budgetBytes ?? NSNull(),
+            "accounts": accounts,
+            "waiting": waiting ?? NSNull(),
+            "current": current ?? NSNull(),
+            "running": running,
+            "unreadable": store.unreadable,
+        ]
     }
 }

@@ -63,8 +63,6 @@ final class KeptSurface {
     /// The page's message, delivered the way `hello`'s reply is: a JS string literal into
     /// `__cratarrDeliver` on this web view. No view, no answer — nothing to deliver to.
     func emit(in context: BridgeContext) async {
-        let redStub = true
-        if redStub { return } // RED STUB
         guard let webView = context.webView else { return }
         let who = await identity.whoKey()
         let message = KeptReport.message(
@@ -84,8 +82,6 @@ final class KeptSurface {
 
     /// `kept` — the ask, answered.
     func answer(in context: BridgeContext) async {
-        let redStub = true
-        if redStub { return } // RED STUB
         await emit(in: context)
     }
 
@@ -93,8 +89,6 @@ final class KeptSurface {
     /// it (its download job with it). A fresh report follows either way (KPT-10); a keep that
     /// enqueued also moves the downloads list, so the downloads report follows too.
     func set(body: String, in context: BridgeContext) async {
-        let redStub = true
-        if redStub { return } // RED STUB
         guard let data = body.data(using: .utf8),
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let kind = object["kind"] as? String,
@@ -125,8 +119,6 @@ final class KeptSurface {
     /// page's pill never shows a sync that is not running; while the list is unreadable,
     /// nothing runs at all.
     func sync(in context: BridgeContext) async {
-        let redStub = true
-        if redStub { return } // RED STUB
         guard !store.unreadable else {
             await emit(in: context)
             return
@@ -169,8 +161,6 @@ final class KeptSurface {
     /// `kept-start-again` — the list read again; what is on the device stays. The report that
     /// follows says whether the list can be read now.
     func startAgain(in context: BridgeContext) async {
-        let redStub = true
-        if redStub { return } // RED STUB
         store.startAgain()
         await emit(in: context)
     }

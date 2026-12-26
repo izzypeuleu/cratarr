@@ -313,7 +313,10 @@ final class KeptTests: XCTestCase {
             XCTFail("a refused item must not be enqueued"); return
         }
         // The control: the budget off, nothing is refused and the item is enqueued.
-        let free = KeptStore(storeRoot: root)
+        guard let freeRoot = makeTempDir("budget-free") else {
+            XCTFail("could not build the control's store root"); return
+        }
+        let free = KeptStore(storeRoot: freeRoot)
         free.setBudget(nil)
         free.set(kind: "album", source: "cratarr", id: "fits", name: "Fits", on: true, account: "@alice")
         guard free.entries().count == 1 else {
@@ -367,7 +370,7 @@ final class KeptTests: XCTestCase {
         guard rig.waitForKeptReports(atLeast: 1) else {
             XCTFail("no kept report followed the keep"); return
         }
-        guard rig.read("window.__downloads") == "1" || rig.read("window.__downloads") == "2" else {
+        guard rig.read("String(window.__downloads)") == "1" || rig.read("String(window.__downloads)") == "2" else {
             XCTFail("no downloads report followed the keep that enqueued"); return
         }
         guard !manager.snapshot().isEmpty else {
