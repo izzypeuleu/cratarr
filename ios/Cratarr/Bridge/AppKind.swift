@@ -41,16 +41,20 @@ struct BridgeContext {
     /// nil = the handler falls back to the system share sheet (`Kinds/Share.swift`);
     /// a test injects a recording presenter through the context instead.
     let share: (any SharePresenting)?
+    /// nil = the handler falls back to the system document picker (`Kinds/ExportSave.swift`);
+    /// a test injects a recording seam through the context instead.
+    let export: (any ExportSaving)?
 
     init(webView: WKWebView?, player: PlayerDispatch?, downloads: DownloadsSurface? = nil,
          kept: KeptSurface? = nil, prober: (any AddressProbing)? = nil,
-         share: (any SharePresenting)? = nil) {
+         share: (any SharePresenting)? = nil, export: (any ExportSaving)? = nil) {
         self.webView = webView
         self.player = player
         self.downloads = downloads
         self.kept = kept
         self.prober = prober
         self.share = share
+        self.export = export
     }
 }
 

@@ -1589,4 +1589,74 @@ final class AudioControllerTests: XCTestCase {
         }
         XCTAssertEqual(report["index"] as? Int, 1, "the page hears c")
     }
+
+    // MARK: - S4 DCK-5: the ramp the wind phases emit (app → page, no handler asks for it)
+
+    /// StartStop's phases to the page, as Android's PagePlayer rampListener sends them
+    /// (PagePlayer.kt:84): a wind start emits the ramp plan (`dir`, `effect`, `from`, `full`, `ms`),
+    /// and the let-go emits the end marker with `dir` null — no `effect` without a direction,
+    /// exactly the listener's shape.
+    func testAWindStartEmitsTheRampAndItsLetGoEmitsTheNullDirEnd() async {
+        guard let rig = makeRig(bodies: [:], durations: [:]) else { return }
+        defer { rig.cleanup() }
+        let emitted = ReportBox()
+        rig.controller.emitToPage = { emitted.items.append($0) }
+        await rig.controller.handle(["type": "player", "op": "wind",
+                                     "dir": "back", "ms": 2500.0, "full": 30.0])
+        guard emitted.items.count == 1, let start = emitted.items.first.flatMap(parsed(_:)) else {
+            XCTFail("the wind start emitted \(emitted.items.count) messages, expected the ramp"); return
+        }
+        guard (start["type"] as? String) == "ramp", (start["dir"] as? String) == "back" else {
+            XCTFail("the ramp lost its type or direction: \(start)"); return
+        }
+        guard (start["effect"] as? Bool) == false, (start["from"] as? Double) == 0.0 else {
+            XCTFail("the ramp's effect/from are \(String(describing: start["effect"]))/\(String(describing: start["from"]))"); return
+        }
+        guard (start["ms"] as? Double) == 2500.0, (start["full"] as? Double) == 30.0 else {
+            XCTFail("the ramp lost the plan the page sent: \(start)"); return
+        }
+        await rig.controller.handle(["type": "player", "op": "wind", "phase": "stop"])
+        guard emitted.items.count == 2, let end = emitted.items.last.flatMap(parsed(_:)) else {
+            XCTFail("the let-go emitted nothing: \(emitted.items.count)"); return
+        }
+        guard (end["type"] as? String) == "ramp", end["dir"] is NSNull else {
+            XCTFail("the let-go's ramp must carry dir null: \(end)"); return
+        }
+    }
+
+    // MARK: - S4 DCK-2: the clip's playhead the page hears as `at_ms`
+
+    /// While a preview stretch stands, the clock's advance reports the playhead as
+    /// `{type:"snippet", at_ms}` — Android's Snippets.listener (PagePlayer.kt:92) — and its end
+    /// reports `at_ms` null. The stretch stopping at its end is the op suite's proof; this is the
+    /// page's view of it.
+    func testTheClipPlayheadIsReportedAsAtMsAndNullAtItsEnd() async {
+        guard let rig = makeRig(bodies: [:], durations: [:]) else { return }
+        defer { rig.cleanup() }
+        let emitted = ReportBox()
+        rig.controller.emitToPage = { emitted.items.append($0) }
+        let track: [String: Any] = ["source": "cratarr", "id": "t1", "duration_secs": 24.0]
+        await rig.controller.handle(["type": "player", "op": "preview",
+                                     "track": track, "positionMs": 4000.0])
+        guard rig.controller.state.preview != nil else {
+            XCTFail("the preview op left no stretch standing"); return
+        }
+        await rig.controller.advancePreview(byMs: 1000)
+        guard emitted.items.count == 1, let beat = emitted.items.first.flatMap(parsed(_:)) else {
+            XCTFail("the advance emitted \(emitted.items.count) messages, expected the playhead"); return
+        }
+        guard (beat["type"] as? String) == "snippet", (beat["at_ms"] as? Double) == 5000.0 else {
+            XCTFail("the playhead is not the snippet's at_ms at 5000: \(beat)"); return
+        }
+        await rig.controller.advancePreview(byMs: 25000)
+        guard rig.controller.state.preview == nil else {
+            XCTFail("the stretch outlived the end its length named"); return
+        }
+        guard emitted.items.count == 2, let last = emitted.items.last.flatMap(parsed(_:)) else {
+            XCTFail("the end emitted nothing: \(emitted.items.count)"); return
+        }
+        guard (last["type"] as? String) == "snippet", last["at_ms"] is NSNull else {
+            XCTFail("the end must carry at_ms null: \(last)"); return
+        }
+    }
 }

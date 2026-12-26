@@ -248,6 +248,16 @@ public final class AudioController {
     /// the node's render thread with the schedule generation and the index that finished.
     public var onItemFinished: ((UInt64, Int) -> Void)?
 
+    /// S4 — where anything that is NOT the `player` report goes to the page (the wind's `ramp`
+    /// emissions, the clip's `at_ms` playhead). The app layer points it at the same
+    /// `__cratarrDeliver` delivery the reporter's sink uses; unset, nothing is emitted.
+    public var emitToPage: ((String) -> Void)?
+
+    /// S4 — the clip's clock turn: the stretch's playhead walked on by `byMs` of the caller's tick,
+    /// the page hearing each step as `at_ms` and the end as `at_ms` null. Inert scaffolding (red);
+    /// the emission lands with the green commit.
+    public func advancePreview(byMs: Double) {}
+
     /// One track boundary, inside a turn of its own: the item at `index` was heard to its end, so the
     /// queue moves to what already plays behind it — the state, the level (a level is decided at a
     /// track's START, and this is one), and the report the page drives its whole UI from.
