@@ -44,10 +44,14 @@ struct BridgeContext {
     /// nil = the handler falls back to the system document picker (`Kinds/ExportSave.swift`);
     /// a test injects a recording seam through the context instead.
     let export: (any ExportSaving)?
+    /// nil = the handler falls back to the app's own `IndexSurface` (`Kinds/Index.swift`);
+    /// a test injects one through the context instead.
+    let index: IndexSurface?
 
     init(webView: WKWebView?, player: PlayerDispatch?, downloads: DownloadsSurface? = nil,
          kept: KeptSurface? = nil, prober: (any AddressProbing)? = nil,
-         share: (any SharePresenting)? = nil, export: (any ExportSaving)? = nil) {
+         share: (any SharePresenting)? = nil, export: (any ExportSaving)? = nil,
+         index: IndexSurface? = nil) {
         self.webView = webView
         self.player = player
         self.downloads = downloads
@@ -55,6 +59,7 @@ struct BridgeContext {
         self.prober = prober
         self.share = share
         self.export = export
+        self.index = index
     }
 }
 
@@ -75,6 +80,8 @@ enum KindRegistry {
         DeviceSetKind.kind: DeviceSetKind(),
         DownloadsKind.kind: DownloadsKind(),
         HelloKind.kind: HelloKind(),
+        IndexAgainKind.kind: IndexAgainKind(),
+        IndexLookKind.kind: IndexLookKind(),
         KeptKind.kind: KeptKind(),
         KeptSetKind.kind: KeptSetKind(),
         KeptStartAgainKind.kind: KeptStartAgainKind(),
