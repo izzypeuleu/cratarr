@@ -113,6 +113,8 @@ public final class GaplessQueuePlayer {
     /// segment, 4 241 401 frames long, reported 49 ms after it was scheduled). So the node's own clock
     /// is asked how much of it has actually been played, never the completion.
     public var heardToItsEnd: Bool {
+        // A clock that cannot be asked is not a refusal: a node that has stopped rendering is also what the
+        // very end of a schedule looks like, so the boundary is believed rather than lost.
         guard let node = nodeFrames else { return true }
         return GaplessQueuePlayer.boundaryIsHeard(played: playedSinceItemStart(nodeFrames: node),
                                                  of: segmentFrameCount)

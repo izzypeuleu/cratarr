@@ -84,7 +84,7 @@ whole clock, so a report that stops or lies breaks the page's UI, not just its p
 | PB-5 | → | `jump` | Go to the track at its start | `Planned: S8` |
 | PB-6 | → | `next` | The track after, at its start; at the end, nothing moves | `Done: testNextGoesToTheTrackAfterAtItsStart, testNextAtTheEndOfTheQueueDoesNotMove` `UI: testNextMovesOnAndStartsTheTrackItReaches` |
 | PB-7 | → | `previous` | Three seconds in or less, the track before; past three, the same track again from its start | `Done: testPreviousPastTheRestartThresholdRestartsTheCurrentTrack, testPreviousNearTheStartOfTheTrackGoesToTheTrackBefore, testPreviousOnTheFirstTrackAlwaysRestartsIt, testPreviousAtExactlyTheRestartThresholdStepsBack` `UI: testPreviousPastTheThresholdRestartsTheTrack, testPreviousWithinThreeSecondsGoesToTheTrackBefore` |
-| PB-8 | → | `seek` | Move the audio, not only the report | `Done: testSeekActsOnTheAudioNotOnlyTheReport, testABoundaryIsOnlyBelievedAtTheEndOfTheItem` `UI: testTappingTheWaveMovesThePlay` |
+| PB-8 | → | `seek` | Move the audio, not only the report | `Done: testSeekActsOnTheAudioNotOnlyTheReport, testAFlushedSegmentIsNotHeardAndARealEndIs, testABoundaryTheOutputDidNotHearLeavesTheQueueWhereItIs` `UI: testTappingTheWaveMovesThePlay` |
 | PB-9 | → | `play` | Resume from where it was held | `Planned: S8` |
 | PB-10 | → | `pause` | Hold the place the sound stopped at — the output is held, not stopped | `Planned: S8` |
 | PB-11 | → | `toggle` | Flip either way | `Done: testToggleFlipsEitherWay` `UI: testTheOpenPlayerPlaysHoldsAndPlaysAgain` |

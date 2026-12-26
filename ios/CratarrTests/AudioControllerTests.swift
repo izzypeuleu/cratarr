@@ -206,6 +206,10 @@ final class AudioControllerTests: XCTestCase {
         var onItemFinished: ((UInt64, Int) -> Void)?
         var boundaryEpoch: UInt64 = 0
         func acceptsBoundary(epoch: UInt64) -> Bool { epoch == boundaryEpoch }
+        /// Whether the standing segment was really heard. True unless a test says otherwise: a double that
+        /// models no clock answers the protocol's default, and a flush is what a test opts into here.
+        var heard = true
+        func heardToItsEnd() -> Bool { heard }
         /// Every index the boundary moved the output to, in order.
         private(set) var movedTo: [Int] = []
         /// The slice index the schedule is at — 0 after `play`, moved by the boundary. Durations are
@@ -405,6 +409,34 @@ final class AudioControllerTests: XCTestCase {
         XCTAssertEqual(report["index"] as? Int, 1, "the page hears item 1")
         XCTAssertEqual(report["positionMs"] as? Double, 0, "at its own top")
         XCTAssertEqual(report["durationMs"] as? Double, 90_000, "with item 1's duration")
+    }
+
+    /// A completion is not always a track's end: `AVAudioPlayerNode` reports a segment as played back when
+    /// the schedule is stopped, and every seek stops it. Measured 2026-12-26 — a seek's own segment (96 s,
+    /// 4 241 401 frames) reported 49 ms after it was scheduled, and the queue moved on while the sound was
+    /// still at 4:09 of the track. So a boundary the output says was not heard leaves the queue exactly where
+    /// it is, and the segment's real end still moves it.
+    func testABoundaryTheOutputDidNotHearLeavesTheQueueWhereItIs() async {
+        let source = "testsrc"
+        let ids = ["track-one", "track-two"]
+        let (bodies, first) = makeBodies(source: source, ids: ids)
+        guard let rig = makeRig(bodies: bodies, durations: [0: first, 1: 90_000]) else { return }
+        defer { rig.cleanup() }
+        await rig.controller.handle(queueMessage(source: source, ids: ids))
+        XCTAssertEqual(rig.controller.state.index, 0, "the queue starts at the first item")
+
+        rig.output.heard = false
+        await rig.controller.finish(epoch: 0, sliceIndex: 0)
+
+        XCTAssertEqual(rig.controller.state.index, 0,
+                       "a boundary the segment did not stand at the end of left the queue alone")
+        XCTAssertEqual(rig.output.movedTo, [], "the output's own index did not follow a boundary that is not one")
+        XCTAssertEqual(rig.output.plays.count, 1, "nothing was re-scheduled for a boundary that is not one")
+
+        // The flush dropped, not the track's own end: the real one still moves the queue on.
+        rig.output.heard = true
+        await rig.controller.finish(epoch: 0, sliceIndex: 0)
+        XCTAssertEqual(rig.controller.state.index, 1, "the segment's real end still moves to item 1")
     }
 
     /// The last item's boundary ends where it ends: the sound played its final frame, so the state
