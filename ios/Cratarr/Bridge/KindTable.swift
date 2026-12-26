@@ -61,7 +61,7 @@ enum KindTable {
         "target",
     ]
 
-    /// The kinds with a live handler in `Bridge/Kinds/` (26), sorted.
+    /// The kinds with a live handler in `Bridge/Kinds/` (27), sorted.
     static let implemented: [String] = [
         "account",
         "account-downloads-remove",
@@ -85,6 +85,7 @@ enum KindTable {
         "nobody",
         "page-prefs",
         "player",
+        "scrobblers",
         "share",
         "sign-out",
         "snippet",

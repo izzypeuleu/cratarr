@@ -53,12 +53,15 @@ struct BridgeContext {
     /// nil = the handler falls back to the app's own `DevicePlaysSurface`
     /// (`Kinds/DevicePlays.swift`); a test injects one through the context instead.
     let plays: DevicePlaysSurface?
+    /// nil = the handler falls back to the app's own `ScrobblersSurface`
+    /// (`Kinds/Scrobblers.swift`); a test injects one through the context instead.
+    let scrobblers: ScrobblersSurface?
 
     init(webView: WKWebView?, player: PlayerDispatch?, downloads: DownloadsSurface? = nil,
          kept: KeptSurface? = nil, prober: (any AddressProbing)? = nil,
          share: (any SharePresenting)? = nil, export: (any ExportSaving)? = nil,
          index: IndexSurface? = nil, location: LocationSurface? = nil,
-         plays: DevicePlaysSurface? = nil) {
+         plays: DevicePlaysSurface? = nil, scrobblers: ScrobblersSurface? = nil) {
         self.webView = webView
         self.player = player
         self.downloads = downloads
@@ -69,6 +72,7 @@ struct BridgeContext {
         self.index = index
         self.location = location
         self.plays = plays
+        self.scrobblers = scrobblers
     }
 }
 
@@ -103,6 +107,7 @@ enum KindRegistry {
         PlayerKind.kind: PlayerKind(),
         ExportSaveKind.kind: ExportSaveKind(),
         ShareKind.kind: ShareKind(),
+        ScrobblersKind.kind: ScrobblersKind(),
         SignOutKind.kind: SignOutKind(),
         SnippetKind.kind: SnippetKind(),
         TargetKind.kind: TargetKind(),
