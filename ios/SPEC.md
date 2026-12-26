@@ -78,7 +78,7 @@ whole clock, so a report that stops or lies breaks the page's UI, not just its p
 | id | dir | op / kind | what the app must do | proof |
 |---|---|---|---|---|
 | PB-1 | → | `queue` | Replace the queue, start at `index`, `play: false` loads it held | `Done: testQueueReplacesTheQueueAndStartsAtTheIndexGiven` `UI: testPlayingTheSameRecordAgainLeavesTheSameQueue` |
-| PB-2 | → | `add` | Append (`index` places it, `now` plays the first added) | `Planned: S8` |
+| PB-2 | → | `add` | Append (`index` places it, `now` plays the first added) | `Done: testAddAppendsAtTheEndByDefaultAndLeavesThePlayAlone` `UI: testAddingATrackToTheQueueAppendsItAndThePlayGoesOn` |
 | PB-3 | → | `move` | Move an item, the playing item still playing | `Done: testMoveMovesTheItemAndKeepsThePlayingItemPlaying, testMoveAcrossThePlayingItemShiftsItsIndex, testMoveOutOfReachOrOntoItselfChangesNothing` `UI: testPlayNextInTheQueueMovesTheTrackUpAndThePlayGoesOn` |
 | PB-4 | → | `remove` | Remove by `index`; the playing item gone, whatever is now at that place starts | `Done: testRemoveOfAPrecedingTrackShiftsTheIndexBack, testRemoveOfThePlayingTrackStartsTheTrackNowAtThatPlace, testRemoveOfAComingTrackLeavesThePlayAlone, testRemoveOfTheLastPlayingTrackLandsOnTheNewLast, testRemoveOfEverythingEndsThePlay, testRemoveOutOfRangeChangesNothing` `UI: testSwipingAComingTrackAwayTakesItOutOfTheQueue` |
 | PB-5 | → | `jump` | Go to the track at its start | `Done: testJumpGoesToTheTrackAtItsStartPlaying, testJumpOutOfRangeChangesNothing` `UI: testTappingAComingTrackPlaysThatTrackFromItsStart` |
@@ -279,7 +279,7 @@ so its declaration is one of the five without a fixture. It has no row of its ow
 ```
 page → app   36 declared, 32 live:   done 23 · planned 4 · parked 2 · na 3
 app → page   24 declared, 23 live:   done 10 · planned 6 · parked 4 · na 3
-player ops   23:                     done 12 · planned 11
+player ops   23:                     done 13 · planned 10
 ```
 
 Counted from this file's own rows: 32 = 23 done + 4 planned + 2 parked + 3 na, and 23 = 10 + 6 + 4 + 3. The check holds them to
