@@ -253,10 +253,35 @@ public final class AudioController {
     /// `__cratarrDeliver` delivery the reporter's sink uses; unset, nothing is emitted.
     public var emitToPage: ((String) -> Void)?
 
-    /// S4 — the clip's clock turn: the stretch's playhead walked on by `byMs` of the caller's tick,
-    /// the page hearing each step as `at_ms` and the end as `at_ms` null. Inert scaffolding (red);
-    /// the emission lands with the green commit.
-    public func advancePreview(byMs: Double) {}
+    /// S4 — the clip's clock turn: the stretch's playhead walked on by `byMs` of the caller's tick
+    /// (the 1 Hz `tick`), the page hearing each step as `at_ms` (DCK-2, Android's Snippets.listener)
+    /// and the end as `at_ms` null — with the let-go resuming only what the hold paused (PB-23's
+    /// `resumeAfter`, the same rule `preview-end` keeps). Nothing standing: nothing.
+    public func advancePreview(byMs: Double) {
+        let effect = PlayerOps.previewAdvance(&state, byMs: byMs)
+        switch effect {
+        case .previewAdvanced(let atMs):
+            emit(Snippet.progressMessage(atMs: atMs))
+        case .previewEnded:
+            if heldForPreview {
+                heldForPreview = false
+                if output.resume() { state.paused = false }
+            }
+            report()
+            emit(Snippet.progressMessage(atMs: nil))
+        default:
+            break
+        }
+    }
+
+    /// S4 — one non-report message to the page (`ramp`, `snippet`), as JSON over the seam the app
+    /// layer points at the page's delivery. Nothing set, nothing sent.
+    private func emit(_ object: [String: Any]) {
+        guard let emitToPage,
+              let data = try? JSONSerialization.data(withJSONObject: object),
+              let json = String(data: data, encoding: .utf8) else { return }
+        emitToPage(json)
+    }
 
     /// One track boundary, inside a turn of its own: the item at `index` was heard to its end, so the
     /// queue moves to what already plays behind it — the state, the level (a level is decided at a
@@ -548,9 +573,18 @@ public final class AudioController {
         case .directionSet: report()
         case .directionRefused: report()
         case .modeSet, .modeRefused: report()
-        // The wind's sounding ramp (DCK-5's `ramp` kind) is a later brief; until it exists the
-        // state and the report's `rewinding` are the whole answer.
-        case .windStarted, .windStopped: report()
+        // The wind's sounding ramp (DCK-5, StartStop's phases → the page, Android's PagePlayer
+        // rampListener, PagePlayer.kt:84): the start emits the ramp plan the page sent, the let-go
+        // emits the end marker with `dir` null — no `effect` without a direction.
+        case .windStarted(let dir, let ms, let full):
+            report()
+            var ramp: [String: Any] = ["type": "ramp", "dir": dir, "effect": false, "from": 0.0]
+            if let ms { ramp["ms"] = ms }
+            if let full { ramp["full"] = full }
+            emit(ramp)
+        case .windStopped:
+            report()
+            emit(["type": "ramp", "dir": NSNull()])
 
         // The preview: the standing play is held while the clip plays (the op paused the state;
         // the audio holds its frame, never a stop), and the let-go resumes only what was playing

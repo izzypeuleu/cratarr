@@ -83,8 +83,11 @@ enum KindRegistry {
         NobodyKind.kind: NobodyKind(),
         PagePrefsKind.kind: PagePrefsKind(),
         PlayerKind.kind: PlayerKind(),
+        ExportSaveKind.kind: ExportSaveKind(),
         ShareKind.kind: ShareKind(),
         SignOutKind.kind: SignOutKind(),
+        SnippetKind.kind: SnippetKind(),
+        TargetKind.kind: TargetKind(),
     ]
 
     /// The handler for a kind, or nil for an unimplemented or unknown kind — both drop silently,
