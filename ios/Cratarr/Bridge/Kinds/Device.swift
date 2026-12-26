@@ -31,7 +31,11 @@ struct DeviceSetKind: AppKind {
         if let mobileData = object["mobileData"] as? String { applyMobileData(mobileData, in: context) }
         // The budget is bytes in the kept store; `0` GB is no limit at all. The page's own
         // number is stored with it, so the `app` answer echoes what the page set.
-        if let gb = (object["syncBudgetGb"] as? NSNumber)?.int64Value {
+        // A JSON boolean or a negative number is IGNORED, not refused: the budget is a number
+        // preference, not an address (Android MainActivity.kt:771-774 refuses the same shapes).
+        if let number = object["syncBudgetGb"] as? NSNumber,
+           CFGetTypeID(number) != CFBooleanGetTypeID(), number.int64Value >= 0 {
+            let gb = number.int64Value
             Prefs.syncBudgetGb = gb
             keptStore(in: context).setBudget(gb == 0 ? nil : gb * 1_000_000_000)
         }
@@ -42,8 +46,14 @@ struct DeviceSetKind: AppKind {
         if let levelling = object["levelling"] as? Bool { Prefs.levelling = levelling }
         if let levelUnknown = object["levelUnknown"] as? String { Prefs.levelUnknown = levelUnknown }
         if let stayReady = object["stayReady"] as? Bool { Prefs.stayReady = stayReady }
-        // `server` is the legacy alias for `public` (Prefs.setPublicAddress).
-        if let server = object["server"] as? String { try? Prefs.setPublicAddress(server) }
+        // `public` is the field the page sends (app.svelte.ts:144-146); `server` is its legacy
+        // alias (Android MainActivity.kt:717-718 prefers `public`). An invalid one is refused
+        // and named back, never swallowed.
+        let rawPublic = (object["public"] as? String) ?? (object["server"] as? String)
+        if let rawPublic {
+            do { try Prefs.setPublicAddress(rawPublic) }
+            catch { refused = rawPublic }
+        }
         if let local = object["local"] as? String {
             do { try Prefs.setLocalAddress(local.isEmpty ? nil : local) }
             catch { refused = local }
@@ -55,8 +65,14 @@ struct DeviceSetKind: AppKind {
            let json = String(data: data, encoding: .utf8) {
             Prefs.startStopJSON = json
         }
-        // The output-family scalars, and nothing else about audio (no route enumeration).
-        if let output = object["output"] as? String { Prefs.output = output }
+        // The output-family scalars, and nothing else about audio (no route enumeration —
+        // `forget` is intentionally deferred with it: no route list, nothing to forget).
+        if let output = object["output"] as? String {
+            Prefs.output = output
+        } else if object["output"] is NSNull {
+            // JSON `null` is the page's Automatic: it must clear the choice, not be ignored.
+            Prefs.output = nil
+        }
         if let ordered = object["ordered"] as? Bool { Prefs.outputOrdered = ordered }
         if let order = object["outputOrder"] as? [String] { Prefs.outputOrder = order }
 

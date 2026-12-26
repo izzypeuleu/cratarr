@@ -58,8 +58,11 @@ enum NetStateMapper {
 
 /// The monitor: one `NWPathMonitor` feeding the mapper, the answer delivered to the page the
 /// way kinds answer (`window.__cratarrDeliver` + a JS string literal), and only when the
-/// description actually changes. Started with the page by the shell, stopped at dismantle.
-final class NetStateMonitor: @unchecked Sendable {
+/// description actually changes. Started with the page by the shell, stopped at dismantle —
+/// both on the main actor, like every touch of the web view and the delivered description; the
+/// monitor's own queue hops into a `@MainActor` task before delivering.
+@MainActor
+final class NetStateMonitor: Sendable {
     private let monitor = NWPathMonitor()
     private weak var webView: WKWebView?
     private var lastDelivered: NetPathDescription?

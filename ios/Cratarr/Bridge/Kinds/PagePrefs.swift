@@ -6,6 +6,7 @@
 // (Android's keepPagePrefs, MainActivity.kt:981-995).
 
 import Foundation
+import WebKit
 
 struct PagePrefsKind: AppKind {
     static let kind = "page-prefs"
@@ -14,16 +15,20 @@ struct PagePrefsKind: AppKind {
         guard let data = body.data(using: .utf8),
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let prefs = object["prefs"] as? String else { return }
-        let who = object["who"] as? String ?? "nobody"
+        let who = object["who"] as? String ?? "-"
         Prefs.pagePrefs = prefs
         Prefs.pagePrefsWho = who
         if let mine = object["mine"] as? String {
             Prefs.keepPagePrefsOf(who, mine)
         }
         guard let webView = context.webView else { return }
-        webView.evaluateJavaScript(PagePrefsRestore.script(prefs: Prefs.pagePrefs,
-                                                           who: Prefs.pagePrefsWho,
-                                                           mine: Prefs.pagePrefsOf(who)))
+        let script = PagePrefsRestore.script(prefs: Prefs.pagePrefs,
+                                             who: Prefs.pagePrefsWho,
+                                             mine: Prefs.pagePrefsOf(who))
+        // The live document gets the fresh script at once; future navigations get it re-installed
+        // as a `WKUserScript` (below), so a navigation before the relaunch never runs a stale one.
+        webView.evaluateJavaScript(script)
+        PagePrefsRestore.reinstall(script, in: webView)
     }
 }
 
@@ -41,7 +46,7 @@ enum PagePrefsRestore {
                   json.hasPrefix("["), json.hasSuffix("]") else { return "\"\"" }
             return String(json.dropFirst().dropLast())
         }
-        let whoValue = who ?? "nobody"
+        let whoValue = who ?? "-"
         var sets = ""
         if let prefs {
             sets += "localStorage.setItem('cratarr-prefs', \(quoted(prefs)));"
@@ -49,6 +54,37 @@ enum PagePrefsRestore {
         if let mine {
             sets += "localStorage.setItem(\(quoted("cratarr-prefs" + whoValue)), \(quoted(mine)));"
         }
-        return "try { localStorage.setItem('cratarr-who', \(quoted(whoValue))); \(sets) } catch (e) {}"
+        // `cratarr-who` is JSON.parsed by the page's account.ts, so it must hold a JSON string
+        // of the BARE name (`"ann"`, `""`) — or JSON `null` for nobody. Storing the page's
+        // `@ann` raw would parse as a user literally named @ann (Android's Who.forPage).
+        let whoEntry = whoValue == "-"
+            ? quoted("null")
+            : quoted(quoted(String(whoValue.dropFirst())))
+        return "try { localStorage.setItem('cratarr-who', \(whoEntry)); \(sets) } catch (e) {}"
+    }
+
+    /// The re-install: the fresh restore script back as a document-start, main-frame-only
+    /// `WKUserScript`, exactly the way the WebShell installs it. `WKUserContentController` can
+    /// only remove its user scripts all at once, so the bridge's port script goes back in with
+    /// it, built for the origin the page is running at — the one the bridge already trusts.
+    static func reinstall(_ source: String, in webView: WKWebView) {
+        let controller = webView.configuration.userContentController
+        controller.removeAllUserScripts()
+        if let url = webView.url, let server = serverOrigin(of: url) {
+            controller.addUserScript(CratarrBridge.userScript(server: server))
+        }
+        controller.addUserScript(
+            WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    }
+
+    /// The origin a page URL runs at: `scheme://host`, plus the port only when it is not the
+    /// scheme's default — the same shape `location.origin` and the bridge's gate speak.
+    private static func serverOrigin(of page: URL) -> URL? {
+        guard let scheme = page.scheme, let host = page.host else { return nil }
+        var components = URLComponents()
+        components.scheme = scheme
+        components.host = host
+        components.port = page.port
+        return components.url
     }
 }

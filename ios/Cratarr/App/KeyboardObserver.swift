@@ -20,11 +20,13 @@ enum KeyboardHeight {
         return Int((windowHeight - keyboardFrameInWindow.minY).rounded())
     }
 
-    /// RED stub — the screen→window shift is not built yet: the frame is taken as if it were
-    /// already in window coordinates, which measures the wrong gap for any window that does
-    /// not sit at the screen's origin. The new test pins the right arithmetic and fails here.
+    /// The notification's end frame is in SCREEN coordinates, not the window's — a window that
+    /// sits away from the screen's origin would measure the gap from the wrong edge. Screen and
+    /// window coordinates are both points, so the conversion is the frame shifted by the
+    /// window's own position on the screen; the window gap is taken as above.
     static func height(keyboardFrameOnScreen: CGRect, windowFrame: CGRect) -> Int {
-        height(keyboardFrameInWindow: keyboardFrameOnScreen, windowHeight: windowFrame.height)
+        let inWindow = keyboardFrameOnScreen.offsetBy(dx: -windowFrame.minX, dy: -windowFrame.minY)
+        return height(keyboardFrameInWindow: inWindow, windowHeight: windowFrame.height)
     }
 }
 
@@ -44,9 +46,8 @@ final class KeyboardObserver {
             guard let self, let window = self.webView?.window,
                   let frame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue
             else { return }
-            let inWindow = window.convert(frame, from: window.coordinateSpace)
-            let height = KeyboardHeight.height(keyboardFrameInWindow: inWindow,
-                                               windowHeight: window.bounds.height)
+            let height = KeyboardHeight.height(keyboardFrameOnScreen: frame,
+                                               windowFrame: window.frame)
             guard height != self.lastDelivered, let webView = self.webView else { return }
             self.lastDelivered = height
             webView.evaluateJavaScript(
