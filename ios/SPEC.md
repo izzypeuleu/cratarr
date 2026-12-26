@@ -41,7 +41,8 @@ A visible row's mark is `Done: testA, testB` + `UI: testC` in the same proof col
 row a person can see (three `Done:` rows shipped broken that way on 2026-12-26: no seek, no play/pause, one track
 queued twice). A visible `Done:` with no `UI:` name fails the check exactly as a `Done:` naming a missing body does,
 and an invisible row that claims a `UI:` name fails it too. A visible row with no UI test yet carries `Planned: S8`,
-which is the honest mark: S8 is the sprint that makes the count provable.
+which is the honest mark: S8 is the sprint that makes the count provable — or the sprint that says what it is waiting
+on, as `PB-19`/`PB-20` wait on `S11`'s wind stream.
 
 **The check.** `web/tests/ios-spec.test.ts` (landing A) holds this file against `protocol/app.json` and the tree:
 every live kind has a row here, every `Done:` names a test body the suite has, every `Planned:` names a sprint in
@@ -95,8 +96,8 @@ whole clock, so a report that stops or lies breaks the page's UI, not just its p
 | PB-16 | → | `sleep` | The sleep timer: stop after this long | `Done: testSleepSetsTheTimerAndClearsItAndFiresByTheInjectedClock` `UI: testTheSleepTimerIsSetAndTheMoonSaysHowLong` |
 | PB-17 | → | `skip_favourites` | Skip what the owner marked, as the crate says | `Planned: S8` |
 | PB-18 | → | `upcoming` | The next tracks the page asks for | `Planned: S8` |
-| PB-19 | → | `direction` | The tape's direction | `Planned: S8` |
-| PB-20 | → | `wind` | Wind the tape: `dir`, `ms`, `full` | `Planned: S8` |
+| PB-19 | → | `direction` | The tape's direction | `Planned: S11` |
+| PB-20 | → | `wind` | Wind the tape: `dir`, `ms`, `full` | `Planned: S11` |
 | PB-21 | → | `mode` | The player's mode (`cratarr`, `device`, `server:<id>`) | `Planned: S8` |
 | PB-22 | → | `preview` | Play a preview stretch | `Planned: S8` |
 | PB-23 | → | `preview-end` | End it and duck out | `Planned: S8` |
