@@ -380,7 +380,6 @@ public final class ScrobblersStore: @unchecked Sendable {
         var earned: [String: Set<String>] = [:]
         /// Plays a service that answered signed-out never received: they stay, for it.
         var blocked = Set<String>()
-        var failed = false
 
         if let token = lbToken, bits["listenbrainz"]?.broken == nil {
             let batch = Array(notYetSent("listenbrainz").prefix(1000))
@@ -393,7 +392,9 @@ public final class ScrobblersStore: @unchecked Sendable {
                     setBroken(service: "listenbrainz", reason: message, who: theWho)
                     blocked.formUnion(batch.map { $0.id })
                 case .failed:
-                    failed = true
+                    // Nothing is dropped for this service this round: it never earned a `sent`
+                    // record, so the plays it did not confirm stay queued for it.
+                    break
                 }
                 // The world may have moved under the request: tracking off drops the queue
                 // already, so nothing is written back.
@@ -415,14 +416,17 @@ public final class ScrobblersStore: @unchecked Sendable {
                     setBroken(service: "lastfm", reason: message, who: theWho)
                     blocked.formUnion(batch.map { $0.id })
                 case .failed:
-                    failed = true
+                    // Nothing is dropped for this service this round: it never earned a `sent`
+                    // record, so the plays it did not confirm stay queued for it.
+                    break
                 }
                 guard await tracking(who: theWho), await way(who: theWho) == "device" else { return }
             }
         }
 
-        guard !failed else { return }
-        // The queue as it stands NOW — not the stale snapshot from before the awaits.
+        // The queue as it stands NOW — not the stale snapshot from before the awaits. What one
+        // service earned is kept even when another failed: a failure never un-remembers a
+        // success, or the next flush would send those plays a second time.
         var fresh = readQueueDoc(theWho)
         for (service, ids) in earned {
             fresh.sent[service] = (fresh.sent[service] ?? []).union(ids)
@@ -438,8 +442,15 @@ public final class ScrobblersStore: @unchecked Sendable {
         if !active.isEmpty {
             var kept: [ScrobblePlay] = []
             var dropped = false
+            let nowAfter = Int64(Date().timeIntervalSince1970)
             for p in fresh.plays {
-                let had = active.allSatisfy { (fresh.sent[$0] ?? []).contains(p.id) }
+                // A play a service can never take (Last.fm keeps nothing older than its two
+                // weeks) does not hold the queue: it is done with, not stuck in it. The same
+                // window that chooses the batch decides the drop — one rule, both places.
+                let had = active.allSatisfy { service -> Bool in
+                    if service == "lastfm", nowAfter - p.at > freshWindow { return true }
+                    return (fresh.sent[service] ?? []).contains(p.id)
+                }
                 if had, !blocked.contains(p.id) {
                     dropped = true
                 } else {

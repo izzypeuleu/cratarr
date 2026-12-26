@@ -698,4 +698,62 @@ final class ScrobblerTests: XCTestCase {
             return
         }
     }
+
+    /// The 14-day window is one rule in two places: it chooses Last.fm's batch AND decides the
+    /// drop. A play past it can never be sent, so it must leave the queue rather than stick in it
+    /// forever (the review of #78: the batch filter was there, the drop condition was not).
+    func testAPlayLastfmCanNeverTakeLeavesTheQueueInsteadOfSticking() async {
+        guard let (store, _, _, transport, _, _, _) = makeRig("old-play") else { return }
+        await store.lastFmPending(key: "lf-key", secret: "lf-secret")
+        transport.answer = { _ in (200, Data("{\"session\":{\"key\":\"sk-1\",\"name\":\"annfm\"}}".utf8)) }
+        guard await store.lastFmBack(token: "tok") else {
+            XCTFail("the Last.fm sign-in did not complete")
+            return
+        }
+        let now = Int64(Date().timeIntervalSince1970)
+        await store.enqueue([play("old", at: now - 15 * 86_400, artist: "Old")])
+        await store.flush()
+        let left = await store.queueCount()
+        guard left == 0 else {
+            XCTFail("a play Last.fm can never take is still queued: \(left)")
+            return
+        }
+        let scrobbles = await transport.requests().filter {
+            (String(data: $0.httpBody ?? Data(), encoding: .utf8) ?? "").contains("track.scrobble")
+        }
+        guard scrobbles.isEmpty else {
+            XCTFail("the old play was sent to Last.fm after all")
+            return
+        }
+    }
+
+    /// A failure at one service must not un-remember what the other one took: the plays Last.fm
+    /// confirmed stay in its `sent` record even though ListenBrainz refused, or the next flush
+    /// would scrobble them at Last.fm a second time (the review of #78, important).
+    func testAFailedListenBrainzDoesNotMakeLastfmSendTheSamePlayTwice() async {
+        guard let (store, surface, _, transport, _, recorder, _) = makeRig("earned") else { return }
+        guard await keepBoth(store, surface, recorder, transport) else { return }
+        transport.answer = { request in
+            if request.url?.absoluteString.contains("listenbrainz") == true {
+                return (500, Data())
+            }
+            return (200, Data("{\"ok\":1}".utf8))
+        }
+        let now = Int64(Date().timeIntervalSince1970)
+        await store.enqueue([play("t1", at: now - 60, artist: "Ann")])
+        await store.flush()
+        await store.flush()
+        let scrobbles = await transport.requests().filter {
+            (String(data: $0.httpBody ?? Data(), encoding: .utf8) ?? "").contains("track.scrobble")
+        }
+        guard scrobbles.count == 1 else {
+            XCTFail("Last.fm was asked for the same play \(scrobbles.count) times; a failed ListenBrainz must not lose what Last.fm took")
+            return
+        }
+        let left = await store.queueCount()
+        guard left == 1 else {
+            XCTFail("the play ListenBrainz never confirmed should still wait: \(left) queued")
+            return
+        }
+    }
 }
