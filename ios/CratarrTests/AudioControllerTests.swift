@@ -502,8 +502,18 @@ final class AudioControllerTests: XCTestCase {
 
         await rig.controller.handle(queueMessage(source: source, ids: ids))
 
-        // Both files landed in the Store root, at Store's own layout, with the served size.
-        for id in ids {
+        // S0: ONLY the item that plays is fetched before the first note. The tail is fetched one
+        // item per `prefetch` call, by whoever owns the queue's turns (`PlaybackModel`), and each
+        // file is APPENDED onto the standing schedule instead of a second `play`.
+        guard rig.output.plays.count == 1 else {
+            XCTFail("output played \(rig.output.plays.count) times, expected 1"); return
+        }
+        guard rig.output.plays[0].count == 1 else {
+            XCTFail("the first note was not scheduled alone: \(rig.output.plays[0].count) urls"); return
+        }
+
+        // The file that plays landed in the Store root, at Store's own layout, with the served size.
+        for id in [ids[0]] {
             guard let url = Store.fileURL(root: rig.root, source: source, id: id) else {
                 XCTFail("Store refused \(source)/\(id)"); return
             }
@@ -517,16 +527,13 @@ final class AudioControllerTests: XCTestCase {
             }
         }
 
-        // The output was told to play both, in queue order, from index 0.
-        guard rig.output.plays.count == 1 else { XCTFail("output played \(rig.output.plays.count) times, expected 1"); return }
+        // The output was told to play the first, from index 0.
         let played = rig.output.plays[0]
-        guard played.count == 2 else { XCTFail("output scheduled \(played.count) urls, expected 2"); return }
-        guard let url0 = Store.fileURL(root: rig.root, source: source, id: ids[0]),
-              let url1 = Store.fileURL(root: rig.root, source: source, id: ids[1]) else {
-            XCTFail("store refused the fixture paths"); return
+        guard let url0 = Store.fileURL(root: rig.root, source: source, id: ids[0]) else {
+            XCTFail("store refused the fixture path"); return
         }
-        guard played[0] == url0, played[1] == url1 else {
-            XCTFail("scheduled out of order: \(played[0].lastPathComponent), \(played[1].lastPathComponent)"); return
+        guard played[0] == url0 else {
+            XCTFail("scheduled the wrong file: \(played[0].lastPathComponent)"); return
         }
 
         // The report the page receives: index 0, the file's duration, playing, no error.
@@ -539,6 +546,20 @@ final class AudioControllerTests: XCTestCase {
                        "durationMs must be the file's length over its rate")
         XCTAssertEqual(report["paused"] as? Bool, false, "queue with play: true reports paused false")
         guard report["error"] is NSNull else { XCTFail("healthy report carries error null"); return }
+
+        // S0: the tail is fetched one item per call and APPENDED onto the standing schedule — the
+        // gapless join for track two is made there, not by a second `play` that would restart the first.
+        XCTAssertEqual(rig.controller.nextToPrefetch(), 1, "the tail is offered one item at a time")
+        let failure = await rig.controller.prefetch(1)
+        XCTAssertNil(failure, "the second track fetched and appended: \(failure ?? "")")
+        XCTAssertEqual(rig.output.plays.count, 1, "appending never replays the queue")
+        XCTAssertEqual(rig.output.appends.count, 1, "the second track was appended once")
+        guard let url1 = Store.fileURL(root: rig.root, source: source, id: ids[1]) else {
+            XCTFail("store refused the fixture path"); return
+        }
+        XCTAssertEqual(rig.output.appends.first?.first, url1, "the appended file is the second track")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url1.path), "and its bytes are in the store")
+        XCTAssertNil(rig.controller.nextToPrefetch(), "the tail is done")
     }
 
     func testDurationComesFromTheFileNotTheTest() async {
@@ -718,7 +739,10 @@ final class AudioControllerTests: XCTestCase {
         guard bodies.count == 1, let rig = makeRig(bodies: bodies, durations: [0: durationMs]) else { return }
         defer { rig.cleanup() }
 
-        await rig.controller.handle(queueMessage(source: source, ids: ["a", "missing"]))
+        // S0: the item that PLAYS is the one whose fetch decides whether the play starts. A 404 on a
+        // later item is not a play that did not start — the sound is already going by then — so this
+        // fixture asks for the missing track first.
+        await rig.controller.handle(queueMessage(source: source, ids: ["missing"]))
 
         guard let json = rig.reports.last else { XCTFail("no report after failed fetch"); return }
         guard let report = parsed(json) else { XCTFail("report not JSON"); return }
@@ -912,8 +936,10 @@ final class AudioControllerTests: XCTestCase {
         XCTAssertEqual(rig.output.plays.count, 1, "the first track plays")
         XCTAssertEqual(rig.output.stops, 0, "nothing stopped yet")
 
-        // "a" is already stored; "missing" answers 404 — the fetch fails mid-queue.
-        await rig.controller.handle(queueMessage(source: source, ids: ["a", "missing"]))
+        // "a" is stored, so it plays again; and a SECOND queue whose playing item is "missing"
+        // (404) must stop the sound already going BEFORE it reports the error — the same invariant,
+        // reached through the item that plays rather than through a tail item (S0).
+        await rig.controller.handle(queueMessage(source: source, ids: ["missing"]))
 
         XCTAssertEqual(rig.output.stops, 1, "the failing queue stopped the playing track")
         XCTAssertEqual(rig.output.plays.count, 1, "nothing new was scheduled")

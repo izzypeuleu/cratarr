@@ -274,6 +274,25 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
         }
         await controller.handle(message)
         publishNowPlaying()
+        prefetchTheRest()
+    }
+
+    // MARK: - the prefetch: one item per turn, so a page message interleaves
+
+    /// S0 — the tail of the standing queue is fetched one item per TURN, not in one go: each step
+    /// is its own turn of the turnstile, so a page `pause`, `stop` or new `queue` that arrives
+    /// between two steps is applied between them instead of behind the whole queue.
+    private func prefetchTheRest() {
+        enqueueLater { [weak self] in await self?.prefetchStep() }
+    }
+
+    /// One prefetch step. Cheap when there is nothing to do: a held queue does not fill the phone,
+    /// and a queue whose tail is handled stops asking.
+    private func prefetchStep() async {
+        guard !controller.state.paused else { return }
+        guard let index = controller.nextToPrefetch() else { return }
+        _ = await controller.prefetch(index)
+        prefetchTheRest()
     }
 
     /// The shell's view appeared (the page loaded). Reporting switches on, and the page gets the
@@ -357,6 +376,7 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
         enqueueLater { [weak self] in
             await self?.controller.finish(epoch: epoch, sliceIndex: sliceIndex)
             self?.publishNowPlaying()
+            self?.prefetchTheRest()
         }
     }
 

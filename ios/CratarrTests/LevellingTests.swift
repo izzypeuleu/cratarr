@@ -27,6 +27,7 @@ final class LevellingTests: XCTestCase {
         var durationMs: Double? = 200_000
         func setLevel(_ factor: Double) { levels.append(factor) }
         func play(urls: [URL]) -> String? { return nil }
+        func append(urls: [URL]) -> String? { return nil }
         func stop() {}
         func pause() {}
         func resume() -> Bool { return false }

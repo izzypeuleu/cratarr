@@ -36,6 +36,7 @@ final class SeekTests: XCTestCase {
         var durationMs: Double? = 200_000
         func setLevel(_ factor: Double) { levels.append(factor) }
         func play(urls: [URL]) -> String? { plays.append(urls); return nil }
+        func append(urls: [URL]) -> String? { return nil }
         func stop() {}
         func pause() {}
         func resume() -> Bool { return false }
@@ -269,15 +270,24 @@ final class SeekTests: XCTestCase {
         await controller.handle(["type": "player", "op": "queue", "play": true,
                                  "tracks": [["source": "src", "id": "a"],
                                             ["source": "src", "id": "b"]]])
-        // "src/b" is not on disk, so that queue op failed and held: proof the fetcher is reachable
-        // from here, which is what makes the seek below meaningful.
-        XCTAssertEqual(fetcher.asked, ["src/b"], "the second track was fetched, and refused")
+        // S0: the queue op fetches only the item that plays. "src/a" is already on disk, so nothing
+        // is asked for up front — and the play starts on the file that is there.
+        XCTAssertEqual(fetcher.asked, [], "the queue op asks for nothing: its item is already stored")
+        XCTAssertEqual(output.plays.count, 1, "the stored item was scheduled")
 
         await controller.handle(["type": "player", "op": "seek", "positionMs": 12_345.0])
 
-        XCTAssertEqual(fetcher.asked, ["src/b"], "a seek asks the network for nothing")
+        XCTAssertEqual(fetcher.asked, [], "a seek asks the network for nothing")
         XCTAssertEqual(output.seeks, [12_345.0], "the ask reached the audio")
-        XCTAssertEqual(output.plays.count, 0, "and nothing was scheduled from the top")
+        XCTAssertEqual(output.plays.count, 1, "and nothing was scheduled from the top")
         XCTAssertEqual(controller.state.positionMs, 12_345.0, "the state carries the asked place")
+
+        // The fetcher is reachable from here — the TAIL is where it is asked now: "src/b" is not on
+        // disk, so the prefetch refuses it, and a second seek still asks the network for nothing.
+        let refusal = await controller.prefetch(1)
+        XCTAssertNotNil(refusal, "the missing tail item is refused")
+        XCTAssertEqual(fetcher.asked, ["src/b"], "the tail is what the network is asked for")
+        await controller.handle(["type": "player", "op": "seek", "positionMs": 1_000.0])
+        XCTAssertEqual(fetcher.asked, ["src/b"], "and a seek still asks for nothing")
     }
 }

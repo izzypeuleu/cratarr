@@ -184,6 +184,7 @@ final class ItemClockTests: XCTestCase {
     /// An output the test drives, with no engine behind it.
     private final class SilentOutput: AudioOutput {
         func play(urls: [URL]) -> String? { nil }
+        func append(urls: [URL]) -> String? { nil }
         func stop() {}
         func currentDurationMs() -> Double? { 60_000 }
         func pause() {}

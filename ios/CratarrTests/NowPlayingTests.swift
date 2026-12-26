@@ -62,6 +62,7 @@ final class NowPlayingTests: XCTestCase {
         private(set) var level: Double = 1
         func setLevel(_ factor: Double) { level = factor }
         func play(urls: [URL]) -> String? { return nil }
+        func append(urls: [URL]) -> String? { return nil }
         func stop() {}
         func pause() {}
         func resume() -> Bool { return false }

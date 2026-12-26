@@ -528,6 +528,25 @@ final class PlaybackWiringTests: XCTestCase {
         await rig.model.waitForPendingTurns()
         XCTAssertLessThan(server.requests, 3, "a held queue does not keep filling")
     }
+
+    /// A MEASUREMENT PIN, not a red: five seconds of playing must send five reports — one per
+    /// second. The reporter's own test pins the 1 Hz rule already; this pins the model-level claim
+    /// with a number, against QA.md's rate-limit line (which measures `com.apple.audioanalytics`,
+    /// not this bridge).
+    func testFiveSecondsOfPlayingSendAtMostSixReports() async {
+        guard let (server, dir) = makeServer() else { return }
+        defer { server.stop(); try? FileManager.default.removeItem(at: dir) }
+        let rig = makeRig(server)
+
+        await rig.model.handlePageMessage(queueMessage())
+        rig.reports.items.removeAll()
+        for _ in 0..<5 {
+            rig.time.t += 1.0
+            rig.model.tick()
+        }
+        XCTAssertEqual(rig.reports.items.count, 5, "one report per second, five seconds")
+        print("S0 five seconds of playing: \(rig.reports.items.count) reports")
+    }
 }
 
 /// A `queue` message as the page sends it. Free-standing rather than a method on the test class:

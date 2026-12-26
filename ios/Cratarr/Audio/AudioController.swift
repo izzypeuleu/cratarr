@@ -62,7 +62,6 @@ public extension AudioOutput {
     }
     func acceptsBoundary(epoch: UInt64) -> Bool { true }
     func movedToItem(_ index: Int) { }
-    func append(urls: [URL]) -> String? { "no schedule to append to" }
 }
 
 /// What the controller needs of a fetcher: one track's bytes into the Store. `TrackFetcher` is the
@@ -102,6 +101,17 @@ public final class GaplessAudioOutput: AudioOutput {
         lengths.removeAll()
         currentIndex = 0
         player.stop()
+    }
+
+    /// S0 — grows the standing schedule at its end, one fetched item at a time. `currentIndex` and
+    /// the `lengths` cache stay untouched: both are keyed by index and the append only adds
+    /// indices at the end, so what the current item answers does not move.
+    @discardableResult public func append(urls: [URL]) -> String? {
+        guard !urls.isEmpty else { return nil }
+        guard !self.urls.isEmpty else { return "no schedule to append to" }
+        if let failure = player.append(urls: urls) { return failure }
+        self.urls.append(contentsOf: urls)
+        return nil
     }
 
     public func pause() {
@@ -354,27 +364,64 @@ public final class AudioController {
 
     // MARK: - the machinery
 
-    // S0 scaffolding for the red run: the real prefetch arrives with the fix in the next commit.
-    public func nextToPrefetch() -> Int? { nil }
-    @discardableResult public func prefetch(_ index: Int) async -> String? { nil }
+    /// S0 — which prefetch run stands: bumped by every `scheduleFromCurrentAndReport`, so an item
+    /// fetched for a queue the state has since replaced is not appended onto the new schedule.
+    private var prefetchRun = 0
+    /// S0 — which indices of the standing run have been handled: fetched, appended, or given up
+    /// on (a failed fetch is inserted too, so one 404 cannot wedge the loop).
+    private var prefetched: Set<Int> = []
 
-    /// Fetches every queue item not yet in the Store (in queue order, so the current one is
-    /// fetched first), schedules from the current index to the end — the gapless join is made in
-    /// the schedule — and reports.
+    /// S0 — the next queue index the prefetch loop should handle: the first after the playing one
+    /// that has not been handled in the standing run. nil when nothing plays or the tail is done.
+    public func nextToPrefetch() -> Int? {
+        guard state.queue.indices.contains(state.index) else { return nil }
+        for index in (state.index + 1)..<state.queue.count where !prefetched.contains(index) {
+            return index
+        }
+        return nil
+    }
+
+    /// S0 — fetches ONE queue item ahead of the playing one and appends its file to the standing
+    /// schedule. A prefetch failure is NOT a play that did not start (the play already started),
+    /// so it is returned to the caller and not reported to the page.
+    @discardableResult public func prefetch(_ index: Int) async -> String? {
+        guard state.queue.indices.contains(index), index != state.index else { return "no such item" }
+        let run = prefetchRun
+        let track = state.queue[index]
+        // Inserted FIRST: a failure marks the item handled, so the loop moves past it.
+        prefetched.insert(index)
+        let url: URL
+        if let stored = Store.fileURL(root: storeRoot, source: track.source, id: track.id),
+           FileManager.default.fileExists(atPath: stored.path) {
+            url = stored
+        } else {
+            do {
+                let result = try await fetcher.fetch(source: track.source, id: track.id,
+                                                     serverBase: serverBase, storeRoot: storeRoot)
+                url = result.fileURL
+            } catch is CancellationError {
+                return "cancelled"
+            } catch {
+                return "fetch failed for \(track.source)/\(track.id): \(error)"
+            }
+        }
+        guard prefetchRun == run, state.queue.indices.contains(index),
+              state.queue[index] == track else { return "the queue moved on" }
+        return output.append(urls: [url])
+    }
+
+    /// Fetches ONLY the item that plays, schedules it — the first note is heard after one fetch —
+    /// and reports. The rest of the queue is fetched one item per `prefetch(_:)` call by the
+    /// caller, appended onto the standing schedule as each lands, so a page message that arrives
+    /// meanwhile (a pause, a stop, a new queue) is felt BETWEEN two items instead of behind the
+    /// whole queue.
     ///
-    /// A failed fetch is a play that did not start, and it HOLDS (P3.4): the queue stays where it
-    /// was, the item is not skipped, the state's paused flag is set true, and the report carries the
-    /// line the page reads (`notStarted`) with the code and the track — beside the `error` text S1
-    /// already reported, because that text is what the page's own red line shows and dropping it
-    /// would lose it. Android's hold leaves `error` null there; its player has no fetch error of its
-    /// own, this one does.
-    ///
-    /// One difference from Android, said rather than papered over: it fetches per media item, so a
-    /// failure four tracks ahead happens four tracks later. This app fetches the queue it is about
-    /// to schedule — the current item and everything after it — before it starts (P3.2's design),
-    /// so a failure anywhere before the sound starts IS a play that did not start, and the line
-    /// names the track that blocked it. Items BEFORE the current one are not fetched: the hold must
-    /// not become a wedge, or `next` could never get past a track that failed.
+    /// A failed fetch of the item that plays is a play that did not start, and it HOLDS (P3.4):
+    /// the queue stays where it was, the item is not skipped, the state's paused flag is set true,
+    /// and the report carries the line the page reads (`notStarted`) with the code and the track —
+    /// beside the `error` text S1 already reported, because that text is what the page's own red
+    /// line shows and dropping it would lose it. A failed fetch of a LATER item is not that: the
+    /// play has started, so `prefetch` only returns the failure to its caller.
     ///
     /// P3.5 rides here because this is the one moment a track starts: the level is decided now and
     /// held for the track (LV1). It is asked for BEFORE the schedule goes on, so the first frame is
@@ -386,11 +433,11 @@ public final class AudioController {
             report()
             return
         }
-        // Only what will be scheduled: the item that plays and the queue after it. Fetching from
-        // the queue's top instead would make a dead item a wedge — `next` could never get past it,
-        // because the failed track would be retried before the one the page asked for.
-        for track in state.queue[state.index...] {
-            guard !isStored(track) else { continue }
+        // A new prefetch run stands: whatever a previous run still owes is not owed here.
+        prefetchRun &+= 1
+        prefetched.removeAll()
+        let track = state.queue[state.index]
+        if !isStored(track) {
             do {
                 _ = try await fetcher.fetch(source: track.source, id: track.id,
                                             serverBase: serverBase, storeRoot: storeRoot)
@@ -414,7 +461,7 @@ public final class AudioController {
             }
         }
         await decideLevel()
-        let urls = state.queue[state.index...].compactMap {
+        let urls = state.queue[state.index...state.index].compactMap {
             Store.fileURL(root: storeRoot, source: $0.source, id: $0.id)
         }
         if let failure = output.play(urls: urls) {
