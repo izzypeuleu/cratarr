@@ -195,12 +195,12 @@ rows are `na` rather than parked.
 
 | id | dir | kind | what the app must do | proof |
 |---|---|---|---|---|
-| LOC-1 | → | `location` | The page's "moment here": is this place known, and may it be asked | `Planned: S7` |
-| LOC-2 | ← | `location` | `lat`, `lon` | `Planned: S7` |
-| LOC-3 | → | `device-plays` | The plays made on this device (`localHome.svelte.ts:26`) | `Planned: S7` |
-| LOC-4 | ← | `device-plays` | `plays`, as the page's own list | `Planned: S7` |
-| LOC-5 | → | `scrobblers` | `op: list`, `keep`, `forget`, `lastfm`, `way` — what this device scrobbles with | `Planned: S7` |
-| LOC-6 | ← | `scrobblers` | `here`, `queued` | `Planned: S7` |
+| LOC-1 | → | `location` | The page's "moment here": is this place known, and may it be asked. A plain ask answers the place or nothing; only `op: ask` prompts for permission | `Done: testAPlainAskWithAPlaceAnswersLatAndLonOnThePage, testTheOwnersTapAsksForPermissionThenAnswers, testARefusedPermissionAnswersNoNumbersAndAsksNothingAgain, testTheLocationKindHasALiveHandlerAndAnswersThroughIt` |
+| LOC-2 | ← | `location` | `lat`, `lon` — and the bare message when there is no place, never a number that is not one (`momentHere.svelte.ts:39-42`) | `Done: testAPlainAskWithAPlaceAnswersLatAndLonOnThePage, testAPlainAskWithNoPlaceAnswersTheMessageWithoutNumbers` |
+| LOC-3 | → | `device-plays` | The plays made on this device (`localHome.svelte.ts:26`); the store's writer is the parked local-mode lane, which says so | `Done: testAnEmptyStoreAnswersAnEmptyArrayAndTheKindIsLive, testARecordedPlayIsReportedWithIdAtAndCount` |
+| LOC-4 | ← | `device-plays` | `plays`, as the page's own list: one entry per track id, when last played and how often, latest first, 200 at most (Android's `PLAYED_HERE_MOST`), each account's apart | `Done: testARecordedPlayIsReportedWithIdAtAndCount, testTheSameIdTwiceKeepsOneEntryWithCountTwoAtTheFront, testTheListCapsAtTwoHundred, testAnotherAccountsPlaysAreNotThisAccounts, testAnUnreadableDocumentAnswersEmpty` |
+| LOC-5 | → | `scrobblers` | `op: list`, `keep`, `forget`, `lastfm`, `way` — what this device scrobbles with: the sign-ins kept in the Keychain per account (decisions 0091, 0101), Last.fm signed in through its own page and its token traded for a session | `Done: testKeepStoresTheListenBrainzTokenInTheSecretStoreAndReportsItsName, testForgetRemovesAServiceAndTheReportSaysNullAgain, testWayStoresDeviceServerAndTrackingAndTurningTrackingOffDropsTheQueue, testTheLastfmOpKeepsThePendingKeySecretAndACompletingSignInStoresTheSessionAndReportsTheName, testUnknownOrMissingOpAnswersTheReportAndChangesNothing` |
+| LOC-6 | ← | `scrobblers` | `here` (each service's name, and why it stopped) and `queued`, reported after every op — a submit that is refused for a sign-out marks that service broken in the service's own words | `Done: testListAnswersHereNullsAndQueuedZeroAndTheKindIsLive, testTheQueueCapsAtFiveThousandAndCountsWhatWaits, testAFlushSendsOneQueuedPlayOnceAndForgetsIt, testARefusedListenBrainzSubmitMarksTheSignInBrokenWithTheServicesMessageAndKeepsNothingLost, testSignatureMatchesTheQuotedVector` |
 
 ---
 
@@ -235,12 +235,12 @@ so its declaration is one of the five without a fixture. It has no row of its ow
 ## The tally
 
 ```
-page → app   36 declared, 32 live:   done 24 · planned 3 · parked 2 · na 3
-app → page   24 declared, 23 live:   done 13 · planned 3 · parked 4 · na 3
+page → app   36 declared, 32 live:   done 27 · planned 0 · parked 2 · na 3
+app → page   24 declared, 23 live:   done 16 · planned 0 · parked 4 · na 3
 player ops   23:                     done 23 · planned 0
 ```
 
-Counted from this file's own rows: 32 = 24 done + 3 planned + 2 parked + 3 na, and 23 = 13 + 3 + 4 + 3. The check holds them to
+Counted from this file's own rows: 32 = 27 done + 0 planned + 2 parked + 3 na, and 23 = 16 + 0 + 4 + 3. The check holds them to
 `protocol/app.json`; if the page gains a kind, a row is missing and it says so.
 
 `Done` on this file does not mean "works on a phone": `ios/QA.md` holds the checks only ears and a device can

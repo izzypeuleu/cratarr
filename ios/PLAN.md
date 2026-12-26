@@ -5,8 +5,8 @@ touching the same file. `ios/SPEC.md` holds what the app does now, kind by kind;
 left, and it is not a log: a sprint that lands is deleted from here and its rows in `SPEC.md` lose their
 `Planned:` mark. Nothing in this file says what is done.
 
-Measured on `ios/s5` (this branch, on `main` = `a6ac1cbe`): **340 tests**, 1 open PR. The contract: **32** page → app kinds
-and **23** app → page kinds live, **2 + 2** answered, **23 of 23** `player` ops, **24** kinds with a live
+Measured on `ios/s7` (this branch, on `main` = `586c6593`): **361 tests**, 0 open PRs. The contract: **32** page → app kinds
+and **23** app → page kinds live, **2 + 2** answered, **23 of 23** `player` ops, **27** kinds with a live
 handler in `Bridge/Kinds/`. `ios/SPEC.md`'s tally is the number that counts.
 
 ## Why this file exists, and why it looks like his
@@ -25,7 +25,6 @@ at once, and a log cannot be read by a machine.
 
 | | what | size | why it is here and not elsewhere |
 |---|---|---|---|
-| **S7** | the tail: scrobbles, plays made here, the moment | S | nothing waits on it |
 | **S8** | the count is provable, and the walk is done | S | after the todo set reaches zero, or it proves nothing |
 | **S9** | it ships: icon, README, one command, the matrix signed | M | last by definition |
 
@@ -33,14 +32,14 @@ at once, and a log cannot be read by a machine.
 
 A sprint **adds** its own files. These are the only shared ones, and who may touch them when:
 
-| file | S1 | S2 | S3 | S4 | S7 |
-|---|---|---|---|---|---|
-| `Bridge/CratarrBridge.swift` | — | — | — | — | — |
-| `Bridge/Kinds/<kind>.swift` | new | new | new | new | new |
-| `App/PlaybackModel.swift` | — | — | edit | — | — |
-| `Audio/PlayerOps.swift` | — | — | edit | edit | — |
-| `Web/Cookies.swift` | — | edit | — | — | — |
-| `Prefs/Prefs.swift` | — | edit | — | — | — |
+| file | S1 | S2 | S3 | S4 |
+|---|---|---|---|---|
+| `Bridge/CratarrBridge.swift` | — | — | — | — |
+| `Bridge/Kinds/<kind>.swift` | new | new | new | new |
+| `App/PlaybackModel.swift` | — | — | edit | — |
+| `Audio/PlayerOps.swift` | — | — | edit | edit |
+| `Web/Cookies.swift` | — | edit | — | — |
+| `Prefs/Prefs.swift` | — | edit | — | — |
 
 Read it as: **S3 and S4 never in the same wave** (`PlayerOps.swift`); `PlaybackModel.swift` is S3's.
 Everything else is disjoint and may run together — one iOS job per simulator, though:
@@ -51,11 +50,6 @@ like a code failure and is not.
 
 Each has the same shape: what lands, what it closes in `SPEC.md`, the gate that proves it, and anything only the
 owner can answer. **A sprint is one wave (≤ 4 lanes) + one review + one merge on a clean base.**
-
-### S7 — the tail
-
-- **Closes:** LOC-1…LOC-6.
-- **Gate:** each answers, and the page's own list shows what was answered.
 
 ### S8 — provable
 
@@ -76,8 +70,14 @@ owner can answer. **A sprint is one wave (≤ 4 lanes) + one review + one merge 
 - **`back`**: Android's hardware back button. iOS has none; the page's navigation does not need one. `na`.
 - **CarPlay, Announce, Sync Play, remote volume/output**: not planned here; each is its own decision.
 - **The page's read of the kept index** (`/__device/index`): the app keeps and reports the index (S5), but
-  `WKURLSchemeHandler` cannot intercept `http`, so letting the page read what is kept needs a serving decision — a
-  scheme handler that proxies the whole page, or a loopback server. One of the two, decided, then built.
+  `WKURLSchemeHandler` cannot intercept `http`, so letting the page read what is kept needed a serving decision.
+  **Decided 2026-12-26, `ios/DECISIONS.md` D1: a loopback server**, not a proxy scheme handler — a scheme handler
+  moves the page's origin and with it its cookies, storage, streams and range requests, while a listener on
+  `127.0.0.1` serving only `/__device/*` leaves all of that alone. Not built: it is off the Order's critical path
+  (the last two sprints do not wait on it), so it is built after them, from D1's own shape.
+- **The player pouring plays into the scrobble queue**: S7 keeps the device's own sign-ins (Keychain, per account),
+  the way, the tracking, the queue and the send — but what fills that queue is the app's own player, which
+  `App/PlaybackModel.swift` (S3's file) owns. One small lane; until it lands, `queued` is 0 and the file says so.
 - **A second radio player, AirPlay routing, gapless in the page's own player**: not this app's job — the page's.
 
 ## What only the owner can do
