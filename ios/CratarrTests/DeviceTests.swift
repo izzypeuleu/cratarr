@@ -334,6 +334,29 @@ final class DeviceTests: XCTestCase {
         }
     }
 
+    /// The restore script, the pure half of the WebShell's document-start injection (Android's
+    /// keepPagePrefs, MainActivity.kt:981-995): the stored device settings land in
+    /// `localStorage` as `cratarr-prefs`, the person's own as `cratarr-prefs<who>`, and whose
+    /// those own are as `cratarr-who` — before the page's own script runs, nothing stored when
+    /// nothing was kept.
+    func testTheRestoreScriptWritesTheStoredPrefsIntoLocalStorageBeforeThePageRuns() {
+        let script = PagePrefsRestore.script(prefs: "{\"theme\":\"dark\"}",
+                                             who: "@ann", mine: "{\"hiddenLibraries\":[]}")
+        guard script.contains("localStorage.setItem('cratarr-prefs', \"{\\\"theme\\\":\\\"dark\\\"}\");") else {
+            XCTFail("the device settings were not injected as cratarr-prefs: \(script)"); return
+        }
+        guard script.contains("localStorage.setItem(\"cratarr-prefs@ann\", \"{\\\"hiddenLibraries\\\":[]}\");") else {
+            XCTFail("the person's own were not injected under their key: \(script)"); return
+        }
+        guard script.contains("localStorage.setItem('cratarr-who', \"@ann\")") else {
+            XCTFail("the owner was not injected as cratarr-who: \(script)"); return
+        }
+        let empty = PagePrefsRestore.script(prefs: nil, who: nil, mine: nil)
+        guard !empty.contains("cratarr-prefs") else {
+            XCTFail("nothing stored must inject no settings: \(empty)"); return
+        }
+    }
+
     private static func jsString(_ raw: String) -> String {
         let escaped = raw
             .replacingOccurrences(of: "\\", with: "\\\\")

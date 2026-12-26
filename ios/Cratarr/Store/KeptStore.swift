@@ -273,6 +273,7 @@ enum KeptReport {
     static func waitingReason(wifiOnly: Bool?, requireCharging: Bool?, noExpensive: Bool? = nil,
                               in env: any KeptEnvironment) -> String? {
         if !env.hasNetwork { return "network" }
+        if noExpensive == true && env.isExpensive { return "network" }
         if wifiOnly == true && !(env.isWifi && !env.isExpensive) { return "wifi" }
         if requireCharging == true && !env.isCharging { return "charging" }
         return nil

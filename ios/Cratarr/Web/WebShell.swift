@@ -41,6 +41,14 @@ struct WebShell: UIViewRepresentable {
             await playback?.handlePageJSON(body)
         }
         configuration.userContentController.addUserScript(CratarrBridge.userScript(server: server))
+        // DEV-3: the page's stored settings into `localStorage` before its own script runs
+        // (Android's keepPagePrefs, MainActivity.kt:981-995). `PagePrefsKind` re-installs the
+        // same script on the live web view after every page-prefs change.
+        configuration.userContentController.addUserScript(
+            WKUserScript(source: PagePrefsRestore.script(prefs: Prefs.pagePrefs,
+                                                         who: Prefs.pagePrefsWho,
+                                                         mine: Prefs.pagePrefsOf(Prefs.pagePrefsWho ?? "nobody")),
+                         injectionTime: .atDocumentStart, forMainFrameOnly: true))
         configuration.userContentController.add(bridge, name: CratarrBridge.handlerName)
         context.coordinator.bridge = bridge
         context.coordinator.playback = playback
