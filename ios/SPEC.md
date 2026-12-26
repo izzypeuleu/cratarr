@@ -51,7 +51,7 @@ that exist in `web/src`, and evidence is a test body in `ios/CratarrTests`.
 ## PB — playback
 
 The page's player calls (`{type:'player', op:…}`, camelCase) are the app's own player's commands; what the player
-does goes back as a `player` report. Twelve of the twenty-three ops are answered; the reports are the page's
+does goes back as a `player` report. Eighteen of the twenty-three ops are answered; the reports are the page's
 whole clock, so a report that stops or lies breaks the page's UI, not just its play button.
 
 | id | dir | op / kind | what the app must do | proof |
@@ -68,12 +68,12 @@ whole clock, so a report that stops or lies breaks the page's UI, not just its p
 | PB-10 | → | `pause` | Hold the place the sound stopped at — the output is held, not stopped | `Done: testPauseHoldsWhereItIs, testPauseHoldsTheOutputInsteadOfStoppingIt` |
 | PB-11 | → | `toggle` | Flip either way | `Done: testToggleFlipsEitherWay` |
 | PB-12 | → | `stop` | Clear the queue, end the play, say so | `Done: testStopClearsTheQueueAndEndsThePlay` |
-| PB-13 | → | `repeat` | Repeat off / one / all, decided by the crate | `Planned: S3` |
-| PB-14 | → | `radio` | Radio on, with its count and `radioBy` | `Planned: S3` |
-| PB-15 | → | `autoplay` | What plays after the queue ends | `Planned: S3` |
-| PB-16 | → | `sleep` | The sleep timer: stop after this long | `Planned: S3` |
-| PB-17 | → | `skip_favourites` | Skip what the owner marked, as the crate says | `Planned: S3` |
-| PB-18 | → | `upcoming` | The next tracks the page asks for | `Planned: S3` |
+| PB-13 | → | `repeat` | Repeat off / one / all, decided by the crate | `Done: testRepeatSetsTheModeAndRepeatAllTurnsAutoplayOff, testTheCrateAnswersTheNextRoundOfRepeatAll` |
+| PB-14 | → | `radio` | Radio on, with its count and `radioBy` | `Done: testRadioStoresOnByAndCountAndTurningOffDropsItsInsertsAhead, testTheCrateAnswersWhereRadiosInsertsGo` |
+| PB-15 | → | `autoplay` | What plays after the queue ends | `Done: testAutoplayStoresItsSettingAndStopClearsItAndRepeatAllTurnsItOff, testTheCrateAnswersWhenAutoplayAsksAndHowMuch` |
+| PB-16 | → | `sleep` | The sleep timer: stop after this long | `Done: testSleepSetsTheTimerAndClearsItAndFiresByTheInjectedClock` |
+| PB-17 | → | `skip_favourites` | Skip what the owner marked, as the crate says | `Done: testSkipFavouritesSetsTheFlagAndDropsBothLanesAhead` |
+| PB-18 | → | `upcoming` | The next tracks the page asks for | `Done: testUpcomingReplacesEverythingAfterThePlayingTrackByTheCrateSplit, testTheCrateAnswersWhereTheUpcomingTracksStart` |
 | PB-19 | → | `direction` | The tape's direction | `Planned: S4` |
 | PB-20 | → | `wind` | Wind the tape: `dir`, `ms`, `full` | `Planned: S4` |
 | PB-21 | → | `mode` | The player's mode (`cratarr`, `device`, `server:<id>`) | `Planned: S4` |
@@ -237,7 +237,7 @@ so its declaration is one of the five without a fixture. It has no row of its ow
 ```
 page → app   36 declared, 32 live:   done 19 · planned 8 · parked 2 · na 3
 app → page   24 declared, 23 live:   done 8 · planned 8 · parked 4 · na 3
-player ops   23:                     done 12 · planned 11
+player ops   23:                     done 18 · planned 5
 ```
 
 Counted from this file's own rows: 32 = 19 done + 8 planned + 2 parked + 3 na, and 23 = 8 + 8 + 4 + 3. The check holds them to
