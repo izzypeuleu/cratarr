@@ -38,7 +38,8 @@ enum PageConsole {
                   // so fall back to name + message unless the stack actually carries it.
                   var stack = String(v.stack || '');
                   var nameAndMessage = String(v.name) + ': ' + String(v.message);
-                  s = stack.indexOf(String(v.message)) >= 0 ? stack : nameAndMessage;
+                  var msg = String(v.message || '');
+                  s = !stack ? nameAndMessage : ((msg && stack.indexOf(msg) >= 0) ? stack : nameAndMessage + '\\n' + stack);
                 }
                 else if (typeof v === 'string') { s = v; }
                 else { s = JSON.stringify(v); }
@@ -77,7 +78,8 @@ enum PageConsole {
             }
             window.addEventListener('error', function (event) {
               try {
-                var text = String(event.message || '') + ' at ' + String(event.filename || '?')
+                var msg = String(event.message || '');
+                var text = msg + ' at ' + String(event.filename || '?')
                     + ':' + String(event.lineno || 0) + ':' + String(event.colno || 0);
                 try {
                   // The thrown Error's own stack is the only field that names the code behind the
@@ -88,7 +90,6 @@ enum PageConsole {
                   // line is a fact with no place in it. A stack that already repeats the message
                   // (V8) replaces the sentence, a stack that does not (JavaScriptCore/WebKit) is
                   // appended, and an empty message never counts as repeated.
-                  var msg = String(event.message || '');
                   var thrown = event.error;
                   var stack = thrown && thrown.stack ? String(thrown.stack) : '';
                   if (stack) { text = (msg && stack.indexOf(msg) >= 0) ? stack : text + '\\n' + stack; }

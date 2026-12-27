@@ -341,6 +341,35 @@ final class PageConsoleTests: XCTestCase {
         }
     }
 
+    /// A JavaScriptCore/WebKit stack does not repeat the message (`fn@url:line:col`), so the
+    /// `format` helper's `indexOf(message)` check fails and the caller was dropped — the same
+    /// defect the `error` listener had (#125), in the sibling window. The message and the
+    /// caller must both survive (#128 review, Minor M1; red before the fix).
+    func testAnErrorArgumentKeepsItsStackWhenTheStackOmitsTheMessage() {
+        guard let context = context(withHandler: true) else {
+            XCTFail("could not build the JSContext"); return
+        }
+        context.evaluateScript("""
+        __thrown = new Error('fetch failed');
+        __thrown.name = 'Error';
+        __thrown.stack = 'each@http://app.example/assets/chunk.js:5:61';
+        console.error('boom', __thrown);
+        """)
+        let posts = posted(context)
+        guard posts.count == 1, posts[0].0 == "error" else {
+            XCTFail("the error call did not post one error — \(posts)"); return
+        }
+        guard posts[0].1.contains("fetch failed") else {
+            XCTFail("the Error lost its message — \(posts[0].1)"); return
+        }
+        guard posts[0].1.contains("each@") else {
+            XCTFail("the posted text dropped the stack's caller — \(posts[0].1)"); return
+        }
+        guard !posts[0].1.contains("{}") else {
+            XCTFail("the Error serialised to an empty object — \(posts[0].1)"); return
+        }
+    }
+
     /// Same rule on the rejection path: a rejected `Error` keeps its message, not `"{}"`.
     func testAnUnhandledErrorRejectionKeepsItsMessage() {
         guard let context = context(withHandler: true) else {
