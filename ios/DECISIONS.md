@@ -80,9 +80,10 @@ own `Queue` button. Three runs each, medians:
 
 Opening grows with the queue, about **0.75 ms a row**, so a 199-row sheet is ~160 ms of row work on this machine.
 Pressing a row does not grow with it; what moves between 83 and 95 ms is the track it starts. The sheet's own entry
-paint costs 114–143 ms at every size — larger than the row work it holds at 51 rows — and frames while the sheet is
-open are 20 ms at p50 and 22 ms at p90 whatever the row count. The measuring script and its nine raw runs are kept
-in `~/.hermes/notes/cratarr/queue-cost/` (`node queue-cost.mjs webkit 51` against a fixture server on
+paint costs 114–143 ms at every size — larger than the row work it holds at 51 rows — and the frame times while it
+is open (20 ms at p50, 22 ms at p90, at both 5 and 51 rows) are an **idle baseline with no 1 Hz tick arriving**: they
+say the sheet is not busy on its own, not that a player report is free. The measuring script and its nine raw runs
+are kept in `~/.hermes/notes/cratarr/queue-cost/` (`node queue-cost.mjs webkit 51` against a fixture server on
 `127.0.0.1:5510` and the page on `5511`), one engine at a time.
 
 **What was not measured, and why that is the decision.** The per-tick cost, which is the half the owner's report is
@@ -92,6 +93,7 @@ is no before/after pair for a tick, and this decision does not cut on a hunch: *
 a tick is measured.** A window is not a neutral change — it changes what a person sees — and `PLAN.md`'s rule is
 that a performance claim without its measured pair is a story.
 
-**What would settle it.** One iOS `XCTClockMetric` body that seeds a long queue and opens the sheet (the UI suite
-already drives the deployed page), or the stand-in (`web/e2e/standin.mjs`) answering a player state so the page can
-be ticked at 1 Hz. Either gives the pair; then S10's three lines follow, and nothing else does.
+**What would settle it.** One iOS `XCTClockMetric` body that holds the sheet **open across several player reports** on
+a long queue and on a short one, so the measured work is the tick's and not the open's (the UI suite already drives
+the deployed page), or the stand-in (`web/e2e/standin.mjs`) answering a player state so the page can be ticked at
+1 Hz from a browser. Either gives the pair; then S10's three lines follow, and nothing else does.

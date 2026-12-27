@@ -71,10 +71,10 @@ owner can answer. **A sprint is one wave (≤ 4 lanes) + one review + one merge 
   rebuilt on every player report (`QueueSheet.svelte:75`, `:258`) and the app reports once a second, but a browser
   cannot show it — the page's own player stops at its first track in headless WebKit, and the app's report cannot be
   driven from the page.
-- **Gate:** the tick measured at 1 Hz on a long queue against a short one — one `XCTClockMetric` UI body on the
-  deployed page with a seeded queue, or the stand-in (`web/e2e/standin.mjs`) answering a player state — and then,
-  only if the long queue is measurably worse, the three lines below. The open numbers are not a licence to window
-  on their own: a window changes what a person sees.
+- **Gate:** the tick measured at 1 Hz on a long queue against a short one — one `XCTClockMetric` UI body that holds
+  the sheet open across several player reports on the deployed page with a seeded queue, or the stand-in
+  (`web/e2e/standin.mjs`) answering a player state — and then, only if the long queue is measurably worse, the three
+  lines below. The open numbers are not a licence to window on their own: a window changes what a person sees.
 - **Then:** compute the sums on list change, update only the clock text per tick, and render a window of rows.
 - **Never:** change what a row does or how it looks, and if the measured pair does not move, revert rather than
   keep a cleverer shape. A performance claim without its before/after pair is a story.
