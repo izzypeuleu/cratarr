@@ -306,12 +306,16 @@ throwaway server, the page's own `playQueue`, the queue sheet open, three runs a
 | 4 | 0 mutations in the rows | 0 mutations | 17 / 19 / 51 ms |
 | 50 | 6 child mutations, all one cover | 0 mutations | 17 / 19–21 / 75 ms |
 
-The per-tick work the sheet does, timed at its own list size: the sum over the coming durations **0–3.3 µs** at 50
-rows, the `toLocaleTimeString` it builds **20–47 µs** — at 60 ticks a second under 3 ms of a second, at the app's
-1 Hz under 0.05 ms. The six child mutations are not row work: watched with their targets logged, they are **one
-row's cover** — the `img` is inserted, removed when its load fails, and the stand-in returns. No row re-renders per
-tick, at either size. The single longest frame is longer at 50 rows (72–77 ms against 49–51); p50 and p90 do not
-move, so it is one frame in six seconds, not a per-tick cost.
+The per-tick work, timed at its own list size: at 50 rows the sum over the coming durations **3.3 µs** and the
+`toLocaleTimeString` **20–30 µs** (at 4 rows: 0–3.3 µs and 23–47 µs — the clock text is the only thing there that
+changes) — at 60 ticks a second under 2 ms of a second, at the app's 1 Hz under 0.05 ms. Which half follows which
+matters, and the source says so: `count` reads `pos` (`QueueSheet.svelte:75`), so the page's own clock re-runs it;
+`lines` (`:258`) reads `np`, `drag`, `asked`, `mineWaiting` and `accepted` and **not** the position, so only a
+report touches the rows — and a report with the same data mutates nothing. The six child mutations the clock window
+sees are not row work: watched with their targets logged, they are **one row's cover** — the `img` is inserted,
+removed when its load fails, and the stand-in returns. No row re-renders per tick, at either size. The single
+longest frame is longer at 50 rows (72–77 ms against 49–51); p50 and p90 do not move, so it is one frame in six
+seconds, not a per-tick cost.
 
 **The probe is proved live, not assumed.** A report whose data *changes* — one coming track's name and length
 replaced — makes 4 text and 4 attribute mutations in the rows, and the clock line moves; the identical report makes
@@ -332,4 +336,5 @@ the app's own. And nothing about the owner's freeze beyond excluding this: the s
 grows with the queue. What grows is the sheet's **opening** (D2's 0.75 ms a row), and what the earlier measurement
 named as the freeze's cause is the prefetch (D3).
 
-Scripts and the six raw runs: `~/.hermes/notes/cratarr/queue-cost/` (`tick.mjs`, `validate.mjs`, `tick-runs.txt`).
+Scripts and the six raw runs: `~/.hermes/notes/cratarr/queue-cost/` (`tick.mjs`, `validate.mjs`,
+`whatmutates.mjs`, `tick-runs.txt`).
