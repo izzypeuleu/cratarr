@@ -17,6 +17,10 @@
 // - An `AsyncThrowingStream` does not observe task cancellation on its own: the reader wraps
 //   its loop in `withTaskCancellationHandler` and calls `cancel()` from `onCancel`, so a
 //   cancelled fetch wakes the loop instead of hanging on the next chunk.
+//
+// Memory shape: `AsyncThrowingStream.makeStream()` buffers unboundedly. That is bounded in
+// practice here, because the consumer writes each chunk to disk immediately and so only the
+// 256 KiB flush window is ever outstanding — noted so a later reader does not have to re-derive it.
 
 import Foundation
 
