@@ -188,6 +188,28 @@ final class ConnectivityTests: XCTestCase {
         }
     }
 
+    /// The kind probes its two known addresses **in parallel** (`NetworkTest.swift:78`), so the recorder is asked
+    /// from two tasks at once — and its record is the evidence a test reads. A record that can lose one of a pair is
+    /// a suite that goes red at random: measured 2026-12-27 on `5a172718`, the whole unit suite read 434 passed / 1
+    /// failed with "the prober was not asked about both known addresses", while this class alone passed — and that
+    /// reply's own shape (`local` true, `public` false, `signedOut` true) proved both probes *had* run.
+    ///
+    /// Repeated, because one racy pair can pass by luck: 1000 rounds is the number this test uses to make the old
+    /// record fail nearly every run without hammering the heap the way 256 at once did (measured: that version
+    /// killed the test process instead of failing an assertion).
+    func testTheProberRecordsBothAsksOnEveryOneOfManyParallelPairs() async {
+        let pairs = 1000
+        for round in 0..<pairs {
+            let prober = FakeProber(answers: [:])
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { _ = await prober.probe("http://probe.example/a") }
+                group.addTask { _ = await prober.probe("http://probe.example/b") }
+            }
+            XCTAssertEqual(prober.calls.sorted(), ["http://probe.example/a", "http://probe.example/b"],
+                           "round \(round): both asks must be recorded, or the suite goes red at random")
+        }
+    }
+
     // MARK: DEV-7 — `battery`
 
     /// iOS has no battery-optimisation answer and the protocol has no `battery` reply: the
