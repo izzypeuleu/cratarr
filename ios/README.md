@@ -4,9 +4,10 @@ The server's own web UI in a `WKWebView`, plus a native audio backend so playbac
 locking. The page keeps doing what it already does; the app supplies the audio, the storage and the
 phone-side edges.
 
-**Read `ROADMAP.md` before touching anything.** It holds the requirements and their gates, and the
-*Build order: vertical slices* section that says how the work is sequenced. This file is only the
-mechanical part: how to build, run, test, and the traps that cost us hours.
+**Read `SPEC.md` and `PLAN.md` before touching anything.** `SPEC.md` is the contract, one row per message kind
+with the test that proves it; `PLAN.md` is what comes next and in what order. The older phase plan,
+`ROADMAP.md`, is history: its gate commands are still worth grepping, and nothing new is planned there.
+This file is only the mechanical part: how to build, run, test, and the traps that cost us hours.
 
 ## Honest status
 
@@ -33,8 +34,10 @@ mechanical part: how to build, run, test, and the traps that cost us hours.
   cd ios && xcodegen generate
   ```
 
-- **the rules library** — the app links `cratarr_rules_ffi`, which is not kept in git. Build it once
-  before the first build, or the link fails with `ld: library 'cratarr_rules_ffi' not found`:
+- **the rules library** — the app links `cratarr_rules_ffi`, which is not kept in git. A pre-build phase
+  compares the archive against `server/rules{,-ffi}` and rebuilds a missing or stale one itself, so a clean
+  checkout's first build does not fail with `ld: library 'cratarr_rules_ffi' not found`. Running the script
+  by hand is still the fastest way to read the Rust build's own errors:
 
   ```sh
   bash scripts/rules-ios.sh
