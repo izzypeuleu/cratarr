@@ -57,3 +57,41 @@ page's own origin anyway, so a change of shape does not silently break.
 
 **What this decision does not say.** Nothing about a background look on iOS (there is no WorkManager;
 a `BGTask` is its own decision) and nothing about serving anything other than those two paths.
+
+---
+
+## D2 — 2026-12-27: the queue sheet is not windowed until a tick is measured
+
+**The question.** The owner reports the app is "slower the more tracks are queued". `PLAN.md`'s S10 named the
+suspicion in `web/src/lib/QueueSheet.svelte` — `count` (`:75`) and `lines` (`:258`) are rebuilt on every player
+report, and every row is rendered, with no window — and its gate: measure opening the sheet and pressing a row on a
+long queue against a short one, then cut only if the pair moves.
+
+**Measured 2026-12-27**, WebKit 2370 at 390×844 (the engine family the app's web view is, the size the owner uses),
+Playwright against a throwaway server on the repository's own fixture library: the page's own player
+(`playQueue`) started on 5, 25 and 51 real tracks — all the fixtures hold — and the sheet opened from the player's
+own `Queue` button. Three runs each, medians:
+
+| rows | open: press → last row laid out | press a coming row: press → painted |
+|---|---|---|
+| 5 | 18 ms | 83 ms |
+| 25 | 28 ms | 94 ms |
+| 51 | 53 ms | 95 ms |
+
+Opening grows with the queue, about **0.75 ms a row**, so a 199-row sheet is ~160 ms of row work on this machine.
+Pressing a row does not grow with it; what moves between 83 and 95 ms is the track it starts. The sheet's own entry
+paint costs 114–143 ms at every size — larger than the row work it holds at 51 rows — and frames while the sheet is
+open are 20 ms at p50 and 22 ms at p90 whatever the row count. The measuring script and its nine raw runs are kept
+in `~/.hermes/notes/cratarr/queue-cost/` (`node queue-cost.mjs webkit 51` against a fixture server on
+`127.0.0.1:5510` and the page on `5511`), one engine at a time.
+
+**What was not measured, and why that is the decision.** The per-tick cost, which is the half the owner's report is
+about. A browser cannot show it: the page's own player stops at its first track in headless WebKit (`paused` came
+back `true` at 2.98 s of a 3 s track), and the app's 1 Hz `player` report is not reachable from the page. So there
+is no before/after pair for a tick, and this decision does not cut on a hunch: **no window, no memoised sums, until
+a tick is measured.** A window is not a neutral change — it changes what a person sees — and `PLAN.md`'s rule is
+that a performance claim without its measured pair is a story.
+
+**What would settle it.** One iOS `XCTClockMetric` body that seeds a long queue and opens the sheet (the UI suite
+already drives the deployed page), or the stand-in (`web/e2e/standin.mjs`) answering a player state so the page can
+be ticked at 1 Hz. Either gives the pair; then S10's three lines follow, and nothing else does.
