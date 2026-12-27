@@ -946,9 +946,24 @@ public final class AudioController {
         return owed
     }
 
-    /// S0 — the next queue index the prefetch loop should handle: the head of the owed tail.
-    /// nil when nothing plays or the tail is covered.
-    public func nextToPrefetch() -> Int? { owedTail().first }
+    /// S0 — the next queue index the prefetch loop should handle: the head of the owed tail,
+    /// while it is inside the window. nil when nothing plays, the tail is covered, or the next
+    /// item owed is further ahead than the window keeps.
+    ///
+    /// P0 — a WINDOW, not the whole tail. Fetching every index after the playing one is what the
+    /// owner's 16-track queue froze on (2026-12-27): fifteen whole-file fetches back to back, each
+    /// one holding the turn a tap waits in. Three ahead is his own "3 in queue works fine", and the
+    /// boundary refills it as the queue moves, so nothing is ever lost — only deferred.
+    public func nextToPrefetch() -> Int? {
+        guard let first = owedTail().first else { return nil }
+        guard first <= state.index + prefetchWindow else { return nil }
+        return first
+    }
+
+    /// P0 — how many items past the playing one the standing schedule keeps fetched. Read by
+    /// `nextToPrefetch()`; `prefetch(_:)` still fetches any owed index it is asked for, so a test or a
+    /// caller is never limited to the window — only the loop is.
+    public var prefetchWindow = 3
 
     /// S0 — fetches ONE queue item ahead of the playing one and appends its file to the standing
     /// schedule. A prefetch failure is NOT a play that did not start (the play already started),
