@@ -9,6 +9,7 @@
 # Usage: bash ios/check.sh            (all of it)
 #        bash ios/check.sh unit       (the unit suite only)
 #        bash ios/check.sh ui         (the UI suite only)
+#        bash ios/check.sh verdict <summary.json>   (one suite's verdict, from its summary)
 #
 # Exit status is the answer: 0 = every suite green, 1 = at least one failed, 2 = a prerequisite is
 # missing or the argument is not one of the three above. The counts it prints come from the
@@ -17,6 +18,50 @@
 set -eu
 
 cd "$(dirname "$0")"
+
+# `verdict <summary.json>` — the one question the counts cannot answer: did every body actually run?
+#
+# `xcodebuild` exits 0 and prints `** TEST EXECUTE SUCCEEDED **` for a run in which a body skipped, and a
+# *partially* skipped run's summary says `"result":"Passed"` — measured 2026-12-27 with a probe body that
+# throws `XCTSkip` beside one that passes: `{"result":"Passed","passedTests":1,"failedTests":0,
+# "skippedTests":1}`, exit 0. A skip is no proof (`ios/SPEC.md`), and the sign-in skip puts the whole UI
+# suite in that state when the simulator's session is gone, so this script printed `every suite green` over
+# a run that proved nothing. The counts are still printed, but this decides.
+#
+# The summary is JSON and is parsed as JSON: grepping it is what let the skip count be read and ignored.
+verdict() {
+  python3 - "$1" <<'PY'
+import json
+import sys
+
+path = sys.argv[1]
+try:
+    with open(path) as f:
+        summary = json.load(f)
+except (OSError, ValueError) as e:
+    print(f"verdict: not green — the summary at {path} could not be read ({e})")
+    sys.exit(1)
+
+result = summary.get("result")
+passed = summary.get("passedTests") or 0
+failed = summary.get("failedTests") or 0
+skipped = summary.get("skippedTests") or 0
+
+if failed:
+    print(f"verdict: not green — {failed} body(ies) failed, {passed} passed, {skipped} skipped")
+    sys.exit(1)
+if skipped:
+    print(
+        f"verdict: not green — {skipped} body(ies) skipped and a skip is no proof ({passed} passed):"
+        " sign in once in this simulator (ios/QA.md), then re-run"
+    )
+    sys.exit(1)
+if result != "Passed":
+    print(f"verdict: not green — the run's own result is {result!r}, {passed} passed, {skipped} skipped")
+    sys.exit(1)
+print(f"verdict: green — {passed} passed, 0 failed, 0 skipped")
+PY
+}
 
 SCHEME_DEST="${CRATARR_DESTINATION:-platform=iOS Simulator,name=iPhone 17}"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
@@ -29,12 +74,22 @@ WHAT="${1:-all}"
 # An unknown argument must not be a green no-op: `bash ios/check.sh unti` would otherwise skip every
 # suite and print "every suite green" — a check that answers for work it never did.
 case "$WHAT" in
-  all | unit | ui) ;;
+  all | unit | ui | verdict) ;;
   *)
     echo "check: unknown argument '$WHAT' — use all (default), unit or ui" >&2
     exit 2
     ;;
 esac
+
+# The verdict needs no project, no node and no simulator: it reads one summary file.
+if [ "$WHAT" = verdict ]; then
+  shift
+  if [ "$#" -ne 1 ]; then
+    echo "check: verdict takes exactly one summary JSON path" >&2
+    exit 2
+  fi
+  if verdict "$1"; then exit 0; else exit 1; fi
+fi
 
 # `ios/build/` is gitignored and absent in a clean checkout, and every log redirection below writes
 # into it: the redirect fails before xcodebuild could create the directory.
@@ -86,8 +141,20 @@ run_suite() {
     printf '   running (%s, %s bodies finished)\n' "$(date +%H:%M:%S)" "$count"
   done
   wait "$pid" || fail=1
-  xcrun xcresulttool get test-results summary --path "$bundle" 2>/dev/null \
-    | grep -E '"(result|passedTests|failedTests|skippedTests)"' | sed 's/^ */    /' || true
+  summary="build/check-$scheme.summary.json"
+  rm -f "$summary"
+  xcrun xcresulttool get test-results summary --path "$bundle" >"$summary" 2>/dev/null || true
+  if [ -s "$summary" ]; then
+    grep -E '"(result|passedTests|failedTests|skippedTests)"' "$summary" | sed 's/^ */    /' || true
+    # The counts are printed; the verdict is what decides. A body that skipped proves nothing, and
+    # `xcodebuild` reports the run as succeeded anyway (measured 2026-12-27).
+    if ! verdict "$summary"; then
+      fail=1
+    fi
+  else
+    echo "check: $scheme left no readable summary — its result cannot be counted" >&2
+    fail=1
+  fi
 }
 
 if [ "$WHAT" = all ] || [ "$WHAT" = unit ]; then
