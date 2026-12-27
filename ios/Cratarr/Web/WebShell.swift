@@ -50,7 +50,15 @@ struct WebShell: UIViewRepresentable {
                                                          mine: Prefs.pagePrefsOf(Prefs.pagePrefsWho ?? "nobody")),
                          injectionTime: .atDocumentStart, forMainFrameOnly: true))
         configuration.userContentController.add(bridge, name: CratarrBridge.handlerName)
+        // The page's console (warn/error) and its uncaught errors into the app's log — the same
+        // weak-handler trap as the bridge: this handler must be held on the coordinator too.
+        let console = PageConsoleHandler()
+        configuration.userContentController.addUserScript(
+            WKUserScript(source: PageConsole.userScript(),
+                         injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        configuration.userContentController.add(console, name: PageConsole.handlerName)
         context.coordinator.bridge = bridge
+        context.coordinator.pageConsole = console
         context.coordinator.playback = playback
 
         let view = WKWebView(frame: .zero, configuration: configuration)
@@ -91,6 +99,9 @@ struct WebShell: UIViewRepresentable {
         /// The bridge lives here, not in a `makeUIView` local: `WKUserContentController` keeps its
         /// registered message handlers weakly, and a local variable is the classic no-op bug.
         var bridge: CratarrBridge?
+
+        /// The page-console handler, held here for the same reason as the bridge above.
+        var pageConsole: PageConsoleHandler?
 
         /// The playback owner, held weakly: it is the app's (`PlaybackModel.shared`), created once
         /// per launch — the coordinator only needs it while the view exists.

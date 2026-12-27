@@ -469,11 +469,13 @@ final class DeviceTests: XCTestCase {
         rig.send("{\"type\":\"page-prefs\",\"prefs\":\"{\\\"theme\\\":\\\"dark\\\"}\",\"mine\":\"{}\",\"who\":\"@bob\"}")
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.5))
         let scripts = rig.webView.configuration.userContentController.userScripts
-        guard scripts.count == 2 else {
-            XCTFail("the re-install must keep exactly the bridge and restore scripts, got \(scripts.count)")
+        guard scripts.count == 3 else {
+            XCTFail("the re-install must keep the bridge, restore and console scripts, got \(scripts.count)")
             return
         }
-        guard let restore = scripts.last,
+        // The console script is re-added last (see PagePrefsRestore.reinstall), so the fresh
+        // restore script is second to last.
+        guard let restore = scripts.dropLast().last,
               restore.injectionTime == .atDocumentStart,
               restore.isForMainFrameOnly else {
             XCTFail("the restore script was not re-installed at document start for the main frame")
