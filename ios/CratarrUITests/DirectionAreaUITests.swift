@@ -91,7 +91,10 @@ final class DirectionAreaUITests: XCTestCase {
         defer { restore(in: web, windingWasOn: windingWasOn, animationWas: animationWas) }
 
         closeSheet(in: web)
-        openThePlayer(in: web)
+        // The sheet sat over the open player, so the player is what a person sees once it goes — the
+        // bar underneath is not hittable while it is up (measured: `Open the player: …` exists but is
+        // covered). Only open the player anew when it really is not there.
+        if !wave(in: web).waitForExistence(timeout: 5) { openThePlayer(in: web) }
 
         // The knob: the page's own name for it, in whichever kind this web view gave a `role=switch`.
         guard let knob = knobRow(in: web, within: 30) else {
@@ -349,9 +352,16 @@ final class DirectionAreaUITests: XCTestCase {
     }
 
     /// The sheet rises from the bottom; a tap on the backdrop near the top closes it
-    /// (`MenuSheet.svelte`, its own `onclose`).
+    /// (`MenuSheet.svelte`, its own `onclose`). Tapped until the Tape sheet's own row is gone, and
+    /// said so when it is not: a sheet left up covers the player's bar, and the next press then fails
+    /// on a control that is there but cannot be hit (measured 2026-12-27, in the full suite).
     private func closeSheet(in web: XCUIElement) {
-        web.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.04)).tap()
-        Thread.sleep(forTimeInterval: 1)
+        for _ in 0..<3 {
+            if windingRow(in: web) == nil { return }
+            web.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.04)).tap()
+            Thread.sleep(forTimeInterval: 1)
+        }
+        XCTAssertNil(windingRow(in: web), "the Tape sheet is still up after three taps on its backdrop. "
+                      + "\(everything(web))")
     }
 }
