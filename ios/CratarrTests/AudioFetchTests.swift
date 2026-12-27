@@ -366,6 +366,147 @@ final class AudioFetchTests: XCTestCase {
         XCTAssertTrue(landed == full, "the resumed file differs from the original")
     }
 
+    // MARK: - k: the body arrives in chunks, not one byte at a time
+    //
+    // `URLSession.bytes(for:)` hands back a byte-at-a-time async sequence: one async suspension
+    // per byte. These two bodies pin the throughput contract relatively: the fetcher must read
+    // the same 8 MiB body at least three times faster than a per-byte loop measured on the same
+    // machine at the same moment, so the test is red on the old loop and immune to machine load.
+
+    /// Wall-clock seconds for one call, and the file it landed, asserted byte for byte.
+    private func timedFetch(_ fetcher: TrackFetcher, source: String, id: String,
+                            base: URL, root: URL) async -> (result: TrackFetchResult?, seconds: Double, error: Error?) {
+        let started = Date()
+        do {
+            let result = try await fetcher.fetch(source: source, id: id, serverBase: base, storeRoot: root)
+            return (result, Date().timeIntervalSince(started), nil)
+        } catch {
+            return (nil, Date().timeIntervalSince(started), error)
+        }
+    }
+
+    /// The old loop's own price, measured here and now: an ephemeral session, `bytes(for:)`,
+    /// one async suspension per byte, appended into a `Data` emptied at 256 KiB — the same
+    /// work shape as the fetcher's old loop, without the file writes. This is the baseline the
+    /// throughput tests measure the fetcher against, so the assertion is relative (same machine,
+    /// same moment) and a fast machine cannot satisfy it for the wrong reason.
+    private func perByteBaseline(_ url: URL) async throws -> (bytes: Int, seconds: Double) {
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+        let started = Date()
+        var received = 0
+        var pending = Data()
+        let (stream, old) = try await session.bytes(for: URLRequest(url: url))
+        _ = old
+        for try await byte in stream {
+            pending.append(byte)
+            if pending.count >= 256 * 1024 {
+                received += pending.count
+                pending.removeAll(keepingCapacity: true)
+            }
+        }
+        received += pending.count
+        return (received, Date().timeIntervalSince(started))
+    }
+
+    func testTheBodyArrivesInChunksNotByteByByte() async {
+        let dir = makeTempDir("throughput")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let full = syntheticData(8 * 1024 * 1024)
+        guard let server = try? LoopbackHTTPServer(bodies: ["/api/file/fetchtest/k1": full]) else {
+            XCTFail("loopback server failed to construct"); return
+        }
+        server.honoursRanges = true
+        server.chunkDelayMs = 0
+        guard server.start() else { XCTFail("loopback server failed to start"); server.stop(); return }
+        defer { server.stop() }
+
+        // Baseline first, same server, same machine, same moment.
+        let baseline: (bytes: Int, seconds: Double)
+        do {
+            baseline = try await perByteBaseline(server.baseURL.appendingPathComponent("api/file/fetchtest/k1"))
+        } catch {
+            XCTFail("the per-byte baseline failed: \(String(describing: error))"); return
+        }
+        guard baseline.bytes == full.count else {
+            XCTFail("the baseline received \(baseline.bytes) bytes where the body is \(full.count)"); return
+        }
+
+        let fetcher = TrackFetcher()
+        let (result, seconds, error) = await timedFetch(fetcher, source: "fetchtest", id: "k1",
+                                                  base: server.baseURL, root: dir)
+        guard error == nil else {
+            XCTFail("the throughput fetch failed: \(String(describing: error))"); return
+        }
+        guard let result else { XCTFail("no result"); return }
+        let baselineMbs = Double(baseline.bytes) / 1_000_000 / baseline.seconds
+        let mbs = Double(full.count) / 1_000_000 / seconds
+        let ratio = baseline.seconds / seconds
+        print("FETCH throughput: baseline \(String(format: "%.2f", baselineMbs)) MB/s (\(String(format: "%.3f", baseline.seconds)) s), "
+            + "fetcher \(String(format: "%.2f", mbs)) MB/s (\(String(format: "%.3f", seconds)) s), ratio \(String(format: "%.1f", ratio))x")
+        guard let landed = try? Data(contentsOf: result.fileURL) else {
+            XCTFail("fetched file unreadable"); return
+        }
+        XCTAssertTrue(landed == full, "the fetched body is not byte for byte")
+        XCTAssertLessThan(seconds * 3, baseline.seconds,
+            "the fetcher took \(String(format: "%.3f", seconds)) s (\(String(format: "%.2f", mbs)) MB/s) where the per-byte loop took "
+            + "\(String(format: "%.3f", baseline.seconds)) s (\(String(format: "%.2f", baselineMbs)) MB/s) — the fetcher is not "
+            + "reading chunk-wise, it is a per-byte loop in disguise")
+    }
+
+    func testTheWindArrivesInChunksNotByteByByte() async {
+        let dir = makeTempDir("windthroughput")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let full = syntheticData(8 * 1024 * 1024)
+        guard let server = try? LoopbackHTTPServer(bodies: ["/api/wind/k2": full]) else {
+            XCTFail("loopback server failed to construct"); return
+        }
+        server.chunkDelayMs = 0
+        guard server.start() else { XCTFail("loopback server failed to start"); server.stop(); return }
+        defer { server.stop() }
+
+        // Baseline first, same server, same machine, same moment.
+        let baseline: (bytes: Int, seconds: Double)
+        do {
+            baseline = try await perByteBaseline(server.baseURL.appendingPathComponent("api/wind/k2"))
+        } catch {
+            XCTFail("the per-byte baseline failed: \(String(describing: error))"); return
+        }
+        guard baseline.bytes == full.count else {
+            XCTFail("the baseline received \(baseline.bytes) bytes where the body is \(full.count)"); return
+        }
+
+        let fetcher = TrackFetcher()
+        let destination = dir.appendingPathComponent("k2.wind")
+        let started = Date()
+        var landedURL: URL?
+        var caught: Error?
+        do {
+            landedURL = try await fetcher.fetchWind(url: server.baseURL.appendingPathComponent("api/wind/k2"),
+                                                    destination: destination)
+        } catch {
+            caught = error
+        }
+        let seconds = Date().timeIntervalSince(started)
+        guard caught == nil else {
+            XCTFail("the wind throughput fetch failed: \(String(describing: caught))"); return
+        }
+        guard let landedURL else { XCTFail("no destination"); return }
+        guard let landed = try? Data(contentsOf: landedURL) else {
+            XCTFail("fetched wind file unreadable"); return
+        }
+        let baselineMbs = Double(baseline.bytes) / 1_000_000 / baseline.seconds
+        let mbs = Double(full.count) / 1_000_000 / seconds
+        let ratio = baseline.seconds / seconds
+        print("WIND throughput: baseline \(String(format: "%.2f", baselineMbs)) MB/s (\(String(format: "%.3f", baseline.seconds)) s), "
+            + "fetcher \(String(format: "%.2f", mbs)) MB/s (\(String(format: "%.3f", seconds)) s), ratio \(String(format: "%.1f", ratio))x")
+        XCTAssertTrue(landed == full, "the fetched wind body is not byte for byte")
+        XCTAssertLessThan(seconds * 3, baseline.seconds,
+            "the wind fetcher took \(String(format: "%.3f", seconds)) s (\(String(format: "%.2f", mbs)) MB/s) where the per-byte loop took "
+            + "\(String(format: "%.3f", baseline.seconds)) s (\(String(format: "%.2f", baselineMbs)) MB/s) — the fetcher is not "
+            + "reading chunk-wise, it is a per-byte loop in disguise")
+    }
+
     // MARK: - c: a server without range support still yields a correct file, and says so
 
     func testServerWithoutRangeSupportServesWholeAndReports() async {

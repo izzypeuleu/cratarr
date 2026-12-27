@@ -127,3 +127,34 @@ sixteen tracks.
 half of the same report and is still open: it makes a window forgiving rather than load-bearing, and it is its
 own change with its own before/after pair. Nothing about the page's queue sheet either — that is D2, and its
 own measurement still stands.
+
+---
+
+## D4 — 2026-12-27: a track's body is read in the chunks the session delivers, and its guard is relative
+
+**The question D3 left open.** D3 bounded the prefetch to a window of three and said in as many words that it says
+nothing about the fetch's throughput: the read was still `for try await byte in stream` (`TrackFetcher.swift:218`
+and `:294`), one async suspension per byte, and that change was to be "its own change with its own before/after pair".
+
+**Measured before.** On the iPhone 17 simulator, 2 MiB through the old loop: **0.115 s = 18.3 MB/s**, against
+**22.6–30.3 MB/s** for a bare `URLSession.bytes(for:)` per-byte loop over the same body with no file writes — so the
+loop was about 1.2× slower than the async machinery alone, and the machinery is the cost. On this Mac the same code
+measured **0.13 MB/s** (8 MiB in 63.3 s), a hundredfold difference from the simulator for the same loop; that host
+number is why the guard was first written as an absolute 3 s threshold, and why it was green on the code it exists
+to condemn.
+
+**Decided: one `URLSessionDataDelegate` per request** (`Audio/BodyChunks.swift`) yields the `Data` chunks the session
+already produced, and both `fetch` and `fetchWind` consume those instead of bytes. Same file, same flush windows
+(256 KiB; 32 KiB for the wind), same range / `416` / `Content-Range` / truncation logic, and the partial file on
+cancel is still the resume input. `download(for:)` was considered and dropped: its file appears only on completion,
+so a cancelled 50 MB download would leave nothing to resume.
+
+**Measured after**, same simulator, 8 MiB: fetch **0.026 s = 319.7 MB/s** (10.3× the per-byte baseline), wind
+**0.018 s = 471.5 MB/s** (15.3×). The guard is those two bodies in `AudioFetchTests`, and it is deliberately
+**relative** — the fetcher must beat a per-byte loop over the same body by 3×, measured in the same run — because an
+absolute wall clock is satisfied by a fast machine and says nothing about how the body was read.
+
+**What this decision does not say.** Nothing about peak memory: the chunk stream buffers without bound and is
+bounded in practice only by the consumer writing each chunk straight to disk, which is recorded in
+`BodyChunks.swift`'s own header. Nothing about the 16-track freeze either — that is D3's, and this only makes its
+window forgiving rather than load-bearing, as D3 said it would.
