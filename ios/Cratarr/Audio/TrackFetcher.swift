@@ -297,8 +297,9 @@ public final class TrackFetcher: @unchecked Sendable {
             throw TrackFetchError.truncated(expected: total, got: onDisk)
         }
         // The file is whole: record the total beside it. The write is best-effort — a sidecar
-        // that failed to land leaves an unknown file, and `usableFile` refetches unknowns rather
-        // than trusting them, so a failed record must not fail a fetch whose bytes are whole.
+        // that failed to land leaves a file the store calls unknown (kept, and settled by the next
+        // fetch's own `416`), never one it trusts without the fact, so a failed record must not
+        // fail a fetch whose bytes are whole.
         if let total = declaredTotal {
             try? Store.recordComplete(root: storeRoot, source: source, id: id, total: total)
         }
