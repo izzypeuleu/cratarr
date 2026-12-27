@@ -25,6 +25,10 @@ targets:
           - Rules/include
     settings:
       base:
+        # The app had no asset catalog before S9 — nothing to point the appicon mark at. The mark
+        # names the single 1024×1024 entry in Cratarr/Assets.xcassets, which is the app's own
+        # accent green; no colour is invented for it.
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         PRODUCT_BUNDLE_IDENTIFIER: app.cratarr.ios
         PRODUCT_NAME: Cratarr
         TARGETED_DEVICE_FAMILY: "1,2"
