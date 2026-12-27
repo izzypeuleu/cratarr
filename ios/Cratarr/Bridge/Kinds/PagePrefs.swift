@@ -48,9 +48,10 @@ enum PagePrefsRestore {
         }
         let whoValue = who ?? "-"
         var sets = ""
-        if let prefs {
-            sets += "localStorage.setItem('cratarr-prefs', \(quoted(prefs)));"
-        }
+        // The deck is out of the app by the owner's order of 2026-12-27 (a bonus feature with
+        // nothing to do with base functionality), so the restored settings always say the tape
+        // is off, whatever the page stored (the page's own default is `effects`).
+        sets += "localStorage.setItem('cratarr-prefs', \(quoted(PagePrefsRestore.withTapeOff(prefs))));"
         if let mine {
             sets += "localStorage.setItem(\(quoted("cratarr-prefs" + whoValue)), \(quoted(mine)));"
         }
@@ -61,6 +62,26 @@ enum PagePrefsRestore {
             ? quoted("null")
             : quoted(quoted(String(whoValue.dropFirst())))
         return "try { localStorage.setItem('cratarr-who', \(whoEntry)); \(sets) } catch (e) {}"
+    }
+
+    /// The restored device settings with the tape deck forced off — the owner's order of
+    /// 2026-12-27 (a bonus feature with nothing to do with base functionality, out of the app
+    /// until much later). NOT because the knob is refused: the knob follows the wind stream
+    /// (`PlayerOps.canWind`, AudioController.swift:405 and :1081) and is live on main (PB-19).
+    /// Anything that does not parse as a JSON object restores as just the tape off.
+    static func withTapeOff(_ prefs: String?) -> String {
+        var object: [String: Any] = [:]
+        if let prefs,
+           let parsed = try? JSONSerialization.jsonObject(with: Data(prefs.utf8)),
+           let dict = parsed as? [String: Any] {
+            object = dict
+        }
+        object["tapeDeck"] = "off"
+        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
+              let json = String(data: data, encoding: .utf8) else {
+            return "{\"tapeDeck\":\"off\"}"
+        }
+        return json
     }
 
     /// The re-install: the fresh restore script back as a document-start, main-frame-only
