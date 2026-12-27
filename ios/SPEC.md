@@ -229,8 +229,8 @@ rows are `na` rather than parked.
 |---|---|---|---|---|
 | DCK-1 | → | `snippet` | Play a stretch (`play: {source, id, from, from_ms, to_ms, fade_ms, duck}`), or `stop` | `Done: testASnippetPlayBecomesThePreviewStretchAndStopEndsIt` |
 | DCK-2 | ← | `snippet` | Where the clip's playhead is (`at_ms`) | `Done: testTheClipPlayheadIsReportedAsAtMsAndNullAtItsEnd` |
-| DCK-3 | → | `target` | Which output or player the page points at (`to`) | `Done: testTheTargetAnswersSelfWithThePagesOwnAsk, testATargetFromThePageIsAnsweredOnThePage` |
-| DCK-4 | ← | `target` | What the app's own choice is (`target`, `why`) | `Done: testTheTargetAnswersSelfWithThePagesOwnAsk, testATargetFromThePageIsAnsweredOnThePage` |
+| DCK-3 | → | `target` | Which output or player the page points at (`to`) | `Done: testTargetAnswersItsOwnOutputAndSaysWhy, testTheTargetAnswersSelfWithThePagesOwnAsk` |
+| DCK-4 | ← | `target` | What the app's own choice is (`target`, `why`) | `Done: testTargetAnswersItsOwnOutputAndSaysWhy, testTheTargetAnswersSelfWithThePagesOwnAsk` |
 | DCK-5 | ← | `ramp` | A speed ramp the page draws: `dir`, `effect`, `from`, `full`, `ms` | `Done: testAWindStartEmitsTheRampAndItsLetGoEmitsTheNullDirEnd` |
 | DCK-6 | ← | `tape` | **Dead:** the page registers a handler, no sender exists in `android/` or `web/src`; the tape's state arrives inside `player` reports (`protocol/README.md`, drift D2) | `na` |
 

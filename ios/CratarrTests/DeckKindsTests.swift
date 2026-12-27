@@ -159,12 +159,11 @@ final class DeckKindsTests: XCTestCase {
         guard (answer["target"] as? String) == "self" else {
             XCTFail("the app's honest target is its own output, got \(String(describing: answer["target"]))"); return
         }
-        guard let why = answer["why"] as? String, !why.isEmpty else {
-            XCTFail("the answer carries no why: \(answer)"); return
+        // The exact words are pinned because the page draws them (decision 0062).
+        guard let why = answer["why"] as? String, why == "the page asked" else {
+            XCTFail("the answer's why is \(String(describing: answer["why"]))"); return
         }
     }
-
-    // MARK: - DCK-3/DCK-4: target
 
     /// The decision is pure and unconditional (Target.swift:18-20): whatever the page points at —
     /// nothing, the app itself, a device, another player, a word nobody knows — this app's only
@@ -178,39 +177,6 @@ final class DeckKindsTests: XCTestCase {
             guard answer.why == "the page asked" else {
                 XCTFail("to \(String(describing: to)) answered why \(answer.why)"); return
             }
-        }
-    }
-
-    /// The sender is plumbing, not a control, so the proof is the answer path: a body the page
-    /// handed over, handled by the kind itself against a real web view whose page keeps a
-    /// `window.__cratarrDeliver`, delivers the same three fields the page's ask names —
-    /// decision 0062's shape, the words Android's pointAt answers with.
-    func testATargetFromThePageIsAnsweredOnThePage() {
-        let html = """
-        <!doctype html><html><body><script>
-        window.__reply = null;
-        window.__cratarrDeliver = function (json) { window.__reply = json; };
-        </script></body></html>
-        """
-        guard let rig = TestRig.page(html: html) else {
-            XCTFail("could not start the page rig"); return
-        }
-        defer { rig.tearDown() }
-        guard rig.waitLoaded() else {
-            XCTFail("the page never loaded"); return
-        }
-        TargetKind().handle("{\"type\":\"target\",\"to\":\"player:Kodi\"}",
-                            in: BridgeContext(webView: rig.webView, player: nil))
-        guard let reply = rig.waitForReply(containing: "\"target\"") else {
-            XCTFail("the kind never delivered the answer to the page"); return
-        }
-        guard let answer = parse(reply) else {
-            XCTFail("the delivered answer is not JSON: \(reply)"); return
-        }
-        guard (answer["type"] as? String) == "target",
-              (answer["target"] as? String) == "self",
-              (answer["why"] as? String) == "the page asked" else {
-            XCTFail("the answer lost a field of decision 0062's shape: \(answer)"); return
         }
     }
 
