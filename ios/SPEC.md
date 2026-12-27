@@ -35,7 +35,7 @@ sign-ins, cached lists — and no screen shows it.
 |---|---|
 | **visible** | `app`, `battery`, `device`, `device-set`, `export-save`, `keyboard`, `page-prefs`, `player`, `ramp`, `share`, `sign-out`, `signed-out`, `snippet`, `target` |
 | **invisible** | `account`, `account-downloads-remove`, `address`, `back`, `device-folders`, `device-index`, `device-library`, `device-library-changed`, `device-music`, `device-plays`, `download`, `download-remove`, `downloads`, `hello`, `index-again`, `index-look`, `kept`, `kept-set`, `kept-sync`, `kept-start-again`, `live`, `location`, `network`, `network-test`, `nobody`, `open`, `scrobblers`, `server-fetch`, `server-fetched`, `servers`, `settings`, `tape` |
-| **invisible rows of a visible kind** | `KPT-12` — the app→page `export-save` state: the page has no handler for it (`protocol/README.md`, drift D3), so no screen reads it. `PB-9` (`play`) and `PB-10` (`pause`) — never sent from any control: the page's own senders are `toggle, next, previous, seek, jump, add, move, remove, queue, direction, wind, repeat, radio, autoplay, sleep, skip_favourites` (the `hand(...)` calls in `localPlayer.svelte.ts`), and the control a finger presses produces `toggle` (`:2446`). `PB-12` (`stop`) — sent only inside `stop()`, on an output handover (`localPlayer.svelte.ts:2624`). `PB-18` (`upcoming`) — sent only when the page replaces what is upcoming (`localPlayer.svelte.ts:2143`), an internal caller. `DEV-3` (`page-prefs`) — the page also writes its own `localStorage` (`prefs.svelte.ts:854`), so "the next launch opens the way you left it" happens whether or not the app took the preferences, and no screen tells the two apart. A row listed here is invisible whatever its kind says, which is how a kind that travels both ways keeps one direction dead without losing the other's screen. |
+| **invisible rows of a visible kind** | `KPT-12` — the app→page `export-save` state: the page has no handler for it (`protocol/README.md`, drift D3), so no screen reads it. `PB-9` (`play`) and `PB-10` (`pause`) — never sent from any control: the page's own senders are `toggle, next, previous, seek, jump, add, move, remove, queue, direction, wind, repeat, radio, autoplay, sleep, skip_favourites` (the `hand(...)` calls in `localPlayer.svelte.ts`), and the control a finger presses produces `toggle` (`:2446`). `PB-12` (`stop`) — sent only inside `stop()`, on an output handover (`localPlayer.svelte.ts:2624`). `PB-18` (`upcoming`) — sent only when the page replaces what is upcoming (`localPlayer.svelte.ts:2143`), an internal caller. `DEV-3` (`page-prefs`) — the page also writes its own `localStorage` (`prefs.svelte.ts:854`), so "the next launch opens the way you left it" happens whether or not the app took the preferences, and no screen tells the two apart. `PB-21` (`mode`), `PB-22` (`preview`) and `PB-23` (`preview-end`) — implemented and unit-proven, but never sent from a control: the page's own `mode`/`preview`/`preview-end` are not among its `hand(...)` calls, and the `snippet` it does send the app maps onto `preview`. `DEV-8` (`keyboard`) — implemented and unit-proven, but this simulator raises no software keyboard (its only keyboard frame is WebKit's own accessory bar), so the height it reports can never lift a sheet here. `ACC-3` (`sign-out`) and `ACC-4` (`signed-out`) — implemented and unit-proven, but a sign-out ends the shared test session every other area test needs (the owner's credentials, 2026-12-27). A row listed here is invisible whatever its kind says, which is how a kind that travels both ways keeps one direction dead without losing the other's screen. |
 
 A visible row's mark is `Done: testA, testB` + `UI: testC` in the same proof column — a unit test does not prove a
 row a person can see (three `Done:` rows shipped broken that way on 2026-12-26: no seek, no play/pause, one track
@@ -74,7 +74,7 @@ that exist in `web/src`, and evidence is a test body in `ios/CratarrTests`, plus
 ## PB — playback
 
 The page's player calls (`{type:'player', op:…}`, camelCase) are the app's own player's commands; what the player
-does goes back as a `player` report. Eighteen of the twenty-three ops are answered; the reports are the page's
+does goes back as a `player` report. Twenty-one of the twenty-three ops are answered; the reports are the page's
 whole clock, so a report that stops or lies breaks the page's UI, not just its play button.
 
 | id | dir | op / kind | what the app must do | proof |
@@ -99,9 +99,9 @@ whole clock, so a report that stops or lies breaks the page's UI, not just its p
 | PB-18 | → | `upcoming` | The next tracks the page asks for | `Done: testUpcomingReplacesEverythingAfterThePlayingTrackByTheCrateSplit, testTheCrateAnswersWhereTheUpcomingTracksStart` |
 | PB-19 | → | `direction` | The tape's direction | `Planned: S8` |
 | PB-20 | → | `wind` | Wind the tape: `dir`, `ms`, `full` | `Done: testWindModelsTheHoldAndPhaseStopEndsIt, testAWindWithAnUnknownDirectionIsIgnoredNotCoerced, testAWindAdvancesThePositionFasterThanWallTime` `UI: testAHoldOnNextTravelsFurtherThanTheWallTimeAndPreviousTravelsBackwards` |
-| PB-21 | → | `mode` | The player's mode (`cratarr`, `device`, `server:<id>`) | `Planned: S8` |
-| PB-22 | → | `preview` | Play a preview stretch | `Planned: S8` |
-| PB-23 | → | `preview-end` | End it and duck out | `Planned: S8` |
+| PB-21 | → | `mode` | The player's mode (`cratarr`, `device`, `server:<id>`) | `Done: testModeStoresCratarrAndServerAndRefusesDevice` |
+| PB-22 | → | `preview` | Play a preview stretch | `Done: testAPreviewPlaysItsClipOnTheEngineAndItsEndStopsIt` |
+| PB-23 | → | `preview-end` | End it and duck out | `Done: testPreviewHoldsTheOutputAndPreviewEndLetsItGo` |
 | PB-24 | ← | `player` | Report on change and once a second: `index`, `positionMs`, `durationMs`, `paused`, `notStarted`, `endOfTrack`, the tape's fields. Every key must be in `protocol/app.json`'s list for `player`. | `Done: testVisibleEmitsOncePerSecondNoMore, testEveryReportedKeyIsInTheSpec` `UI: testTheOpenPlayerPlaysHoldsAndPlaysAgain` |
 | PB-25 | → | `player` | The kind itself: one message, `op` choosing which of the twenty-three obligations above it is. Its row is here so the count is a count of kinds, not of ops. | `Done: testModelRoutesPlayerMessagesAndActivatesTheSessionOnce` `UI: testTheOpenPlayerPlaysHoldsAndPlaysAgain` |
 
@@ -171,7 +171,7 @@ as facts about a phone that may not even have 20 GB to spare.
 | DEV-5 | → | `network-test` | Ask the app to reach each address it knows | `Done: testAnUnsetAddressAnswersNull, testAPublicProbeAnswered401AnswersSignedOut, testReachableAddressesAnswerTrueWithNoSignOut, testUnreachableAddressesAnswerFalse, testTheNetworkTestAnswerReachesThePageOnItsWebView` |
 | DEV-6 | ← | `network-test` | Answer per address: `local`, `public`, `signedOut` | `Done: testAnUnsetAddressAnswersNull, testAPublicProbeAnswered401AnswersSignedOut, testReachableAddressesAnswerTrueWithNoSignOut, testUnreachableAddressesAnswerFalse, testTheNetworkTestAnswerReachesThePageOnItsWebView` |
 | DEV-7 | → | `battery` | "Allow background listening" (`app.svelte.ts:181`). iOS has no equivalent: answer `batteryAllowed: false` and say so in the page's own words | `Done: testBatteryAnswersNothingAndDoesNotCrash` `UI: testTheBackgroundRowSaysIosMayStopItAndItsSwitchStaysOff` |
-| DEV-8 | ← | `keyboard` | The on-screen keyboard's height, so the page's bottom glass sits above it (`keyboard.svelte.ts:1-20`) | `Planned: S8` |
+| DEV-8 | ← | `keyboard` | The on-screen keyboard's height, so the page's bottom glass sits above it (`keyboard.svelte.ts:1-20`) | `Done: testTheKeyboardHeightIsTheWindowGapAboveItsFrame, testADismissedKeyboardAtTheWindowBottomAddsNoHeight` |
 | DEV-9 | → | `share` | Share `title` and `text` through the system sheet (`share.ts:10`) | `Done: testShareHandsTheTitleAndTextToThePresenter, testShareWithoutAWebViewPresentsNothing` `UI: testTheShareMenuOpensTheSystemSheet` |
 
 **Never:** a setting the page can change that the app silently ignores. `device-set.mobileData` is the live
@@ -186,8 +186,8 @@ never reached either side (`protocol/README.md`, drift D5). On iOS it either wor
 |---|---|---|---|---|
 | ACC-1 | → | `account` | Learn the signed-in account's name and key the kept things by it (`me.svelte.ts:29`, decision 0101) | `Done: testAccountKindStoresAnAuthoritativeNameWithoutReading, testAccountEmptyNameBecomesNobody` |
 | ACC-2 | → | `nobody` | Nothing learnt on this device: nobody's (`app.svelte.ts:198`) | `Done: testNobodyKindMakesNobodyAndLeavesTheJobs` |
-| ACC-3 | → | `sign-out` | End this address's session for the app's own requests, and, with `remove: true`, the account's kept downloads | `Planned: S8` |
-| ACC-4 | ← | `signed-out` | Say it is done. The page waits `within(done, 20_000)` for this (`signOut.svelte.ts:34`) — unanswered, every sign-out takes twenty seconds | `Planned: S8` |
+| ACC-3 | → | `sign-out` | End this address's session for the app's own requests, and, with `remove: true`, the account's kept downloads | `Done: testSignOutWithRemoveTakesTheAccountKeptJobsOnly` |
+| ACC-4 | ← | `signed-out` | Say it is done. The page waits `within(done, 20_000)` for this (`signOut.svelte.ts:34`) — unanswered, every sign-out takes twenty seconds | `Done: testSignOutAnswersSignedOutOnThePage` |
 
 **Never:** a sign-out that leaves the app's own requests signed in (the cookie jar is the app's, #61), or one the
 page has to time out.
@@ -279,12 +279,12 @@ so its declaration is one of the five without a fixture. It has no row of its ow
 ## The tally
 
 ```
-page → app   36 declared, 32 live:   done 24 · planned 3 · parked 2 · na 3
-app → page   24 declared, 23 live:   done 11 · planned 5 · parked 4 · na 3
-player ops   23:                     done 18 · planned 5
+page → app   36 declared, 32 live:   done 25 · planned 2 · parked 2 · na 3
+app → page   24 declared, 23 live:   done 13 · planned 3 · parked 4 · na 3
+player ops   23:                     done 21 · planned 2
 ```
 
-Counted from this file's own rows: 32 = 24 done + 3 planned + 2 parked + 3 na, and 23 = 11 + 5 + 4 + 3. The check holds them to
+Counted from this file's own rows: 32 = 25 done + 2 planned + 2 parked + 3 na, and 23 = 13 + 3 + 4 + 3. The check holds them to
 `protocol/app.json`; if the page gains a kind, a row is missing and it says so.
 
 `Done` on this file does not mean "works on a phone": `ios/QA.md` holds the checks only ears and a device can
