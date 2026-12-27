@@ -86,12 +86,12 @@ public final class TrackFetcher: @unchecked Sendable {
     }
 
     /// P0 — cancellation is a first-class outcome for this fetcher (see the file's own note), and it
-    /// does not always arrive as `CancellationError`: `URLSession.bytes(for:)` answers
-    /// `URLError(.cancelled)` when the task is cancelled while the response's HEADERS are still on
-    /// their way — exactly where a tap that interrupts a download lands. `AudioController.prefetch`
-    /// keys "the track stays offered" off `CancellationError`, so the two are made one here, at the
-    /// source, and both fetches inherit it. (Review round 1 on #115: without this, an interrupted
-    /// prefetch put the track in `givenUp` for the rest of the launch.)
+    /// does not always arrive as `CancellationError`: a cancelled URLSession task answers
+    /// `URLError(.cancelled)` when the response's HEADERS are still on their way — exactly where a
+    /// tap that interrupts a download lands. `AudioController.prefetch` keys "the track stays
+    /// offered" off `CancellationError`, so the two are made one here, at the source, and both
+    /// fetches inherit it. (Review round 1 on #115: without this, an interrupted prefetch put the
+    /// track in `givenUp` for the rest of the launch.)
     private func headers(of request: URLRequest) async throws -> (URLResponse, AsyncThrowingStream<Data, Error>, BodyChunksHandle) {
         do {
             // A one-off delegate session per fetch, copied from this fetcher's own configuration
@@ -237,8 +237,8 @@ public final class TrackFetcher: @unchecked Sendable {
             try? handle.close()
             throw CancellationError()
         } catch let error as URLError where error.code == .cancelled {
-            // Both are needed: the structured-concurrency contract names CancellationError, but
-            // URLSession.AsyncBytes in practice surfaces task cancellation as URLError(.cancelled).
+            // Both are needed: the structured-concurrency contract names CancellationError, but a
+            // cancelled URLSession task in practice surfaces as URLError(.cancelled).
             // Catching only one would skip the final flush above and silently discard up to the
             // 256 KB still sitting in `pending` — bytes the resume on the next call needs.
             try? flush()

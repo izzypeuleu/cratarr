@@ -66,6 +66,10 @@ public final class BodyChunksHandle: @unchecked Sendable {
         }
         let session = self.session
         let body = self.body
+        // Nil them out: teardown then happens exactly once, and the delegate session is released
+        // now rather than whenever the caller's `fetch` returns.
+        self.session = nil
+        self.body = nil
         lock.unlock()
         if let cont {
             if let error {
@@ -91,6 +95,8 @@ public final class BodyChunksHandle: @unchecked Sendable {
         taskCancelled = true
         let session = self.session
         let body = self.body
+        self.session = nil
+        self.body = nil
         lock.unlock()
         session?.invalidateAndCancel()
         body?.finish(throwing: URLError(.cancelled))
@@ -126,8 +132,10 @@ public enum BodyChunks {
         func urlSession(_ session: URLSession, dataTask: URLSessionDataTask,
                         didReceive response: URLResponse,
                         completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
-            completionHandler(.allow)
+            // Settle the response before allowing the body: `.allow` lets `didReceive data` fire, and
+            // a chunk must never reach the consumer ahead of the response that says what it is.
             handle.deliver(response: response)
+            completionHandler(.allow)
         }
 
         func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
@@ -159,9 +167,10 @@ private extension BodyChunksHandle {
                 t.resume()
             }
         } onCancel: {
-            // A fetch cancelled while the response's HEADERS were still on their way: cancel the
-            // underlying task so the wait ends as URLError(.cancelled) instead of hanging.
-            t.cancel()
+            // A fetch cancelled while the response's HEADERS were still on their way goes through
+            // the handle, not the task: that sets `taskCancelled` and tears the session down, so the
+            // guard below can answer immediately instead of resuming a task that will never answer.
+            self.cancel()
         }
     }
 
