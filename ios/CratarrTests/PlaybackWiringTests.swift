@@ -574,6 +574,17 @@ final class PlaybackWiringTests: XCTestCase {
         XCTAssertTrue(rig.controller.state.paused, "the pause is in the state")
         XCTAssertEqual(rig.output.pauseCalls, 1, "and reached the audio")
         XCTAssertLessThan(elapsed, 0.5, "the pause did not wait for the download to finish")
+
+        // Review round 1 — the interrupted download is not a failure. The cancellation lands while
+        // the response's HEADERS are still on their way (the server sleeps before sending them), and
+        // that throw is a `URLError(.cancelled)` rather than a `CancellationError` — which the
+        // prefetch's own catch used to read as "this track is dead" and keep in `givenUp` forever.
+        await rig.model.waitForPendingTurns()
+        XCTAssertEqual(rig.controller.nextToPrefetch(), 1, "the interrupted track is still owed")
+        await rig.model.handlePageMessage(["type": "player", "op": "play"])
+        await rig.model.waitForPendingTurns()
+        XCTAssertEqual(rig.output.appends.flatMap { $0.map { $0.lastPathComponent } }, ["b"],
+                       "resuming fetched the interrupted track, not one marked dead")
     }
 
     /// P0 — the prefetch keeps a WINDOW, not the whole tail. The owner's own numbers: three tracks are
