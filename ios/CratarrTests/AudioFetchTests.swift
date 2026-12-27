@@ -51,6 +51,9 @@ final class AudioFetchTests: XCTestCase {
         /// answer that makes no progress at all, which is the shape the retry loop's no-progress
         /// guard exists for.
         var replyWithNoBody = false
+        /// D6 — how many requests this server has answered, so a test can pin the number of
+        /// ATTEMPTS a fetch made instead of trusting a printed line.
+        private(set) var requestCount = 0
         private(set) var port: UInt16 = 0
 
         init(bodies: [String: Data]) throws {
@@ -114,6 +117,7 @@ final class AudioFetchTests: XCTestCase {
         }
 
         private func respond(_ connection: NWConnection, header: Data) {
+            requestCount += 1
             let text = String(decoding: header, as: UTF8.self)
             let lines = text.components(separatedBy: "\r\n")
             guard let requestLine = lines.first?.split(separator: " "), requestLine.count >= 2 else {
@@ -837,6 +841,9 @@ final class AudioFetchTests: XCTestCase {
         guard result.bytesWrittenThisCall < Int64(full.count) else {
             XCTFail("the last attempt wrote the whole body: the capped answer was not resumed"); return
         }
+        guard server.requestCount == 2 else {
+            XCTFail("the fetch made \(server.requestCount) request(s), want 2 — one capped, one resume"); return
+        }
         guard let file = Store.fileURL(root: dir, source: "d5", id: "p1") else {
             XCTFail("store refused the path"); return
         }
@@ -930,7 +937,11 @@ final class AudioFetchTests: XCTestCase {
             XCTFail("store refused the path"); return
         }
         let size = fileSize(file)
-        print("FETCH d5noprog onDisk=\(size) total=\(full.count)")
+        print("FETCH d5noprog onDisk=\(size) total=\(full.count) requests=\(server.requestCount)")
+        guard server.requestCount == 2 else {
+            XCTFail("the fetch made \(server.requestCount) request(s), want 2 — one short answer, "
+                + "then one that made no progress"); return
+        }
         guard size == 0 else {
             XCTFail("the file grew to \(size) bytes on empty answers"); return
         }

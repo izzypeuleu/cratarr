@@ -166,10 +166,13 @@ public final class TrackFetcher: @unchecked Sendable {
                 }
                 lastOnDisk = onDisk
                 note("\(source)/\(id) resuming after attempt \(attempts): onDisk=\(onDisk) expected=\(expected)")
+            } catch is CancellationError {
+                // Already logged where it happened (`fetchOnce` names a cancel, including one that
+                // lands before the headers): a second line here would be the same fact twice.
+                throw CancellationError()
             } catch {
-                // Not a `TrackFetchError` at all: a timeout, no route to the server, a cancellation
-                // that reached the transport. Same reason as above — it ends the fetch and it must
-                // be in the log.
+                // Not a `TrackFetchError` at all: a timeout, no route to the server, a refusal the
+                // transport itself produced. It ends the fetch, and it is logged exactly here.
                 note("\(source)/\(id) refused onDisk=\(onDiskNow()) error=\(error)")
                 throw error
             }
@@ -354,8 +357,9 @@ public final class TrackFetcher: @unchecked Sendable {
             note("\(source)/\(id) cancelled onDisk=\(resumedFrom + written) declared=\(declaredTotal.map { String($0) } ?? "-") resumedFrom=\(resumedFrom)")
             throw CancellationError()
         } catch {
+            // One owner per line: this error is logged once, by `fetch`'s own catch (as `refused`),
+            // not here — `fetchOnce` is one attempt and does not know whether a retry follows.
             try? handle.close()
-            note("\(source)/\(id) failed onDisk=\(resumedFrom + written) declared=\(declaredTotal.map { String($0) } ?? "-") error=\(error)")
             throw error
         }
         try handle.close()
