@@ -34,11 +34,14 @@ enum PageConsole {
               var s;
               try {
                 if (v instanceof Error) {
-                  // A browser's `stack` starts with `name: message`; some engines' does not,
-                  // so fall back to name + message unless the stack actually carries it.
+                  // A browser's `stack` usually starts with `name: message` (V8), and then the stack
+                  // alone is the whole line; some engines' does not (`fn@url:line:col`,
+                  // JavaScriptCore/WebKit), and then the sentence is kept and the stack appended so
+                  // the caller is never lost. An empty message never counts as repeated.
+                  var msg = String(v.message || '');
                   var stack = String(v.stack || '');
-                  var nameAndMessage = String(v.name) + ': ' + String(v.message);
-                  s = stack.indexOf(String(v.message)) >= 0 ? stack : nameAndMessage;
+                  var nameAndMessage = String(v.name) + ': ' + msg;
+                  s = !stack ? nameAndMessage : ((msg && stack.indexOf(msg) >= 0) ? stack : nameAndMessage + '\\n' + stack);
                 }
                 else if (typeof v === 'string') { s = v; }
                 else { s = JSON.stringify(v); }
@@ -77,7 +80,8 @@ enum PageConsole {
             }
             window.addEventListener('error', function (event) {
               try {
-                var text = String(event.message) + ' at ' + String(event.filename || '?')
+                var msg = String(event.message || '');
+                var text = msg + ' at ' + String(event.filename || '?')
                     + ':' + String(event.lineno || 0) + ':' + String(event.colno || 0);
                 try {
                   // The thrown Error's own stack is the only field that names the code behind the
@@ -85,10 +89,12 @@ enum PageConsole {
                   // runtime's location, and loses its caller everywhere else (a duplicate key in a
                   // Svelte `{#each}` reports `each_key_duplicate` at the bundled runtime and nowhere
                   // else, measured 2026-12-27). The event carries the Error; without its stack the
-                  // line is a fact with no place in it.
+                  // line is a fact with no place in it. A stack that already repeats the message
+                  // (V8) replaces the sentence, a stack that does not (JavaScriptCore/WebKit) is
+                  // appended, and an empty message never counts as repeated.
                   var thrown = event.error;
                   var stack = thrown && thrown.stack ? String(thrown.stack) : '';
-                  if (stack) { text = stack.indexOf(String(event.message)) >= 0 ? stack : text + '\\n' + stack; }
+                  if (stack) { text = (msg && stack.indexOf(msg) >= 0) ? stack : text + '\\n' + stack; }
                 } catch (e2) {}
                 send('error', [text]);
               } catch (e) {}

@@ -246,7 +246,7 @@ lengths or truncation: the fetch path was silent, so a bug of this class had to 
   into "a track that will not start" — the wrong trade for the owner's own data.
 - **Every fetch outcome writes one line to the unified log**, `[Cratarr fetch] <source>/<id> …`, naming the bytes on
   disk against the server's declared total: `whole`, `TRUNCATED`, `short stream`, `cancelled` (including a cancel
-  that lands before the headers arrive, which is where a tap usually interrupts a download), `failed`, `refused`
+  that lands before the headers arrive, which is where a tap usually interrupts a download), `refused`
   (every early exit `fetchOnce` can take — a bad status, a `416` whose total does not match, a bad `Content-Range`,
   an undeclared length, a timeout or no route — logged once by `fetch`'s own catches, which is what makes the claim
   "every outcome" rather than "every outcome the happy path can reach"), and the `resuming`/`giving up after attempt
