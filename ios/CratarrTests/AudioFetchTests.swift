@@ -46,6 +46,11 @@ final class AudioFetchTests: XCTestCase {
         /// malformed — only the slice is a prefix of the declared remainder — which is exactly
         /// the shape the fetcher must refuse: what landed is not the whole file.
         var capRangeBytes: Int64?
+        /// D6 — when set, a ranged request is answered `206` with the whole remainder DECLARED
+        /// (`Content-Range: bytes <start>-<total-1>/<total>`) and an EMPTY body: a well-formed
+        /// answer that makes no progress at all, which is the shape the retry loop's no-progress
+        /// guard exists for.
+        var replyWithNoBody = false
         private(set) var port: UInt16 = 0
 
         init(bodies: [String: Data]) throws {
@@ -146,6 +151,15 @@ final class AudioFetchTests: XCTestCase {
                     return
                 }
                 let servedFrom = forceRangeStart ?? start
+                if replyWithNoBody {
+                    let head = "HTTP/1.1 206 Partial Content\r\n"
+                        + "Content-Type: application/octet-stream\r\n"
+                        + "Content-Length: 0\r\n"
+                        + "Content-Range: bytes \(servedFrom)-\(total - 1)/\(total)\r\n"
+                        + "Connection: close\r\n\r\n"
+                    send(connection, head: Data(head.utf8), body: Data())
+                    return
+                }
                 if let cap = capRangeBytes {
                     // The capped answer: Content-Range declares the real remainder's bounds and
                     // total, the Content-Length matches the bytes actually sent — the server is
@@ -881,6 +895,47 @@ final class AudioFetchTests: XCTestCase {
         }
         guard Store.isComplete(root: dir, source: "d5", id: "p2") == false else {
             XCTFail("a short file must not be complete"); return
+        }
+    }
+
+    /// A transfer that makes NO progress stops at the second attempt: the first short answer is
+    /// retried, and an answer that leaves the file exactly as it was ends the loop (D6's
+    /// no-progress guard), rather than re-asking a server that returns nothing forever.
+    func testATransferWithNoProgressGivesUpAtTheSecondAttempt() async {
+        let dir = makeTempDir("d5noprog")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let full = syntheticData(20_000)
+        guard let server = try? LoopbackHTTPServer(bodies: ["/api/file/d5/p3": full]) else {
+            XCTFail("loopback server failed to construct"); return
+        }
+        server.replyWithNoBody = true
+        guard server.start() else { XCTFail("loopback server failed to start"); server.stop(); return }
+        defer { server.stop() }
+
+        let fetcher = TrackFetcher()
+        var caught: Error?
+        do {
+            _ = try await fetcher.fetch(source: "d5", id: "p3", serverBase: server.baseURL, storeRoot: dir)
+        } catch {
+            caught = error
+        }
+        guard let error = caught else {
+            XCTFail("a transfer that made no progress must not answer as whole"); return
+        }
+        print("FETCH d5noprog error=\(String(describing: error))")
+        guard case TrackFetchError.truncated? = error as? TrackFetchError else {
+            XCTFail("expected .truncated, got: \(String(describing: error))"); return
+        }
+        guard let file = Store.fileURL(root: dir, source: "d5", id: "p3") else {
+            XCTFail("store refused the path"); return
+        }
+        let size = fileSize(file)
+        print("FETCH d5noprog onDisk=\(size) total=\(full.count)")
+        guard size == 0 else {
+            XCTFail("the file grew to \(size) bytes on empty answers"); return
+        }
+        guard Store.isComplete(root: dir, source: "d5", id: "p3") == false else {
+            XCTFail("an empty file must not be complete"); return
         }
     }
 

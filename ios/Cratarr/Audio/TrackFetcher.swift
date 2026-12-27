@@ -136,23 +136,42 @@ public final class TrackFetcher: @unchecked Sendable {
     public func fetch(source: String, id: String, serverBase: URL, storeRoot: URL) async throws -> TrackFetchResult {
         var attempts = 0
         var lastOnDisk: Int64 = -1
+        /// What the store holds right now, for a line about a fetch that is ending.
+        func onDiskNow() -> Int64 {
+            guard let url = Store.fileURL(root: storeRoot, source: source, id: id),
+                  let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+                  let size = attrs[.size] as? Int64 else { return 0 }
+            return size
+        }
         while true {
             attempts += 1
             do {
                 return try await fetchOnce(source: source, id: id, serverBase: serverBase,
                                            storeRoot: storeRoot)
             } catch let error as TrackFetchError {
-                guard case .truncated(let expected, let got) = error else { throw error }
-                let fileURL = Store.fileURL(root: storeRoot, source: source, id: id)
-                let onDisk = fileURL.flatMap { url in
-                    (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? nil
-                } ?? got
+                guard case .truncated(let expected, let got) = error else {
+                    // A refusal (bad status, a 416 whose total does not match, a bad Content-Range,
+                    // an undeclared length, a path the store will not take) ends the fetch too, and
+                    // the owner's 16:22 note was that the log was silent about ALL of this.
+                    note("\(source)/\(id) refused onDisk=\(onDiskNow()) error=\(error)")
+                    throw error
+                }
+                let onDisk = max(onDiskNow(), got)
                 if onDisk <= lastOnDisk || attempts > truncatedRetries {
-                    note("\(source)/\(id) giving up after \(attempts) attempt(s): onDisk=\(onDisk) total=\(expected)")
+                    // `expected` is what the LAST attempt promised: the whole file's total for the
+                    // `onDisk < total` check, the remaining range for a short stream — so this line
+                    // says `expected`, and `fetchOnce` has already named which check it was.
+                    note("\(source)/\(id) giving up after \(attempts) attempt(s): onDisk=\(onDisk) expected=\(expected)")
                     throw error
                 }
                 lastOnDisk = onDisk
-                note("\(source)/\(id) resuming after attempt \(attempts): onDisk=\(onDisk) total=\(expected)")
+                note("\(source)/\(id) resuming after attempt \(attempts): onDisk=\(onDisk) expected=\(expected)")
+            } catch {
+                // Not a `TrackFetchError` at all: a timeout, no route to the server, a cancellation
+                // that reached the transport. Same reason as above — it ends the fetch and it must
+                // be in the log.
+                note("\(source)/\(id) refused onDisk=\(onDiskNow()) error=\(error)")
+                throw error
             }
         }
     }
@@ -354,10 +373,9 @@ public final class TrackFetcher: @unchecked Sendable {
         // disk (it is the resume input) and gets NO completeness sidecar — the store's
         // `usableFile` will not hand it out, so the next ask refetches it.
         //
-        // A resume loop here was considered and dropped: the real `/api/file` server answers the
-        // whole remainder in one response, so an internal retry would restructure this function
-        // for no behaviour gain. The error leaves the partial file as the resume input and the
-        // next ask continues.
+        // There is no retry IN HERE: this is one attempt, and `fetch` is the loop that retries a
+        // `truncated` answer from what landed (D6, which reversed D5's dropped judgement on the
+        // owner's measurement that a cut-short transfer is the common case).
         if let total = declaredTotal, onDisk < total {
             note("\(source)/\(id) TRUNCATED onDisk=\(onDisk) total=\(total) resumedFrom=\(resumedFrom)")
             throw TrackFetchError.truncated(expected: total, got: onDisk)
