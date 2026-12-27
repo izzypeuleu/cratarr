@@ -90,3 +90,82 @@ public final class AVAudioClipPlayer: NSObject, ClipPlaying {
         rampSteps.removeAll()
     }
 }
+
+/// S11 — what the controller needs of a wind clip: a GROWING file (the wind stream lands while
+/// it sounds) played from its beginning, its new frames scheduled as they arrive; `stop` ends
+/// both the sounding and the waiting. The preview's `ClipPlaying` cannot express this: it names
+/// a whole window before a byte exists.
+public protocol WindPlaying: AnyObject {
+    func play(file: URL)
+    func stop()
+}
+
+/// The real one: the wind's node on the queue player's own engine (the same second-node shape
+/// the preview's clip uses). The wind stream has no declared end, so the file is reopened on a
+/// short poll and whatever has landed since is scheduled behind what already plays. The node is
+/// connected lazily, at the first open that can name a format — a hold's fetch takes a moment,
+/// and an empty file opens as nothing.
+public final class AVWindClipPlayer: NSObject, WindPlaying {
+    private let engine: AVAudioEngine
+    private let node = AVAudioPlayerNode()
+    private var fileURL: URL?
+    private var scheduledFrames: AVAudioFramePosition = 0
+    private var connected = false
+    /// The poll's pace. Injectable so a test can step it by hand instead of waiting.
+    public var pollSeconds: Double = 0.25
+    public init(engine: AVAudioEngine) {
+        self.engine = engine
+        super.init()
+        engine.attach(node)
+    }
+
+    public func play(file: URL) {
+        node.stop()
+        engine.disconnectNodeOutput(node)
+        connected = false
+        scheduledFrames = 0
+        fileURL = file
+        armPoll(after: pollSeconds)
+    }
+
+    /// Schedules one look at the growing file, and the next look after it. A `Task` loop would
+    /// capture this non-Sendable class as a `sending` closure (Swift 6 refuses it), and the clip's
+    /// own fade ramps already step on the main queue — same shape here, so `stop()` (which clears
+    /// `fileURL`) is what ends the polling, not a cancellation token.
+    private func armPoll(after seconds: Double) {
+        nonisolated(unsafe) let this = self
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0.01, seconds)) {
+            guard this.fileURL != nil else { return }
+            this.scheduleNewFrames()
+            this.armPoll(after: this.pollSeconds)
+        }
+    }
+
+    public func stop() {
+        fileURL = nil
+        node.stop()
+        if connected {
+            engine.disconnectNodeOutput(node)
+            connected = false
+        }
+        scheduledFrames = 0
+        fileURL = nil
+    }
+
+    /// Whatever landed in the file since the last poll is scheduled behind what already plays.
+    private func scheduleNewFrames() {
+        guard let fileURL, let file = try? AVAudioFile(forReading: fileURL) else { return }
+        let length = file.length
+        guard length > scheduledFrames else { return }
+        if !connected {
+            engine.connect(node, to: engine.mainMixerNode, format: file.processingFormat)
+            if !engine.isRunning { try? engine.start() }
+            node.play()
+            connected = true
+        }
+        node.scheduleSegment(file, startingFrame: scheduledFrames,
+                             frameCount: AVAudioFrameCount(length - scheduledFrames),
+                             at: nil, completionHandler: nil)
+        scheduledFrames = length
+    }
+}

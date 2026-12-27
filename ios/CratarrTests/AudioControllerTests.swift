@@ -278,7 +278,9 @@ final class AudioControllerTests: XCTestCase {
     /// controller with the fake output. The server is stopped by the returned block — `defer` in
     /// every test.
     private func makeRig(bodies: [String: Data], durations: [Int: Double],
-                         kept: KeptStore? = nil, nowMs: @escaping () -> Int64 = { 0 })
+                         kept: KeptStore? = nil, nowMs: @escaping () -> Int64 = { 0 },
+                         windPlayer: WindPlaying? = nil,
+                         windFetcher: WindFetching? = nil)
         -> (server: LoopbackHTTPServer, root: URL, output: FakeOutput, reports: ReportBox,
             controller: AudioController, cleanup: () -> Void)? {
         guard let server = LoopbackHTTPServer(bodies: bodies), server.start() else {
@@ -298,7 +300,9 @@ final class AudioControllerTests: XCTestCase {
             storeRoot: root,
             reporter: reporter,
             kept: kept,
-            nowMs: nowMs)
+            nowMs: nowMs,
+            windPlayer: windPlayer,
+            windFetcher: windFetcher)
         return (server, root, output, reports, controller, { [weak server] in server?.stop() })
     }
 
@@ -1904,6 +1908,94 @@ final class AudioControllerTests: XCTestCase {
         guard rig.output.level == 1 else {
             XCTFail("the second preview's no-duck left the music at the first preview's level \(rig.output.level)"); return
         }
+    }
+
+    // MARK: - S11, the wind (PB-20)
+
+    /// A mutable clock box, so a test walks the injected clock without a sleep.
+    private final class ClockBox { var nowMs: Int64 = 0 }
+
+    /// The wind double, recording what the controller asked of it.
+    private final class FakeWindPlayer: WindPlaying {
+        private(set) var files: [URL] = []
+        private(set) var stops = 0
+        func play(file: URL) { files.append(file) }
+        func stop() { stops += 1 }
+    }
+
+    /// A queue message that names each track's length, so the wind's clamp is a real ceiling.
+    private func queueMessageWithLengths(source: String, ids: [String], seconds: [Int]) -> [String: Any] {
+        [
+            "type": "player",
+            "op": "queue",
+            "tracks": ids.enumerated().map { (i, id) in
+                ["source": source, "id": id, "duration_secs": seconds[i]]
+            },
+            "play": true,
+        ]
+    }
+
+    /// S11 (PB-20) — a hold holds the play (the output paused, never stopped), the position
+    /// travels at the wind's speed — 8 000 ms after 2 000 ms of wall, MORE than the wall — and
+    /// the let-go lands the queue exactly where the wind reached and resumes what the hold held.
+    /// An interrupting op (a pause) ends the wind without landing or resuming.
+    func testAWindHoldsThePlayTravelsAtTheWindsSpeedAndLandsWhereItReached() async {
+        let source = "testsrc"
+        let ids = ["track-one", "track-two"]
+        let (bodies, first) = makeBodies(source: source, ids: ids)
+        let clock = ClockBox()
+        let windPlayer = FakeWindPlayer()
+        guard let rig = makeRig(bodies: bodies, durations: [0: first, 1: 90_000],
+                                nowMs: { clock.nowMs }, windPlayer: windPlayer,
+                                windFetcher: TrackFetcher()) else { return }
+        defer { rig.cleanup() }
+        await rig.controller.handle(queueMessageWithLengths(source: source, ids: ids,
+                                                           seconds: [60, 90]))
+        XCTAssertEqual(rig.controller.state.index, 0, "the queue plays its first item")
+        XCTAssertEqual(rig.controller.state.canWind, true,
+                       "a windable playing item says the play can be wound")
+
+        // The hold begins: the output is held, the wind clip is asked for.
+        await rig.controller.handle(["type": "player", "op": "wind",
+                                     "dir": "forward", "ms": 500.0, "full": 0.9])
+        XCTAssertTrue(rig.controller.state.wind != nil, "the wind stands")
+        XCTAssertGreaterThanOrEqual(rig.output.pauseCalls, 1, "the queue player was held, not stopped")
+        XCTAssertEqual(rig.output.stops, 0, "the hold must not stop the schedule")
+        XCTAssertEqual(windPlayer.files.count, 1, "the wind clip was asked for")
+
+        // The position tells the truth: at the wind's speed, not the held clock's.
+        clock.nowMs = 2_000
+        rig.controller.rememberPosition(0)
+        XCTAssertEqual(rig.controller.state.positionMs, 8_000,
+                       "2 000 ms of wall at 4× moved the playhead 8 000 ms; a 1× report is the defect")
+
+        // The let-go: the queue lands where the wind reached, and the held play resumes.
+        clock.nowMs = 3_000
+        let resumeCallsBefore = rig.output.resumeCalls
+        await rig.controller.handle(["type": "player", "op": "wind", "phase": "stop"])
+        XCTAssertNil(rig.controller.state.wind, "the let-go ended the wind")
+        XCTAssertEqual(rig.controller.state.positionMs, 12_000, "the landing is where the wind reached")
+        XCTAssertEqual(rig.output.seeks.last, 12_000, "the audio landed there too")
+        XCTAssertEqual(rig.output.resumeCalls, resumeCallsBefore + 1, "what the hold held resumed")
+        XCTAssertFalse(rig.controller.state.paused, "the play goes on")
+        XCTAssertEqual(windPlayer.stops, 1, "the wind clip stopped")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: windPlayer.files[0].path),
+                       "the wind's temp file went with the let-go")
+        guard let landed = rig.reports.last.flatMap(parsed),
+              let ms = landed["positionMs"] as? Double, ms == 12_000 else {
+            XCTFail("the landing report does not say where the wind reached: \(String(describing: rig.reports.last))")
+            return
+        }
+
+        // An interrupting op ends a second wind without landing or resuming: the pause owns the play.
+        await rig.controller.handle(["type": "player", "op": "wind",
+                                     "dir": "back", "ms": 500.0, "full": 0.9])
+        clock.nowMs = 4_000
+        let resumes = rig.output.resumeCalls
+        await rig.controller.handle(["type": "player", "op": "pause"])
+        XCTAssertNil(rig.controller.state.wind, "the interrupting op ended the wind")
+        XCTAssertEqual(rig.output.resumeCalls, resumes, "the teardown resumed nothing: the pause owns the play")
+        XCTAssertEqual(windPlayer.stops, 2, "the second wind's clip stopped with it")
     }
 
     /// The clip double, recording what the real `AVAudioClipPlayer` is asked. Its invariant is the

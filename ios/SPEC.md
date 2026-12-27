@@ -42,7 +42,8 @@ row a person can see (three `Done:` rows shipped broken that way on 2026-12-26: 
 queued twice). A visible `Done:` with no `UI:` name fails the check exactly as a `Done:` naming a missing body does,
 and an invisible row that claims a `UI:` name fails it too. A visible row with no UI test yet carries `Planned: S8`,
 which is the honest mark: S8 is the sprint that makes the count provable — or the sprint that says what it is waiting
-on, as `PB-19`/`PB-20` wait on `S11`'s wind stream.
+on: `PB-19` waits on the tape deck's own two preferences, because the knob is drawn only while the deck
+shows and Tape winding is on (`TapeDeck.svelte:155`, `NowPlaying.svelte:673`), measured 2026-12-27.
 
 **The check.** `web/tests/ios-spec.test.ts` (landing A) holds this file against `protocol/app.json` and the tree:
 every live kind has a row here, every `Done:` names a test body the suite has, every `Planned:` names a sprint in
@@ -96,8 +97,8 @@ whole clock, so a report that stops or lies breaks the page's UI, not just its p
 | PB-16 | → | `sleep` | The sleep timer: stop after this long | `Done: testSleepSetsTheTimerAndClearsItAndFiresByTheInjectedClock` `UI: testTheSleepTimerIsSetAndTheMoonSaysHowLong` |
 | PB-17 | → | `skip_favourites` | Skip what the owner marked, as the crate says | `Planned: S8` |
 | PB-18 | → | `upcoming` | The next tracks the page asks for | `Done: testUpcomingReplacesEverythingAfterThePlayingTrackByTheCrateSplit, testTheCrateAnswersWhereTheUpcomingTracksStart` |
-| PB-19 | → | `direction` | The tape's direction | `Planned: S11` |
-| PB-20 | → | `wind` | Wind the tape: `dir`, `ms`, `full` | `Planned: S11` |
+| PB-19 | → | `direction` | The tape's direction | `Planned: S8` |
+| PB-20 | → | `wind` | Wind the tape: `dir`, `ms`, `full` | `Done: testWindModelsTheHoldAndPhaseStopEndsIt, testAWindWithAnUnknownDirectionIsIgnoredNotCoerced, testAWindAdvancesThePositionFasterThanWallTime` `UI: testAHoldOnNextTravelsFurtherThanTheWallTimeAndPreviousTravelsBackwards` |
 | PB-21 | → | `mode` | The player's mode (`cratarr`, `device`, `server:<id>`) | `Planned: S8` |
 | PB-22 | → | `preview` | Play a preview stretch | `Planned: S8` |
 | PB-23 | → | `preview-end` | End it and duck out | `Planned: S8` |
@@ -280,7 +281,7 @@ so its declaration is one of the five without a fixture. It has no row of its ow
 ```
 page → app   36 declared, 32 live:   done 24 · planned 3 · parked 2 · na 3
 app → page   24 declared, 23 live:   done 11 · planned 5 · parked 4 · na 3
-player ops   23:                     done 17 · planned 6
+player ops   23:                     done 18 · planned 5
 ```
 
 Counted from this file's own rows: 32 = 24 done + 3 planned + 2 parked + 3 na, and 23 = 11 + 5 + 4 + 3. The check holds them to

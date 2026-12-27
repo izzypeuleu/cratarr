@@ -90,8 +90,20 @@ public protocol TrackFetching {
     func fetch(source: String, id: String, serverBase: URL, storeRoot: URL) async throws -> TrackFetchResult
 }
 
+/// S11 — what the controller needs of a wind fetch: one full URL streamed to a file over the
+/// cookie seam. `TrackFetcher` is the real one (`fetchWind`); a test substitutes, as it does for
+/// `TrackFetching`. Sendable because the fetch runs on the task the controller starts around it.
+public protocol WindFetching: AnyObject, Sendable {
+    @discardableResult func fetchWind(url: URL, destination: URL) async throws -> URL
+}
+
 /// The real fetcher. One line, and no behaviour of its own: `TrackFetcher` was written to be this.
 extension TrackFetcher: TrackFetching {}
+
+/// S11 — the wind stream is fetched by the same class: its cookie seam and its bytes-to-file
+/// handling are exactly what a hold needs (the wind never declares a length, so `fetchWind` does
+/// not require one).
+extension TrackFetcher: WindFetching {}
 
 /// The real output: `GaplessQueuePlayer` for the sound, `AVAudioFile` for the lengths. A file is
 /// opened once per index and kept in a small cache — `AVAudioFile.length` reads the header, but
@@ -245,7 +257,9 @@ public final class AudioController {
                 rules: LevellingRules = RulesLevel(),
                 kept: KeptStore? = nil,
                 nowMs: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
-                clipPlayer: ClipPlaying? = nil) {
+                clipPlayer: ClipPlaying? = nil,
+                windPlayer: WindPlaying? = nil,
+                windFetcher: WindFetching? = nil) {
         self.output = output
         self.fetcher = fetcher
         self.serverBase = serverBase
@@ -256,6 +270,8 @@ public final class AudioController {
         self.kept = kept
         self.nowMs = nowMs
         self.clipPlayer = clipPlayer
+        self.windPlayer = windPlayer
+        self.windFetcher = windFetcher
         // P3.7: the output's boundary is handed on, untouched. The caller (the app's model) puts it
         // in the same turnstile a page message takes, because that is where the state it may change
         // lives; a controller with nobody listening simply drops it.
@@ -501,8 +517,15 @@ public final class AudioController {
     /// track behaved as if it had just started. Not while paused (a held item has not advanced) and not
     /// without an item (there is no clock to ask).
     public func rememberPosition(_ playedMs: Double?) {
-        guard state.index >= 0, state.index < state.queue.count, !state.paused,
-              let playedMs, playedMs.isFinite, playedMs >= 0 else { return }
+        guard state.index >= 0, state.index < state.queue.count, !state.paused else { return }
+        // S11 — while a wind stands the queue player is HELD, so the audio clock answers the
+        // hold, not the wind: the position travels at the wind's speed in the wind's direction
+        // instead. A report that kept 1× travel here is the defect S11 fixes.
+        if let reached = windReachedMs() {
+            state.positionMs = reached
+            return
+        }
+        guard let playedMs, playedMs.isFinite, playedMs >= 0 else { return }
         state.positionMs = playedMs
     }
 
@@ -527,6 +550,13 @@ public final class AudioController {
             state.preview = nil
             heldForPreview = false
             endPreviewStretch()
+        }
+        // S11 — the same kill for a standing wind: an interrupting op (a pause, a play, a stop, a
+        // new queue) ends it, its clip stops, its fetch is cancelled, the hold goes with it — the
+        // let-go itself (`wind` with `phase: "stop"`) lands below in its own case.
+        if state.wind != nil, let op = message["op"] as? String,
+           op == "play" || op == "pause" || op == "stop" || op == "queue" {
+            tearWindDown(land: false)
         }
         // Whether this op replaced the audio. If it did not, the schedule still starts where it did,
         // while the state's index may have moved (an insertion or a removal BEFORE the playing item):
@@ -636,7 +666,15 @@ public final class AudioController {
             if let ms { ramp["ms"] = ms }
             if let full { ramp["full"] = full }
             emit(ramp)
+            // S11 — the wind is SOUNDED here: the stream asked from the item's position, held
+            // over the queue player, the position travelling at the wind's speed until the
+            // let-go lands the queue where the wind reached.
+            startWind(dir: dir)
         case .windStopped:
+            // S11 — the let-go lands first: the wind clip stops, the queue player seeks to where
+            // the wind reached, and what the hold held resumes — so the report carries the
+            // landing, not the held clock's stale place.
+            tearWindDown(land: true)
             report()
             emit(["type": "ramp", "dir": NSNull()])
 
@@ -726,6 +764,111 @@ public final class AudioController {
     /// S4 — whether the standing play was held BY a preview's hold (so `preview-end` resumes only
     /// what the hold paused — Android's `resumeAfter`), not what stood paused before it.
     private var heldForPreview = false
+
+    // MARK: - S11, the wind
+
+    /// S11 — the wind clip, sounded on the standing engine while the queue holds (the preview
+    /// clip's shape, over a file that grows). nil: the wind walks its position silent.
+    public var windPlayer: WindPlaying?
+    /// S11 — the wind stream's fetcher, over the same cookie seam the tracks use. nil: no fetch
+    /// is asked (a test's choice) and the wind is silent.
+    public var windFetcher: WindFetching?
+    /// S11 — the hold speed the wind travels at, and the `speed=` the wind stream is asked with:
+    /// the page's HOLD_START (a hold begins at 4×; the page's own climb beyond that is its
+    /// acceleration, not the app's). Any speed above 1 makes travel outrun wall time — which is
+    /// the difference between a wind and ordinary playback.
+    public var windSpeed = 4.0
+
+    /// The standing wind's clock: where it took off from, on which tick of the injected clock.
+    private struct WindRuntime { let fromMs: Double; let startNowMs: Int64; let dir: String }
+    private var windRuntime: WindRuntime?
+    /// The fetch running around the wind stream; cancelled at the let-go.
+    private var windFetch: Task<Void, Never>?
+    /// The temp file the stream lands in; deleted at the let-go.
+    private var windFile: URL?
+    /// S11 — whether the standing play was held BY a wind's hold (so the let-go resumes only
+    /// what the hold paused), not what stood paused before it.
+    private var heldForWind = false
+
+    /// Where the standing wind has reached, in ms of the item it runs in. nil when no wind stands.
+    private func windReachedMs() -> Double? {
+        guard let rt = windRuntime else { return nil }
+        let elapsed = Double(max(0, nowMs() - rt.startNowMs))
+        let duration = state.queue.indices.contains(state.index)
+            ? state.queue[state.index].durationMs : nil
+        return PlayerOps.windPosition(fromMs: rt.fromMs, dir: rt.dir, speed: windSpeed,
+                                      elapsedMs: elapsed, durationMs: duration)
+    }
+
+    /// S11 — sounds the standing wind: the wind stream asked from the item's position (the same
+    /// endpoint the page and Android build), fetched to a temp file that grows while it sounds,
+    /// its frames scheduled as they land on the wind node. The queue player is HELD meanwhile —
+    /// a hold, not a stop, so the let-go can resume exactly where the wind left it. A wind where
+    /// nothing can be wound is not begun; a fetch that fails leaves the wind silent — the
+    /// position still tells the truth (wall time × speed), and the ramp the page draws was
+    /// emitted before any of this, unchanged.
+    private func startWind(dir: String) {
+        guard state.wind != nil, state.queue.indices.contains(state.index),
+              PlayerOps.canWind(queue: state.queue, index: state.index) else { return }
+        let track = state.queue[state.index]
+        let from = max(0, state.positionMs.isFinite ? state.positionMs : 0)
+        windRuntime = WindRuntime(fromMs: from, startNowMs: nowMs(), dir: dir)
+        if !state.paused {
+            output.pause()
+            heldForWind = true
+        }
+        guard let windFetcher else { return }
+        let base = serverBase
+            .appendingPathComponent("api")
+            .appendingPathComponent("stream")
+            .appendingPathComponent(track.source)
+            .appendingPathComponent(track.id)
+            .appendingPathComponent("wind")
+        var components = URLComponents(url: base, resolvingAgainstBaseURL: false)
+        components?.queryItems = [
+            URLQueryItem(name: "from_ms", value: String(Int64(from))),
+            URLQueryItem(name: "dir", value: dir == "back" ? "back" : "forward"),
+            URLQueryItem(name: "speed", value: String(format: "%.2f", windSpeed)),
+            URLQueryItem(name: "gain_db", value: "0"),
+        ]
+        guard let url = components?.url else { return }
+        let destination = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cratarr-wind-" + UUID().uuidString + ".mp3")
+        windFile = destination
+        windFetch = Task { [weak self] in
+            do {
+                _ = try await windFetcher.fetchWind(url: url, destination: destination)
+            } catch {
+                // A wind that could not be fetched is silent, not a failed hold.
+            }
+        }
+        // The clip sounds from 0 as the bytes land; the poll inside finds the frames.
+        windPlayer?.play(file: destination)
+    }
+
+    /// S11 — takes the wind apart. With `land` (the let-go, `phase: "stop"`) the audio moves to
+    /// where the wind reached and what the hold held resumes; without it (an interrupting op)
+    /// only the sounding and the hold go — the op that follows owns the queue player.
+    private func tearWindDown(land: Bool) {
+        let reached = windReachedMs()
+        windPlayer?.stop()
+        windFetch?.cancel()
+        windFetch = nil
+        if let windFile { try? FileManager.default.removeItem(at: windFile) }
+        windFile = nil
+        windRuntime = nil
+        state.wind = nil
+        if land {
+            if let reached { state.positionMs = reached }
+            _ = output.seek(toMs: state.positionMs)
+            if heldForWind {
+                heldForWind = false
+                if output.resume() { state.paused = false }
+            }
+        } else {
+            heldForWind = false
+        }
+    }
 
     /// S0 — the tail items this launch could not fetch, by identity (`source/id`) and the reason:
     /// what ends the prefetch loop when a track is dead. Keyed by identity and not by index, so a
@@ -870,6 +1013,9 @@ public final class AudioController {
         }
         // This is the item the schedule now starts at: slice 0 of what the output holds.
         scheduleBase = state.index
+        // S11 — the knob's L reads this (`canWind` is the audio layer's `windUrl != null`
+        // answer): whether the item that plays can be wound, derived afresh at every start.
+        state.canWind = PlayerOps.canWind(queue: state.queue, index: state.index)
         // The schedule replaced the audio; now bring it in line with the state the ops decided:
         // a queue that arrived paused (or `next` while paused) must not sound, and a position the
         // state carried is where the item starts, not frame 0.

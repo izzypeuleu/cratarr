@@ -679,6 +679,39 @@ public enum PlayerOps {
         return .previewEnded
     }
 
+    // MARK: - S11, the wind
+
+    /// Whether a track can be wound, as the page's `windable(t)` names it
+    /// (web/src/lib/localPlayer.svelte.ts:3423): the source is neither bandcamp's nor the
+    /// device's — those two play by paths the wind stream has no address for. A POSITION exists
+    /// whenever something plays, so the queue item alone answers.
+    public static func isWindable(_ track: PlayerTrack?) -> Bool {
+        guard let track else { return false }
+        return track.source != "bandcamp" && track.source != "device"
+    }
+
+    /// The audio layer's `windUrl != null` answer for the item that plays, as StartStop.kt names
+    /// it: the playing item is windable. The controller asks it at every start, and the knob's L
+    /// (`directionOp`) reads what it answered.
+    public static func canWind(queue: [PlayerTrack], index: Int) -> Bool {
+        guard queue.indices.contains(index) else { return false }
+        return isWindable(queue[index])
+    }
+
+    /// Where a wind from `fromMs` stands after `elapsedMs` of wall time: the tape travels at the
+    /// wind's speed, backwards for `back`, clamped to the track the wind runs in — never past its
+    /// start, never past its length. This is the position the report must carry while a wind
+    /// stands; a report that kept 1× travel is the defect S11 fixes.
+    public static func windPosition(fromMs: Double, dir: String, speed: Double,
+                                    elapsedMs: Double, durationMs: Double?) -> Double {
+        let signed = dir == "back" ? -speed : speed
+        let travelled = fromMs + signed * max(0, elapsedMs.isFinite ? elapsedMs : 0)
+        let ceiling = durationMs.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        if travelled < 0 { return 0 }
+        if let ceiling, travelled > ceiling { return ceiling }
+        return travelled
+    }
+
     /// A finite double or nothing: a non-finite ramp length or stretch end is a number the state
     /// cannot carry (and JSONSerialization would abort on), so it is "not known" — the same rule
     /// the reporter applies to positions and durations.

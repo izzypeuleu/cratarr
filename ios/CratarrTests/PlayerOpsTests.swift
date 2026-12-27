@@ -289,6 +289,71 @@ final class PlayerOpsTests: XCTestCase {
         }
     }
 
+    // MARK: - S11, the wind (PB-19, PB-20)
+
+    /// S11 (PB-19) — `canWind` follows the item that plays (the audio layer's `windUrl != null`
+    /// answer, the page's `windable(t)`): a windable playing item says yes and the knob's L is
+    /// stored; a bandcamp item says no and the L is refused with the knob where it stood;
+    /// nothing playing says no.
+    func testCanWindFollowsAWindablePlayingItem() {
+        // A server track plays: the answer is yes, and with it the knob's L stores.
+        let windable = playing()
+        guard PlayerOps.canWind(queue: windable.queue, index: windable.index) else {
+            fail("a playing server track cannot be wound"); return
+        }
+        var withWind = windable
+        withWind.canWind = true
+        let (left, s1) = apply("direction", ["dir": "L"], to: withWind)
+        guard left == .directionSet(to: "L"), s1.direction == "L" else {
+            fail("direction L over a windable play: \(left), \(s1.direction)"); return
+        }
+
+        // A bandcamp item cannot be wound: the answer is no, and the L is refused.
+        var band = playing()
+        band.queue[band.index] = PlayerTrack(source: "bandcamp", id: "bc1")
+        guard !PlayerOps.canWind(queue: band.queue, index: band.index) else {
+            fail("a bandcamp item says windable"); return
+        }
+        let (refused, s2) = apply("direction", ["dir": "L"], to: band)
+        guard refused == .directionRefused, s2.direction == "R", !s2.canWind else {
+            fail("direction L over bandcamp: \(refused), \(s2.direction), \(s2.canWind)"); return
+        }
+
+        // Nothing playing: no item, no wind.
+        guard !PlayerOps.canWind(queue: playing().queue, index: -1) else {
+            fail("nothing playing says windable"); return
+        }
+    }
+
+    /// S11 (PB-20) — a wind's position tells the truth: it travels at the wind's speed (4×, the
+    /// page's HOLD_START), so 1 000 ms of wall time moves the playhead 4 000 ms — MORE than the
+    /// wall time held. (The trap measured 2026-12-27: an assertion of "the hold's own length of
+    /// travel" passes on ordinary 1× playback and proves nothing.) Back winds travel the other
+    /// way; both ends clamp — never past the track's start, never past its length.
+    func testAWindAdvancesThePositionFasterThanWallTime() {
+        let travelled = PlayerOps.windPosition(fromMs: 5_000, dir: "forward", speed: 4,
+                                               elapsedMs: 1_000, durationMs: 60_000)
+        guard travelled == 9_000 else {
+            fail("forward wind travel: \(travelled), wanted 9 000"); return
+        }
+        guard travelled - 5_000 > 1_000 else {
+            fail("the wind did not outrun wall time: 4 000 ms of travel for 1 000 ms held"); return
+        }
+
+        // Back travels the other way, and both ends clamp.
+        let back = PlayerOps.windPosition(fromMs: 5_000, dir: "back", speed: 4,
+                                          elapsedMs: 1_000, durationMs: 60_000)
+        guard back == 1_000 else { fail("back wind travel: \(back), wanted 1 000"); return }
+        let atFloor = PlayerOps.windPosition(fromMs: 500, dir: "back", speed: 4,
+                                             elapsedMs: 1_000, durationMs: 60_000)
+        guard atFloor == 0 else { fail("back wind ran past the track's start: \(atFloor)"); return }
+        let atCeiling = PlayerOps.windPosition(fromMs: 59_000, dir: "forward", speed: 4,
+                                               elapsedMs: 1_000, durationMs: 60_000)
+        guard atCeiling == 60_000 else {
+            fail("forward wind ran past the track's length: \(atCeiling)"); return
+        }
+    }
+
     /// `mode` — the player's mode (PagePlayer's switchMode): `cratarr` and `server:<id>` store;
     /// `device` is refused (decision 0052 — this app's local-mode surface is parked, deviceMusic is
     /// never granted here); anything else is not a mode.
