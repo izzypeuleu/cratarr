@@ -59,11 +59,67 @@ test('filing writes exactly one row and does not silence the signal', () => {
 	const after = readFileSync(c.specPath, 'utf8');
 	const rows = [...after.matchAll(/^\| (NM-\d+) \| `(TypeError-js)` \|/gm)].map((m) => m[1]);
 	assert.equal(rows.length, 1, `expected exactly one filed row, got ${rows.length}`);
-	assert.ok(!before.includes('NM-7 |'), 'the row id filed was already present before filing');
+	// The filed id is one past the highest NM id the spec already carried — no hardcoded number, so the
+	// case does not assume what the real tables hold today.
+	const beforeIds = [...before.matchAll(/\| NM-(\d+) \|/g)].map((m) => Number(m[1]));
+	const highest = beforeIds.length > 0 ? Math.max(...beforeIds) : 0;
+	assert.equal(rows[0], `NM-${highest + 1}`, `expected NM-${highest + 1}, filed ${rows[0]}`);
 	const recheck = run(['--check', '--logs', c.dir, '--spec', c.specPath]);
 	assert.equal(recheck.status, 1, `a filed-but-unfixed signal must still fail --check: ${recheck.stdout}`);
 	assert.ok(recheck.stdout.includes(rows[0]), `the re-check does not name the row id ${rows[0]}: ${recheck.stdout}`);
 	assert.ok(recheck.stdout.includes('open'), `the re-check does not say the row is open: ${recheck.stdout}`);
+});
+
+test('an unrecognised mark is red, not green', () => {
+	// The verdict must accept exactly `open`, `noise — …` and `fixed in <sha>`: a typo like `Open`
+	// must fall red and say so, never ride the `fixed in <sha>` path to green by accident.
+	const c = caseDir('TypeError: undefined is not a function\n');
+	run(['--file', '--logs', c.dir, '--spec', c.specPath]);
+	const spec = readFileSync(c.specPath, 'utf8').replace(
+		/uitest-1234\.log` \| \d{4}-\d{2}-\d{2} \| `open` \|/,
+		'uitest-1234.log` | 2026-12-27 | `Open` |',
+	);
+	assert.notEqual(spec, readFileSync(c.specPath, 'utf8'), 'the row carried no open mark to mistype');
+	writeFileSync(c.specPath, spec);
+	const r = run(['--check', '--logs', c.dir, '--spec', c.specPath]);
+	assert.equal(r.status, 1, `an unrecognised mark must be red, got ${r.status}: ${r.stdout}`);
+	assert.ok(r.stdout.includes('unrecognised'), `the report does not say the mark is unrecognised: ${r.stdout}`);
+});
+
+test('a --logs directory that does not exist exits 2, not green', () => {
+	const r = run(['--check', '--logs', '/tmp/does-not-exist-signal-rows']);
+	assert.equal(r.status, 2, `a missing log dir must exit 2, got ${r.status}: ${r.stdout}`);
+	assert.ok(
+		r.stderr.includes(`no such log dir: /tmp/does-not-exist-signal-rows`),
+		`stderr does not name the missing dir: ${r.stderr}`,
+	);
+});
+
+test('a --log path that does not exist exits 2 with a clear message', () => {
+	const r = run(['--check', '--log', '/tmp/does-not-exist-signal-rows/uitest-1.log']);
+	assert.equal(r.status, 2, `a missing log must exit 2, got ${r.status}: ${r.stdout}`);
+	assert.ok(
+		r.stderr.includes('no such log: /tmp/does-not-exist-signal-rows/uitest-1.log'),
+		`stderr does not name the missing log: ${r.stderr}`,
+	);
+	assert.ok(!r.stderr.includes('Traceback'), `a missing log raised a traceback: ${r.stderr}`);
+});
+
+test('a spec naming one signature twice is a spec error (exit 2)', () => {
+	// parse_rows keys by label, so a table carrying one signature on two rows silently let the later
+	// row win. Two rows for one signature is a spec error, not a verdict.
+	const c = caseDir('TypeError: undefined is not a function\n');
+	const spec =
+		readFileSync(c.specPath, 'utf8') +
+		'| NM-4 | `TypeError-js` | `TypeError: undefined is not a function` | `uitest-1234.log` | 2026-12-26 | `open` |\n' +
+		'| NM-5 | `TypeError-js` | `TypeError: undefined is not a function` | `uitest-1234.log` | 2026-12-27 | `fixed in c0fce83` |\n';
+	writeFileSync(c.specPath, spec);
+	const r = run(['--check', '--logs', c.dir, '--spec', c.specPath]);
+	assert.equal(r.status, 2, `a duplicated signature must exit 2, got ${r.status}: ${r.stdout}`);
+	assert.ok(
+		r.stderr.includes('TypeError-js') && r.stderr.includes('twice in Logged signals'),
+		`stderr does not name the duplicated signature: ${r.stderr}`,
+	);
 });
 
 test('a noise-marked row turns the signal green', () => {
@@ -115,14 +171,19 @@ test('a fixed row is green for the log that found it and red when the signal com
 test('the tool finds the spec from a working directory that is not the repo', () => {
 	// `ios/check.sh` runs from `ios/` and `uitest.sh` from anywhere: a default spec path resolved against
 	// the caller's cwd would read `ios/ios/SPEC.md` and fail with a clear message about the wrong file.
-	// With no --spec the tool must find `ios/SPEC.md` beside itself, and the unfiled signal must still
-	// be red (exit 1), not an unreadable-spec error (exit 2).
+	// With no --spec the tool must find `ios/SPEC.md` beside itself and run: not exit 2 with an
+	// unreadable-spec error. The status against the real table is live state, so only the property
+	// under test is asserted — the spec was found and read, whatever the verdict turns out to be.
 	const c = caseDir('TypeError: undefined is not a function\n');
 	const r = spawnSync('python3', [tool, '--check', '--logs', c.dir], {
 		encoding: 'utf8',
 		cwd: c.dir,
 	});
-	assert.equal(r.status, 1, `expected the unfiled signal to be red (1), got ${r.status}: ${r.stderr}`);
+	assert.notEqual(r.status, 2, `the tool failed to read its default spec: ${r.stderr}`);
+	assert.ok(
+		!r.stderr.includes('cannot read the spec'),
+		`the tool complained about the spec it should find beside itself: ${r.stderr}`,
+	);
 	assert.ok(r.stdout.includes('unfiled'), `the run does not report the unfiled signal: ${r.stdout}`);
 });
 

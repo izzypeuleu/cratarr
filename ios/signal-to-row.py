@@ -20,7 +20,11 @@ carries that has no row yet. Filing does NOT silence: a filed-but-unfixed signal
   `fixed in <sha>`    RED only when a log NEWER than the one the row names still carries it. The log
                       that found a fixed defect is history; a later one is a recurrence.
   `noise — <reason>`  GREEN — it was measured and explained.
+  anything else       RED, and the report says the mark is unrecognised: a typo may never read green.
   no row at all       RED, and `--file` is what closes that.
+
+A `--logs` dir that is not a directory, a `--log` that does not exist, and a table naming one signature
+twice are all usage or spec errors: exit 2 with a message naming the path or the signature.
 
 Exit 1 when RED, 0 when green, 2 on a usage or spec error. Exactly one quotable summary line is always
 printed, e.g.:
@@ -68,26 +72,50 @@ def section_of(text):
 
 
 def parse_rows(text):
-    """The table rows, keyed by signature label, each with the epoch of the log it was filed from."""
+    """The table rows, keyed by signature label, each with the epoch of the log it was filed from.
+
+    A label named twice is a spec error, so the duplicates come back too and main refuses the
+    table: keyed by label, a silent later-row-wins would let one of two marks disappear.
+    """
     rows = {}
+    dups = []
     m = section_of(text)
     if m:
         for mm in ROW_RE.finditer(m.group(1)):
             log = mm.group(4)
             em = LOG_EPOCH_RE.search(log)
-            rows[mm.group(2)] = {
+            label = mm.group(2)
+            if label in rows:
+                dups.append(label)
+                continue
+            rows[label] = {
                 "id": mm.group(1),
                 "mark": mm.group(6),
                 "log": log,
                 "log_epoch": int(em.group(1)) if em else None,
             }
-    return rows
+    return rows, dups
 
 
 def next_nm_id(text):
     """One past the highest NM id across BOTH NM tables in the file."""
     ids = [int(m.group(1)) for m in NM_ID_RE.finditer(text)]
     return max(ids) + 1 if ids else 1
+
+
+NOISE_MARK = "noise — "
+FIXED_MARK_RE = re.compile(r"^fixed in [0-9a-f]{7,40}$")
+
+
+def mark_shape(mark):
+    """The one accepted shape, or 'bad' for anything else: fail closed on a typo."""
+    if mark == "open":
+        return "open"
+    if mark.startswith(NOISE_MARK):
+        return "noise"
+    if FIXED_MARK_RE.match(mark):
+        return "fixed"
+    return "bad"
 
 
 def verdict(rows, present, newest):
@@ -104,16 +132,16 @@ def verdict(rows, present, newest):
             red.append(label)
             continue
         tracked.append(label)
-        mark = row["mark"]
-        if mark.startswith("noise — "):
+        shape = mark_shape(row["mark"])
+        if shape == "noise":
             continue
-        if mark == "open":
-            red.append(label)
-            continue
-        # `fixed in <sha>`: red only when a log newer than the row's own still carries it.
-        filed_at = row["log_epoch"]
-        if filed_at is None or newest.get(label, 0) > filed_at:
-            red.append(label)
+        if shape == "fixed":
+            # `fixed in <sha>`: red only when a log newer than the row's own still carries it.
+            filed_at = row["log_epoch"]
+            if filed_at is not None and newest.get(label, 0) <= filed_at:
+                continue
+        # `open` and an unrecognised mark fall straight red — a typo may never read green.
+        red.append(label)
     return unfiled, red, tracked
 
 
@@ -126,7 +154,10 @@ def report(rows, first_by_label, unfiled, red, tracked, nlogs):
     for label in tracked:
         if label in redset:
             row = rows[label]
-            print(f"signal-to-row: {label} is still happening ({row['id']}: {row['mark']}, log {row['log']})")
+            if mark_shape(row["mark"]) == "bad":
+                print(f"signal-to-row: {label} carries an unrecognised mark ({row['id']}: {row['mark']})")
+            else:
+                print(f"signal-to-row: {label} is still happening ({row['id']}: {row['mark']}, log {row['log']})")
     parts = [
         f"{len(unfiled)} unfiled" + (f" ({', '.join(unfiled)})" if unfiled else ""),
         f"{len(tracked)} tracked",
@@ -148,8 +179,14 @@ def main(argv=None):
         print("signal-to-row: pass exactly one of --check or --file", file=sys.stderr)
         return 2
     if args.logs:
+        if not os.path.isdir(args.logs):
+            print(f"signal-to-row: no such log dir: {args.logs}", file=sys.stderr)
+            return 2
         paths = sorted(glob.glob(os.path.join(args.logs, "uitest-*.log")))
     elif args.log:
+        if not os.path.isfile(args.log):
+            print(f"signal-to-row: no such log: {args.log}", file=sys.stderr)
+            return 2
         paths = [args.log]
     else:
         print("signal-to-row: no log dir (pass --logs); nothing scanned")
@@ -162,6 +199,11 @@ def main(argv=None):
         return 2
     if section_of(text) is None:
         print(f"signal-to-row: {args.spec} has no '{SECTION}' section", file=sys.stderr)
+        return 2
+    rows, dups = parse_rows(text)
+    if dups:
+        for label in sorted(set(dups)):
+            print(f"signal-to-row: {os.path.basename(args.spec)} names {label} twice in Logged signals", file=sys.stderr)
         return 2
 
     hits = collections.Counter()
@@ -181,7 +223,7 @@ def main(argv=None):
             first_by_label.setdefault(label, (os.path.basename(path), line))
             newest[label] = max(newest.get(label, epoch), epoch)
 
-    rows = parse_rows(text)
+    rows = parse_rows(text)[0]
     unfiled, red, tracked = verdict(rows, list(hits), newest)
 
     if args.file and unfiled:
@@ -203,7 +245,7 @@ def main(argv=None):
             nid += 1
         with open(args.spec, "w", encoding="utf-8") as f:
             f.write(text)
-        rows = parse_rows(text)
+        rows, _ = parse_rows(text)
         unfiled, red, tracked = verdict(rows, list(hits), newest)
 
     report(rows, first_by_label, unfiled, red, tracked, nlogs)
