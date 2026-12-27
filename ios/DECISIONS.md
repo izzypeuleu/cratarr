@@ -282,3 +282,59 @@ path that will deliver a 40 MB track either.
 `TRUNCATED`/`short stream` line names the byte at which it stopped, and the next run can read it off a device),
 but this decision only makes the app survive it and measure it. Nothing about the seek's identity, the page's More
 music sheet, or the tape.
+
+---
+
+## D7 — 2026-12-27: the queue sheet's tick is measured, and it costs the rows nothing
+
+**The question D2 left open.** D2 measured the sheet's *opening* (18 / 28 / 53 ms at 5 / 25 / 51 rows, ~0.75 ms a
+row) but not its **tick** — `count` (`QueueSheet.svelte:75`) and `lines` (`:258`) are rebuilt on every player
+report — and it withheld the window and the memoised sums until the tick had a measured pair. The browser could not
+show it then: the page's own player stopped at its first track.
+
+**What made it measurable, without touching the app.** Two facts about the page, both already true:
+`remote.svelte.ts:187` keeps its own position clock (`clock.tick`, every 16–200 ms while it plays), and every tick
+re-runs `count` — so a window with the sheet open holds real ticks whether or not the audio keeps going; a 3 s
+fixture track asks for the 16 ms floor, **60 ticks a second, sixty times the app's 1 Hz report**, which is a
+stress rate rather than a flattering one. And `setRepeat('one')` keeps the player going past a 3 s track.
+
+**Measured**: WebKit at 390×844 (the app's engine family, the owner's size), the repository's fixture library on a
+throwaway server, the page's own `playQueue`, the queue sheet open, three runs at each size, each a 6 s window:
+
+| rows drawn | page's own clock, 6 s | six identical reports (fresh objects, the app's shape) | frames p50 / p90 / worst |
+|---|---|---|---|
+| 4 | 0 mutations in the rows | 0 mutations | 17 / 19 / 51 ms |
+| 50 | 6 child mutations, all one cover | 0 mutations | 17 / 19–21 / 75 ms |
+
+The per-tick work, timed at its own list size: at 50 rows the sum over the coming durations **3.3 µs** and the
+`toLocaleTimeString` **20–30 µs** (at 4 rows: 0–3.3 µs and 23–47 µs — the clock text is the only thing there that
+changes) — at 60 ticks a second under 2 ms of a second, at the app's 1 Hz under 0.05 ms. Which half follows which
+matters, and the source says so: `count` reads `pos` (`QueueSheet.svelte:75`), so the page's own clock re-runs it;
+`lines` (`:258`) reads `np`, `drag`, `asked`, `mineWaiting` and `accepted` and **not** the position, so only a
+report touches the rows — and a report with the same data mutates nothing. The six child mutations the clock window
+sees are not row work: watched with their targets logged, they are **one row's cover** — the `img` is inserted,
+removed when its load fails, and the stand-in returns. No row re-renders per tick, at either size. The single
+longest frame is longer at 50 rows (72–77 ms against 49–51); p50 and p90 do not move, so it is one frame in six
+seconds, not a per-tick cost.
+
+**The probe is proved live, not assumed.** A report whose data *changes* — one coming track's name and length
+replaced — makes 4 text and 4 attribute mutations in the rows, and the clock line moves; the identical report makes
+none. Without that pair, "0 mutations" would also be what a broken probe looks like.
+
+**Decided: nothing is cut.** D2's rule is that a window and memoised sums wait for a pair that moves, and this pair
+does not. The window and the memoised sums are **not built**; the sheet keeps drawing every row, which is what a
+person sees. `ios/PLAN.md`'s S10 is closed by this and leaves the plan; D2's two references to it stay as they were
+written, because a decision is not rewritten.
+
+**What was tried and dropped.** Typing into the sheet's search as a stand-in for a per-row re-evaluation (the
+fixture words matched no rows); an `XCTClockMetric` UI body comparing a long queue with a short one (the simulator
+can neither queue fifty tracks in reasonable time nor resolve a per-tick difference between two launches); letting
+the page's own player tick past its first track without `setRepeat('one')` (it stops at 3 s).
+
+**What this decision does not say.** Nothing about a report's cost *arriving* through the app's bridge — that is
+the app's own. And nothing about the owner's freeze beyond excluding this: the sheet's per-tick work is **not** what
+grows with the queue. What grows is the sheet's **opening** (D2's 0.75 ms a row), and what the earlier measurement
+named as the freeze's cause is the prefetch (D3).
+
+Scripts and the six raw runs: `~/.hermes/notes/cratarr/queue-cost/` (`tick.mjs`, `validate.mjs`,
+`whatmutates.mjs`, `tick-runs.txt`).
