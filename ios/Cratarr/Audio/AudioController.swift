@@ -754,9 +754,9 @@ public final class AudioController {
     private func startClip(for track: PlayerTrack) async {
         guard let clipPlayer, let stretch = state.preview else { return }
         let url: URL
-        // D5 — "is it complete?", never "does it exist?": a partial or mismatched file is
-        // deleted by `usableFile` and answers nil, so the fetch runs (the store's leftover is
-        // refetched, never scheduled as if whole).
+        // D5 — "is it complete?", never "does it exist?": a partial file answers nil, so the fetch
+        // runs and resumes from the bytes already on disk (the store's leftover is never scheduled
+        // as if whole).
         if let stored = Store.usableFile(root: storeRoot, source: track.source, id: track.id) {
             url = stored
         } else {
@@ -984,7 +984,7 @@ public final class AudioController {
         guard owedTail().contains(index) else { return nil }
         let url: URL
         // D5 — "is it complete?": a partial or sidecar-less file is not handed to the schedule;
-        // `usableFile` deletes it and the fetch below refetches it whole.
+        // the fetch below resumes from the bytes on disk and finishes it.
         if let stored = Store.usableFile(root: storeRoot, source: track.source, id: track.id) {
             url = stored
         } else {
@@ -1150,8 +1150,8 @@ public final class AudioController {
     }
 
     private func isStored(_ track: PlayerTrack) -> Bool {
-        // D5 — completeness, not existence: a partial file is not "stored", and `usableFile`
-        // removes the mismatched pair on the ask, so the fetch below starts from zero.
+        // D5 — completeness, not existence: a partial file is not "stored", so the fetch below
+        // runs and resumes from whatever bytes are already there.
         return Store.usableFile(root: storeRoot, source: track.source, id: track.id) != nil
     }
 

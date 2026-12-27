@@ -20,9 +20,11 @@ import Foundation
 /// `totals/<source>/<id>` (decimal ASCII). `totals` is a reserved first component: every track
 /// path is `tracks/<source>/<id>`, so no track file can collide with a sidecar, and no sidecar can
 /// be mistaken for a track. Completeness is the pair agreeing — the file's size on disk equals the
-/// recorded total — and a pair that disagrees (including any file with no sidecar, i.e. one
-/// downloaded before this change) is a cache miss, never a manual cleanup: `usableFile` deletes
-/// both and answers nil, so an unknown file is refetched from zero rather than trusted.
+/// recorded total. A file that is shorter, or has no sidecar at all (one downloaded before this
+/// change), is a cache miss the store will not hand out, but its bytes are kept: the next fetch
+/// resumes from them, and a file that is already whole completes itself on the server's `416`
+/// without downloading again. Only a file longer than its recorded total is deleted, because no
+/// range can repair it.
 enum Store {
     /// The path below the root for one file of a source, as pure components: `tracks/<source>/<id>`.
     static func pathComponents(source: String, id: String) -> [String]? {
