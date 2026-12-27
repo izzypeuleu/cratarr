@@ -754,8 +754,10 @@ public final class AudioController {
     private func startClip(for track: PlayerTrack) async {
         guard let clipPlayer, let stretch = state.preview else { return }
         let url: URL
-        if let stored = Store.fileURL(root: storeRoot, source: track.source, id: track.id),
-           FileManager.default.fileExists(atPath: stored.path) {
+        // D5 — "is it complete?", never "does it exist?": a partial or mismatched file is
+        // deleted by `usableFile` and answers nil, so the fetch runs (the store's leftover is
+        // refetched, never scheduled as if whole).
+        if let stored = Store.usableFile(root: storeRoot, source: track.source, id: track.id) {
             url = stored
         } else {
             do {
@@ -981,8 +983,9 @@ public final class AudioController {
         // appended once per place and never twice for one.
         guard owedTail().contains(index) else { return nil }
         let url: URL
-        if let stored = Store.fileURL(root: storeRoot, source: track.source, id: track.id),
-           FileManager.default.fileExists(atPath: stored.path) {
+        // D5 — "is it complete?": a partial or sidecar-less file is not handed to the schedule;
+        // `usableFile` deletes it and the fetch below refetches it whole.
+        if let stored = Store.usableFile(root: storeRoot, source: track.source, id: track.id) {
             url = stored
         } else {
             do {
@@ -1147,10 +1150,9 @@ public final class AudioController {
     }
 
     private func isStored(_ track: PlayerTrack) -> Bool {
-        guard let url = Store.fileURL(root: storeRoot, source: track.source, id: track.id) else {
-            return false
-        }
-        return FileManager.default.fileExists(atPath: url.path)
+        // D5 — completeness, not existence: a partial file is not "stored", and `usableFile`
+        // removes the mismatched pair on the ask, so the fetch below starts from zero.
+        return Store.usableFile(root: storeRoot, source: track.source, id: track.id) != nil
     }
 
     /// The report: the state as it stands, with the duration of the current item from the output.

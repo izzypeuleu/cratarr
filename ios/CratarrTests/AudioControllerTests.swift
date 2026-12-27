@@ -387,6 +387,9 @@ final class AudioControllerTests: XCTestCase {
             guard writeSweepWav(at: pickURL, sampleRate: 44100.0, frames: 22_050) else {
                 XCTFail("the pick's wav write failed"); return nil
             }
+            // D5: the seed models a finished download, so it records its own byte total.
+            let pickSize = (try? FileManager.default.attributesOfItem(atPath: pickURL.path)[.size] as? Int64) ?? 0
+            try? Store.recordComplete(root: rig.root, source: source, id: pickId, total: pickSize)
         }
         return rig
     }
@@ -698,6 +701,48 @@ final class AudioControllerTests: XCTestCase {
         guard Store.isComplete(root: rig.root, source: source, id: ids[0]) else {
             XCTFail("the refetched file is not recorded complete"); return
         }
+    }
+
+    /// D5 — the prefetch is where a partial file is born: a tap cancels a download (D3 keeps the
+    /// bytes as the resume input), so the OWED item can be half on disk. It must be resumed, not
+    /// appended as if whole: the server is asked for it again and the appended file is the whole
+    /// body, recorded complete.
+    func testAPartialPrefetchedFileIsResumedNotAppended() async {
+        let source = "src"
+        let (bodies, durationMs) = makeBodies(source: source, ids: ["a", "b"])
+        guard bodies.count == 2, let rig = makeRig(bodies: bodies, durations: [0: durationMs]) else { return }
+        defer { rig.cleanup() }
+        let body = bodies["/api/file/\(source)/b"] ?? Data()
+        guard !body.isEmpty, let url = Store.fileURL(root: rig.root, source: source, id: "b") else {
+            XCTFail("store refused the fixture path"); return
+        }
+        // Half of b's bytes, no sidecar — exactly what a cancelled prefetch leaves behind.
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                 withIntermediateDirectories: true)
+        let half = Data(body.prefix(body.count / 2))
+        guard FileManager.default.createFile(atPath: url.path, contents: half) else {
+            XCTFail("the half-file seed failed"); return
+        }
+        print("CONTROLLER d5 prefetch seeded half=\(half.count) of \(body.count)")
+
+        await rig.controller.handle(queueMessage(source: source, ids: ["a", "b"]))
+        let failure = await rig.controller.prefetch(1)
+        XCTAssertNil(failure, "the owed item appended")
+
+        guard rig.server.requests.contains("/api/file/\(source)/b") else {
+            XCTFail("the server was never asked for b — the half file was appended as if whole "
+                + "(served: \(rig.server.requests))"); return
+        }
+        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
+        print("CONTROLLER d5 prefetch onDiskAfter=\(size) full=\(body.count)")
+        guard size == Int64(body.count) else {
+            XCTFail("the file on disk is \(size) bytes, want the whole \(body.count)"); return
+        }
+        guard Store.isComplete(root: rig.root, source: source, id: "b") else {
+            XCTFail("the resumed file is not recorded complete"); return
+        }
+        XCTAssertEqual(rig.output.appends.flatMap { $0 }.last, url,
+                       "the appended file is not the store's own path")
     }
 
     func testDurationComesFromTheFileNotTheTest() async {
@@ -1261,6 +1306,8 @@ final class AudioControllerTests: XCTestCase {
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
                                                      withIntermediateDirectories: true)
             FileManager.default.createFile(atPath: url.path, contents: Data([0, 0, 0, 0]))
+            // D5: the seed models a FINISHED download, so it records its total (4 bytes).
+            try? Store.recordComplete(root: root, source: "src", id: "a", total: 4)
         }
         let fetcher = ScriptedFetcher()
         fetcher.answers["src/b"] = .failure(CancellationError())
@@ -1473,6 +1520,9 @@ final class AudioControllerTests: XCTestCase {
         guard writeSweepWav(at: keptURL, sampleRate: 44100.0, frames: 22_050) else {
             XCTFail("the kept track's wav write failed"); return
         }
+        // D5: the seed models a finished download, so it records its own byte total.
+        let keptSize = (try? FileManager.default.attributesOfItem(atPath: keptURL.path)[.size] as? Int64) ?? 0
+        try? Store.recordComplete(root: rig.root, source: source, id: "kept-one", total: keptSize)
 
         await rig.controller.handle(queueMessage(source: source, ids: ids))
         await rig.controller.handle(["type": "player", "op": "autoplay", "mode": "similar"])

@@ -77,6 +77,8 @@ final class LevellingTests: XCTestCase {
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
                                                      withIntermediateDirectories: true)
             FileManager.default.createFile(atPath: url.path, contents: Data([0, 0, 0, 0]))
+            // D5: the seed models a finished download, so it records its total (4 bytes).
+            try? Store.recordComplete(root: root, source: source, id: id, total: 4)
         }
         let reports = ReportBox()
         let reporter = PlayerReporter(now: { 0 }, sink: { json in reports.items.append(json) })
@@ -339,6 +341,8 @@ final class LevellingTests: XCTestCase {
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
                                                      withIntermediateDirectories: true)
             FileManager.default.createFile(atPath: url.path, contents: Data([0, 0, 0, 0]))
+            // D5: the seed models a finished download, so it records its total (4 bytes).
+            try? Store.recordComplete(root: root, source: "src", id: "a", total: 4)
         }
         let output = FakeOutput()
         let base = URL(string: "http://127.0.0.1:9") ?? URL(fileURLWithPath: "/dev/null")

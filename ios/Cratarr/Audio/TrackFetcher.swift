@@ -33,6 +33,11 @@ public struct TrackFetchResult: Sendable {
     public let ranged: Bool
     /// This call started from a non-empty file and asked for the rest.
     public let resumed: Bool
+    /// D5 — the total byte count the server declared for the whole file (`Content-Range`'s
+    /// `/total` for a `206`, the `Content-Length` for a `200`, which follows a truncate-to-zero
+    /// and is therefore the whole file). The completeness sidecar records this number.
+    /// (`var` with a default so existing constructions keep compiling unchanged.)
+    public var totalBytes: Int64? = nil
 }
 
 public enum TrackFetchError: Error, CustomStringConvertible {
@@ -142,25 +147,42 @@ public final class TrackFetcher: @unchecked Sendable {
             throw TrackFetchError.badStatus(-1)
         }
         var ranged = false
+        // D5 — the whole file's declared byte count, from whichever header the status gives.
+        // Recorded beside the file on every success path, so the store can tell a finished
+        // download from a well-formed prefix of one.
+        var declaredTotal: Int64?
         switch http.statusCode {
         case 206:
             ranged = true
+            if let range = http.value(forHTTPHeaderField: "Content-Range") {
+                declaredTotal = range.split(separator: "/").last.flatMap { Int64($0) }
+            }
         case 200:
-            break
+            // The whole body over an existing file rewrites it from zero. The old total goes
+            // BEFORE any byte is written: a crash mid-write must not leave a stale total beside
+            // a fresh file. The file is truncated to zero below, so the Content-Length IS the
+            // whole file.
+            Store.forgetComplete(root: storeRoot, source: source, id: id)
+            if let length = http.value(forHTTPHeaderField: "Content-Length") {
+                declaredTotal = Int64(length)
+            }
         case 416:
             // `bytes=<existing>-` past the end means the server considers the file complete
             // (`Content-Range: bytes */<total>`). When the on-disk size equals that declared
-            // total, the re-fetch of a finished file is a success with nothing to write.
+            // total, the re-fetch of a finished file is a success with nothing to write — and
+            // D5's sidecar is (re-)recorded, so the idempotent refetch keeps the file usable.
             let size = (try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? Int64) ?? 0
             if let range = http.value(forHTTPHeaderField: "Content-Range"),
                let declared = range.split(separator: "/").last, let total = Int64(declared),
                size == total {
+                try? Store.recordComplete(root: storeRoot, source: source, id: id, total: total)
                 return TrackFetchResult(
                     fileURL: fileURL,
                     bytesOnDisk: size,
                     bytesWrittenThisCall: 0,
                     ranged: true,
-                    resumed: true)
+                    resumed: true,
+                    totalBytes: total)
             }
             throw TrackFetchError.cannotResume(416)
         case let code:
@@ -255,12 +277,33 @@ public final class TrackFetcher: @unchecked Sendable {
         if written < expectedStreamBytes {
             throw TrackFetchError.truncated(expected: expectedStreamBytes, got: written)
         }
+        // D5 — the second half of the length check: a WELL-FORMED but SHORT `206`
+        // (`Content-Range: bytes 0-999/5000` with 1000 bytes sent) satisfies the stream check
+        // above, yet what landed is not the whole file. The declared total is the truth; what
+        // landed is compared against it, and a short answer throws. The partial file stays on
+        // disk (it is the resume input) and gets NO completeness sidecar — the store's
+        // `usableFile` will not hand it out, so the next ask refetches it.
+        //
+        // A resume loop here was considered and dropped: the real `/api/file` server answers the
+        // whole remainder in one response, so an internal retry would restructure this function
+        // for no behaviour gain. The error leaves the partial file as the resume input and the
+        // next ask continues.
+        if let total = declaredTotal, onDisk < total {
+            throw TrackFetchError.truncated(expected: total, got: onDisk)
+        }
+        // The file is whole: record the total beside it. The write is best-effort — a sidecar
+        // that failed to land leaves an unknown file, and `usableFile` refetches unknowns rather
+        // than trusting them, so a failed record must not fail a fetch whose bytes are whole.
+        if let total = declaredTotal {
+            try? Store.recordComplete(root: storeRoot, source: source, id: id, total: total)
+        }
         return TrackFetchResult(
             fileURL: fileURL,
             bytesOnDisk: onDisk,
             bytesWrittenThisCall: written,
             ranged: ranged,
-            resumed: resumed)
+            resumed: resumed,
+            totalBytes: declaredTotal)
     }
 
     /// S11 — a wind stream: a FULL URL fetched to a file over the SAME cookie seam the track

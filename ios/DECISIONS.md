@@ -158,3 +158,59 @@ absolute wall clock is satisfied by a fast machine and says nothing about how th
 bounded in practice only by the consumer writing each chunk straight to disk, which is recorded in
 `BodyChunks.swift`'s own header. Nothing about the 16-track freeze either — that is D3's, and this only makes its
 window forgiving rather than load-bearing, as D3 said it would.
+
+---
+
+## D5 — 2026-12-27: a file's completeness is recorded beside it, and the player asks for it
+
+**The question.** D3 made the prefetch a window and said in as many words that a tap cancels a download and that
+"the partial file stays on disk as the resume input". Nothing said how anything would later tell that file from a
+finished one. The owner's report — *"op seconde 30 ineens een andere song"*, and a seek that lands on another track —
+asked what that gap costs.
+
+**Measured before.** In this simulator's app store, **67 of 473 downloaded files (14 %) fail a decode check**
+(`ffmpeg -v error -i <file> -f null -`: `invalid residual`, `Header missing`, `invalid new backstep`), and their sizes
+stop at exact multiples of 256 KiB — `TrackFetcher`'s `flushAt`. `tr-6738` is **2 097 152 bytes** against a header
+claiming **354.8 s**; a 1.8 MB FLAC holds about 20 s of audio. Every consumer asked `FileManager.default.fileExists`
+(`AudioController.swift:758`, `:985`, `:1153`), so such a file was never resumed and never completed: it was scheduled
+as if whole, the player played until the bytes stopped, `heardToItsEnd()` became true at the real end of the data, and
+the boundary moved the queue on — the next track starting at whatever second the truncation fell on. MP3 is worse than
+FLAC because a truncated FLAC usually trips `AVAudioFile`, which is why those looked like "skipped" instead.
+
+**Decided: completeness is a fact the store records, not a question the network is asked.** A finished fetch writes
+the server's whole-file byte count into a sidecar at `totals/<source>/<id>` (decimal ASCII), and a file is usable only
+when its size on disk equals that number. `totals` is a reserved first component, so no track path
+(`tracks/<source>/<id>`) can collide with a sidecar. `TrackFetcher` takes the total from `Content-Range`'s `/total` for
+a `206` and from `Content-Length` for a `200`, compares what landed with it, and throws `truncated` when a
+*well-formed* but short `206` lands (`bytes 0-999/5000` with 1 000 bytes sent used to pass silently); the partial file
+stays as the resume input and gets no sidecar. A `200` clears the old sidecar **before** rewriting the file, so a crash
+mid-write cannot leave a stale total beside a fresh file. A pair that disagrees — including any file with no sidecar,
+i.e. one downloaded before this change — is a **cache miss**: `Store.usableFile` deletes both and answers nil, so an
+unknown file is refetched rather than trusted.
+
+**Measured after**, iPhone 17 simulator, the same loopback harness:
+
+```
+FETCH d5partial error=stream cut short: expected 20000 bytes, got 10000
+FETCH d5partial onDisk=10000 cappedAt=10000 total=20000
+FETCH d5finished onDisk=30000 totalBytes=30000
+FETCH d5refetch second onDisk=25000 totalBytes=25000
+FETCH d5whole onDisk=30000 totalBytes=30000
+CONTROLLER d5 seeded half=24098 of 48196
+CONTROLLER d5 onDiskAfterPlay=48196 full=48196
+```
+
+The last pair is the P0 itself: a half file seeded in the store is not scheduled — the server is asked, the fetch
+finishes the file, and the output is handed 48 196 bytes, never the 24 098 that were there.
+
+**What was tried and dropped.** A resume loop inside `fetch` — re-asking for `bytes=<onDisk>-` until the total is
+reached — was considered and dropped: the real `/api/file` server answers the whole remainder in one response, so the
+loop would restructure a two-hundred-line function for no behaviour gain, while the error already leaves the partial
+file as the resume input and the next ask continues. `URLSession.download(for:)` stayed dropped for D4's reason (its
+file appears only on completion). Trusting a file whose size happens to be plausible was never an option: the 67 files
+are exactly that.
+
+**What this decision does not say.** Nothing about the seek's identity when the file really is whole — that is the
+remaining half of the owner's report and is decided after this fix is heard. Nothing about the page's More music
+sheet (PB-17), the tape, or the four docs' counts. Nothing about a server that lies consistently: a `206` whose total
+matches what it sent is indistinguishable from a finished file, and this decision trusts the server's number.
