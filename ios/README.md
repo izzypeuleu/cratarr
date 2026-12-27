@@ -84,12 +84,15 @@ It needs `xcodegen` and node 24 (`/opt/homebrew/opt/node@24/bin`) and says which
 
 **A parallel-clone failure in an audio-timing body is not a defect: re-run it serially before
 believing it.** Measured 2026-12-27 on `26d9b43c`: the 21 bodies serial are `21 tests, 0 failures` in
-820.9 s with `log-scan: 0 signal(s)`, while the same suite at `-maximum-parallel-testing-workers 4`
-failed `QueueAreaUITests.testPreviousPastTheThresholdRestartsTheTrack` reading **15.0 s** — exactly
-its 15 s read window — on one run and passed on another; that body alone answers the press in 0.4 s
+820.9 s with `log-scan: 0 signal(s)`; the **whole suite** at `-maximum-parallel-testing-workers 4`
+failed `QueueAreaUITests.testPreviousPastTheThresholdRestartsTheTrack`, its wave reading **15.0 s**
+where the body wants under 2 s; the **same class** at 4 clones (6 bodies) passed, so it takes the
+whole suite's load, not merely four workers; and that body alone answers the press in 0.38 s
 (`4.0 s -> 0.0 s`). The readout is why it looks like a product fault: the page runs its own position
-clock (`web/src/lib/remote.svelte.ts:187`), so an app too starved to report reads as a position still
-climbing, not as no answer. Widen the window and you hide a real no-answer; run it serially instead.
+clock (`web/src/lib/remote.svelte.ts:187`) and the body waits through `waitForPosition`, which returns
+**the last position it saw** (`PageHandles.swift:149`) — so a starved app that reports nothing reads
+as a position still climbing, not as no answer. Widen the window and you hide a real no-answer; run it
+serially instead.
 
 ## The trap that costs the most time
 
