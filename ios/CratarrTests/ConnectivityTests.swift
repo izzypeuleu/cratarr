@@ -27,19 +27,24 @@ final class ConnectivityTests: XCTestCase {
     }
 
     /// A prober with canned answers, keyed by the address it was asked about. The calls are
-    /// the test's evidence that both known addresses were probed.
+    /// the test's evidence that both known addresses were probed — and the kind asks them **in
+    /// parallel** (`NetworkTest.swift:78`), so the record is written from two tasks at once. It is
+    /// kept under a lock for exactly that reason: a plain array lost one of every pair now and then
+    /// (`ThreadSanitizer: Swift access race … FakeProber.probe`, and the whole suite red at random with
+    /// "the prober was not asked about both known addresses", measured 2026-12-27).
     private final class FakeProber: AddressProbing, @unchecked Sendable {
         let answers: [String: ProbeOutcome]
-        private nonisolated(unsafe) var asked: [String] = []
+        private let lock = NSLock()
+        private var asked: [String] = []
 
         init(answers: [String: ProbeOutcome]) { self.answers = answers }
 
         func probe(_ address: String) async -> ProbeOutcome {
-            asked.append(address)
+            lock.withLock { asked.append(address) }
             return answers[address] ?? .unreachable
         }
 
-        var calls: [String] { asked }
+        var calls: [String] { lock.withLock { asked } }
     }
 
     /// A share presenter that records what it was handed.
