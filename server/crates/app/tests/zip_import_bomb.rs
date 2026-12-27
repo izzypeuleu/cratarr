@@ -14,7 +14,8 @@ fn fixture(path: &str) -> Vec<u8> {
     std::fs::read(path).expect("the fixture is in the tree")
 }
 
-/// The invariant: an import never unpacks past the size it allows, whatever the archive claims.
+/// The invariant: an import never unpacks past the size it allows, whatever the archive claims — and the
+/// refusal names the ceiling, so a corrupt archive or a wrong path cannot pass as a refusal (review round 1).
 #[test]
 fn a_megabyte_zip_that_unpacks_to_a_gigabyte_is_refused() {
     for (name, path) in [("listenbrainz-bomb.zip", BOMB), ("listenbrainz-bomb-liar.zip", LIAR)] {
@@ -22,7 +23,11 @@ fn a_megabyte_zip_that_unpacks_to_a_gigabyte_is_refused() {
         assert!(bytes.len() < 2 * 1024 * 1024, "{name} is about a megabyte: {}", bytes.len());
         match read(name, &bytes) {
             Ok(_) => panic!("{name} unpacks a megabyte into a gigabyte and was read anyway"),
-            Err(e) => eprintln!("{name} refused: {e}"),
+            Err(e) => {
+                let said = e.to_string();
+                eprintln!("{name} refused: {said}");
+                assert!(said.contains("unpacks past the 256 MB an import holds"), "{name} was refused for another reason: {said}");
+            }
         }
     }
 }

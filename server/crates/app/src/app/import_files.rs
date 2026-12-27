@@ -270,24 +270,24 @@ fn listenbrainz(v: &serde_json::Value) -> Option<Listen> {
 const UNPACKED: u64 = 256 << 20;
 
 /// One entry's bytes, deflated or not, refused once this import's files would unpack past `left`.
-fn unpacked_bytes<R: std::io::Read>(entry: &mut R, deflated: bool, declared: u64, left: u64, name: &str) -> Result<Vec<u8>> {
+///
+/// The entry is read through `take(left + 1)`, never into a buffer of its own first: an entry that unpacks
+/// further is told apart from one that fits exactly by the one byte past the ceiling, and the compressed and
+/// the unpacked copy are never held at once (review round 1, measured: the double buffer peaked at the sum of
+/// both).
+fn unpacked_bytes<R: std::io::Read>(entry: R, deflated: bool, declared: u64, left: u64, name: &str) -> Result<Vec<u8>> {
     if declared > left {
         bail!("{name} unpacks past the {} MB an import holds", UNPACKED >> 20);
     }
-    let mut raw = Vec::new();
-    entry.read_to_end(&mut raw)?;
-    if !deflated {
-        if raw.len() as u64 > left {
-            bail!("{name} unpacks past the {} MB an import holds", UNPACKED >> 20);
-        }
-        return Ok(raw);
-    }
-    // One byte past what is left, so a file that unpacks further is told apart from one that fits exactly.
     let mut data = Vec::new();
-    flate2::read::DeflateDecoder::new(&raw[..])
-        .take(left + 1)
-        .read_to_end(&mut data)
-        .context("a file in the zip could not be unpacked")?;
+    if deflated {
+        flate2::read::DeflateDecoder::new(entry)
+            .take(left + 1)
+            .read_to_end(&mut data)
+            .with_context(|| format!("{name} could not be unpacked"))?;
+    } else {
+        entry.take(left + 1).read_to_end(&mut data)?;
+    }
     if data.len() as u64 > left {
         bail!("{name} unpacks past the {} MB an import holds", UNPACKED >> 20);
     }
@@ -300,14 +300,14 @@ fn listenbrainz_zip(bytes: &[u8]) -> Result<Vec<Listen>> {
     let mut out = Vec::new();
     let mut left = UNPACKED;
     for i in 0..zip.len() {
-        let mut f = zip.by_index_raw(i)?;
+        let f = zip.by_index_raw(i)?;
         let name = f.name()?.to_lowercase();
         if !(name.ends_with(".jsonl") || name.ends_with(".json")) || name.contains("feedback") || name.contains("pinned") {
             continue;
         }
         let deflated = f.compression() == zip::CompressionMethod::DEFLATE;
         let declared = f.size();
-        let data = unpacked_bytes(&mut f, deflated, declared, left, &name)?;
+        let data = unpacked_bytes(f, deflated, declared, left, &name)?;
         left -= data.len() as u64;
         let text = String::from_utf8_lossy(&data);
         let t = text.trim_start();
@@ -327,11 +327,11 @@ fn unzip(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
     let mut out = Vec::new();
     let mut left = UNPACKED;
     for i in 0..zip.len() {
-        let mut f = zip.by_index_raw(i)?;
+        let f = zip.by_index_raw(i)?;
         let name = f.name()?.to_string();
         let deflated = f.compression() == zip::CompressionMethod::DEFLATE;
         let declared = f.size();
-        let data = unpacked_bytes(&mut f, deflated, declared, left, &name)?;
+        let data = unpacked_bytes(f, deflated, declared, left, &name)?;
         left -= data.len() as u64;
         out.push((name, data));
     }
@@ -557,6 +557,27 @@ mod tests {
     #[test]
     fn where_listens_came_from_is_one_set_named_as_the_page_names_it() {
         assert_eq!(serde_json::to_value(ImportedFrom::ALL).unwrap(), serde_json::json!(["listenbrainz", "spotify", "lastfm"]));
+    }
+
+    /// Each inflater refuses the bomb, with the ceiling's own sentence.
+    ///
+    /// Both are asked directly, not through `read`: `read` tries Spotify's archive first (`spotify_zip` → `unzip`)
+    /// and a ListenBrainz export is therefore always refused there, so an end-to-end test cannot tell whether
+    /// `listenbrainz_zip` itself holds the ceiling (review round 1). And the sentence is asserted, because any
+    /// error — a corrupt archive, a wrong path — would otherwise pass as "refused".
+    #[test]
+    fn both_inflaters_refuse_the_bomb_with_the_ceiling_sentence() {
+        let ceiling = "unpacks past the 256 MB an import holds";
+        // `-liar` declares nothing (its size fields are zeroed), so only the check on what it *does* unpack to
+        // can refuse it; the honest one is refused by its declared size. Both paths, both archives.
+        for fixture in ["listenbrainz-bomb.zip", "listenbrainz-bomb-liar.zip"] {
+            let path = format!("{}/tests/fixtures/{}", env!("CARGO_MANIFEST_DIR"), fixture);
+            let bomb = std::fs::read(&path).expect("the fixture is in the tree");
+            let listenbrainz = listenbrainz_zip(&bomb).expect_err("ListenBrainz's inflater read a bomb");
+            assert!(listenbrainz.to_string().contains(ceiling), "{fixture}: listenbrainz_zip refused it for another reason: {listenbrainz}");
+            let spotify = unzip(&bomb).expect_err("Spotify's inflater read a bomb");
+            assert!(spotify.to_string().contains(ceiling), "{fixture}: unzip refused it for another reason: {spotify}");
+        }
     }
 
     fn history(r: Read) -> (&'static str, Vec<Listen>) {
