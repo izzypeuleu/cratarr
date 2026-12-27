@@ -327,6 +327,38 @@ test('a fake UI test name fails the guard', () => {
 	);
 });
 
+test('every "not a message" obligation carries a mark, and a Planned names a real sprint', () => {
+	// Some of the app's obligations never travel over `window.CratarrApp` — the tile it publishes, the page it
+	// loads, the string it announces itself with — so `protocol/app.json` cannot list them and the row guard above
+	// cannot see them. `ios/SPEC.md` gives them a table of their own, and the same rule: exactly one mark each, and
+	// a `Planned:` naming a sprint `ios/PLAN.md` lists. A silent obligation is the defect that section exists for.
+	const text = read('ios/SPEC.md');
+	const section = text.match(/## Not a message — still the app's\n([\s\S]*?)\n## /)?.[1] ?? '';
+	assert.ok(
+		section.length > 0,
+		"ios/SPEC.md has no 'Not a message — still the app's' section; the app's obligations outside the contract have no home",
+	);
+	const tableRows = [...section.matchAll(/^\| (NM-\d+) \|(.*)\|\s*$/gm)].map(([, id, rest]) => ({ id, rest }));
+	assert.ok(tableRows.length > 0, 'the "Not a message" table has no rows');
+
+	const marks = [/`Done: [^`]+`/, /`Planned: (S\d+)`/, /`parked`/, /`na`/];
+	const problems = [];
+	for (const { id, rest } of tableRows) {
+		const carried = marks.filter((pattern) => pattern.test(rest));
+		if (carried.length !== 1) {
+			problems.push(
+				`${id} carries ${carried.length} marks; a row carries exactly one (Done:, Planned: S<n>, parked, or na)`,
+			);
+			continue;
+		}
+		const planned = rest.match(/`Planned: (S\d+)`/);
+		if (planned && !sprints().has(planned[1])) {
+			problems.push(`${id} says Planned: ${planned[1]}, and ios/PLAN.md lists no such sprint`);
+		}
+	}
+	assert.deepEqual(problems, [], `ios/SPEC.md:\n  ${problems.join('\n  ')}`);
+});
+
 test('every player op has a row', () => {
 	const listed = new Set(rows(spec()).filter((r) => r.id.startsWith('PB-')).map((r) => r.name));
 	const absent = contract.ops.player.filter((op) => !listed.has(op));
