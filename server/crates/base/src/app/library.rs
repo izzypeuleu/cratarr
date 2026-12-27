@@ -154,12 +154,24 @@ impl Active {
         if let Some(own) = self.cfg.own_music() {
             // By its folder's path, never its id (CU17): the folder's name is its account's.
             let at = |l: &cratarr_store::placement::PlacedLibrary| l.paths.first().or(l.folders.first()).map(|p| std::path::PathBuf::from(p.trim_end_matches('/')));
-            used.extend(self.placement.libraries.iter().filter_map(|l| Some((l, at(l)?))).filter(|(_, p)| p.parent() == Some(own.as_path())).map(|(l, p)| Used {
-                id: l.id.clone(),
-                kind: LibraryKind::Own,
-                // An account own music is switched off for owns none (0.17): no Your music anywhere.
-                owner: p.file_name().map(|n| n.to_string_lossy().into_owned()).filter(|a| self.cfg.own_music_on(&AccountId::from_raw(a) /* I2: base next */)),
-            }));
+            // A library the settings list already has is one library, wherever its folder lies: the list is read first, so
+            // the folder's copy is the same id again, and a list that says an id twice says it is two libraries (measured
+            // 2026-12-27: the owner's own music, ids 4 and 5, came out twice and the page's keyed `{#each}` over them threw).
+            let deeper: Vec<Used> = self
+                .placement
+                .libraries
+                .iter()
+                .filter(|l| !used.iter().any(|u| u.id == l.id))
+                .filter_map(|l| Some((l, at(l)?)))
+                .filter(|(_, p)| p.parent() == Some(own.as_path()))
+                .map(|(l, p)| Used {
+                    id: l.id.clone(),
+                    kind: LibraryKind::Own,
+                    // An account own music is switched off for owns none (0.17): no Your music anywhere.
+                    owner: p.file_name().map(|n| n.to_string_lossy().into_owned()).filter(|a| self.cfg.own_music_on(&AccountId::from_raw(a) /* I2: base next */)),
+                })
+                .collect();
+            used.extend(deeper);
         }
         used
     }
@@ -1291,6 +1303,24 @@ pub mod switched_off_tests {
         assert_eq!(a.kept(), ["/music", "/own/ann"]);
         assert_eq!(a.quality_of("/own/ann"), Quality::Cd, "as a main library, without a setting of its own");
         assert_eq!(a.colour_of("/own/ann").as_deref(), Some(cratarr_store::settings::PALETTE[2]), "after Incoming's and the main libraries'");
+    }
+
+    /// The owner's install, 2026-12-27: a library that is in the settings list **and** lies in the own-music folder was
+    /// listed twice. `libraries()` appended every placement under that folder without asking whether the settings list
+    /// already had it, so ids `4` and `5` (the two accounts' music) came out twice — and an id listed twice is a key
+    /// listed twice: the page's `{#each}` over the libraries threw `each_key_duplicate` and Svelte discarded the whole
+    /// update, which is why the More music sheet never opened (measured in the app: `0,4,5,4,5,6`).
+    #[test]
+    fn a_library_the_settings_list_already_has_is_in_use_once_in_its_own_music_folder() {
+        let placed = |id: &str, path: &str| cratarr_store::placement::PlacedLibrary { id: id.into(), name: id.into(), folders: vec![path.into()], paths: Vec::new(), read_only: false };
+        let values = [(cratarr_store::settings::OWN_MUSIC.to_string(), serde_json::json!("/own"))].into_iter().collect();
+        let libraries = Libraries(vec![LibrarySetting::new("0", LibraryKind::Main), LibrarySetting::new("4", LibraryKind::Main)]);
+        let cfg = SourceConfig { id: "cratarr".into(), kind: crate::source::cratarr::KIND.id.into(), enabled: true, libraries, values };
+        let placement = Placement { roots: Vec::new(), libraries: vec![placed("0", "/music"), placed("4", "/own/ann")] };
+        let a = Active { cfg, source: None, placement, error: None };
+        let ids: Vec<String> = a.libraries().into_iter().map(|u| u.id).collect();
+        assert_eq!(ids, ["0", "4"], "a library the settings list has is one library, wherever its folder lies");
+        assert_eq!(a.kept(), ["0", "4"], "and no id may appear twice among the libraries a record is kept in");
     }
 
     /// 0.17, the owner: own music per account, on or off. Off, the account owns none: no Your music, nothing to add to.
