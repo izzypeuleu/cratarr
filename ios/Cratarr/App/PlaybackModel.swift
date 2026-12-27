@@ -93,6 +93,8 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
     private var prefetchTurn: Task<Void, Never>?
     /// One prefetch step queued or running at a time: a second arm would put two downloads in the chain.
     private var prefetchQueued = false
+    /// Which arm of the prefetch a turn belongs to, so a finished turn only clears its own handle.
+    private var prefetchGeneration = 0
 
     /// The page's web view, as the shell installed it. nil (or no page yet) means a report is
     /// dropped on the floor — there is nobody to read it; the page asks for the truth again on
@@ -239,15 +241,20 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
     /// caller's order, which for the main queue is the order the phone's events arrived in.
     private func enqueueLater(_ work: @escaping @Sendable () async -> Void) {
         _ = turns.withLock {
-            // P0 — the phone's own events (a track boundary, an interruption) are felt like a tap: the
-            // prefetch's download is cancelled first, never waited for.
-            prefetchTurn?.cancel()
             let before = pendingMessage
             pendingMessage = Task {
                 await before?.value
                 await work()
             }
         }
+    }
+
+    /// P0 — stop the prefetch's download so the turn that is about to queue is felt now. Called from the
+    /// doors where a person is waiting (a page message, a track edge, an interruption) and NOT from every
+    /// `enqueueLater`: the 1 Hz preview advance takes this door too, and a background tick that killed an
+    /// in-flight download every second would leave the window empty (review round 1 on #115).
+    private func preemptPrefetch() {
+        _ = turns.withLock { prefetchTurn?.cancel() }
     }
 
     /// P0 — the prefetch's turn: one at a time, in the chain, but the only turn a page message is
@@ -257,6 +264,8 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
         _ = turns.withLock {
             guard !prefetchQueued else { return }
             prefetchQueued = true
+            prefetchGeneration += 1
+            let generation = prefetchGeneration
             let before = pendingMessage
             let task = Task { [weak self] in
                 await before?.value
@@ -264,6 +273,11 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
                 // Cleared before the step runs, so a step that arms the next one finds the slot free.
                 self.turns.withLock { self.prefetchQueued = false }
                 await self.prefetchStep()
+                // Cleared after it: a finished turn holds nothing to cancel, and the generation keeps a
+                // step that armed its successor from nil-ing the successor's handle (review round 1).
+                self.turns.withLock {
+                    if self.prefetchGeneration == generation { self.prefetchTurn = nil }
+                }
             }
             pendingMessage = task
             prefetchTurn = task
@@ -406,6 +420,8 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
         // Both captured values are `Sendable` (the model is `@unchecked Sendable`, the event is a value); binding the
         // model to a local keeps the closure's capture list to exactly those two and off the method's own region.
         let model = self
+        // P0 — an interruption is felt like a tap: the prefetch's download is cancelled, not waited for.
+        preemptPrefetch()
         // Queued here, in this call's order — not a task per event, and the decision is taken inside
         // the turn, against the state that the turn before it left (`AudioSessionPolicy` reads it).
         enqueueLater { [model] in await model.apply(event) }
@@ -438,6 +454,9 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
     /// a turn like a page message: the index moves here, the level is decided for the new track inside
     /// the controller's turn, and the tile follows — an index the system cannot extrapolate.
     private func boundary(epoch: UInt64, sliceIndex: Int) {
+        // P0 — the next track is what the prefetch is for: a track edge cancels the download in flight
+        // (its partial file is the resume input) so the index moves and the window refills now.
+        preemptPrefetch()
         enqueueLater { [weak self] in
             await self?.controller.finish(epoch: epoch, sliceIndex: sliceIndex)
             self?.publishNowPlaying()

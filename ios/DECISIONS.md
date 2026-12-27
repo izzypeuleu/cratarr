@@ -120,7 +120,8 @@ tracks fit in the audio already scheduled; sixteen did not, and every tap waited
 window is the owner's own "3 in queue works fine", and nothing is lost by it — `prefetch(_:)` still fetches any
 owed index, so the loop defers work, it does not drop it. Cancellation is safe because the fetcher already
 treats it as a first-class outcome: the partial file stays on disk as the resume input. Measured after:
-**19 ms** for the same pause, and **4 requests / 3 appends** for sixteen tracks.
+**5 ms** for the same pause (19 ms on an earlier run of the same body), and **4 requests / 3 appends** for
+sixteen tracks.
 
 **What this decision does not say.** Nothing about the fetch's throughput. The byte-at-a-time read is the other
 half of the same report and is still open: it makes a window forgiving rather than load-bearing, and it is its
