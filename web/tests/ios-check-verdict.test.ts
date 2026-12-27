@@ -10,9 +10,10 @@
 // which a body had proved nothing — exactly the state `SPEC.md` calls "a skip is no proof, never a pass", and
 // the state the sign-in skip puts the whole UI suite in when the simulator's session is gone.
 //
-// `check.sh verdict <summary.json>` is the answer that was missing. This file holds it to the four shapes a
-// real run produces, plus the one shape it cannot read — a check that cannot read its own input must not
-// answer green.
+// `check.sh verdict <summary.json>` is the answer that was missing. This file holds it to every shape a run
+// can produce: a clean one, one skipped body, every body skipped, a failed body, no counts, no bodies, a count
+// that is not a whole number — and the shapes it cannot read, because a check that cannot read its own input
+// must not answer green.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -95,9 +96,27 @@ test('a summary that is not an object answers with a verdict, not a traceback', 
 	assert.doesNotMatch(got.said, /Traceback/, `the answer was a traceback: ${got.said}`);
 });
 
+test('a count that is a boolean is not a count', () => {
+	// `bool` is a subclass of `int` in Python, so `isinstance(value, int)` let this through and answered
+	// `green — True passed` with exit 0.
+	const got = verdict(
+		'boolean-count',
+		'{"result":"Passed","passedTests":true,"failedTests":false,"skippedTests":false}',
+	);
+	assert.equal(got.status, 1, `a boolean count read as green (exit ${got.status}): ${got.said}`);
+	assert.doesNotMatch(got.said, /True passed/, `the verdict printed a boolean as a count: ${got.said}`);
+});
+
+test('a negative count is not a count', () => {
+	// `-1` is truthy, so it passed the "did any body run" check and answered `green — -1 passed`.
+	const got = verdict('negative-count', '{"result":"Passed","passedTests":-1,"failedTests":0,"skippedTests":0}');
+	assert.equal(got.status, 1, `a negative count read as green (exit ${got.status}): ${got.said}`);
+	assert.doesNotMatch(got.said, /-1 passed/, `the verdict printed a negative as a count: ${got.said}`);
+});
+
 test('the suites are held to that verdict, not to a grep of their counts', () => {
 	// The counts above are only worth anything if `run_suite` asks for the verdict: the script used to print
-	// them and decide nothing. This is a wiring assertion, not a behavioural one — the five bodies above are
+	// them and decide nothing. This is a wiring assertion, not a behavioural one — the bodies above are
 	// the behaviour.
 	const script = readFileSync(join(repo, 'ios/check.sh'), 'utf8');
 	assert.match(script, /verdict "\$summary"/, 'run_suite does not hand its summary to the verdict');
