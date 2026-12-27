@@ -133,6 +133,11 @@ public final class TrackFetcher: @unchecked Sendable {
         // partial one — so a range-capable server is asked on every call, not only on resumes.
         request.setValue("bytes=\(resumedFrom)-", forHTTPHeaderField: "Range")
         let (response, stream, body) = try await headers(of: request)
+        // Every path out of this function tears the delegate session down: the success path is a
+        // no-op (the session is invalidated and the stream finished by then), and the throws below
+        // (a non-HTTP answer, a bad status, a 416, a bad Content-Range, an undeclared length) would
+        // otherwise leave the data task and its session alive behind a thrown error.
+        defer { body.cancel() }
         guard let http = response as? HTTPURLResponse else {
             throw TrackFetchError.badStatus(-1)
         }
@@ -279,6 +284,9 @@ public final class TrackFetcher: @unchecked Sendable {
             request.setValue(header, forHTTPHeaderField: "Cookie")
         }
         let (response, stream, body) = try await headers(of: request)
+        // Exactly as the track fetch: a throw after this line must not leave the data task and its
+        // delegate session alive (a non-HTTP answer or a non-2xx status throws below).
+        defer { body.cancel() }
         guard let http = response as? HTTPURLResponse else {
             throw TrackFetchError.badStatus(-1)
         }
