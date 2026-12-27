@@ -354,6 +354,33 @@ final class PlayerOpsTests: XCTestCase {
         }
     }
 
+    /// Minor, review round 3 — `windPosition` guards its inputs: a NaN `fromMs` or `speed` (or a
+    /// non-finite anything) must come back as a FINITE clamped position, never NaN — a NaN
+    /// bypasses both the `< 0` and the `> ceiling` clamp, and the state would carry a number the
+    /// report (JSONSerialization) aborts the process on.
+    func testWindPositionStaysFiniteWhateverTheInputs() {
+        let fromNaN = PlayerOps.windPosition(fromMs: .nan, dir: "forward", speed: 4,
+                                             elapsedMs: 1_000, durationMs: 60_000)
+        guard fromNaN.isFinite, fromNaN >= 0, fromNaN <= 60_000 else {
+            fail("a NaN fromMs came back as \(fromNaN), wanted a finite clamped position"); return
+        }
+        let speedNaN = PlayerOps.windPosition(fromMs: 5_000, dir: "back", speed: .nan,
+                                              elapsedMs: 1_000, durationMs: 60_000)
+        guard speedNaN.isFinite, speedNaN == 5_000 else {
+            fail("a NaN speed came back as \(speedNaN), wanted the held 5 000"); return
+        }
+        let elapsedNaN = PlayerOps.windPosition(fromMs: 5_000, dir: "back", speed: 4,
+                                                elapsedMs: .nan, durationMs: 60_000)
+        guard elapsedNaN.isFinite, elapsedNaN == 5_000 else {
+            fail("a NaN elapsed came back as \(elapsedNaN), wanted the held 5 000"); return
+        }
+        let fromInf = PlayerOps.windPosition(fromMs: .infinity, dir: "forward", speed: 4,
+                                             elapsedMs: 1_000, durationMs: 60_000)
+        guard fromInf.isFinite, fromInf >= 0, fromInf <= 60_000 else {
+            fail("an infinite fromMs came back as \(fromInf), wanted a finite clamped position"); return
+        }
+    }
+
     /// `mode` — the player's mode (PagePlayer's switchMode): `cratarr` and `server:<id>` store;
     /// `device` is refused (decision 0052 — this app's local-mode surface is parked, deviceMusic is
     /// never granted here); anything else is not a mode.

@@ -280,7 +280,8 @@ final class AudioControllerTests: XCTestCase {
     private func makeRig(bodies: [String: Data], durations: [Int: Double],
                          kept: KeptStore? = nil, nowMs: @escaping () -> Int64 = { 0 },
                          windPlayer: WindPlaying? = nil,
-                         windFetcher: WindFetching? = nil)
+                         windFetcher: WindFetching? = nil,
+                         fetcher: TrackFetching? = nil)
         -> (server: LoopbackHTTPServer, root: URL, output: FakeOutput, reports: ReportBox,
             controller: AudioController, cleanup: () -> Void)? {
         guard let server = LoopbackHTTPServer(bodies: bodies), server.start() else {
@@ -295,7 +296,7 @@ final class AudioControllerTests: XCTestCase {
         reporter.isVisible = true
         let controller = AudioController(
             output: output,
-            fetcher: TrackFetcher(),
+            fetcher: fetcher ?? TrackFetcher(),
             serverBase: server.baseURL,
             storeRoot: root,
             reporter: reporter,
@@ -1633,10 +1634,16 @@ final class AudioControllerTests: XCTestCase {
     /// and the let-go emits the end marker with `dir` null — no `effect` without a direction,
     /// exactly the listener's shape.
     func testAWindStartEmitsTheRampAndItsLetGoEmitsTheNullDirEnd() async {
-        guard let rig = makeRig(bodies: [:], durations: [:]) else { return }
+        let source = "testsrc"
+        let ids = ["t1"]
+        let (bodies, _) = makeBodies(source: source, ids: ids)
+        guard !bodies.isEmpty, let rig = makeRig(bodies: bodies, durations: [0: 500]) else { return }
         defer { rig.cleanup() }
         let emitted = ReportBox()
         rig.controller.emitToPage = { emitted.items.append($0) }
+        // The ramp only rides a wind that can begin: a windable item must be playing (review
+        // round 3 — a wind over something that cannot be wound emits no ramp at all).
+        await rig.controller.handle(queueMessageWithLengths(source: source, ids: ids, seconds: [60]))
         await rig.controller.handle(["type": "player", "op": "wind",
                                      "dir": "back", "ms": 2500.0, "full": 30.0])
         guard emitted.items.count == 1, let start = emitted.items.first.flatMap(parsed(_:)) else {
@@ -1915,12 +1922,23 @@ final class AudioControllerTests: XCTestCase {
     /// A mutable clock box, so a test walks the injected clock without a sleep.
     private final class ClockBox { var nowMs: Int64 = 0 }
 
-    /// The wind double, recording what the controller asked of it.
+    /// The wind double, recording what the controller asked of it. Its invariant is the real
+    /// player's (README house rule 4): what it is handed must open as audio — checked at the
+    /// stop, when the stream's bytes have landed, because a hold's file starts empty.
     private final class FakeWindPlayer: WindPlaying {
         private(set) var files: [URL] = []
         private(set) var stops = 0
+        /// The first file that would not open as audio, if any.
+        private(set) var brokenFile: String?
         func play(file: URL) { files.append(file) }
-        func stop() { stops += 1 }
+        func stop() {
+            stops += 1
+            for file in files where brokenFile == nil {
+                if (try? AVAudioFile(forReading: file)) == nil {
+                    brokenFile = file.lastPathComponent
+                }
+            }
+        }
     }
 
     /// A queue message that names each track's length, so the wind's clamp is a real ceiling.
@@ -1996,6 +2014,516 @@ final class AudioControllerTests: XCTestCase {
         XCTAssertNil(rig.controller.state.wind, "the interrupting op ended the wind")
         XCTAssertEqual(rig.output.resumeCalls, resumes, "the teardown resumed nothing: the pause owns the play")
         XCTAssertEqual(windPlayer.stops, 2, "the second wind's clip stopped with it")
+    }
+
+    // MARK: - review round 3: the stream is a WAV, interrupts end the wind, the edges hold
+
+    /// The wind fetcher double that records the URL each ask built — the query is the assertion.
+    /// `@unchecked Sendable`: its one mutable field is lock-guarded.
+    private final class RecordingWindFetcher: WindFetching, @unchecked Sendable {
+        private let lock = NSLock()
+        private var recorded: [URL] = []
+        var urls: [URL] { lock.withLock { recorded } }
+        func fetchWind(url: URL, destination: URL) async throws -> URL {
+            lock.withLock { recorded.append(url) }
+            return destination
+        }
+    }
+
+    /// A wind fetcher that holds until the caller cancels it — the in-flight stream an
+    /// interrupting op must kill. The hold is bounded by the cancellation, never by a sleep.
+    /// `@unchecked Sendable`: its one mutable field is lock-guarded.
+    private final class BlockingWindFetcher: WindFetching, @unchecked Sendable {
+        private let started = DispatchSemaphore(value: 0)
+        private let lock = NSLock()
+        private var wasCancelled = false
+        var cancelled: Bool { lock.withLock { wasCancelled } }
+        func fetchWind(url: URL, destination: URL) async throws -> URL {
+            started.signal()
+            do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch {
+                lock.withLock { wasCancelled = true }
+                throw CancellationError()
+            }
+            return destination
+        }
+        func waitUntilStarted() -> Bool { started.wait(timeout: .now() + 5) == .success }
+    }
+
+    /// The on-disk size of a file, 0 when it is not there.
+    private func sizeOf(_ url: URL) -> Int64 {
+        (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
+    }
+
+    /// Blocker 1 — the wind stream is served as 16-bit PCM WAV, so the temp file must carry a
+    /// `.wav` extension: `AVAudioFile` refuses a RIFF/WAVE body named `.mp3`
+    /// (kAudioFileInvalidFileError), and the real `AVWindClipPlayer` would schedule silence
+    /// forever. The double enforces the same invariant the real player does: what it is handed
+    /// must open as audio (README house rule 4).
+    func testAWindStreamLandsAsAWavTheClipPlayerCanOpen() async {
+        let source = "testsrc"
+        let ids = ["t1"]
+        let (fileBodies, _) = makeBodies(source: source, ids: ids)
+        var bodies = fileBodies
+        // The loopback server keys bodies by path with the query stripped, so the wind
+        // endpoint is registered here beside the file endpoint, with a real WAV body.
+        bodies["/api/stream/\(source)/\(ids[0])/wind"] = fileBodies["/api/file/\(source)/\(ids[0])"] ?? Data()
+        let clock = ClockBox()
+        let windPlayer = FakeWindPlayer()
+        guard bodies["/api/file/\(source)/\(ids[0])"] != nil,
+              let rig = makeRig(bodies: bodies, durations: [0: 500], nowMs: { clock.nowMs },
+                                windPlayer: windPlayer, windFetcher: TrackFetcher()) else { return }
+        defer { rig.cleanup() }
+        await rig.controller.handle(queueMessageWithLengths(source: source, ids: ids, seconds: [60]))
+        await rig.controller.handle(["type": "player", "op": "wind",
+                                     "dir": "forward", "ms": 500.0, "full": 0.9])
+        guard let file = windPlayer.files.first else {
+            XCTFail("the wind clip was never asked for"); return
+        }
+        XCTAssertEqual(file.pathExtension, "wav",
+                       "the wind temp file must carry the extension it is served as (audio/wav)")
+        // Bounded wait until the stream's bytes have landed, then the let-go: the double's
+        // readability check runs at the stop, once the file is more than a bare header.
+        var spins = 0
+        while sizeOf(file) < 44, spins < 500 {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+            spins += 1
+        }
+        await rig.controller.handle(["type": "player", "op": "wind", "phase": "stop"])
+        guard windPlayer.brokenFile == nil else {
+            XCTFail("the wind clip did not open as audio: \(String(describing: windPlayer.brokenFile))")
+            return
+        }
+    }
+
+    /// Important — a wind over something that cannot be wound (bandcamp, the device, an empty
+    /// queue) is no wind: `state.wind` must not stand, no ramp is emitted, and the sounding
+    /// never begins. Otherwise the page sees `rewinding` while the playhead freezes at 1×.
+    func testAWindOverATrackThatCannotBeWoundStandsNowhereAndEmitsNoRamp() async {
+        guard let rig = makeRig(bodies: [:], durations: [:]) else { return }
+        defer { rig.cleanup() }
+        let emitted = ReportBox()
+        rig.controller.emitToPage = { emitted.items.append($0) }
+        await rig.controller.handle(["type": "player", "op": "queue", "play": true,
+                                     "tracks": [["source": "bandcamp", "id": "bc1"]]])
+        // The bandcamp fetch failed here (no server), but the item stands as the one that plays —
+        // exactly the shape the page can send a wind into.
+        await rig.controller.handle(["type": "player", "op": "wind",
+                                     "dir": "forward", "ms": 500.0, "full": 0.9])
+        XCTAssertNil(rig.controller.state.wind, "a wind over bandcamp must not stand")
+        XCTAssertEqual(emitted.items.count, 0, "no ramp is emitted for a wind that never began")
+    }
+
+    /// Blocker 3 — `stop` must tear the wind down: PlayerOps replaces the state (wind nil) BEFORE
+    /// the old post-apply check ran, so the clip kept playing, the fetch stayed live and the temp
+    /// file stayed on disk.
+    func testAStopDuringAWindStopsTheClipCancelsTheFetchAndRemovesTheFile() async {
+        let source = "testsrc"
+        let ids = ["t1"]
+        let (bodies, _) = makeBodies(source: source, ids: ids)
+        let clock = ClockBox()
+        let windPlayer = FakeWindPlayer()
+        let fetcher = BlockingWindFetcher()
+        guard let rig = makeRig(bodies: bodies, durations: [0: 500], nowMs: { clock.nowMs },
+                                windPlayer: windPlayer, windFetcher: fetcher) else { return }
+        defer { rig.cleanup() }
+        await rig.controller.handle(queueMessageWithLengths(source: source, ids: ids, seconds: [60]))
+        await rig.controller.handle(["type": "player", "op": "wind",
+                                     "dir": "forward", "ms": 500.0, "full": 0.9])
+        guard let file = windPlayer.files.first else {
+            XCTFail("the wind clip was never asked for"); return
+        }
+        guard fetcher.waitUntilStarted() else {
+            XCTFail("the wind fetch never began"); return
+        }
+        await rig.controller.handle(["type": "player", "op": "stop"])
+        XCTAssertNil(rig.controller.state.wind, "stop ends the wind")
+        XCTAssertGreaterThanOrEqual(windPlayer.stops, 1, "stop stopped the wind clip")
+        XCTAssertTrue(fetcher.cancelled, "stop cancelled the in-flight wind fetch")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path),
+                       "the wind's temp file went with the stop")
+    }
+
+    /// Blocker 3 — `toggle` is what Play/Pause sends, and it was not in the teardown set at all:
+    /// the wind outlived it and the clip kept sounding.
+    func testAToggleDuringAWindEndsTheWind() async {
+        let source = "testsrc"
+        let ids = ["t1"]
+        let (bodies, _) = makeBodies(source: source, ids: ids)
+        let clock = ClockBox()
+        let windPlayer = FakeWindPlayer()
+        guard let rig = makeRig(bodies: bodies, durations: [0: 500], nowMs: { clock.nowMs },
+                                windPlayer: windPlayer, windFetcher: BlockingWindFetcher()) else { return }
+        defer { rig.cleanup() }
+        await rig.controller.handle(queueMessageWithLengths(source: source, ids: ids, seconds: [60]))
+        await rig.controller.handle(["type": "player", "op": "wind",
+                                     "dir": "forward", "ms": 500.0, "full": 0.9])
+        await rig.controller.handle(["type": "player", "op": "toggle"])
+        XCTAssertNil(rig.controller.state.wind, "a toggle ends the wind")
+        XCTAssertGreaterThanOrEqual(windPlayer.stops, 1, "the clip stopped with the toggle")
+    }
+
+    /// Blocker 3 — a seek ends the wind: the hold's clock is bound to the position the seek
+    /// replaces.
+    func testASeekDuringAWindEndsTheWind() async {
+        let source = "testsrc"
+        let ids = ["t1"]
+        let (bodies, _) = makeBodies(source: source, ids: ids)
+        let clock = ClockBox()
+        let windPlayer = FakeWindPlayer()
+        guard let rig = makeRig(bodies: bodies, durations: [0: 500], nowMs: { clock.nowMs },
+                                windPlayer: windPlayer, windFetcher: BlockingWindFetcher()) else { return }
+        defer { rig.cleanup() }
+        await rig.controller.handle(queueMessageWithLengths(source: source, ids: ids, seconds: [60]))
+        await rig.controller.handle(["type": "player", "op": "wind",
+                                     "dir": "forward", "ms": 500.0, "full": 0.9])
+        await rig.controller.handle(["type": "player", "op": "seek", "positionMs": 1_000.0])
+        XCTAssertNil(rig.controller.state.wind, "a seek ends the wind")
+        XCTAssertGreaterThanOrEqual(windPlayer.stops, 1, "the clip stopped with the seek")
+    }
+
+    /// Blocker 3 — a `next` ends the wind: the wind runs inside one track, and the track changed.
+    func testANextDuringAWindEndsTheWind() async {
+        let source = "testsrc"
+        let ids = ["t1", "t2"]
+        let (bodies, dur) = makeBodies(source: source, ids: ids)
+        let clock = ClockBox()
+        let windPlayer = FakeWindPlayer()
+        guard let rig = makeRig(bodies: bodies, durations: [0: dur, 1: dur], nowMs: { clock.nowMs },
+                                windPlayer: windPlayer, windFetcher: BlockingWindFetcher()) else { return }
+        defer { rig.cleanup() }
+        await rig.controller.handle(queueMessageWithLengths(source: source, ids: ids, seconds: [60, 60]))
+        await rig.controller.handle(["type": "player", "op": "wind",
+                                     "dir": "forward", "ms": 500.0, "full": 0.9])
+        await rig.controller.handle(["type": "player", "op": "next"])
+        XCTAssertEqual(rig.controller.state.index, 1, "next moved on")
+        XCTAssertNil(rig.controller.state.wind, "and the wind of the track left behind ended")
+        XCTAssertGreaterThanOrEqual(windPlayer.stops, 1, "the clip stopped with the next")
+    }
+
+    /// Blocker 3 — pausing out of a wind lands the position where the wind reached and seeks the
+    /// output there, so a later play resumes from the landing instead of restarting from where
+    /// the hold took off.
+    func testAPauseDuringAWindLandsThePositionWhereTheWindReached() async {
+        let source = "testsrc"
+        let ids = ["t1"]
+        let (bodies, _) = makeBodies(source: source, ids: ids)
+        let clock = ClockBox()
+        let windPlayer = FakeWindPlayer()
+        guard let rig = makeRig(bodies: bodies, durations: [0: 500], nowMs: { clock.nowMs },
+                                windPlayer: windPlayer, windFetcher: BlockingWindFetcher()) else { return }
+        defer { rig.cleanup() }
+        await rig.controller.handle(queueMessageWithLengths(source: source, ids: ids, seconds: [60]))
+        await rig.controller.handle(["type": "player", "op": "wind",
+                                     "dir": "forward", "ms": 500.0, "full": 0.9])
+        clock.nowMs = 1_000
+        await rig.controller.handle(["type": "player", "op": "pause"])
+        XCTAssertNil(rig.controller.state.wind, "the pause ended the wind")
+        XCTAssertEqual(rig.controller.state.positionMs, 4_000,
+                       "the state landed where the wind reached (0 + 4× 1 000 ms)")
+        XCTAssertEqual(rig.output.seeks.last, 4_000, "the audio was moved there too")
+        rig.output.resumeAnswersHeld = true
+        let playsBefore = rig.output.plays.count
+        await rig.controller.handle(["type": "player", "op": "play"])
+        XCTAssertEqual(rig.output.plays.count, playsBefore, "the play resumed, it did not restart")
+        XCTAssertFalse(rig.controller.state.paused, "and it plays")
+    }
+
+    /// Important — a standing wind's position advances even over a paused play: the hold's clock
+    /// is the truth, and a report that keeps the frozen paused frame lies about the tape.
+    func testAWindOverAPausedPlayStillAdvancesThePosition() async {
+        let source = "testsrc"
+        let ids = ["t1"]
+        let (bodies, _) = makeBodies(source: source, ids: ids)
+        let clock = ClockBox()
+        guard let rig = makeRig(bodies: bodies, durations: [0: 500], nowMs: { clock.nowMs },
+                                windPlayer: FakeWindPlayer(), windFetcher: BlockingWindFetcher()) else { return }
+        defer { rig.cleanup() }
+        await rig.controller.handle(queueMessageWithLengths(source: source, ids: ids, seconds: [60]))
+        await rig.controller.handle(["type": "player", "op": "pause"])
+        await rig.controller.handle(["type": "player", "op": "wind",
+                                     "dir": "forward", "ms": 500.0, "full": 0.9])
+        clock.nowMs = 2_000
+        rig.controller.rememberPosition(0)
+        XCTAssertEqual(rig.controller.state.positionMs, 8_000,
+                       "the wind's position advances even while the play stands paused")
+    }
+
+    /// Important — where the track names no length, the wind's ceiling is the output's own
+    /// duration (what the file's frames say), so the position still clamps at the track's end.
+    func testAWindCeilsAtTheOutputsDurationWhenTheTrackKnowsNone() async {
+        let source = "testsrc"
+        let ids = ["t1"]
+        let (bodies, _) = makeBodies(source: source, ids: ids)
+        let clock = ClockBox()
+        guard let rig = makeRig(bodies: bodies, durations: [0: 60_000], nowMs: { clock.nowMs },
+                                windPlayer: FakeWindPlayer(), windFetcher: BlockingWindFetcher()) else { return }
+        defer { rig.cleanup() }
+        // queueMessage sends no duration_secs: the track knows no length of its own.
+        await rig.controller.handle(queueMessage(source: source, ids: ids))
+        await rig.controller.handle(["type": "player", "op": "wind",
+                                     "dir": "forward", "ms": 500.0, "full": 0.9])
+        clock.nowMs = 70_000
+        rig.controller.rememberPosition(0)
+        XCTAssertEqual(rig.controller.state.positionMs, 60_000,
+                       "the wind clamped at the output's duration, not past the track's end")
+    }
+
+    /// Minor — the wind stream is asked at the deck's −6 dB start gain (decision 0074, the
+    /// page's TAPE.gainDb), not at 0 (full track volume).
+    func testAWindStartAsksForTheMinusSixGainTheDeckStartsAt() async {
+        let source = "testsrc"
+        let ids = ["t1"]
+        let (bodies, _) = makeBodies(source: source, ids: ids)
+        let clock = ClockBox()
+        let fetcher = RecordingWindFetcher()
+        guard let rig = makeRig(bodies: bodies, durations: [0: 500], nowMs: { clock.nowMs },
+                                windPlayer: FakeWindPlayer(), windFetcher: fetcher) else { return }
+        defer { rig.cleanup() }
+        await rig.controller.handle(queueMessageWithLengths(source: source, ids: ids, seconds: [60]))
+        await rig.controller.handle(["type": "player", "op": "wind",
+                                     "dir": "forward", "ms": 500.0, "full": 0.9])
+        // The ask rides its own task: a bounded wait, not a race.
+        var spins = 0
+        while fetcher.urls.isEmpty, spins < 500 {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+            spins += 1
+        }
+        guard let url = fetcher.urls.first else {
+            XCTFail("the wind stream was never asked for"); return
+        }
+        guard let query = url.query else {
+            XCTFail("the wind ask carried no query: \(url)"); return
+        }
+        XCTAssertTrue(query.contains("gain_db=-6"),
+                      "the wind stream asked `\(query)` — the deck starts at −6 dB (decision 0074)")
+    }
+
+    /// Important — nothing is appended onto the standing schedule while a wind holds it: the
+    /// hold paused/cleared the scheduled segments, and a prefetch append behind that is a
+    /// schedule the hold's let-go cannot trust.
+    func testAPrefetchDoesNotAppendWhileAWindStands() async {
+        let source = "testsrc"
+        let ids = ["t1", "t2", "t3"]
+        let (bodies, dur) = makeBodies(source: source, ids: ids)
+        let clock = ClockBox()
+        guard let rig = makeRig(bodies: bodies, durations: [0: dur, 1: dur, 2: dur],
+                                nowMs: { clock.nowMs },
+                                windPlayer: FakeWindPlayer(), windFetcher: BlockingWindFetcher()) else { return }
+        defer { rig.cleanup() }
+        await rig.controller.handle(queueMessage(source: source, ids: ids))
+        let first = await rig.controller.prefetch(1)
+        XCTAssertNil(first, "the tail prefetched while nothing held the schedule")
+        XCTAssertEqual(rig.output.appends.count, 1, "one append so far")
+        await rig.controller.handle(["type": "player", "op": "wind",
+                                     "dir": "forward", "ms": 500.0, "full": 0.9])
+        let second = await rig.controller.prefetch(2)
+        XCTAssertEqual(rig.output.appends.count, 1, "nothing was appended under a standing wind")
+        XCTAssertNotNil(second, "the ask was refused with a reason, not silently dropped")
+    }
+
+    /// Important — the boundary moves the queue gaplessly WITHOUT re-deriving `canWind`, so a
+    /// boundary into or out of a bandcamp item left the knob's answer stale.
+    func testABoundaryIntoAndOutOfBandcampUpdatesCanWind() async {
+        let windable: [String: Any] = ["source": "testsrc", "id": "a"]
+        let notWindable: [String: Any] = ["source": "bandcamp", "id": "bc1"]
+        let dir = makeTempDir("bandcamp-file")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        guard let bcURL = Store.fileURL(root: dir, source: "bandcamp", id: "bc1") else {
+            XCTFail("store refused the bandcamp path"); return
+        }
+        try? FileManager.default.createDirectory(at: bcURL.deletingLastPathComponent(),
+                                                 withIntermediateDirectories: true)
+        guard writeSweepWav(at: bcURL, sampleRate: 44_100.0, frames: 22_050) else {
+            XCTFail("the bandcamp fixture write failed"); return
+        }
+        let scripted = ScriptedFetcher()
+        scripted.answers["bandcamp/bc1"] = .success(TrackFetchResult(
+            fileURL: bcURL, bytesOnDisk: 44_000, bytesWrittenThisCall: 44_000,
+            ranged: false, resumed: false))
+        // The windable item's fetch is scripted too (the rig's fetcher IS this double): its file
+        // is a real WAV on disk, so the schedule's own bookkeeping sees a stored track.
+        guard let aURL = Store.fileURL(root: dir, source: "testsrc", id: "a") else {
+            XCTFail("store refused the windable path"); return
+        }
+        try? FileManager.default.createDirectory(at: aURL.deletingLastPathComponent(),
+                                                 withIntermediateDirectories: true)
+        guard writeSweepWav(at: aURL, sampleRate: 44_100.0, frames: 22_050) else {
+            XCTFail("the windable fixture write failed"); return
+        }
+        scripted.answers["testsrc/a"] = .success(TrackFetchResult(
+            fileURL: aURL, bytesOnDisk: 44_000, bytesWrittenThisCall: 44_000,
+            ranged: false, resumed: false))
+
+        // Into a bandcamp item: the knob's answer must follow, down.
+        let (bodies, dur) = makeBodies(source: "testsrc", ids: ["a"])
+        guard let outRig = makeRig(bodies: bodies, durations: [0: dur, 1: dur],
+                                   fetcher: scripted) else { return }
+        defer { outRig.cleanup() }
+        await outRig.controller.handle(["type": "player", "op": "queue", "play": true,
+                                        "tracks": [windable, notWindable]])
+        XCTAssertTrue(outRig.controller.state.canWind, "the windable item says yes at its start")
+        await outRig.controller.finish(epoch: 0, sliceIndex: 0)
+        XCTAssertEqual(outRig.controller.state.index, 1, "the boundary moved to the bandcamp item")
+        XCTAssertFalse(outRig.controller.state.canWind,
+                       "the boundary into bandcamp cleared canWind")
+
+        // Out of a bandcamp item into a windable one: the answer must follow, up.
+        guard let inRig = makeRig(bodies: bodies, durations: [0: dur, 1: dur],
+                                  fetcher: scripted) else { return }
+        defer { inRig.cleanup() }
+        await inRig.controller.handle(["type": "player", "op": "queue", "play": true,
+                                       "tracks": [notWindable, windable]])
+        XCTAssertFalse(inRig.controller.state.canWind, "bandcamp says no at its start")
+        await inRig.controller.finish(epoch: 0, sliceIndex: 0)
+        XCTAssertEqual(inRig.controller.state.index, 1, "the boundary moved to the windable item")
+        XCTAssertTrue(inRig.controller.state.canWind,
+                      "the boundary into the windable item set canWind")
+    }
+
+    /// Important — the queue going empty must clear `canWind` like every other schedule change:
+    /// the guard path stops the output and reports, and a stale yes would offer a wind over
+    /// nothing.
+    func testEmptyingTheQueueClearsCanWind() async {
+        let source = "testsrc"
+        let ids = ["t1"]
+        let (bodies, _) = makeBodies(source: source, ids: ids)
+        guard let rig = makeRig(bodies: bodies, durations: [0: 500]) else { return }
+        defer { rig.cleanup() }
+        await rig.controller.handle(queueMessageWithLengths(source: source, ids: ids, seconds: [60]))
+        XCTAssertTrue(rig.controller.state.canWind, "the windable item says yes")
+        await rig.controller.handle(["type": "player", "op": "remove", "index": 0])
+        XCTAssertTrue(rig.controller.state.queue.isEmpty, "the queue went empty")
+        XCTAssertFalse(rig.controller.state.canWind, "an empty queue cannot be wound")
+    }
+
+    // MARK: - review round 3: the real wind clip player over a growing fetched file
+
+    /// A canonical 44-byte-header mono 16-bit PCM WAV built by hand, so a test can GROW it:
+    /// the header's sizes are patched, never rewritten, and `AVAudioFile.length` follows.
+    private enum GrowableWav {
+        static func frames(_ count: Int, sampleRate: UInt32 = 8_000) -> Data {
+            var d = Data()
+            func u32(_ v: UInt32) { withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) } }
+            func u16(_ v: UInt16) { withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) } }
+            let dataSize = UInt32(count * 2)
+            d.append(contentsOf: Array("RIFF".utf8)); u32(36 + dataSize)
+            d.append(contentsOf: Array("WAVE".utf8))
+            d.append(contentsOf: Array("fmt ".utf8)); u32(16); u16(1); u16(1)
+            u32(sampleRate); u32(sampleRate * 2); u16(2); u16(16)
+            d.append(contentsOf: Array("data".utf8)); u32(dataSize)
+            d.append(contentsOf: [UInt8](repeating: 0, count: count * 2))
+            return d
+        }
+        static func extending(_ data: Data, toFrames count: Int) -> Data {
+            var d = data
+            guard d.count >= 44 else { return d }
+            let targetBytes = count * 2
+            while d.count < 44 + targetBytes { d.append(0) }
+            d.replaceSubrange(4..<8, with: withUnsafeBytes(of: UInt32(36 + targetBytes).littleEndian) { Data($0) })
+            d.replaceSubrange(40..<44, with: withUnsafeBytes(of: UInt32(targetBytes).littleEndian) { Data($0) })
+            return d
+        }
+    }
+
+    /// Bounded wait (≤ 5 s) until the player has scheduled at least `target` frames.
+    private func waitUntilFrames(_ player: AVWindClipPlayer, reach target: AVAudioFramePosition,
+                                 timeoutSeconds: Double = 5) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeoutSeconds)
+        while Date() < deadline {
+            if player.framesScheduled >= target { return true }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        return player.framesScheduled >= target
+    }
+
+    /// Blocker 3, the real pieces: `TrackFetcher.fetchWind` lands the clip, the real
+    /// `AVWindClipPlayer` schedules its frames, the frames that land while it sounds are
+    /// scheduled behind them, and `stop()` ends the polling for good — nothing schedules the
+    /// file that grows after the stop.
+    func testTheRealWindClipPlayerSchedulesAGrowingFetchedFileAndStopsPollingAtStop() async {
+        let dir = makeTempDir("windgrow")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let dest = dir.appendingPathComponent("wind.wav")
+        let first = GrowableWav.frames(4_000)   // 0.5 s at 8 kHz
+        guard let server = LoopbackHTTPServer(bodies: ["/wind": first]), server.start() else {
+            XCTFail("loopback server did not start"); return
+        }
+        defer { server.stop() }
+        let fetcher = TrackFetcher()
+        let fetch = Task { try await fetcher.fetchWind(url: server.baseURL.appendingPathComponent("wind"),
+                                                       destination: dest) }
+        var landed = false
+        for _ in 0..<500 {
+            if sizeOf(dest) == Int64(first.count) { landed = true; break }
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        guard landed else { XCTFail("fetchWind never landed the clip"); return }
+        let engine = AVAudioEngine()
+        let player = AVWindClipPlayer(engine: engine)
+        player.pollSeconds = 0.05
+        player.play(file: dest)
+        guard await waitUntilFrames(player, reach: 4_000) else {
+            XCTFail("the landed frames were never scheduled (got \(player.framesScheduled))"); return
+        }
+        // The file grows while the wind sounds: more PCM frames, the header patched to name them.
+        let grown = GrowableWav.extending(first, toFrames: 8_000)
+        try? grown.write(to: dest)
+        guard await waitUntilFrames(player, reach: 8_000) else {
+            XCTFail("the appended frames were never scheduled (got \(player.framesScheduled))"); return
+        }
+        player.stop()
+        XCTAssertEqual(player.framesScheduled, 0, "stop cleared the schedule")
+        // A surviving polling loop would schedule the file that grew after the stop.
+        let later = GrowableWav.extending(grown, toFrames: 12_000)
+        try? later.write(to: dest)
+        try? await Task.sleep(nanoseconds: 600_000_000)   // ~12 polls
+        XCTAssertEqual(player.framesScheduled, 0,
+                       "polling ended with the stop — nothing scheduled the grown file")
+        _ = try? await fetch.value
+    }
+
+    /// Important — a wind fetch the server refuses (non-2xx) must not leave the destination
+    /// file it used to create BEFORE the status was known: no empty orphan on disk.
+    func testAWindFetchThatAnswersNon2xxLeavesNoDestinationBehind() async {
+        let dir = makeTempDir("windfetch404")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let dest = dir.appendingPathComponent("wind.wav")
+        guard let server = LoopbackHTTPServer(bodies: [:]), server.start() else {
+            XCTFail("loopback server did not start"); return
+        }
+        defer { server.stop() }
+        let fetcher = TrackFetcher()
+        do {
+            _ = try await fetcher.fetchWind(url: server.baseURL.appendingPathComponent("wind"),
+                                            destination: dest)
+            XCTFail("the 404 wind fetch should have thrown")
+        } catch {
+            // the expected path
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dest.path),
+                       "a refused wind fetch must not leave an orphan file")
+    }
+
+    /// Important — a cancelled wind fetch leaves no orphan either: the destination is removed
+    /// with the cancelled task, the way the wind's own teardown expects.
+    func testACancelledWindFetchLeavesNoDestinationBehind() async {
+        let dir = makeTempDir("windfetchcancel")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let dest = dir.appendingPathComponent("wind.wav")
+        let body = Data(repeating: 0, count: 300_000)
+        guard let server = LoopbackHTTPServer(bodies: ["/wind": body]), server.start() else {
+            XCTFail("loopback server did not start"); return
+        }
+        defer { server.stop() }
+        let fetcher = TrackFetcher()
+        let task = Task { try await fetcher.fetchWind(url: server.baseURL.appendingPathComponent("wind"),
+                                                      destination: dest) }
+        // Cancel at once — whether the cancel lands before the request or mid-stream, no
+        // destination may survive it.
+        task.cancel()
+        _ = try? await task.value
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dest.path),
+                       "a cancelled wind fetch must not leave the destination behind")
     }
 
     /// The clip double, recording what the real `AVAudioClipPlayer` is asked. Its invariant is the

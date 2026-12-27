@@ -399,6 +399,10 @@ public final class AudioController {
         output.movedToItem(sliceIndex + 1)
         state.index = queueIndex + 1
         state.positionMs = 0
+        // Review round 3 — the knob's answer follows the item that plays: the boundary moved
+        // the queue gaplessly, and a stale `canWind` (into or out of a bandcamp item) would
+        // offer a wind the stream has no address for, or refuse one it could serve.
+        state.canWind = PlayerOps.canWind(queue: state.queue, index: state.index)
         await decideLevel()
         report()
     }
@@ -517,14 +521,14 @@ public final class AudioController {
     /// track behaved as if it had just started. Not while paused (a held item has not advanced) and not
     /// without an item (there is no clock to ask).
     public func rememberPosition(_ playedMs: Double?) {
-        guard state.index >= 0, state.index < state.queue.count, !state.paused else { return }
-        // S11 — while a wind stands the queue player is HELD, so the audio clock answers the
-        // hold, not the wind: the position travels at the wind's speed in the wind's direction
-        // instead. A report that kept 1× travel here is the defect S11 fixes.
+        // S11, review round 3 — the wind's reached-position is asked BEFORE the paused guard: a
+        // wind can stand over a paused play (holding Next/Previous while paused), and its
+        // position advances even so — the queue player's held frame is not the truth then.
         if let reached = windReachedMs() {
             state.positionMs = reached
             return
         }
+        guard state.index >= 0, state.index < state.queue.count, !state.paused else { return }
         guard let playedMs, playedMs.isFinite, playedMs >= 0 else { return }
         state.positionMs = playedMs
     }
@@ -539,6 +543,29 @@ public final class AudioController {
         // Whether the play stood paused BEFORE the op: a preview's hold must pause only what was
         // playing (Android's `resumeAfter`), so the let-go knows what to resume.
         let wasPausedBefore = state.paused
+        // S11, review round 3 — an interrupting op tears an active wind down BEFORE the op is
+        // applied. The old check ran AFTER `PlayerOps.apply`, and ops that replace the state
+        // (`stop`, and the removal of the playing item) had already cleared `state.wind`, so
+        // their teardown never ran — the clip kept sounding, the fetch stayed live, the temp
+        // file stayed. The ops the old check listed also missed `toggle` (what Play/Pause
+        // sends), `seek`, `next`, `previous`, `jump`, a consecutive wind start and the playing-
+        // item `remove`/`add(now: true)`. The teardown lands the position where the wind
+        // reached (so a pause keeps the place and a later play resumes from it), but resumes
+        // nothing — the op that follows owns the queue player. The let-go itself
+        // (`wind` with `phase: "stop"`) is `.windStopped`'s own case below.
+        if state.wind != nil || windRuntime != nil, let op = message["op"] as? String {
+            var interrupts = op == "play" || op == "pause" || op == "toggle" || op == "stop"
+                || op == "queue" || op == "seek" || op == "next" || op == "previous" || op == "jump"
+                || (op == "wind" && (message["phase"] as? String) != "stop")
+            if op == "remove", state.wind != nil || windRuntime != nil {
+                let at = (message["index"] as? Int) ?? ((message["index"] as? Double).map { Int($0) } ?? -1)
+                interrupts = at == state.index
+            }
+            if op == "add", (message["now"] as? Bool) == true { interrupts = true }
+            if interrupts {
+                tearWindDown(land: false)
+            }
+        }
         let effect = PlayerOps.apply(message, to: &state)
         // Review round 1 — an op that interrupts the standing stretch (a play, a pause, a stop, a
         // new queue) KILLS it: its clip stops, its duck lifts, the hold goes, so a lingering
@@ -551,13 +578,9 @@ public final class AudioController {
             heldForPreview = false
             endPreviewStretch()
         }
-        // S11 — the same kill for a standing wind: an interrupting op (a pause, a play, a stop, a
-        // new queue) ends it, its clip stops, its fetch is cancelled, the hold goes with it — the
-        // let-go itself (`wind` with `phase: "stop"`) lands below in its own case.
-        if state.wind != nil, let op = message["op"] as? String,
-           op == "play" || op == "pause" || op == "stop" || op == "queue" {
-            tearWindDown(land: false)
-        }
+        // S11 — the same kill for a standing wind moved ABOVE the apply (review round 3): the
+        // pre-apply teardown there owns every interrupting op, this post-apply shadow is gone.
+
         // Whether this op replaced the audio. If it did not, the schedule still starts where it did,
         // while the state's index may have moved (an insertion or a removal BEFORE the playing item):
         // the schedule's base follows that distance, below, so a boundary's slice index still maps.
@@ -656,20 +679,30 @@ public final class AudioController {
         // rampListener, PagePlayer.kt:84): the start emits the ramp plan the page sent, the let-go
         // emits the end marker with `dir` null — no `effect` without a direction.
         case .windStarted(let dir, let ms, let full):
-            report()
-            // The page ramps only `out`/`in` (app.svelte.ts:270) and Android's ramping names only
-            // those two plus a null end (StartStop.kt:780): the deck's own `back`/`forward` map
-            // onto the protocol's words here, or the ramp ends before it began.
-            var ramp: [String: Any] = ["type": "ramp",
-                                       "dir": dir == "forward" ? "in" : "out",
-                                       "effect": false, "from": 0.0]
-            if let ms { ramp["ms"] = ms }
-            if let full { ramp["full"] = full }
-            emit(ramp)
-            // S11 — the wind is SOUNDED here: the stream asked from the item's position, held
-            // over the queue player, the position travelling at the wind's speed until the
-            // let-go lands the queue where the wind reached.
-            startWind(dir: dir)
+            // Review round 3 — a wind over something that cannot be wound is NO wind:
+            // `windOp` stored the hold on the state alone, and without this guard the report
+            // said `rewinding`, the ramp was emitted, and `startWind` then exited early — the
+            // page saw a rewinding playhead while the audio kept 1×. Not windable: the hold
+            // never stands, one report answers, no ramp, no sounding.
+            if PlayerOps.canWind(queue: state.queue, index: state.index) {
+                report()
+                // The page ramps only `out`/`in` (app.svelte.ts:270) and Android's ramping names only
+                // those two plus a null end (StartStop.kt:780): the deck's own `back`/`forward` map
+                // onto the protocol's words here, or the ramp ends before it began.
+                var ramp: [String: Any] = ["type": "ramp",
+                                           "dir": dir == "forward" ? "in" : "out",
+                                           "effect": false, "from": 0.0]
+                if let ms { ramp["ms"] = ms }
+                if let full { ramp["full"] = full }
+                emit(ramp)
+                // S11 — the wind is SOUNDED here: the stream asked from the item's position, held
+                // over the queue player, the position travelling at the wind's speed until the
+                // let-go lands the queue where the wind reached.
+                startWind(dir: dir)
+            } else {
+                state.wind = nil
+                report()
+            }
         case .windStopped:
             // S11 — the let-go lands first: the wind clip stops, the queue player seeks to where
             // the wind reached, and what the hold held resumes — so the report carries the
@@ -794,8 +827,12 @@ public final class AudioController {
     private func windReachedMs() -> Double? {
         guard let rt = windRuntime else { return nil }
         let elapsed = Double(max(0, nowMs() - rt.startNowMs))
+        // Review round 3 — where the track names no length, the output's own duration (the
+        // file's frames) is the ceiling, so a wind in a length-less track still clamps at the
+        // track's end instead of travelling past it.
         let duration = state.queue.indices.contains(state.index)
-            ? state.queue[state.index].durationMs : nil
+            ? (state.queue[state.index].durationMs ?? output.currentDurationMs())
+            : output.currentDurationMs()
         return PlayerOps.windPosition(fromMs: rt.fromMs, dir: rt.dir, speed: windSpeed,
                                       elapsedMs: elapsed, durationMs: duration)
     }
@@ -829,11 +866,11 @@ public final class AudioController {
             URLQueryItem(name: "from_ms", value: String(Int64(from))),
             URLQueryItem(name: "dir", value: dir == "back" ? "back" : "forward"),
             URLQueryItem(name: "speed", value: String(format: "%.2f", windSpeed)),
-            URLQueryItem(name: "gain_db", value: "0"),
+            URLQueryItem(name: "gain_db", value: "-6"),
         ]
         guard let url = components?.url else { return }
         let destination = FileManager.default.temporaryDirectory
-            .appendingPathComponent("cratarr-wind-" + UUID().uuidString + ".mp3")
+            .appendingPathComponent("cratarr-wind-" + UUID().uuidString + ".wav")
         windFile = destination
         windFetch = Task { [weak self] in
             do {
@@ -847,8 +884,11 @@ public final class AudioController {
     }
 
     /// S11 — takes the wind apart. With `land` (the let-go, `phase: "stop"`) the audio moves to
-    /// where the wind reached and what the hold held resumes; without it (an interrupting op)
-    /// only the sounding and the hold go — the op that follows owns the queue player.
+    /// where the wind reached and what the hold held resumes. Without it (an interrupting op)
+    /// the audio STILL moves to where the wind reached — review round 3: a pause over a wind
+    /// that did not seek the output to `reached` made a later play resume from `fromMs`, the
+    /// hold's take-off, losing every metre the tape had wound — only the hold's resume is left
+    /// to the op that follows, which owns the queue player.
     private func tearWindDown(land: Bool) {
         let reached = windReachedMs()
         windPlayer?.stop()
@@ -858,9 +898,11 @@ public final class AudioController {
         windFile = nil
         windRuntime = nil
         state.wind = nil
+        if let reached {
+            state.positionMs = reached
+            _ = output.seek(toMs: reached)
+        }
         if land {
-            if let reached { state.positionMs = reached }
-            _ = output.seek(toMs: state.positionMs)
             if heldForWind {
                 heldForWind = false
                 if output.resume() { state.paused = false }
@@ -913,6 +955,9 @@ public final class AudioController {
     /// so it is returned to the caller and not reported to the page.
     @discardableResult public func prefetch(_ index: Int) async -> String? {
         guard state.queue.indices.contains(index), index != state.index else { return "no such item" }
+        // Review round 3 — a standing wind holds the schedule (the queue player is paused
+        // under it, the scheduled segments cleared): nothing is appended behind a hold.
+        guard state.wind == nil else { return "a wind stands over the schedule" }
         let track = state.queue[index]
         let identity = "\(track.source)/\(track.id)"
         if let reason = givenUp[identity] { return reason }
@@ -971,6 +1016,9 @@ public final class AudioController {
     private func scheduleFromCurrentAndReport() async {
         guard state.index >= 0, state.index < state.queue.count else {
             output.stop()
+            // Review round 3 — an empty queue cannot be wound, like every other schedule
+            // change the answer is derived afresh here.
+            state.canWind = false
             report()
             return
         }

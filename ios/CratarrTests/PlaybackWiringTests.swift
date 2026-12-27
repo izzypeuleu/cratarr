@@ -553,6 +553,52 @@ final class PlaybackWiringTests: XCTestCase {
         XCTAssertEqual(rig.reports.items.count, 5, "one report per second, five seconds")
         print("S0 five seconds of playing: \(rig.reports.items.count) reports")
     }
+
+    // MARK: - review round 3: a wind start takes its position from the audio clock
+
+    /// Important — a wind start must remember where the audio clock says the play is BEFORE it
+    /// takes off. The model calls `rememberPosition(playedMs())` for pause/toggle/previous but
+    /// did not for `wind`, so the hold took off from the state's stale position and the let-go
+    /// landed the track in the past. The wall clock is injected, the wind is silent (no fetcher,
+    /// no clip player) — only the state is read.
+    func testAWindStartRemembersTheAudioClocksPositionBeforeItTakesOff() async {
+        guard let (server, dir) = makeServer() else { return }
+        defer { server.stop(); try? FileManager.default.removeItem(at: dir) }
+        let root = makeTempDir("windstart")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let output = FakeOutput()
+        let reports = ReportBox()
+        let clock = TimeBox()          // the controller's wall clock (the wind's own)
+        let reporter = PlayerReporter(now: { clock.t }, sink: { reports.items.append($0) })
+        reporter.isVisible = true
+        var components = URLComponents()
+        components.scheme = "http"
+        components.host = "127.0.0.1"
+        components.port = Int(server.port)
+        let base = components.url ?? URL(fileURLWithPath: "/dev/null")
+        let controller = AudioController(
+            output: output, fetcher: TrackFetcher(), serverBase: base,
+            storeRoot: root, reporter: reporter,
+            nowMs: { Int64(clock.t * 1000) })
+        let model = PlaybackModel(
+            controller: controller, reporter: reporter, session: SpySession(),
+            playedMs: { 7_000.0 }, durationMs: { output.durationMs })
+
+        await model.handlePageMessage(["type": "player", "op": "queue",
+                                       "tracks": [["source": "src", "id": "a", "duration_secs": 60.0]],
+                                       "play": true])
+        guard controller.state.canWind else {
+            XCTFail("the queued item cannot be wound"); return
+        }
+        await model.handlePageMessage(["type": "player", "op": "wind",
+                                       "dir": "forward", "ms": 500.0, "full": 0.9])
+        // One second of wall time held, then the pause that interrupts the wind.
+        clock.t = 1.0
+        await model.handlePageMessage(["type": "player", "op": "pause"])
+
+        XCTAssertEqual(controller.state.positionMs, 11_000,
+                       "the wind travelled from the audio clock's 7 000 (7 000 + 4× 1 000), not from the stale 0")
+    }
 }
 
 /// A `queue` message as the page sends it. Free-standing rather than a method on the test class:

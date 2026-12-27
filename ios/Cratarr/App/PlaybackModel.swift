@@ -286,7 +286,7 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
         // they are given, and a pause that reports 0 ms is the page drawing 0:00 over a track held at
         // 0:12. `previous` needs it too: its three-second rule decides restart-versus-back from it.
         switch message["op"] as? String {
-        case "pause", "toggle", "previous": controller.rememberPosition(playedMs())
+        case "pause", "toggle", "previous", "wind": controller.rememberPosition(playedMs())
         default: break
         }
         await controller.handle(message)
@@ -301,14 +301,17 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
     /// between two steps is applied between them instead of behind the whole queue.
     private func prefetchTheRest() {
         // A cheap ask stays cheap: a held queue does not fill and a covered tail owes nothing,
-        // so neither of them enqueues a turn that would only return.
-        guard !controller.state.paused, controller.nextToPrefetch() != nil else { return }
+        // so neither of them enqueues a turn that would only return. Review round 3 — a
+        // standing wind holds the schedule: nothing is appended behind the hold.
+        guard controller.state.wind == nil,
+              !controller.state.paused, controller.nextToPrefetch() != nil else { return }
         enqueueLater { [weak self] in await self?.prefetchStep() }
     }
 
     /// One prefetch step. Cheap when there is nothing to do: a held queue does not fill the phone,
     /// and a queue whose tail is handled stops asking.
     private func prefetchStep() async {
+        guard controller.state.wind == nil else { return }
         guard !controller.state.paused else { return }
         guard let index = controller.nextToPrefetch() else { return }
         _ = await controller.prefetch(index)

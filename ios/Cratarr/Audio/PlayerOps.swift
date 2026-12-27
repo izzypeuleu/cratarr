@@ -704,12 +704,17 @@ public enum PlayerOps {
     /// stands; a report that kept 1× travel is the defect S11 fixes.
     public static func windPosition(fromMs: Double, dir: String, speed: Double,
                                     elapsedMs: Double, durationMs: Double?) -> Double {
-        let signed = dir == "back" ? -speed : speed
-        let travelled = fromMs + signed * max(0, elapsedMs.isFinite ? elapsedMs : 0)
+        // Review round 3 — every input is sanitised first: NaN bypasses BOTH the `< 0` and the
+        // `> ceiling` clamp below (NaN compares false), and a NaN position in the state is a
+        // number JSONSerialization aborts the process on.
+        let safeFrom = fromMs.isFinite && fromMs >= 0 ? fromMs : 0
+        let safeSpeed = speed.isFinite && speed >= 0 ? speed : 0
+        let signed = dir == "back" ? -safeSpeed : safeSpeed
+        let travelled = safeFrom + signed * max(0, elapsedMs.isFinite ? elapsedMs : 0)
         let ceiling = durationMs.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
         if travelled < 0 { return 0 }
         if let ceiling, travelled > ceiling { return ceiling }
-        return travelled
+        return travelled.isFinite ? travelled : 0
     }
 
     /// A finite double or nothing: a non-finite ramp length or stretch end is a number the state

@@ -108,11 +108,24 @@ public protocol WindPlaying: AnyObject {
 public final class AVWindClipPlayer: NSObject, WindPlaying {
     private let engine: AVAudioEngine
     private let node = AVAudioPlayerNode()
+    /// Review round 3 — every touch of the player's state and of the engine/node runs on this
+    // queue: `play(file:)`/`stop()` arrive on the model's turn threads while the poll fires on
+    // the main queue, and both sides raced on `fileURL`, `connected`, `scheduledFrames`, the
+    // node and the shared engine.
+    private let queue = DispatchQueue(label: "cratarr.windclip")
+    /// Review round 3 — the poll's generation. `play` bumps it, and a poll whose generation no
+    // longer stands dies inside its own callback: `play(file1)` → `stop()` → `play(file2)`
+    // within one poll window used to let the first callback pass the `fileURL != nil` guard
+    // (it now named file2) and spawn a duplicate permanent polling loop.
+    private var generation = 0
     private var fileURL: URL?
     private var scheduledFrames: AVAudioFramePosition = 0
     private var connected = false
     /// The poll's pace. Injectable so a test can step it by hand instead of waiting.
     public var pollSeconds: Double = 0.25
+    /// The frames scheduled so far from the growing file — a read-only window for diagnostics
+    /// and tests, never a second control path.
+    var framesScheduled: AVAudioFramePosition { queue.sync { scheduledFrames } }
     public init(engine: AVAudioEngine) {
         self.engine = engine
         super.init()
@@ -120,39 +133,53 @@ public final class AVWindClipPlayer: NSObject, WindPlaying {
     }
 
     public func play(file: URL) {
-        node.stop()
-        engine.disconnectNodeOutput(node)
-        connected = false
-        scheduledFrames = 0
-        fileURL = file
-        armPoll(after: pollSeconds)
+        let (pace, gen) = queue.sync { () -> (Double, Int) in
+            node.stop()
+            // Review round 3 — the disconnect only when a connection stands: a node that was
+            // never connected was disconnected anyway.
+            if connected {
+                engine.disconnectNodeOutput(node)
+                connected = false
+            }
+            scheduledFrames = 0
+            fileURL = file
+            generation += 1
+            return (max(0.01, pollSeconds), generation)
+        }
+        armPoll(after: pace, generation: gen)
     }
 
     /// Schedules one look at the growing file, and the next look after it. A `Task` loop would
     /// capture this non-Sendable class as a `sending` closure (Swift 6 refuses it), and the clip's
     /// own fade ramps already step on the main queue — same shape here, so `stop()` (which clears
-    /// `fileURL`) is what ends the polling, not a cancellation token.
-    private func armPoll(after seconds: Double) {
+    /// `fileURL`) is what ends the polling, and the generation token is what stops a poll of a
+    /// REPLACED play from continuing the loop it was armed for.
+    private func armPoll(after seconds: Double, generation gen: Int) {
         nonisolated(unsafe) let this = self
-        DispatchQueue.main.asyncAfter(deadline: .now() + max(0.01, seconds)) {
-            guard this.fileURL != nil else { return }
-            this.scheduleNewFrames()
-            this.armPoll(after: this.pollSeconds)
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
+            let (live, pace) = this.queue.sync { () -> (Bool, Double) in
+                (this.fileURL != nil && this.generation == gen, max(0.01, this.pollSeconds))
+            }
+            guard live else { return }
+            this.queue.sync { this.scheduleNewFrames() }
+            this.armPoll(after: pace, generation: gen)
         }
     }
 
     public func stop() {
-        fileURL = nil
-        node.stop()
-        if connected {
-            engine.disconnectNodeOutput(node)
-            connected = false
+        queue.sync {
+            fileURL = nil
+            node.stop()
+            if connected {
+                engine.disconnectNodeOutput(node)
+                connected = false
+            }
+            scheduledFrames = 0
         }
-        scheduledFrames = 0
-        fileURL = nil
     }
 
     /// Whatever landed in the file since the last poll is scheduled behind what already plays.
+    /// Runs on the player's own queue.
     private func scheduleNewFrames() {
         guard let fileURL, let file = try? AVAudioFile(forReading: fileURL) else { return }
         let length = file.length
