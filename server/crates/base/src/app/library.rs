@@ -154,12 +154,23 @@ impl Active {
         if let Some(own) = self.cfg.own_music() {
             // By its folder's path, never its id (CU17): the folder's name is its account's.
             let at = |l: &cratarr_store::placement::PlacedLibrary| l.paths.first().or(l.folders.first()).map(|p| std::path::PathBuf::from(p.trim_end_matches('/')));
-            used.extend(self.placement.libraries.iter().filter_map(|l| Some((l, at(l)?))).filter(|(_, p)| p.parent() == Some(own.as_path())).map(|(l, p)| Used {
-                id: l.id.clone(),
-                kind: LibraryKind::Own,
+            for (l, p) in self.placement.libraries.iter().filter_map(|l| Some((l, at(l)?))).filter(|(_, p)| p.parent() == Some(own.as_path())) {
                 // An account own music is switched off for owns none (0.17): no Your music anywhere.
-                owner: p.file_name().map(|n| n.to_string_lossy().into_owned()).filter(|a| self.cfg.own_music_on(&AccountId::from_raw(a) /* I2: base next */)),
-            }));
+                let owner = p.file_name().map(|n| n.to_string_lossy().into_owned()).filter(|a| self.cfg.own_music_on(&AccountId::from_raw(a) /* I2: base next */));
+                match used.iter_mut().find(|u| u.id == l.id) {
+                    // The settings list already has this library: it is the same library, so it stays one entry — and what
+                    // its own-music folder says is what it is, because the readers of `Own` and of `owner` (`own_folder`,
+                    // `own_music_seen`, `own_off`, `may_delete_in`) ask the folder's answer, never the settings' (measured
+                    // 2026-12-27: ids 4 and 5, the two accounts' music, were listed twice and the page's keyed `{#each}`
+                    // over them threw, so the More music sheet never opened).
+                    Some(u) => {
+                        u.kind = LibraryKind::Own;
+                        u.owner = owner;
+                    }
+                    // A folder the list does not have yet: own music before its first use, there to add to.
+                    None => used.push(Used { id: l.id.clone(), kind: LibraryKind::Own, owner }),
+                }
+            }
         }
         used
     }
