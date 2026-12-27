@@ -52,7 +52,7 @@ struct WebShell: UIViewRepresentable {
         configuration.userContentController.add(bridge, name: CratarrBridge.handlerName)
         // The page's console (warn/error) and its uncaught errors into the app's log — the same
         // weak-handler trap as the bridge: this handler must be held on the coordinator too.
-        let console = PageConsoleHandler()
+        let console = PageConsoleHandler(server: server)
         configuration.userContentController.addUserScript(
             WKUserScript(source: PageConsole.userScript(),
                          injectionTime: .atDocumentStart, forMainFrameOnly: true))

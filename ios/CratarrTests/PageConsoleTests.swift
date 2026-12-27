@@ -225,11 +225,56 @@ final class PageConsoleTests: XCTestCase {
         }
     }
 
+    /// An `Error` argument keeps its message: it has non-enumerable `message`/`name`/`stack`,
+    /// so a plain `JSON.stringify` would make it `"{}"` and hide the one thing this window
+    /// exists to surface.
+    func testAnErrorArgumentKeepsItsMessage() {
+        guard let context = context(withHandler: true) else {
+            XCTFail("could not build the JSContext"); return
+        }
+        context.evaluateScript("console.error('boom', new Error('fetch failed'));")
+        let posts = posted(context)
+        guard posts.count == 1, posts[0].0 == "error" else {
+            XCTFail("the error call did not post one error — \(posts)"); return
+        }
+        guard posts[0].1.contains("fetch failed") else {
+            XCTFail("the Error lost its message — \(posts[0].1)"); return
+        }
+        guard !posts[0].1.contains("{}") else {
+            XCTFail("the Error serialised to an empty object — \(posts[0].1)"); return
+        }
+    }
+
+    /// Same rule on the rejection path: a rejected `Error` keeps its message, not `"{}"`.
+    func testAnUnhandledErrorRejectionKeepsItsMessage() {
+        guard let context = context(withHandler: true) else {
+            XCTFail("could not build the JSContext"); return
+        }
+        let rejections = listeners(context, type: "unhandledrejection")
+        guard rejections.count == 1 else {
+            XCTFail("the script did not register exactly one unhandledrejection listener"); return
+        }
+        context.evaluateScript("__firedRejection = { reason: new Error('fetch failed') };")
+        rejections[0].call(withArguments: [context.objectForKeyedSubscript("__firedRejection") as Any])
+        let posts = posted(context)
+        guard posts.count == 1, posts[0].0 == "error" else {
+            XCTFail("the rejection listener did not post one error — \(posts)"); return
+        }
+        guard posts[0].1.contains("unhandled rejection:"),
+              posts[0].1.contains("fetch failed") else {
+            XCTFail("the rejected Error lost its message — \(posts[0].1)"); return
+        }
+        guard !posts[0].1.contains("{}") else {
+            XCTFail("the rejected Error serialised to an empty object — \(posts[0].1)"); return
+        }
+    }
+
     // MARK: the app-side line
 
     /// `[Cratarr page] <level>: <text>` — the shape every page-console log line has.
     func testTheLineNamesTheLevelAndTheText() {
-        guard let line = PageConsole.line(from: ["level": "error", "text": "boom at 12:34"]) else {
+        guard let line = PageConsole.line(name: PageConsole.handlerName, isMainFrame: true,
+                                          body: ["level": "error", "text": "boom at 12:34"]) else {
             XCTFail("a well-formed body made no line"); return
         }
         guard line == "[Cratarr page] error: boom at 12:34" else {
@@ -241,21 +286,53 @@ final class PageConsoleTests: XCTestCase {
     func testAMalformedBodyMakesNoLine() {
         for body in ["a string", 42, ["level": "error"], ["text": "no level"],
                      ["level": "warn", "text": ""], ["level": "", "text": "x"]] {
-            guard PageConsole.line(from: body) == nil else {
+            guard PageConsole.line(name: PageConsole.handlerName, isMainFrame: true,
+                                   body: body) == nil else {
                 XCTFail("a malformed body \(body) made a line"); return
             }
         }
     }
 
-    /// A very long text comes back capped at 2000 characters.
+    /// A subframe's post makes no line: only the page's own main frame may speak.
+    func testASubframeMessageMakesNoLine() {
+        guard PageConsole.line(name: PageConsole.handlerName, isMainFrame: false,
+                               body: ["level": "error", "text": "from a subframe"]) == nil else {
+            XCTFail("a subframe message made a line"); return
+        }
+    }
+
+    /// A level outside the five the script knows makes no line: an arbitrary prefix could
+    /// otherwise smuggle newlines (or anything else) into the log line. All five known
+    /// levels still make their line.
+    func testAnUnknownLevelMakesNoLine() {
+        for level in ["trace", "error\nextra", "ERROR", ""] {
+            guard PageConsole.line(name: PageConsole.handlerName, isMainFrame: true,
+                                   body: ["level": level, "text": "x"]) == nil else {
+                XCTFail("an unknown level \(level) made a line"); return
+            }
+        }
+        for level in ["log", "info", "warn", "error", "debug"] {
+            guard PageConsole.line(name: PageConsole.handlerName, isMainFrame: true,
+                                   body: ["level": level, "text": "x"]) != nil else {
+                XCTFail("a known level \(level) made no line"); return
+            }
+        }
+    }
+
+    /// A very long text comes back capped at 2000 characters, with the same truncation
+    /// marker the JS side appends — the marker must survive into the final log line.
     func testAVeryLongTextComesBackCapped() {
         let long = String(repeating: "x", count: 5000)
-        guard let line = PageConsole.line(from: ["level": "warn", "text": long]) else {
+        guard let line = PageConsole.line(name: PageConsole.handlerName, isMainFrame: true,
+                                          body: ["level": "warn", "text": long]) else {
             XCTFail("a well-formed long body made no line"); return
         }
         let text = String(line.dropFirst("[Cratarr page] warn: ".count))
-        guard text.count == 2000 else {
-            XCTFail("the text was not capped at 2000, got \(text.count)"); return
+        guard text.count == 2000 + "…[truncated]".count else {
+            XCTFail("the text was not capped at 2000 + the marker, got \(text.count)"); return
+        }
+        guard line.hasSuffix("…[truncated]") else {
+            XCTFail("the line does not say it was cut"); return
         }
     }
 
