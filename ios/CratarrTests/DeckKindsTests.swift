@@ -159,7 +159,7 @@ final class DeckKindsTests: XCTestCase {
         guard (answer["target"] as? String) == "self" else {
             XCTFail("the app's honest target is its own output, got \(String(describing: answer["target"]))"); return
         }
-        // The exact words are pinned because the page draws them (decision 0062).
+        // The exact words are pinned because `why` is a declared field of the `target` type (protocol/app.json), so a wording change is a contract change nobody would see (decision 0062).
         guard let why = answer["why"] as? String, why == "the page asked" else {
             XCTFail("the answer's why is \(String(describing: answer["why"]))"); return
         }
