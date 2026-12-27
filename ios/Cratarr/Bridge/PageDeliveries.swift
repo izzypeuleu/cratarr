@@ -17,23 +17,69 @@ import WebKit
 @MainActor
 final class PageDeliveries {
     private weak var webView: WKWebView?
+    /// The reports waiting for a page that can take them. The mirror of the shim's own
+    /// `pending`: one entry per kind, the newest of each wins (a report is a current fact,
+    /// not an event), oldest dropped past 32 so a page that never loads cannot grow the queue.
     private var pending: [(type: String, json: String)] = []
-    private(set) var isReady = true
+    private(set) var isReady = false
 
     func attach(_ view: WKWebView) {
         webView = view
     }
 
     func deliver(_ json: String) {
-        // PASS-THROUGH SHAPE (commit 1 of 2): the queue is not built yet. Today's behaviour is
-        // exactly this — run the call whatever the page is doing — and the tests in
-        // PageDeliveriesTests.swift are RED against it on purpose.
-        guard isReady, let webView else { return }
+        // No view, or a view whose page has not proved it can take a report yet: hold it. A
+        // report dropped here is a report the page never learns, which was the defect.
+        guard isReady, let webView else {
+            hold(json)
+            return
+        }
+        run(json, in: webView)
+    }
+
+    /// A page message arrived (the bridge's controller, or `didFinish`) — the shim exists.
+    /// Flush what was held, in order, and take reports live from here on.
+    func pageReady() {
+        isReady = true
+        // Nothing to deliver into yet: the reports stay held rather than being flushed away.
+        guard let webView else { return }
+        let flush = pending
+        pending = []
+        for entry in flush {
+            run(entry.json, in: webView)
+        }
+    }
+
+    /// A new navigation started: the shim of the page that proved ready is going away, so
+    /// reports hold again. `pending` is kept on purpose — those reports are current facts,
+    /// and the page that loads next is the one that needs them.
+    func pageWillLoad() {
+        isReady = false
+    }
+
+    private func hold(_ json: String) {
+        let kind = Self.type(of: json) ?? ""
+        if let index = pending.firstIndex(where: { $0.type == kind }) {
+            pending[index].json = json
+        } else {
+            pending.append((kind, json))
+        }
+        if pending.count > 32 {
+            pending.removeFirst(pending.count - 32)
+        }
+    }
+
+    private func run(_ json: String, in webView: WKWebView) {
         webView.evaluateJavaScript(
             "window.__cratarrDeliver(\(CratarrBridge.jsStringLiteral(fromJSON: json)));")
     }
 
-    func pageReady() {}
-
-    func pageWillLoad() {}
+    /// The kind a held report collapses on: the JSON's own `type`.
+    private static func type(of json: String) -> String? {
+        guard let data = json.data(using: .utf8),
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return nil
+        }
+        return object["type"] as? String
+    }
 }

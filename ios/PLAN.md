@@ -5,7 +5,7 @@ touching the same file. `ios/SPEC.md` holds what the app does now, kind by kind;
 left, and it is not a log: a sprint that lands is deleted from here and its rows in `SPEC.md` lose their
 `Planned:` mark. Nothing in this file says what is done.
 
-**436 tests** and **21** UI bodies (`CratarrUITests`, on `main` at `4fb96788`), **0** open PRs. The contract: **32** page → app kinds
+**441 tests** and **21** UI bodies (`CratarrUITests`, on `main` at `4fb96788`), **0** open PRs. The contract: **32** page → app kinds
 and **23** app → page kinds live, **2 + 2** answered, **23** `player` ops (**22** done, `PB-17` planned), **27** kinds with a live
 handler in `Bridge/Kinds/`. `ios/SPEC.md`'s tally is the number that counts.
 

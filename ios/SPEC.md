@@ -72,7 +72,7 @@ that exist in `web/src`, and evidence is a test body in `ios/CratarrTests`, plus
 
 | id | dir | kind | what the app must do | proof |
 |---|---|---|---|---|
-| SYS-1 | → | `hello` | Send the `app` message to the page and start answering: the port is installed for the server's own origin only, a foreign origin gets nothing, and a reply posted before the page assigned `onmessage` is buffered, not dropped. | `Done: testRoundTripRepliesWithAppMessage, testOriginGate, testReplyIsBufferedUntilOnmessageIsAssigned` |
+| SYS-1 | → | `hello` | Send the `app` message to the page and start answering: the port is installed for the server's own origin only, a foreign origin gets nothing, a reply posted before the page assigned `onmessage` is buffered, not dropped, and the reports the app makes on its own clock are held until the page can take them. | `Done: testRoundTripRepliesWithAppMessage, testOriginGate, testReplyIsBufferedUntilOnmessageIsAssigned, testAHeldReportReallyReachesThePage` |
 | SYS-2 | ← | `app` | Report what this app is: `player`, `mode`, `version`, and the device facts the page draws its Settings from (`levelling`, `outputs`, `inUse`, `preferred`, …). Four fields today — `batteryAllowed`, `deviceMusic`, `downloadQuality`, `stayReady` — are the `DEV` rows' job. | `Done: testAppMessageHasEveryGuardedFieldWithItsType` `UI: testTheAppSaysWhatItIsOnItsAboutSheet` |
 
 ---

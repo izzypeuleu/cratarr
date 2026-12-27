@@ -66,9 +66,14 @@ final class NetStateMonitor: Sendable {
     private let monitor = NWPathMonitor()
     private weak var webView: WKWebView?
     private var lastDelivered: NetPathDescription?
+    /// The app→page queue (the shell hands it in at `start`): a report made before the page's
+    /// shim exists is held there, not thrown away — which is what kept the page from ever
+    /// learning the first network state, the latch below notwithstanding.
+    private var deliveries: PageDeliveries?
 
-    func start(webView: WKWebView) {
+    func start(webView: WKWebView, deliveries: PageDeliveries?) {
         self.webView = webView
+        self.deliveries = deliveries
         monitor.pathUpdateHandler = { [weak self] path in
             guard let self else { return }
             let description = NetPathDescription(path: path)
@@ -85,9 +90,10 @@ final class NetStateMonitor: Sendable {
     }
 
     private func deliverIfChanged(_ description: NetPathDescription) {
-        guard description != lastDelivered, let webView else { return }
+        guard description != lastDelivered, webView != nil else { return }
         lastDelivered = description
-        webView.evaluateJavaScript(
-            "window.__cratarrDeliver(\(CratarrBridge.jsStringLiteral(from: NetStateMapper.message(from: description))));")
+        guard let data = try? JSONSerialization.data(withJSONObject: NetStateMapper.message(from: description)),
+              let json = String(data: data, encoding: .utf8) else { return }
+        deliveries?.deliver(json)
     }
 }

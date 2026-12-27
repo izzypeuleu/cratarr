@@ -34,7 +34,8 @@ struct WebShell: UIViewRepresentable {
         // P2.4 + P2.5: the `window.CratarrApp` port and the origin trust gate. The user content
         // controller holds its message handlers *weakly*, so the bridge must outlive the web view —
         // it lives on the coordinator, which is the representable's own strong reference holder.
-        let bridge = CratarrBridge(server: server)
+        let deliveries = PageDeliveries()
+        let bridge = CratarrBridge(server: server, deliveries: deliveries)
         // S1: the page's player messages go to the model's audio. Weak on purpose — the model
         // outlives this web view, not the other way round.
         bridge.playerRouter = { [weak playback] body in
@@ -60,20 +61,23 @@ struct WebShell: UIViewRepresentable {
         context.coordinator.bridge = bridge
         context.coordinator.pageConsole = console
         context.coordinator.playback = playback
+        context.coordinator.deliveries = deliveries
 
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = context.coordinator
+        deliveries.attach(view)
         // DEV-4/DEV-8: the `network` and `keyboard` senders, started with the page and stopped
-        // at dismantle. Both deliver app→page through `__cratarrDeliver`, only on change.
+        // at dismantle. Both deliver app→page through the queue, only on change — a report made
+        // before the page's shim exists is held, not thrown away.
         let netState = NetStateMonitor()
-        netState.start(webView: view)
+        netState.start(webView: view, deliveries: deliveries)
         context.coordinator.netState = netState
         let keyboard = KeyboardObserver()
-        keyboard.start(webView: view)
+        keyboard.start(webView: view, deliveries: deliveries)
         context.coordinator.keyboard = keyboard
         // S5: the device index's first look and its report, started with the page.
-        IndexSurface.shared.start(view)
-        playback?.pageDidAppear(in: view)
+        IndexSurface.shared.start(view, deliveries: deliveries)
+        playback?.pageDidAppear(in: view, deliveries: deliveries)
         playback?.startClock()
         view.load(URLRequest(url: server))
         return view
@@ -112,6 +116,9 @@ struct WebShell: UIViewRepresentable {
         var netState: NetStateMonitor?
         var keyboard: KeyboardObserver?
 
+        /// The app→page delivery queue, held here for the same reason as the bridge above.
+        var deliveries: PageDeliveries?
+
         /// What the *page* sees as the user agent, read back out of the web view.
         ///
         /// P0.9's second half asks whether the page notices it is inside the app: it looks for `CratarrApp/` in
@@ -129,7 +136,14 @@ struct WebShell: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             NSLog("[Cratarr spike] loaded %@", webView.url?.absoluteString ?? "?")
+            // A finished load is a page whose shim is in: what the surfaces held for it flushes now.
+            deliveries?.pageReady()
             reportUserAgent(webView)
+        }
+
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            // The page that proved ready is going away: reports hold again until the next one.
+            deliveries?.pageWillLoad()
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
