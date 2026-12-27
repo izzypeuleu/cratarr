@@ -1293,6 +1293,29 @@ pub mod switched_off_tests {
         assert_eq!(a.colour_of("/own/ann").as_deref(), Some(cratarr_store::settings::PALETTE[2]), "after Incoming's and the main libraries'");
     }
 
+    /// The owner's install, 2026-12-27: a library that is in the settings list **and** lies in the own-music folder was
+    /// listed twice. `libraries()` appended every placement under that folder without asking whether the settings list
+    /// already had it, so ids `4` and `5` (the two accounts' music) came out twice — and an id listed twice is a key
+    /// listed twice: the page's `{#each}` over the libraries threw `each_key_duplicate` and Svelte discarded the whole
+    /// update, which is why the More music sheet never opened (measured in the app: `0,4,5,4,5,6`).
+    #[test]
+    fn a_library_the_settings_list_already_has_is_in_use_once_in_its_own_music_folder() {
+        let placed = |id: &str, path: &str| cratarr_store::placement::PlacedLibrary { id: id.into(), name: id.into(), folders: vec![path.into()], paths: Vec::new(), read_only: false };
+        let values = [(cratarr_store::settings::OWN_MUSIC.to_string(), serde_json::json!("/own"))].into_iter().collect();
+        let libraries = Libraries(vec![LibrarySetting::new("0", LibraryKind::Main), LibrarySetting::new("4", LibraryKind::Main)]);
+        let cfg = SourceConfig { id: "cratarr".into(), kind: crate::source::cratarr::KIND.id.into(), enabled: true, libraries, values };
+        let placement = Placement { roots: Vec::new(), libraries: vec![placed("0", "/music"), placed("4", "/own/ann")] };
+        let a = Active { cfg, source: None, placement, error: None };
+        let ids: Vec<String> = a.libraries().into_iter().map(|u| u.id).collect();
+        assert_eq!(ids, ["0", "4"], "a library the settings list has is one library, wherever its folder lies");
+        assert_eq!(a.kept(), ["0", "4"], "and no id may appear twice among the libraries a record is kept in");
+        // One entry, and it is what its folder says it is: the own-music entry is the one every reader of `Own` or of
+        // `owner` asks (`own_folder`, `own_music_seen`, `may_delete_in`), so folding the two together must keep it.
+        let own = a.libraries().into_iter().find(|u| u.id == "4").expect("the library is in use");
+        assert_eq!(own.kind, LibraryKind::Own, "the folder it lies in says what it is");
+        assert_eq!(own.owner.as_deref(), Some("ann"), "and whose it is: the folder's name is its account's");
+    }
+
     /// 0.17, the owner: own music per account, on or off. Off, the account owns none: no Your music, nothing to add to.
     #[test]
     fn own_music_switched_off_for_an_account_is_none_of_theirs() {
