@@ -342,20 +342,38 @@ test('every "not a message" obligation carries a mark, and a Planned names a rea
 	assert.ok(tableRows.length > 0, 'the "Not a message" table has no rows');
 
 	const marks = [/`Done: [^`]+`/, /`Planned: (S\d+)`/, /`parked`/, /`na`/];
+	const bodies = testBodies();
+	const uiTests = uiBodies();
 	const problems = [];
+	const idCount = new Map();
 	for (const { id, rest } of tableRows) {
-		const carried = marks.filter((pattern) => pattern.test(rest));
+		idCount.set(id, (idCount.get(id) ?? 0) + 1);
+		// `rest` spans three columns (what the app owes | why it waits | mark); only the last one carries a mark.
+		const column = rest.slice(rest.lastIndexOf('|') + 1);
+		const carried = marks.filter((pattern) => pattern.test(column));
 		if (carried.length !== 1) {
 			problems.push(
 				`${id} carries ${carried.length} marks; a row carries exactly one (Done:, Planned: S<n>, parked, or na)`,
 			);
 			continue;
 		}
-		const planned = rest.match(/`Planned: (S\d+)`/);
+		const done = column.match(/`Done: ([^`]*)`/);
+		if (done) {
+			const names = done[1].split(',').map((s) => s.trim()).filter(Boolean);
+			if (names.length === 0) problems.push(`${id} carries an empty \`Done:\` span; name the test body or drop the span`);
+			// A name from either suite is accepted on purpose: this table has no visible/invisible classification,
+			// so a UI body cannot be told apart from a unit body here.
+			for (const name of names) {
+				if (!bodies.has(name) && !uiTests.has(name)) problems.push(`${id} says Done: ${name}, and no such test body exists`);
+			}
+		}
+		const planned = column.match(/`Planned: (S\d+)`/);
 		if (planned && !sprints().has(planned[1])) {
 			problems.push(`${id} says Planned: ${planned[1]}, and ios/PLAN.md lists no such sprint`);
 		}
 	}
+	const dupIds = [...idCount].filter(([, n]) => n > 1).map(([id]) => id);
+	assert.deepEqual(dupIds, [], `ios/SPEC.md repeats "Not a message" row id(s): ${dupIds.join(', ')}`);
 	assert.deepEqual(problems, [], `ios/SPEC.md:\n  ${problems.join('\n  ')}`);
 });
 

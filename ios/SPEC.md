@@ -271,7 +271,7 @@ rows are `na` rather than parked.
 | NA-1 | → | `back` | Android's hardware back. iOS has no such button, and the page's own navigation does not need one; a swipe is Safari's, not the page's. | `na` |
 | NA-2 | ← | `back` | The same, back: the page's answer to a back it will never be sent. | `na` |
 | NA-3 | → | `address` | A dead path: Android handles it, `web/src` contains no sender (`protocol/README.md`, drift D1). | `na` |
-| NA-4 | → | `open` | No sender in `web/src` today; documented in `protocol/app.json`'s `needs-review`. The page's own link sheet opens an off-site link with `window.open(url, '_blank')` (`web/src/lib/LinkSheet.svelte:22`), and a web view with no `WKUIDelegate` drops that call — so every off-site link in the app does nothing today. It is a page bug first (the page should send `open`; its only `type: 'open'` is a Worker message, `tape/tape.svelte.ts:109`), and this row records it rather than marking the app's answer `na` in silence. | `na` |
+| NA-4 | → | `open` | No sender in `web/src` today; documented in `protocol/app.json`'s `needs-review`. The page's own link sheet opens an off-site link with	`window.open(url, '_blank')` (`web/src/lib/LinkSheet.svelte:22`), and the sheet's `also` entries repeat it (`:35`), and a web view with no `WKUIDelegate` drops that call — so every off-site link in the app does nothing today. It is a page bug first (the page should send `open`; its only `type: 'open'` is a Worker message, `tape/tape.svelte.ts:109`), and this row records it rather than marking the app's answer `na` in silence. | `na` |
 | NA-5 | → | `settings` | No sender in `web/src` today; same list. | `na` |
 
 `network`'s page → app half belongs here too: the page never sends it, only receives it (its `←` row, `DEV-4`),
