@@ -48,9 +48,9 @@ enum PagePrefsRestore {
         }
         let whoValue = who ?? "-"
         var sets = ""
-        // The owner's order (2026-12-27): the tape deck stays out of the app until much later,
-        // and iOS refuses its knob — so the restored settings always say the tape is off,
-        // whatever the page stored (its own default is `effects`).
+        // The deck is out of the app by the owner's order of 2026-12-27 (a bonus feature with
+        // nothing to do with base functionality), so the restored settings always say the tape
+        // is off, whatever the page stored (the page's own default is `effects`).
         sets += "localStorage.setItem('cratarr-prefs', \(quoted(PagePrefsRestore.withTapeOff(prefs))));"
         if let mine {
             sets += "localStorage.setItem(\(quoted("cratarr-prefs" + whoValue)), \(quoted(mine)));"
@@ -64,9 +64,10 @@ enum PagePrefsRestore {
         return "try { localStorage.setItem('cratarr-who', \(whoEntry)); \(sets) } catch (e) {}"
     }
 
-    /// The restored device settings with the tape deck forced off (the owner's order of
-    /// 2026-12-27: the deck is out of the app until much later, and iOS refuses its knob, so a
-    /// restored `effects` would leave him a dead knob — the page's own default is `effects`).
+    /// The restored device settings with the tape deck forced off — the owner's order of
+    /// 2026-12-27 (a bonus feature with nothing to do with base functionality, out of the app
+    /// until much later). NOT because the knob is refused: the knob follows the wind stream
+    /// (`PlayerOps.canWind`, AudioController.swift:405 and :1081) and is live on main (PB-19).
     /// Anything that does not parse as a JSON object restores as just the tape off.
     static func withTapeOff(_ prefs: String?) -> String {
         var object: [String: Any] = [:]

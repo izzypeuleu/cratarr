@@ -336,9 +336,9 @@ final class DeviceTests: XCTestCase {
 
     /// The restore script, the pure half of the WebShell's document-start injection (Android's
     /// keepPagePrefs, MainActivity.kt:981-995): the stored device settings land in
-    /// `localStorage` as `cratarr-prefs` — always with the tape deck off (the owner's order of
-    /// 2026-12-27, iOS refuses its knob) — the person's own as `cratarr-prefs<who>`, and whose
-    /// those own are as `cratarr-who` — before the page's own script runs.
+    /// `localStorage` as `cratarr-prefs` — always with the tape deck off (the deck is out of
+    /// the app by the owner's order of 2026-12-27) — the person's own as `cratarr-prefs<who>`,
+    /// and whose those own are as `cratarr-who` — before the page's own script runs.
     func testTheRestoreScriptWritesTheStoredPrefsIntoLocalStorageBeforeThePageRuns() {
         let script = PagePrefsRestore.script(prefs: "{\"theme\":\"dark\"}",
                                              who: "@ann", mine: "{\"hiddenLibraries\":[]}")
@@ -369,16 +369,17 @@ final class DeviceTests: XCTestCase {
         }
     }
 
-    /// The owner's order (2026-12-27): the tape deck stays out of the app until much later, and
-    /// iOS refuses its knob — so the restored device settings must always carry `tapeDeck: off`,
-    /// whatever the page stored (the page's own default is `effects`).
+    /// The owner's order (2026-12-27): the tape deck stays out of the app until much later —
+    /// so the restored device settings must always carry `tapeDeck: off`, whatever the page
+    /// stored (the page's own default is `effects`). NOT because the knob is refused: the knob
+    /// follows the wind stream (`PlayerOps.canWind`) and is live on main (PB-19).
     func testTheRestoredDevicePrefsAlwaysSayTheTapeIsOff() {
         let script = PagePrefsRestore.script(
             prefs: "{\"theme\":\"dark\",\"tapeDeck\":\"effects\"}", who: "@ann", mine: nil)
         guard script.contains("\\\"tapeDeck\\\":\\\"off\\\"") else {
             XCTFail("the restored settings did not force the tape deck off: \(script)"); return
         }
-        guard script.contains("cratarr-prefs") && script.contains("theme") else {
+        guard script.contains("localStorage.setItem('cratarr-prefs', \"{\\\"tapeDeck\\\":\\\"off\\\",\\\"theme\\\":\\\"dark\\\"}\");") else {
             XCTFail("the stored settings were lost instead of only the tape deck set: \(script)")
             return
         }
