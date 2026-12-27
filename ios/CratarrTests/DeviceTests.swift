@@ -369,6 +369,43 @@ final class DeviceTests: XCTestCase {
         }
     }
 
+    /// The owner's order (2026-12-27): the tape deck stays out of the app until much later, and
+    /// iOS refuses its knob — so the restored device settings must always carry `tapeDeck: off`,
+    /// whatever the page stored (the page's own default is `effects`).
+    func testTheRestoredDevicePrefsAlwaysSayTheTapeIsOff() {
+        let script = PagePrefsRestore.script(
+            prefs: "{\"theme\":\"dark\",\"tapeDeck\":\"effects\"}", who: "@ann", mine: nil)
+        guard script.contains("\"tapeDeck\":\"off\"") else {
+            XCTFail("the restored settings did not force the tape deck off: \(script)"); return
+        }
+        guard script.contains("cratarr-prefs") && script.contains("theme") else {
+            XCTFail("the stored settings were lost instead of only the tape deck set: \(script)")
+            return
+        }
+    }
+
+    /// Nothing stored is no longer nothing: the tape must still be off, so an empty restore
+    /// writes exactly `{"tapeDeck":"off"}` — and nothing else.
+    func testTheRestoreScriptWritesTheTapeOffWhenNothingWasStored() {
+        let script = PagePrefsRestore.script(prefs: nil, who: "@ann", mine: nil)
+        guard script.contains("localStorage.setItem('cratarr-prefs', \"{\\\"tapeDeck\\\":\\\"off\\\"}\");") else {
+            XCTFail("nothing stored must still inject the tape off as cratarr-prefs: \(script)")
+            return
+        }
+    }
+
+    /// Settings that do not parse as a JSON object cannot carry the tape either: they still
+    /// restore as exactly `{"tapeDeck":"off"}`.
+    func testTheRestoreScriptWritesTheTapeOffWhenTheStoredPrefsAreNotAnObject() {
+        for broken in ["not json", "[1,2]"] {
+            let script = PagePrefsRestore.script(prefs: broken, who: "@ann", mine: nil)
+            guard script.contains("localStorage.setItem('cratarr-prefs', \"{\\\"tapeDeck\\\":\\\"off\\\"}\");") else {
+                XCTFail("unparseable settings \(broken) must still inject the tape off: \(script)")
+                return
+            }
+        }
+    }
+
     /// The page sends `public` (`app.svelte.ts:144-146`), `server` only as its legacy alias
     /// (Android MainActivity.kt:717-718 prefers `public`): both land in the public address.
     func testPublicIsHonouredAndServerRemainsItsAlias() {
