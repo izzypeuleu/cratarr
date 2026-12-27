@@ -77,8 +77,20 @@ enum PageConsole {
             }
             window.addEventListener('error', function (event) {
               try {
-                send('error', [String(event.message) + ' at ' + String(event.filename || '?')
-                    + ':' + String(event.lineno || 0) + ':' + String(event.colno || 0)]);
+                var text = String(event.message) + ' at ' + String(event.filename || '?')
+                    + ':' + String(event.lineno || 0) + ':' + String(event.colno || 0);
+                try {
+                  // The thrown Error's own stack is the only field that names the code behind the
+                  // throw: an error rethrown by a framework keeps that framework's message and the
+                  // runtime's location, and loses its caller everywhere else (a duplicate key in a
+                  // Svelte `{#each}` reports `each_key_duplicate` at the bundled runtime and nowhere
+                  // else, measured 2026-12-27). The event carries the Error; without its stack the
+                  // line is a fact with no place in it.
+                  var thrown = event.error;
+                  var stack = thrown && thrown.stack ? String(thrown.stack) : '';
+                  if (stack) { text = stack.indexOf(String(event.message)) >= 0 ? stack : text + '\\n' + stack; }
+                } catch (e2) {}
+                send('error', [text]);
               } catch (e) {}
             });
             window.addEventListener('unhandledrejection', function (event) {
