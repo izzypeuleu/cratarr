@@ -336,13 +336,13 @@ final class DeviceTests: XCTestCase {
 
     /// The restore script, the pure half of the WebShell's document-start injection (Android's
     /// keepPagePrefs, MainActivity.kt:981-995): the stored device settings land in
-    /// `localStorage` as `cratarr-prefs`, the person's own as `cratarr-prefs<who>`, and whose
-    /// those own are as `cratarr-who` — before the page's own script runs, nothing stored when
-    /// nothing was kept.
+    /// `localStorage` as `cratarr-prefs` — always with the tape deck off (the owner's order of
+    /// 2026-12-27, iOS refuses its knob) — the person's own as `cratarr-prefs<who>`, and whose
+    /// those own are as `cratarr-who` — before the page's own script runs.
     func testTheRestoreScriptWritesTheStoredPrefsIntoLocalStorageBeforeThePageRuns() {
         let script = PagePrefsRestore.script(prefs: "{\"theme\":\"dark\"}",
                                              who: "@ann", mine: "{\"hiddenLibraries\":[]}")
-        guard script.contains("localStorage.setItem('cratarr-prefs', \"{\\\"theme\\\":\\\"dark\\\"}\");") else {
+        guard script.contains("localStorage.setItem('cratarr-prefs', \"{\\\"tapeDeck\\\":\\\"off\\\",\\\"theme\\\":\\\"dark\\\"}\");") else {
             XCTFail("the device settings were not injected as cratarr-prefs: \(script)"); return
         }
         guard script.contains("localStorage.setItem(\"cratarr-prefs@ann\", \"{\\\"hiddenLibraries\\\":[]}\");") else {
@@ -354,8 +354,8 @@ final class DeviceTests: XCTestCase {
             XCTFail("the owner was not injected as a JSON bare name: \(script)"); return
         }
         let empty = PagePrefsRestore.script(prefs: nil, who: nil, mine: nil)
-        guard !empty.contains("cratarr-prefs") else {
-            XCTFail("nothing stored must inject no settings: \(empty)"); return
+        guard empty.contains("localStorage.setItem('cratarr-prefs', \"{\\\"tapeDeck\\\":\\\"off\\\"}\");") else {
+            XCTFail("nothing stored must still inject the tape off as cratarr-prefs: \(empty)"); return
         }
         // No owner (nil, or the page's `-`) must store JSON `null`, not a user named `nobody`.
         guard empty.contains("localStorage.setItem('cratarr-who', \"null\")") else {
@@ -375,7 +375,7 @@ final class DeviceTests: XCTestCase {
     func testTheRestoredDevicePrefsAlwaysSayTheTapeIsOff() {
         let script = PagePrefsRestore.script(
             prefs: "{\"theme\":\"dark\",\"tapeDeck\":\"effects\"}", who: "@ann", mine: nil)
-        guard script.contains("\"tapeDeck\":\"off\"") else {
+        guard script.contains("\\\"tapeDeck\\\":\\\"off\\\"") else {
             XCTFail("the restored settings did not force the tape deck off: \(script)"); return
         }
         guard script.contains("cratarr-prefs") && script.contains("theme") else {

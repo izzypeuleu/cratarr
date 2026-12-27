@@ -48,9 +48,10 @@ enum PagePrefsRestore {
         }
         let whoValue = who ?? "-"
         var sets = ""
-        if let prefs {
-            sets += "localStorage.setItem('cratarr-prefs', \(quoted(prefs)));"
-        }
+        // The owner's order (2026-12-27): the tape deck stays out of the app until much later,
+        // and iOS refuses its knob — so the restored settings always say the tape is off,
+        // whatever the page stored (its own default is `effects`).
+        sets += "localStorage.setItem('cratarr-prefs', \(quoted(PagePrefsRestore.withTapeOff(prefs))));"
         if let mine {
             sets += "localStorage.setItem(\(quoted("cratarr-prefs" + whoValue)), \(quoted(mine)));"
         }
@@ -61,6 +62,25 @@ enum PagePrefsRestore {
             ? quoted("null")
             : quoted(quoted(String(whoValue.dropFirst())))
         return "try { localStorage.setItem('cratarr-who', \(whoEntry)); \(sets) } catch (e) {}"
+    }
+
+    /// The restored device settings with the tape deck forced off (the owner's order of
+    /// 2026-12-27: the deck is out of the app until much later, and iOS refuses its knob, so a
+    /// restored `effects` would leave him a dead knob — the page's own default is `effects`).
+    /// Anything that does not parse as a JSON object restores as just the tape off.
+    static func withTapeOff(_ prefs: String?) -> String {
+        var object: [String: Any] = [:]
+        if let prefs,
+           let parsed = try? JSONSerialization.jsonObject(with: Data(prefs.utf8)),
+           let dict = parsed as? [String: Any] {
+            object = dict
+        }
+        object["tapeDeck"] = "off"
+        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
+              let json = String(data: data, encoding: .utf8) else {
+            return "{\"tapeDeck\":\"off\"}"
+        }
+        return json
     }
 
     /// The re-install: the fresh restore script back as a document-start, main-frame-only
