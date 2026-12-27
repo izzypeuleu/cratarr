@@ -65,7 +65,10 @@ test('filing writes exactly one row and does not silence the signal', () => {
 test('a noise-marked row turns the signal green', () => {
 	const c = caseDir('TypeError: undefined is not a function\n');
 	run(['--file', '--logs', c.dir, '--spec', c.specPath]);
-	const spec = readFileSync(c.specPath, 'utf8').replace('| `open` |', '| `noise — measured, simulator telemetry` |');
+	const spec = readFileSync(c.specPath, 'utf8').replace(
+		/\| `uitest-1234\.log` \| \d{4}-\d{2}-\d{2} \| `open` \|/,
+		'| `uitest-1234.log` | 2026-12-27 | `noise — measured, simulator telemetry` |',
+	);
 	assert.notEqual(spec, readFileSync(c.specPath, 'utf8'), 'the row carried no open mark to rewrite');
 	writeFileSync(c.specPath, spec);
 	const r = run(['--check', '--logs', c.dir, '--spec', c.specPath]);
