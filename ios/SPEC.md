@@ -49,7 +49,8 @@ both are reached through the Tape sheet a long press on the player's Play/Pause 
 **The check.** `web/tests/ios-spec.test.ts` (landing A) holds this file against `protocol/app.json` and the tree:
 every live kind has a row here, every `Done:` names a test body the suite has, every `Planned:` names a sprint in
 `PLAN.md`, and no row is unmarked. Every kind is on exactly one of the two classification lists, and a visible
-`Done:` names a UI test body that exists in `ios/CratarrUITests`. It lives in the page's runner, not in `ios/CratarrTests`, because the iOS
+`Done:` names a UI test body that exists in `ios/CratarrUITests`. The rows of *Not a message — still the app's* are
+held to the same rule: exactly one mark each, and a `Planned:` naming a sprint `PLAN.md` lists. It lives in the page's runner, not in `ios/CratarrTests`, because the iOS
 suite runs inside the app on a simulator and cannot read the repository — the reason `ios-docs.test.ts` gives for
 the same choice.
 
@@ -75,8 +76,9 @@ that exist in `web/src`, and evidence is a test body in `ios/CratarrTests`, plus
 ## PB — playback
 
 The page's player calls (`{type:'player', op:…}`, camelCase) are the app's own player's commands; what the player
-does goes back as a `player` report. Twenty-one of the twenty-three ops are answered; the reports are the page's
-whole clock, so a report that stops or lies breaks the page's UI, not just its play button.
+does goes back as a `player` report. Twenty-two of the twenty-three ops are answered — `PB-17` (`skip_favourites`)
+is the one that is not, and its `Planned:` mark is the only place that count is allowed to be less; the reports are
+the page's whole clock, so a report that stops or lies breaks the page's UI, not just its play button.
 
 | id | dir | op / kind | what the app must do | proof |
 |---|---|---|---|---|
@@ -103,7 +105,7 @@ whole clock, so a report that stops or lies breaks the page's UI, not just its p
 | PB-21 | → | `mode` | The player's mode (`cratarr`, `device`, `server:<id>`) | `Done: testModeStoresCratarrAndServerAndRefusesDevice` |
 | PB-22 | → | `preview` | Play a preview stretch | `Done: testAPreviewPlaysItsClipOnTheEngineAndItsEndStopsIt` |
 | PB-23 | → | `preview-end` | End it and duck out | `Done: testPreviewHoldsTheOutputAndPreviewEndLetsItGo` |
-| PB-24 | ← | `player` | Report on change and once a second: `index`, `positionMs`, `durationMs`, `paused`, `notStarted`, `endOfTrack`, the tape's fields. Every key must be in `protocol/app.json`'s list for `player`. | `Done: testVisibleEmitsOncePerSecondNoMore, testEveryReportedKeyIsInTheSpec` `UI: testTheOpenPlayerPlaysHoldsAndPlaysAgain` |
+| PB-24 | ← | `player` | Report on change and once a second: `index`, `positionMs`, `durationMs`, `paused`, `notStarted`, `endOfTrack`, `error`, `queue`, the tape's fields. Every key must be in `protocol/app.json`'s list for `player`. | `Done: testVisibleEmitsOncePerSecondNoMore, testEveryReportedKeyIsInTheSpec` `UI: testTheOpenPlayerPlaysHoldsAndPlaysAgain` |
 | PB-25 | → | `player` | The kind itself: one message, `op` choosing which of the twenty-three obligations above it is. Its row is here so the count is a count of kinds, not of ops. | `Done: testModelRoutesPlayerMessagesAndActivatesTheSessionOnce` `UI: testTheOpenPlayerPlaysHoldsAndPlaysAgain` |
 
 **Never:** a report that advances while the state is paused, or a position taken from the queue's own clock
@@ -269,11 +271,29 @@ rows are `na` rather than parked.
 | NA-1 | → | `back` | Android's hardware back. iOS has no such button, and the page's own navigation does not need one; a swipe is Safari's, not the page's. | `na` |
 | NA-2 | ← | `back` | The same, back: the page's answer to a back it will never be sent. | `na` |
 | NA-3 | → | `address` | A dead path: Android handles it, `web/src` contains no sender (`protocol/README.md`, drift D1). | `na` |
-| NA-4 | → | `open` | No sender in `web/src` today; documented in `protocol/app.json`'s `needs-review`. | `na` |
+| NA-4 | → | `open` | No sender in `web/src` today; documented in `protocol/app.json`'s `needs-review`. The page's own link sheet opens an off-site link with `window.open(url, '_blank')` (`web/src/lib/LinkSheet.svelte:22`), its `also` entries repeat the call (`:35`), and a web view with no `WKUIDelegate` drops both — so every off-site link in the app does nothing today. It is a page bug first (the page should send `open`; its only `type: 'open'` is a Worker message, `tape/tape.svelte.ts:109`), and this row records it rather than marking the app's answer `na` in silence. | `na` |
 | NA-5 | → | `settings` | No sender in `web/src` today; same list. | `na` |
 
 `network`'s page → app half belongs here too: the page never sends it, only receives it (its `←` row, `DEV-4`),
 so its declaration is one of the five without a fixture. It has no row of its own because it is not a live kind.
+
+---
+
+## Not a message — still the app's
+
+Some of what the app owes never travels over `window.CratarrApp`: the system surfaces it publishes to, the page it
+loads, the string it announces itself with. `protocol/app.json` cannot list them, so no row above can hold them — and
+an obligation with no row is one no plan can see, which is how six of them went unrecorded until 2026-12-27. Each row
+names the mark it carries and where it is measured. A row may not stay silent.
+
+| id | what the app owes | why it waits | mark |
+|---|---|---|---|
+| NM-1 | The Now Playing tile — the lock screen's and Control Centre's view of what plays. It is published through `MPNowPlayingInfoCenter` (`NowPlaying.swift:113`) only when something changes, which `testFiveTicksThatOnlyMoveThePositionDoNotRepublishTheTile` and `testAPauseASeekAndANewItemEachPublishTheTile` prove. | What a lock screen *draws* is `ios/QA.md` row 7, which needs the owner's phone: this simulator has no lock screen. | `parked` |
+| NM-2 | The car: the buttons a head unit sends, through `MPRemoteCommandCenter` (`NowPlaying.swift:250`), each forwarded as the page's own message (`testTransportButtonsSendThePagesOwnMessages`) — and CarPlay. | The remote commands exist; `ios/QA.md` row 9 needs a device. CarPlay itself is a decision of its own, not planned (`ios/PLAN.md`, Parked). | `parked` |
+| NM-3 | Push, so "Play On" reaches a closed app — Android wakes through UnifiedPush (`docs/plans.md:558`). | Nothing on iOS: `ios/Cratarr` registers for no remote notification. A free personal team has no push, so it needs a paid account and a decision. | `parked` |
+| NM-4 | The bundled page, so a cold start with no network still opens an app (decision 0085, "not built"). | `CratarrApp.swift:23` hands `WebShell` the server's address and `WebShell` loads the server's own page: no network means no app. | `parked` |
+| NM-5 | The UA the page's Diagnostics names: `CratarrApp/<version>`. | Set on the web view (`WebShell.swift:23`, `:32`) and read back into the app's log (`:109`), but no test proves it arrives, and the page's Diagnostics is a signed-in screen. | `parked` |
+| NM-6 | The loopback server that serves the kept index to the page (`/__device/*`). | Decided (`ios/DECISIONS.md` D1) and not built: off the Order's critical path, built after it from D1's own shape. | `parked` |
 
 ---
 

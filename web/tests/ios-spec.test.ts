@@ -327,6 +327,56 @@ test('a fake UI test name fails the guard', () => {
 	);
 });
 
+test('every "not a message" obligation carries a mark, and a Planned names a real sprint', () => {
+	// Some of the app's obligations never travel over `window.CratarrApp` — the tile it publishes, the page it
+	// loads, the string it announces itself with — so `protocol/app.json` cannot list them and the row guard above
+	// cannot see them. `ios/SPEC.md` gives them a table of their own, and the same rule: exactly one mark each, and
+	// a `Planned:` naming a sprint `ios/PLAN.md` lists. A silent obligation is the defect that section exists for.
+	const text = read('ios/SPEC.md');
+	const section = text.match(/## Not a message — still the app's\n([\s\S]*?)\n## /)?.[1] ?? '';
+	assert.ok(
+		section.length > 0,
+		"ios/SPEC.md has no 'Not a message — still the app's' section; the app's obligations outside the contract have no home",
+	);
+	const tableRows = [...section.matchAll(/^\| (NM-\d+) \|(.*)\|\s*$/gm)].map(([, id, rest]) => ({ id, rest }));
+	assert.ok(tableRows.length > 0, 'the "Not a message" table has no rows');
+
+	const marks = [/`Done: [^`]+`/, /`Planned: (S\d+)`/, /`parked`/, /`na`/];
+	const bodies = testBodies();
+	const uiTests = uiBodies();
+	const problems = [];
+	const idCount = new Map();
+	for (const { id, rest } of tableRows) {
+		idCount.set(id, (idCount.get(id) ?? 0) + 1);
+		// `rest` spans three columns (what the app owes | why it waits | mark); only the last one carries a mark.
+		const column = rest.slice(rest.lastIndexOf('|') + 1);
+		const carried = marks.filter((pattern) => pattern.test(column));
+		if (carried.length !== 1) {
+			problems.push(
+				`${id} carries ${carried.length} marks; a row carries exactly one (Done:, Planned: S<n>, parked, or na)`,
+			);
+			continue;
+		}
+		const done = column.match(/`Done: ([^`]*)`/);
+		if (done) {
+			const names = done[1].split(',').map((s) => s.trim()).filter(Boolean);
+			if (names.length === 0) problems.push(`${id} carries an empty \`Done:\` span; name the test body or drop the span`);
+			// A name from either suite is accepted on purpose: this table has no visible/invisible classification,
+			// so a UI body cannot be told apart from a unit body here.
+			for (const name of names) {
+				if (!bodies.has(name) && !uiTests.has(name)) problems.push(`${id} says Done: ${name}, and no such test body exists`);
+			}
+		}
+		const planned = column.match(/`Planned: (S\d+)`/);
+		if (planned && !sprints().has(planned[1])) {
+			problems.push(`${id} says Planned: ${planned[1]}, and ios/PLAN.md lists no such sprint`);
+		}
+	}
+	const dupIds = [...idCount].filter(([, n]) => n > 1).map(([id]) => id);
+	assert.deepEqual(dupIds, [], `ios/SPEC.md repeats "Not a message" row id(s): ${dupIds.join(', ')}`);
+	assert.deepEqual(problems, [], `ios/SPEC.md:\n  ${problems.join('\n  ')}`);
+});
+
 test('every player op has a row', () => {
 	const listed = new Set(rows(spec()).filter((r) => r.id.startsWith('PB-')).map((r) => r.name));
 	const absent = contract.ops.player.filter((op) => !listed.has(op));
