@@ -359,16 +359,23 @@ number here is inferred from the harness.
 | what | number |
 |---|---|
 | launch → page up / player bar / first sound | 7 s / 10 s / **13 s**, cold |
-| tap `Pause` → the app's report applied (the wave reads "Track position, paused") | **1.57 s**, while the next track's download was in flight |
+| tap `Pause` → the wave's own name reads "Track position, paused" | **1.57 s**, while the next track's download was in flight |
 | the position while held | 6.0 s → 6.0 s over 4 s |
-| files on disk after 200 s of playback, nothing pressed | **4** (the playing track and D3's three ahead), 50.5 MB |
-| time for those four, cold | 9.1 s (8.0, +3.7, +2.5, +2.9) |
+| files on disk after 200 s of playback, nothing pressed | **4** (the playing track and D3's three ahead), 124.7 MiB — 25.5 to 37.2 MiB each |
+| the first four, cold | the first whole 8.0 s after the play; the next three **+3.7, +2.5, +2.9 s** apart, so 9.1 s from the first to the fourth |
 | downloads after the fourth, for the rest of the run | **none** |
 
 So the freeze's mechanism is gone in the shape D3 decided, and it is visible as a shape rather than a speed: a
 200-track queue no longer *has* a fifteen-download tail, because the prefetch holds three ahead and refills at the
-boundary. The 1.57 s answer is the same mechanism as D3's 1 516 ms stub — except that the download it is no longer
-waiting for is a real 27–39 MB file rather than a held request.
+boundary.
+
+**What the 1.57 s is, and what it is not.** It is not D3's figure and it does not replace it. D3 measured the op
+*inside* the app — a `pause` applied after 1 516 ms before the fix and 5 ms after it, against a server that held its
+answer for 1 500 ms. This one measures a finger's whole way round: the tap, the op, the app's report, the page's
+redraw and this harness's own 0.1 s poll of the accessibility tree, so it can only be an upper bound. What it settles
+is the owner's symptom and nothing finer: the answer now arrives in well under the time one track takes to download
+(2.5–8.0 s here), where before it could not arrive until that download had finished — and with sixteen tracks it was
+fifteen downloads away.
 
 **One thing the live run proved that a stub cannot.** `cratarr/tr-2507` answered a short stream — 5 131 712 of
 35 756 541 bytes — and the fetch resumed from what had landed and finished it (`whole onDisk=35756541
