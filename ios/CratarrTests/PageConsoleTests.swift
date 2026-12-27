@@ -205,6 +205,42 @@ final class PageConsoleTests: XCTestCase {
         }
     }
 
+    /// The stack, not only the sentence: `event.error` is the thrown Error, and its `stack` is the
+    /// one field that names the code that threw. A duplicate key in a `{#each}` is rethrown from
+    /// Svelte's runtime, so `message` and `filename:lineno` both point at the bundled runtime and
+    /// say nothing about the component — measured 2026-12-27 on the More music sheet, where the
+    /// app's log carried `each_key_duplicate at …/Icon-…js:1:10095` and no caller at all. The
+    /// listener has the Error in hand; dropping its stack is why that crash could not be placed.
+    func testAnUncaughtErrorCarriesItsStack() {
+        guard let context = context(withHandler: true) else {
+            XCTFail("could not build the JSContext"); return
+        }
+        let errors = listeners(context, type: "error")
+        guard errors.count == 1 else {
+            XCTFail("the script did not register exactly one error listener"); return
+        }
+        // A real event: the message and the location, as WebKit fills them, plus the Error the
+        // page threw — whose stack names the caller the other two fields cannot.
+        context.evaluateScript("""
+        __firedEvent = (function () {
+          var thrown = new Error('https://svelte.dev/e/each_key_duplicate');
+          thrown.stack = 'Error: https://svelte.dev/e/each_key_duplicate\\n' +
+            '    at each (http://app.example/assets/chunk.js:1:10095)\\n' +
+            '    at MoreMusicSheet (http://app.example/assets/chunk.js:5:61)';
+          return { message: String(thrown), filename: 'http://app.example/assets/chunk.js',
+                   lineno: 1, colno: 10095, error: thrown, preventDefault: function () {} };
+        })();
+        """)
+        errors[0].call(withArguments: [context.objectForKeyedSubscript("__firedEvent") as Any])
+        let posts = posted(context)
+        guard posts.count == 1, posts[0].0 == "error" else {
+            XCTFail("the error listener did not post one error — \(posts)"); return
+        }
+        guard posts[0].1.contains("MoreMusicSheet") else {
+            XCTFail("the posted text does not carry the stack's caller — \(posts[0].1)"); return
+        }
+    }
+
     /// The `unhandledrejection` path: a rejected promise nobody awaited, stringified.
     func testTheConsoleScriptForwardsAnUnhandledRejection() {
         guard let context = context(withHandler: true) else {
