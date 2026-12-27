@@ -75,6 +75,11 @@ enum PagePrefsRestore {
         }
         controller.addUserScript(
             WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        // A reinstall must not lose the page-console script: it is a document-start script too,
+        // and removeAllUserScripts() would silently drop it.
+        controller.addUserScript(
+            WKUserScript(source: PageConsole.userScript(),
+                         injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
 
     /// The origin a page URL runs at: `scheme://host`, plus the port only when it is not the
