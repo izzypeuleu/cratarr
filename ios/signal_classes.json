@@ -1,0 +1,96 @@
+{
+  "signals": [
+    {
+      "label": "TypeError-js",
+      "regex": "TypeError: undefined is not a function",
+      "why": "the page's shim did not install: messages never leave the page (B1, 2026-12-26)"
+    },
+    {
+      "label": "js-eval-failed",
+      "regex": "runJavaScriptInFrameInScriptWorld.*failed",
+      "why": "a page↔app call failed outright"
+    },
+    {
+      "label": "libdispatch",
+      "regex": "BUG IN CLIENT OF LIBDISPATCH:",
+      "why": "the crash the owner's log showed three times (the colon matters: without it, xcodebuild's own source-context echo of a test comment that mentions the phrase counts as a crash)"
+    },
+    {
+      "label": "killed",
+      "regex": "Terminated due to signal 9|Test crashed with signal kill",
+      "why": "the app or runner was killed — often two jobs on one simulator, which looks like a product crash"
+    },
+    {
+      "label": "audio-timeout",
+      "regex": "AQMEIO\\.cpp.*timed out",
+      "why": "the audio queue missed its deadline: an audible glitch, or a seek that stalls"
+    },
+    {
+      "label": "runner-failed",
+      "regex": "Failed to install or launch the test runner",
+      "why": "the test never started, so its result proves nothing"
+    },
+    {
+      "label": "ax-error",
+      "regex": "kAXError|AXUIElementCopyMultipleAttributeValues",
+      "why": "the accessibility tree failed: a control the test looked for was invisible for the wrong reason"
+    },
+    {
+      "label": "build-error",
+      "regex": "^error: |Undefined symbol|undefined symbol",
+      "why": "a compile/link failure, quoted with its first line"
+    },
+    {
+      "label": "exception",
+      "regex": "Uncaught|Fatal error:|Swift runtime failure|assertion failed",
+      "why": "an unhandled failure path was reached"
+    },
+    {
+      "label": "oom",
+      "regex": "out of memory|JetsamEvent|Memory pressure",
+      "why": "the process hit a memory wall"
+    }
+  ],
+  "noise": [
+    {
+      "regex": "Message send exceeds rate-limit",
+      "why": "system logger above 32 Hz"
+    },
+    {
+      "regex": "isKeyboardMinorEdgeWidth|keyboardVerticalSizeClass|keyboardHorizontalSizeClass|currentHandBias|currentHeight may only",
+      "why": "simulator keyboard layout, per keystroke"
+    },
+    {
+      "regex": "Couldn't open .*\\.plist due to No such file",
+      "why": "simulator runtime missing managed prefs"
+    },
+    {
+      "regex": "_AXAddToElementCache|Could not resolve UID|Could not register system wide server",
+      "why": "accessibility bookkeeping"
+    },
+    {
+      "regex": "implemented in both .*axbundle|duplicates must be removed",
+      "why": "duplicate class in the simulator's own bundles"
+    },
+    {
+      "regex": "EnhanceDialogueProcessor|MEMixerChannel\\.cpp|AddInstanceForFactory|Invalidation handler",
+      "why": "core audio notices that do not affect playback"
+    },
+    {
+      "regex": "Failed to send CA Event|non-launching port is incompatible",
+      "why": "simulator telemetry"
+    },
+    {
+      "regex": "Request for application info error|Unable to hide query parameters",
+      "why": "launch services chatter"
+    },
+    {
+      "regex": "^note: Run script build phase",
+      "why": "build note about the rules freshness check"
+    },
+    {
+      "regex": "^\\s*\\d+\\s*\\|\\s",
+      "why": "xcodebuild echoing source context beside a diagnostic"
+    }
+  ]
+}

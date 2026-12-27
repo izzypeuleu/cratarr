@@ -6,7 +6,7 @@
 // `ios/check.sh` already invokes, so the guard is the same one command.
 //
 // Everything here is hermetic: temp dirs and a temp SPEC copy under `tmpdir()`. Nothing reads or writes
-// `~/.hermes`, nothing touches the simulator.
+// a machine path, and nothing touches the simulator.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
