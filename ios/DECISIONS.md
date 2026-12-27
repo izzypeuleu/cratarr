@@ -338,3 +338,50 @@ named as the freeze's cause is the prefetch (D3).
 
 Scripts and the six raw runs: `~/.hermes/notes/cratarr/queue-cost/` (`tick.mjs`, `validate.mjs`,
 `whatmutates.mjs`, `tick-runs.txt`).
+
+---
+
+## D8 — 2026-12-27: the P0's two numbers, measured on the live app rather than on a stub
+
+**The question D3 left open.** D3's pair — a `pause` applied after 1 516 ms, then 5 ms — came from
+`PlaybackWiringTests`: the real fetch path against a loopback server that held its answer 1 500 ms. That proves the
+mechanism, and it is not the owner's report. His freeze was on his own server, with 27–39 MB files per track and a
+queue his page had actually built. So the acceptance of the P0 ("a 16-track queue freezes the app") rested on a
+stub, and no run had ever measured the app against the real page and real files.
+
+**How it was measured.** The app built from `a13d2c49`, the `iPhone 17` simulator, the owner's own signed-in
+session, the app's own store emptied first so nothing was served from cache, and the page's first card pressed —
+its queue line reads **`1 of 200`**, so the tail is 199 tracks and not a lucky small one. A throwaway UITest
+(added for the run, deleted before the commit; the product is untouched) pressed the page's own controls and
+printed the clock; the tail was read out of the app's own `[Cratarr fetch]` lines (D6's logging), which is why no
+number here is inferred from the harness.
+
+| what | number |
+|---|---|
+| launch → page up / player bar / first sound | 7 s / 10 s / **13 s**, cold |
+| tap `Pause` → the wave's own name reads "Track position, paused" | **1.57 s**, while the next track's download was in flight |
+| the position while held | 6.0 s → 6.0 s over 4 s |
+| files on disk after 200 s of playback, nothing pressed | **4** (the playing track and D3's three ahead), 124.7 MiB — 25.5 to 37.2 MiB each |
+| the first four, cold | the first whole 8.0 s after the play; the next three **+3.7, +2.5, +2.9 s** apart, so 9.1 s from the first to the fourth |
+| downloads after the fourth, for the rest of the run | **none** |
+
+So the freeze's mechanism is gone in the shape D3 decided, and it is visible as a shape rather than a speed: a
+200-track queue no longer *has* a fifteen-download tail, because the prefetch holds three ahead and refills at the
+boundary.
+
+**What the 1.57 s is, and what it is not.** It is not D3's figure and it does not replace it. D3 measured the op
+*inside* the app — a `pause` applied after 1 516 ms before the fix and 5 ms after it, against a server that held its
+answer for 1 500 ms. This one measures a finger's whole way round: the tap, the op, the app's report, the page's
+redraw and this harness's own 0.1 s poll of the accessibility tree, so it can only be an upper bound. What it settles
+is the owner's symptom and nothing finer: the answer now arrives in well under the time one track takes to download
+(2.5–8.0 s here), where before it could not arrive until that download had finished — and with sixteen tracks it was
+fifteen downloads away.
+
+**One thing the live run proved that a stub cannot.** `cratarr/tr-2507` answered a short stream — 5 131 712 of
+35 756 541 bytes — and the fetch resumed from what had landed and finished it (`whole onDisk=35756541
+total=35756541 resumedFrom=5131712`). That is D6 working on a real truncated transfer, which is exactly the
+failure the owner heard as "at second 30 suddenly another song".
+
+**What this decision does not say.** Nothing about how any of it sounds — gaplessness, level at a join, loudness —
+which stays the owner's ear in `ios/QA.md`, and nothing about a real phone's storage or radio. It also does not
+re-open D3: the window stays three, because three is what this measured.
