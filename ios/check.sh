@@ -202,10 +202,26 @@ if [ "$WHAT" = all ]; then
   # real run produces, so the one command that says "finished" also checks the way it says it.
   if ! (cd ../web && PATH="$NODE_DIR:$PATH" node --experimental-strip-types \
       --experimental-test-isolation=none --import ./tests/ts-resolve.mjs \
-      --test tests/ios-spec.test.ts tests/ios-docs.test.ts tests/ios-ship.test.ts tests/ios-check-verdict.test.ts >../ios/build/check-guard.log 2>&1); then
+      --test tests/ios-spec.test.ts tests/ios-docs.test.ts tests/ios-ship.test.ts tests/ios-check-verdict.test.ts tests/ios-signal-rows.test.ts >../ios/build/check-guard.log 2>&1); then
     fail=1
   fi
   grep -E '^# (pass|fail|tests)' ../ios/build/check-guard.log | sed -n 's/^/    /p' || true
+fi
+
+# A signal the UI logs carry becomes a ledger row, or the check fails (ios/SPEC.md, Logged signals).
+# The log dir is the caller's to name: this script never invents a machine path.
+if [ "$WHAT" = all ]; then
+  if [ -n "${CRATARR_UITEST_LOGS:-}" ]; then
+    echo "== signal-to-row (UI logs in CRATARR_UITEST_LOGS)"
+    if ! command -v python3 >/dev/null 2>&1; then
+      echo "check: python3 is missing — the UI logs cannot be scanned for signals" >&2
+      fail=1
+    elif ! python3 signal-to-row.py --check --logs "$CRATARR_UITEST_LOGS"; then
+      fail=1
+    fi
+  else
+    echo "signal-to-row: CRATARR_UITEST_LOGS not set, no UI logs scanned"
+  fi
 fi
 
 if [ "$fail" -ne 0 ]; then

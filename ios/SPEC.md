@@ -52,7 +52,9 @@ every live kind has a row here, every `Done:` names a test body the suite has, e
 `Done:` names a UI test body that exists in `ios/CratarrUITests`. The rows of *Not a message — still the app's* are
 held to the same rule: exactly one mark each, a `Done:` naming a test body that `ios/CratarrTests` or
 `ios/CratarrUITests` really has (that table has no visible/invisible list, so either suite's name is accepted), a
-`Planned:` naming a sprint `PLAN.md` lists, and no id twice. It lives in the page's runner, not in `ios/CratarrTests`, because the iOS
+`Planned:` naming a sprint `PLAN.md` lists, and no id twice. The signal table in *Logged signals* below is held by
+the same guard: every row carries exactly one mark, and a signature the logs still carry with an `open` row fails
+the check. It lives in the page's runner, not in `ios/CratarrTests`, because the iOS
 suite runs inside the app on a simulator and cannot read the repository — the reason `ios-docs.test.ts` gives for
 the same choice.
 
@@ -296,6 +298,21 @@ names the mark it carries and where it is measured. A row may not stay silent.
 | NM-4 | The bundled page, so a cold start with no network still opens an app (decision 0085, "not built"). | `CratarrApp.swift:23` hands `WebShell` the server's address and `WebShell` loads the server's own page: no network means no app. | `parked` |
 | NM-5 | The UA the page's Diagnostics names: `CratarrApp/<version>`. | Set on the web view (`WebShell.swift:23`, `:32`) and read back into the app's log (`:109`), but no test proves it arrives, and the page's Diagnostics is a signed-in screen. | `parked` |
 | NM-6 | The loopback server that serves the kept index to the page (`/__device/*`). | Decided (`ios/DECISIONS.md` D1) and not built: off the Order's critical path, built after it from D1's own shape. | `parked` |
+
+---
+
+## Logged signals
+
+A logged signal is a defect with a home. Everything the app says while it runs — a JavaScript type error in the
+page, an audio queue missing its deadline, the process being killed — appears only in the log, so a suite can be
+green over an app that is broken in exactly the ways a person notices. The signatures are `ios/signal_classes.json`,
+moved from the scan note so the repo holds the one copy; `ios/signal-to-row.py` files one row per signature the
+moment a UI log carries it. `uitest.sh` runs the tool's `--check` after every suite, and a signal whose row says
+`open` or `fixed in <sha>` fails the check — filing is not silencing. A row is closed by naming the commit that
+fixed it, or by naming, with the measurement, why it is noise.
+
+| id | signature | the line the log carried | log | filed | mark |
+|---|---|---|---|---|---|
 
 ---
 
