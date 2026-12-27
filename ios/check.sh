@@ -12,7 +12,7 @@
 #        bash ios/check.sh verdict <summary.json>   (one suite's verdict, from its summary)
 #
 # Exit status is the answer: 0 = every suite green, 1 = at least one failed, 2 = a prerequisite is
-# missing or the argument is not one of the three above. The counts it prints come from the
+# missing or the argument is not one of the four above. The counts it prints come from the
 # `.xcresult` bundles, not from the log — parallel UI clones interleave their lines and a grep
 # undercounts them.
 set -eu
@@ -52,10 +52,11 @@ result = summary.get("result")
 counts = {key: summary.get(key) for key in ("passedTests", "failedTests", "skippedTests")}
 
 # A count that is absent is not a count of zero: `{"result":"Passed"}` answered `green — 0 passed, 0 failed`
-# before this, so a summary of nothing passed the check.
-missing = [key for key, value in counts.items() if not isinstance(value, int)]
-if missing:
-    print(f"verdict: not green — the summary carries no {'/'.join(missing)} count, so the run cannot be counted")
+# before this, so a summary of nothing passed the check. `bool` is a subclass of `int` and a negative is truthy,
+# so the test is the exact type and a floor of zero, not `isinstance`.
+bad = [key for key, value in counts.items() if type(value) is not int or value < 0]
+if bad:
+    print(f"verdict: not green — {'/'.join(bad)} is not a whole number of bodies, so the run cannot be counted")
     sys.exit(1)
 
 passed = counts["passedTests"]
