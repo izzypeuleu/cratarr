@@ -164,6 +164,56 @@ final class DeckKindsTests: XCTestCase {
         }
     }
 
+    // MARK: - DCK-3/DCK-4: target
+
+    /// The decision is pure and unconditional (Target.swift:18-20): whatever the page points at —
+    /// nothing, the app itself, a device, another player, a word nobody knows — this app's only
+    /// output is its own, so the answer is `self` with the page's own ask as the why.
+    func testTheTargetAnswersSelfWithThePagesOwnAsk() {
+        for to in [nil, "self", "device", "player:Kodi", "nonsense"] {
+            let answer = TargetDecision.decide(to: to)
+            guard answer.target == "self" else {
+                XCTFail("to \(String(describing: to)) answered \(answer.target), not self"); return
+            }
+            guard answer.why == "the page asked" else {
+                XCTFail("to \(String(describing: to)) answered why \(answer.why)"); return
+            }
+        }
+    }
+
+    /// The sender is plumbing, not a control, so the proof is the answer path: a body the page
+    /// handed over, handled by the kind itself against a real web view whose page keeps a
+    /// `window.__cratarrDeliver`, delivers the same three fields the page's ask names —
+    /// decision 0062's shape, the words Android's pointAt answers with.
+    func testATargetFromThePageIsAnsweredOnThePage() {
+        let html = """
+        <!doctype html><html><body><script>
+        window.__reply = null;
+        window.__cratarrDeliver = function (json) { window.__reply = json; };
+        </script></body></html>
+        """
+        guard let rig = TestRig.page(html: html) else {
+            XCTFail("could not start the page rig"); return
+        }
+        defer { rig.tearDown() }
+        guard rig.waitLoaded() else {
+            XCTFail("the page never loaded"); return
+        }
+        TargetKind().handle("{\"type\":\"target\",\"to\":\"player:Kodi\"}",
+                            in: BridgeContext(webView: rig.webView, player: nil))
+        guard let reply = rig.waitForReply(containing: "\"target\"") else {
+            XCTFail("the kind never delivered the answer to the page"); return
+        }
+        guard let answer = parse(reply) else {
+            XCTFail("the delivered answer is not JSON: \(reply)"); return
+        }
+        guard (answer["type"] as? String) == "target",
+              (answer["target"] as? String) == "self",
+              (answer["why"] as? String) == "the page asked" else {
+            XCTFail("the answer lost a field of decision 0062's shape: \(answer)"); return
+        }
+    }
+
     // MARK: - KPT-11/12: the export save
 
     /// Token and name are both required; missing either, the answer is the failed one with
