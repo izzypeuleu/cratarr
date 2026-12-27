@@ -366,6 +366,92 @@ final class AudioFetchTests: XCTestCase {
         XCTAssertTrue(landed == full, "the resumed file differs from the original")
     }
 
+    // MARK: - k: the body arrives in chunks, not one byte at a time
+    //
+    // `URLSession.bytes(for:)` hands back a byte-at-a-time async sequence: one async suspension
+    // per byte, measured at ~0.13 MB/s on an 8 MiB body — minutes for a 50 MB FLAC. These two
+    // bodies pin the throughput contract: a full 2 MiB body through the fetch path must land in
+    // a couple of seconds, which the byte loop cannot do.
+
+    /// Wall-clock seconds for one call, and the file it landed, asserted byte for byte.
+    private func timedFetch(_ fetcher: TrackFetcher, source: String, id: String,
+                            base: URL, root: URL) async -> (result: TrackFetchResult?, seconds: Double, error: Error?) {
+        let started = Date()
+        do {
+            let result = try await fetcher.fetch(source: source, id: id, serverBase: base, storeRoot: root)
+            return (result, Date().timeIntervalSince(started), nil)
+        } catch {
+            return (nil, Date().timeIntervalSince(started), error)
+        }
+    }
+
+    func testTheBodyArrivesInChunksNotByteByByte() async {
+        let dir = makeTempDir("throughput")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let megs = 2
+        let full = syntheticData(megs * 1024 * 1024)
+        guard let server = try? LoopbackHTTPServer(bodies: ["/api/file/fetchtest/k1": full]) else {
+            XCTFail("loopback server failed to construct"); return
+        }
+        server.honoursRanges = true
+        server.chunkDelayMs = 0
+        guard server.start() else { XCTFail("loopback server failed to start"); server.stop(); return }
+        defer { server.stop() }
+
+        let fetcher = TrackFetcher()
+        let (result, seconds, error) = await timedFetch(fetcher, source: "fetchtest", id: "k1",
+                                                  base: server.baseURL, root: dir)
+        guard error == nil else {
+            XCTFail("the throughput fetch failed: \(String(describing: error))"); return
+        }
+        guard let result else { XCTFail("no result"); return }
+        let mbs = Double(full.count) / 1_000_000 / seconds
+        print("FETCH throughput: \(full.count) bytes in \(String(format: "%.3f", seconds)) s = \(String(format: "%.2f", mbs)) MB/s")
+        guard let landed = try? Data(contentsOf: result.fileURL) else {
+            XCTFail("fetched file unreadable"); return
+        }
+        XCTAssertTrue(landed == full, "the fetched body is not byte for byte")
+        XCTAssertLessThan(seconds, 3.0,
+            "a 2 MiB body took \(seconds) s — that is the byte-at-a-time loop, not chunked reads")
+    }
+
+    func testTheWindArrivesInChunksNotByteByByte() async {
+        let dir = makeTempDir("windthroughput")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let full = syntheticData(2 * 1024 * 1024)
+        guard let server = try? LoopbackHTTPServer(bodies: ["/api/wind/k2": full]) else {
+            XCTFail("loopback server failed to construct"); return
+        }
+        server.chunkDelayMs = 0
+        guard server.start() else { XCTFail("loopback server failed to start"); server.stop(); return }
+        defer { server.stop() }
+
+        let fetcher = TrackFetcher()
+        let destination = dir.appendingPathComponent("k2.wind")
+        let started = Date()
+        var landedURL: URL?
+        var caught: Error?
+        do {
+            landedURL = try await fetcher.fetchWind(url: server.baseURL.appendingPathComponent("api/wind/k2"),
+                                                    destination: destination)
+        } catch {
+            caught = error
+        }
+        let seconds = Date().timeIntervalSince(started)
+        guard caught == nil else {
+            XCTFail("the wind throughput fetch failed: \(String(describing: caught))"); return
+        }
+        guard let landedURL else { XCTFail("no destination"); return }
+        guard let landed = try? Data(contentsOf: landedURL) else {
+            XCTFail("fetched wind file unreadable"); return
+        }
+        let mbs = Double(full.count) / 1_000_000 / seconds
+        print("WIND throughput: \(full.count) bytes in \(String(format: "%.3f", seconds)) s = \(String(format: "%.2f", mbs)) MB/s")
+        XCTAssertTrue(landed == full, "the fetched wind body is not byte for byte")
+        XCTAssertLessThan(seconds, 3.0,
+            "a 2 MiB wind body took \(seconds) s — that is the byte-at-a-time loop, not chunked reads")
+    }
+
     // MARK: - c: a server without range support still yields a correct file, and says so
 
     func testServerWithoutRangeSupportServesWholeAndReports() async {
