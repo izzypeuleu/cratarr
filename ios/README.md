@@ -82,6 +82,15 @@ bodies, so they are opt-in with `CRATARR_UI_WORKERS=4`) and runs the contract gu
 `.xcresult`, and exits non-zero on any failure. `bash ios/check.sh unit` runs the unit suite alone.
 It needs `xcodegen` and node 24 (`/opt/homebrew/opt/node@24/bin`) and says which one is missing.
 
+**A parallel-clone failure in an audio-timing body is not a defect: re-run it serially before
+believing it.** Measured 2026-12-27 on `26d9b43c`: the 21 bodies serial are `21 tests, 0 failures` in
+820.9 s with `log-scan: 0 signal(s)`, while the same suite at `-maximum-parallel-testing-workers 4`
+failed `QueueAreaUITests.testPreviousPastTheThresholdRestartsTheTrack` reading **15.0 s** — exactly
+its 15 s read window — on one run and passed on another; that body alone answers the press in 0.4 s
+(`4.0 s -> 0.0 s`). The readout is why it looks like a product fault: the page runs its own position
+clock (`web/src/lib/remote.svelte.ts:187`), so an app too starved to report reads as a position still
+climbing, not as no answer. Widen the window and you hide a real no-answer; run it serially instead.
+
 ## The trap that costs the most time
 
 **A failing assertion in this suite does not print a red line — it hangs**, because XCTest tries to
