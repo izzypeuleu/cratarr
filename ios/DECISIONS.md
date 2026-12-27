@@ -221,3 +221,61 @@ are exactly that.
 remaining half of the owner's report and is decided after this fix is heard. Nothing about the page's More music
 sheet (PB-17), the tape, or the four docs' counts. Nothing about a server that lies consistently: a `206` whose total
 matches what it sent is indistinguishable from a finished file, and this decision trusts the server's number.
+
+---
+
+## D6 — 2026-12-27: a transfer that ends early is resumed, and the fetch says what it measured
+
+**The question D5 left open.** D5 shipped with one deliberate omission, written into its own text: a `truncated`
+answer was an error, and "a resume loop here was considered and dropped: the real `/api/file` server answers the whole
+remainder in one response". That was a judgement about how often a transfer ends early, and it was made without a
+measurement.
+
+**The measurement that reversed it**, the same day, by the owner: eight files written **16:17–16:21 on a FRESH
+download** (the app had been reinstalled since the earlier cleanup), every one of them truncated, and **not** at
+flush-buffer multiples — `tr-2513` 2 826 496 bytes for a 303.2 s header, `tr-2596` 9 536 528 for 345.2 s, `tr-1386`
+15 687 632 for 227.3 s (10.78×, 36.4× and 59.8× 256 KiB). So a cut-short transfer is the common case, not the rare
+one. And `log show` over the same window (16:08–16:22, `process == "Cratarr"`) held **no line at all** about fetches,
+lengths or truncation: the fetch path was silent, so a bug of this class had to be found by reading file sizes by hand.
+
+**Decided.** Two things, and the second is why the first can be trusted:
+
+- **A `truncated` answer is retried from what landed**, up to six times and never twice without progress. Every
+  attempt after the first is a plain resume (`bytes=<onDisk>-`), so a path that cuts every answer short still finishes
+  the file, and a pathological one stops instead of spinning. Without this, D5 turned "a track that broke mid-song"
+  into "a track that will not start" — the wrong trade for the owner's own data.
+- **Every fetch outcome writes one line to the unified log**, `[Cratarr fetch] <source>/<id> …`, naming the bytes on
+  disk against the server's declared total: `whole`, `TRUNCATED`, `short stream`, `cancelled` (including a cancel
+  that lands before the headers arrive, which is where a tap usually interrupts a download), `failed`, and the
+  `resuming after attempt N` that the loop emits.
+
+**Measured after**, iPhone 17 simulator, loopback server:
+
+```
+FETCH d5partial onDisk=20000 lastCallWrote=10000 total=20000
+FETCH short onDisk=120000 lastCallWrote=0 total=120000
+FETCH d5stall error=stream cut short: expected 20000 bytes, got 21
+[Cratarr fetch] d5/p1 TRUNCATED onDisk=10000 total=20000 resumedFrom=0
+[Cratarr fetch] d5/p1 resuming after attempt 1: onDisk=10000 total=20000
+[Cratarr fetch] d5/p1 whole onDisk=20000 total=20000 resumedFrom=10000 ranged=true
+[Cratarr fetch] fetchtest/g1 short stream got=120000 promised=140000 onDisk=120000 resumedFrom=0
+[Cratarr fetch] fetchtest/g1 already whole (416) onDisk=120000 total=120000
+[Cratarr fetch] d5/p2 TRUNCATED onDisk=3 total=20000 resumedFrom=0
+[Cratarr fetch] d5/p2 resuming after attempt 1: onDisk=3 total=20000
+… six attempts, three bytes each …
+FETCH d5stall onDisk=21 total=20000
+```
+
+The first pair is the point: an answer capped at half is resumed and the whole 20 000 bytes land. The last is the
+bound: a transfer that adds three bytes per attempt gives up at the retry limit with 21 bytes on disk — kept, not
+handed out, and not called complete.
+
+**What was tried and dropped.** Trusting the `416` path alone to settle a short file: it repairs a file that is
+already whole, but a genuinely short one has nothing to repair it from, which is why the retry exists. Raising the
+retry bound past six: each attempt costs one request, and a path that cannot deliver 20 KB in seven tries is not a
+path that will deliver a 40 MB track either.
+
+**What this decision does not say.** **Why** a fresh transfer ends early — that is now answerable from the log (the
+`TRUNCATED`/`short stream` line names the byte at which it stopped, and the next run can read it off a device),
+but this decision only makes the app survive it and measure it. Nothing about the seek's identity, the page's More
+music sheet, or the tape.

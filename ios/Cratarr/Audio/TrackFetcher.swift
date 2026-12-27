@@ -107,10 +107,59 @@ public final class TrackFetcher: @unchecked Sendable {
         }
     }
 
+    /// The fetch's own line in the unified log (owner, 2026-12-27 16:22). Before this, a truncated
+    /// or cancelled download left nothing in the log at all — `log show` over the owner's test
+    /// window held not one line about fetches, lengths or truncation — so a file that ended early
+    /// had to be found by reading sizes by hand. Every outcome now names the bytes on disk against
+    /// the server's declared total: the only two numbers that tell a partial file from a whole one.
+    private func note(_ text: String) {
+        NSLog("[Cratarr fetch] %@", text)
+    }
+
+    /// How many times a transfer that ends early is resumed before the fetch gives up. Each attempt
+    /// is a fresh `bytes=<onDisk>-` request, so a server (or a path) that cuts every answer short
+    /// still finishes the file; a run with no progress stops at the second attempt regardless.
+    private let truncatedRetries = 6
+
     /// Downloads `source`/`id` from `<serverBase>/api/file/<source>/<id>` into `storeRoot`,
-    /// resuming from whatever is already on disk for that (source, id).
+    /// resuming from whatever is already on disk for that (source, id) — and picking up again when
+    /// a transfer ends before the server's declared total.
+    ///
+    /// The owner's measurement of 2026-12-27 (eight files written 16:17–16:21, every one of them
+    /// short and at sizes that are not flush-buffer multiples) says a cut-short transfer is the
+    /// common case, not the rare one: a single attempt that throws would turn "a track that broke
+    /// mid-song" into "a track that will not start", which is not the trade this app wants. So a
+    /// `truncated` answer is retried from what landed, up to `truncatedRetries` times and never
+    /// twice without progress. Every attempt after the first is a plain resume: the bytes are on
+    /// disk, the file's Range header asks for the rest.
     @discardableResult
     public func fetch(source: String, id: String, serverBase: URL, storeRoot: URL) async throws -> TrackFetchResult {
+        var attempts = 0
+        var lastOnDisk: Int64 = -1
+        while true {
+            attempts += 1
+            do {
+                return try await fetchOnce(source: source, id: id, serverBase: serverBase,
+                                           storeRoot: storeRoot)
+            } catch let error as TrackFetchError {
+                guard case .truncated(let expected, let got) = error else { throw error }
+                let fileURL = Store.fileURL(root: storeRoot, source: source, id: id)
+                let onDisk = fileURL.flatMap { url in
+                    (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? nil
+                } ?? got
+                if onDisk <= lastOnDisk || attempts > truncatedRetries {
+                    note("\(source)/\(id) giving up after \(attempts) attempt(s): onDisk=\(onDisk) total=\(expected)")
+                    throw error
+                }
+                lastOnDisk = onDisk
+                note("\(source)/\(id) resuming after attempt \(attempts): onDisk=\(onDisk) total=\(expected)")
+            }
+        }
+    }
+
+    /// One attempt: ask, write what arrives, and answer whether the whole file is on disk.
+    @discardableResult
+    private func fetchOnce(source: String, id: String, serverBase: URL, storeRoot: URL) async throws -> TrackFetchResult {
         guard let fileURL = Store.fileURL(root: storeRoot, source: source, id: id) else {
             throw TrackFetchError.cannotPlaceInStore(source: source, id: id)
         }
@@ -137,7 +186,18 @@ public final class TrackFetcher: @unchecked Sendable {
         // A Range header always goes out — `bytes=0-` on a fresh file, `bytes=<existing>-` on a
         // partial one — so a range-capable server is asked on every call, not only on resumes.
         request.setValue("bytes=\(resumedFrom)-", forHTTPHeaderField: "Range")
-        let (response, stream, body) = try await headers(of: request)
+        // D5's line, and the owner's: a tap that interrupts a download usually lands while the
+        // response headers are still on their way, which is BEFORE the file loop below — and that
+        // was the one cancellation the log could still have missed.
+        let response: URLResponse
+        let stream: AsyncThrowingStream<Data, Error>
+        let body: BodyChunksHandle
+        do {
+            (response, stream, body) = try await headers(of: request)
+        } catch is CancellationError {
+            note("\(source)/\(id) cancelled before its headers arrived, onDisk=\(resumedFrom)")
+            throw CancellationError()
+        }
         // Every path out of this function tears the delegate session down: the success path is a
         // no-op (the session is invalidated and the stream finished by then), and the throws below
         // (a non-HTTP answer, a bad status, a 416, a bad Content-Range, an undeclared length) would
@@ -180,6 +240,7 @@ public final class TrackFetcher: @unchecked Sendable {
                let declared = range.split(separator: "/").last,
                let total = Int64(declared.trimmingCharacters(in: .whitespaces)),
                size == total {
+                note("\(source)/\(id) already whole (416) onDisk=\(size) total=\(total)")
                 try? Store.recordComplete(root: storeRoot, source: source, id: id, total: total)
                 return TrackFetchResult(
                     fileURL: fileURL,
@@ -262,6 +323,7 @@ public final class TrackFetcher: @unchecked Sendable {
         } catch is CancellationError {
             try? flush()
             try? handle.close()
+            note("\(source)/\(id) cancelled onDisk=\(resumedFrom + written) declared=\(declaredTotal.map { String($0) } ?? "-") resumedFrom=\(resumedFrom)")
             throw CancellationError()
         } catch let error as URLError where error.code == .cancelled {
             // Both are needed: the structured-concurrency contract names CancellationError, but a
@@ -270,9 +332,11 @@ public final class TrackFetcher: @unchecked Sendable {
             // 256 KB still sitting in `pending` — bytes the resume on the next call needs.
             try? flush()
             try? handle.close()
+            note("\(source)/\(id) cancelled onDisk=\(resumedFrom + written) declared=\(declaredTotal.map { String($0) } ?? "-") resumedFrom=\(resumedFrom)")
             throw CancellationError()
         } catch {
             try? handle.close()
+            note("\(source)/\(id) failed onDisk=\(resumedFrom + written) declared=\(declaredTotal.map { String($0) } ?? "-") error=\(error)")
             throw error
         }
         try handle.close()
@@ -280,6 +344,7 @@ public final class TrackFetcher: @unchecked Sendable {
         // Ranged: the append sits on top of what was there. Whole-body: the file was truncated.
         let onDisk = ranged ? resumedFrom + written : written
         if written < expectedStreamBytes {
+            note("\(source)/\(id) short stream got=\(written) promised=\(expectedStreamBytes) onDisk=\(onDisk) resumedFrom=\(resumedFrom)")
             throw TrackFetchError.truncated(expected: expectedStreamBytes, got: written)
         }
         // D5 — the second half of the length check: a WELL-FORMED but SHORT `206`
@@ -294,8 +359,10 @@ public final class TrackFetcher: @unchecked Sendable {
         // for no behaviour gain. The error leaves the partial file as the resume input and the
         // next ask continues.
         if let total = declaredTotal, onDisk < total {
+            note("\(source)/\(id) TRUNCATED onDisk=\(onDisk) total=\(total) resumedFrom=\(resumedFrom)")
             throw TrackFetchError.truncated(expected: total, got: onDisk)
         }
+        note("\(source)/\(id) whole onDisk=\(onDisk) total=\(declaredTotal.map { String($0) } ?? "-") resumedFrom=\(resumedFrom) ranged=\(ranged)")
         // The file is whole: record the total beside it. The write is best-effort — a sidecar
         // that failed to land leaves a file the store calls unknown (kept, and settled by the next
         // fetch's own `416`), never one it trusts without the fact, so a failed record must not
