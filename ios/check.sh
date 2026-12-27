@@ -42,19 +42,39 @@ except (OSError, ValueError) as e:
     print(f"verdict: not green — the summary at {path} could not be read ({e})")
     sys.exit(1)
 
+# Fail closed on the shape, not by accident: a list here used to raise `AttributeError`, whose exit 1 made the
+# run red for the wrong reason with nothing a person could read.
+if not isinstance(summary, dict):
+    print(f"verdict: not green — the summary at {path} is a {type(summary).__name__}, not an object")
+    sys.exit(1)
+
 result = summary.get("result")
-passed = summary.get("passedTests") or 0
-failed = summary.get("failedTests") or 0
-skipped = summary.get("skippedTests") or 0
+counts = {key: summary.get(key) for key in ("passedTests", "failedTests", "skippedTests")}
+
+# A count that is absent is not a count of zero: `{"result":"Passed"}` answered `green — 0 passed, 0 failed`
+# before this, so a summary of nothing passed the check.
+missing = [key for key, value in counts.items() if not isinstance(value, int)]
+if missing:
+    print(f"verdict: not green — the summary carries no {'/'.join(missing)} count, so the run cannot be counted")
+    sys.exit(1)
+
+passed = counts["passedTests"]
+failed = counts["failedTests"]
+skipped = counts["skippedTests"]
 
 if failed:
     print(f"verdict: not green — {failed} body(ies) failed, {passed} passed, {skipped} skipped")
     sys.exit(1)
 if skipped:
+    # Deliberately one line and not one cause: `XCTSkip` also guards a missing record and a missing count line,
+    # and this runs for the unit suite as well as the UI one.
     print(
-        f"verdict: not green — {skipped} body(ies) skipped and a skip is no proof ({passed} passed):"
-        " sign in once in this simulator (ios/QA.md), then re-run"
+        f"verdict: not green — {skipped} body(ies) skipped and a skip is no proof ({passed} passed);"
+        " sign in once in this simulator if the page showed its sign-in form (ios/QA.md), then re-run"
     )
+    sys.exit(1)
+if not passed:
+    print(f"verdict: not green — the run executed no body at all ({failed} failed, {skipped} skipped)")
     sys.exit(1)
 if result != "Passed":
     print(f"verdict: not green — the run's own result is {result!r}, {passed} passed, {skipped} skipped")
@@ -76,7 +96,7 @@ WHAT="${1:-all}"
 case "$WHAT" in
   all | unit | ui | verdict) ;;
   *)
-    echo "check: unknown argument '$WHAT' — use all (default), unit or ui" >&2
+    echo "check: unknown argument '$WHAT' — use all (default), unit, ui or verdict <summary.json>" >&2
     exit 2
     ;;
 esac
@@ -177,9 +197,11 @@ fi
 
 if [ "$WHAT" = all ]; then
   echo "== the contract guard (ios/SPEC.md, ios/PLAN.md, ios/QA.md, ios/README.md)"
+  # `ios-check-verdict.test.ts` is in this list on purpose: it holds the `verdict` above to the summary shapes a
+  # real run produces, so the one command that says "finished" also checks the way it says it.
   if ! (cd ../web && PATH="$NODE_DIR:$PATH" node --experimental-strip-types \
       --experimental-test-isolation=none --import ./tests/ts-resolve.mjs \
-      --test tests/ios-spec.test.ts tests/ios-docs.test.ts tests/ios-ship.test.ts >../ios/build/check-guard.log 2>&1); then
+      --test tests/ios-spec.test.ts tests/ios-docs.test.ts tests/ios-ship.test.ts tests/ios-check-verdict.test.ts >../ios/build/check-guard.log 2>&1); then
     fail=1
   fi
   grep -E '^# (pass|fail|tests)' ../ios/build/check-guard.log | sed -n 's/^/    /p' || true
