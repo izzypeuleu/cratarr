@@ -159,8 +159,24 @@ final class DeckKindsTests: XCTestCase {
         guard (answer["target"] as? String) == "self" else {
             XCTFail("the app's honest target is its own output, got \(String(describing: answer["target"]))"); return
         }
-        guard let why = answer["why"] as? String, !why.isEmpty else {
-            XCTFail("the answer carries no why: \(answer)"); return
+        // The exact words are pinned because the page draws them (decision 0062).
+        guard let why = answer["why"] as? String, why == "the page asked" else {
+            XCTFail("the answer's why is \(String(describing: answer["why"]))"); return
+        }
+    }
+
+    /// The decision is pure and unconditional (Target.swift:18-20): whatever the page points at —
+    /// nothing, the app itself, a device, another player, a word nobody knows — this app's only
+    /// output is its own, so the answer is `self` with the page's own ask as the why.
+    func testTheTargetAnswersSelfWithThePagesOwnAsk() {
+        for to in [nil, "self", "device", "player:Kodi", "nonsense"] {
+            let answer = TargetDecision.decide(to: to)
+            guard answer.target == "self" else {
+                XCTFail("to \(String(describing: to)) answered \(answer.target), not self"); return
+            }
+            guard answer.why == "the page asked" else {
+                XCTFail("to \(String(describing: to)) answered why \(answer.why)"); return
+            }
         }
     }
 
