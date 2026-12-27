@@ -50,7 +50,9 @@ both are reached through the Tape sheet a long press on the player's Play/Pause 
 every live kind has a row here, every `Done:` names a test body the suite has, every `Planned:` names a sprint in
 `PLAN.md`, and no row is unmarked. Every kind is on exactly one of the two classification lists, and a visible
 `Done:` names a UI test body that exists in `ios/CratarrUITests`. The rows of *Not a message — still the app's* are
-held to the same rule: exactly one mark each, and a `Planned:` naming a sprint `PLAN.md` lists. It lives in the page's runner, not in `ios/CratarrTests`, because the iOS
+held to the same rule: exactly one mark each, a `Done:` naming a test body that `ios/CratarrTests` or
+`ios/CratarrUITests` really has (that table has no visible/invisible list, so either suite's name is accepted), a
+`Planned:` naming a sprint `PLAN.md` lists, and no id twice. It lives in the page's runner, not in `ios/CratarrTests`, because the iOS
 suite runs inside the app on a simulator and cannot read the repository — the reason `ios-docs.test.ts` gives for
 the same choice.
 
