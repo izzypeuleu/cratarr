@@ -92,9 +92,11 @@ public final class TrackFetcher: @unchecked Sendable {
     /// keys "the track stays offered" off `CancellationError`, so the two are made one here, at the
     /// source, and both fetches inherit it. (Review round 1 on #115: without this, an interrupted
     /// prefetch put the track in `givenUp` for the rest of the launch.)
-    private func headers(of request: URLRequest) async throws -> (URLSession.AsyncBytes, URLResponse) {
+    private func headers(of request: URLRequest) async throws -> (URLResponse, AsyncThrowingStream<Data, Error>, BodyChunksHandle) {
         do {
-            return try await session.bytes(for: request)
+            // A one-off delegate session per fetch, copied from this fetcher's own configuration
+            // (`URLSession.configuration` hands back a copy already; the init signature is untouched).
+            return try await BodyChunks.open(request: request, configuration: session.configuration)
         } catch let error as URLError where error.code == .cancelled {
             throw CancellationError()
         }
@@ -130,7 +132,7 @@ public final class TrackFetcher: @unchecked Sendable {
         // A Range header always goes out — `bytes=0-` on a fresh file, `bytes=<existing>-` on a
         // partial one — so a range-capable server is asked on every call, not only on resumes.
         request.setValue("bytes=\(resumedFrom)-", forHTTPHeaderField: "Range")
-        let (stream, response) = try await headers(of: request)
+        let (response, stream, body) = try await headers(of: request)
         guard let http = response as? HTTPURLResponse else {
             throw TrackFetchError.badStatus(-1)
         }
@@ -212,14 +214,19 @@ public final class TrackFetcher: @unchecked Sendable {
             pending.removeAll(keepingCapacity: true)
         }
         do {
-            // Follow-up, not this PR: this loop processes one byte at a time through the async
-            // sequence machinery; chunked reads (URLSessionDataDelegate / download(for:)) are
-            // the planned throughput fix for 30–100 MB FLACs on device.
-            for try await byte in stream {
-                pending.append(byte)
-                if pending.count >= flushAt { try flush() }
+            // The body arrives as the chunks the session already produced (BodyChunks.swift);
+            // the old `for try await byte in stream` paid one async suspension per byte. The
+            // stream does not observe Task cancellation on its own, so the loop is wrapped in a
+            // cancellation handler that cancels the data task — a cancelled fetch wakes here.
+            try await withTaskCancellationHandler {
+                for try await chunk in stream {
+                    pending.append(contentsOf: chunk)
+                    if pending.count >= flushAt { try flush() }
+                }
+                try flush()
+            } onCancel: {
+                body.cancel()
             }
-            try flush()
         } catch is CancellationError {
             try? flush()
             try? handle.close()
@@ -271,7 +278,7 @@ public final class TrackFetcher: @unchecked Sendable {
         if let cookies, let header = await cookies.cookieHeader(for: url) {
             request.setValue(header, forHTTPHeaderField: "Cookie")
         }
-        let (stream, response) = try await headers(of: request)
+        let (response, stream, body) = try await headers(of: request)
         guard let http = response as? HTTPURLResponse else {
             throw TrackFetchError.badStatus(-1)
         }
@@ -291,11 +298,17 @@ public final class TrackFetcher: @unchecked Sendable {
             pending.removeAll(keepingCapacity: true)
         }
         do {
-            for try await byte in stream {
-                pending.append(byte)
-                if pending.count >= flushAt { try flush() }
+            // Chunked, exactly as the track fetch: the chunks the session produced, not one
+            // suspension per byte, with the cancellation handler waking the loop on cancel.
+            try await withTaskCancellationHandler {
+                for try await chunk in stream {
+                    pending.append(contentsOf: chunk)
+                    if pending.count >= flushAt { try flush() }
+                }
+                try flush()
+            } onCancel: {
+                body.cancel()
             }
-            try flush()
         } catch is CancellationError {
             try? flush()
             try? handle.close()
