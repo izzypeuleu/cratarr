@@ -8,10 +8,12 @@
 #
 # Usage: bash ios/check.sh            (all of it)
 #        bash ios/check.sh unit       (the unit suite only)
+#        bash ios/check.sh ui         (the UI suite only)
 #
 # Exit status is the answer: 0 = every suite green, 1 = at least one failed, 2 = a prerequisite is
-# missing. The counts it prints come from the `.xcresult` bundles, not from the log — four parallel
-# UI clones interleave their lines and a grep undercounts them.
+# missing or the argument is not one of the three above. The counts it prints come from the
+# `.xcresult` bundles, not from the log — parallel UI clones interleave their lines and a grep
+# undercounts them.
 set -eu
 
 cd "$(dirname "$0")"
@@ -19,16 +21,31 @@ cd "$(dirname "$0")"
 SCHEME_DEST="${CRATARR_DESTINATION:-platform=iOS Simulator,name=iPhone 17}"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 # The web guard runs on the pinned node: 24 is the only version that satisfies the test harness's
-# loader hook (22.15 rejects `null`, 26 rejects `mode: 'transform'`).
-NODE_DIR=/opt/homebrew/opt/node@24/bin
+# loader hook (22.15 rejects `null`, 26 rejects `mode: 'transform'`). Only the guard needs it, so only
+# `all` checks for it, and the path is overridable for a node 24 that lives somewhere else.
+NODE_DIR="${CRATARR_NODE_DIR:-/opt/homebrew/opt/node@24/bin}"
 WHAT="${1:-all}"
+
+# An unknown argument must not be a green no-op: `bash ios/check.sh unti` would otherwise skip every
+# suite and print "every suite green" — a check that answers for work it never did.
+case "$WHAT" in
+  all | unit | ui) ;;
+  *)
+    echo "check: unknown argument '$WHAT' — use all (default), unit or ui" >&2
+    exit 2
+    ;;
+esac
+
+# `ios/build/` is gitignored and absent in a clean checkout, and every log redirection below writes
+# into it: the redirect fails before xcodebuild could create the directory.
+mkdir -p build
 
 if ! command -v xcodegen >/dev/null 2>&1; then
   echo "check: xcodegen is missing — brew install xcodegen" >&2
   exit 2
 fi
-if [ ! -d "$NODE_DIR" ]; then
-  echo "check: $NODE_DIR is missing — brew install node@24 (the suite needs the pinned node)" >&2
+if [ "$WHAT" = all ] && ! PATH="$NODE_DIR:$PATH" node -e 'process.exit(process.versions.node.split(".")[0] === "24" ? 0 : 1)' 2>/dev/null; then
+  echo "check: node 24 not found (looked in $NODE_DIR and on PATH) — brew install node@24, or set CRATARR_NODE_DIR" >&2
   exit 2
 fi
 
