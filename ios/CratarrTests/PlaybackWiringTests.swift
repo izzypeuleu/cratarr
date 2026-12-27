@@ -489,7 +489,8 @@ final class PlaybackWiringTests: XCTestCase {
     // MARK: - s0. the queue that no longer waits for itself
 
     /// A five-track queue over a server that takes 200 ms per fetch: the first note must come after
-    /// ONE fetch, and the rest of the queue arrives one item per turn after it. On the old code this
+    /// ONE fetch, and the rest of the queue arrives one item per turn after it — inside the window
+    /// (`prefetchWindow`, three ahead since the freeze fix) and refilled as the queue moves. On the old code this
     /// fetched all five before `play` (requests == 5, and `plays[0].count == 5`), which is the 26 s
     /// of silence and 3 GB the 200-track measurement in QA.md describes.
     func testAQueuePlaysItsFirstTrackBeforeTheWholeQueueIsFetched() async {
@@ -509,9 +510,18 @@ final class PlaybackWiringTests: XCTestCase {
         print("S0 first note: requests=\(server.requests) elapsed=\(elapsed)")
 
         await rig.model.waitForPendingTurns()
-        XCTAssertEqual(rig.output.appends.count, 4, "the rest of the queue was appended, one per turn")
+        // P0 — Changed expectation: this was four appends ([b, c, d, e]) while the prefetch took the
+        // whole tail. The window keeps three ahead, and the fourth waits for the queue to move.
+        XCTAssertEqual(rig.output.appends.count, 3, "the window, one item per turn")
         let appended = rig.output.appends.flatMap { $0.map { $0.lastPathComponent } }
-        XCTAssertEqual(appended, ["b", "c", "d", "e"], "the appended ids, in order")
+        XCTAssertEqual(appended, ["b", "c", "d"], "the appended ids, in order")
+
+        // The window slides: moving the queue on fetches the item it had deferred, so nothing is lost.
+        await rig.model.handlePageMessage(["type": "player", "op": "next"])
+        await rig.model.waitForPendingTurns()
+        XCTAssertEqual(server.requests, 5, "the queue moving on fetched the deferred item")
+        XCTAssertEqual(rig.output.appends.flatMap { $0.map { $0.lastPathComponent } }.last, "e",
+                       "and it was appended, not dropped")
     }
 
     /// A `pause` sent while the queue's tail is still being fetched must be felt between two items,
@@ -533,6 +543,67 @@ final class PlaybackWiringTests: XCTestCase {
 
         await rig.model.waitForPendingTurns()
         XCTAssertLessThan(server.requests, 3, "a held queue does not keep filling")
+    }
+
+    /// P0 — a tap never waits behind a download. The tail is fetched one item per turn, but a turn
+    /// fetched a WHOLE file inside the same chain a page message queues behind: with a track that takes
+    /// seconds (a 30–100 MB FLAC through the fetcher's byte loop), the owner's `pause` waited for it,
+    /// and a 16-track tail kept the chain busy back to back — the 2026-12-27 freeze report.
+    /// Here the server holds its answer for 1.5 s, and the pause must be felt inside 0.5 s.
+    func testAPauseIsFeltWhileATrackIsStillDownloading() async {
+        guard let (server, dir) = makeServer(ids: ["a", "b"]) else { return }
+        defer { server.stop(); try? FileManager.default.removeItem(at: dir) }
+        server.delayMs = 1_500
+        let rig = makeRig(server)
+
+        // The first fetch is the queue's own (it must land before the first note); the second is the
+        // prefetch of `b`, and it is the one the pause has to interrupt.
+        await rig.model.handlePageMessage(queueMessage(ids: ["a", "b"]))
+        var spins = 0
+        while server.requests < 2 && spins < 400 {
+            try? await Task.sleep(nanoseconds: 5_000_000)
+            spins += 1
+        }
+        XCTAssertEqual(server.requests, 2, "the prefetch of b is in flight before the pause is sent")
+
+        let started = Date()
+        await rig.model.handlePageMessage(["type": "player", "op": "pause"])
+        let elapsed = Date().timeIntervalSince(started)
+        print("P0 pause while a track downloads: \(Int(elapsed * 1000)) ms (the server holds 1 500 ms)")
+
+        XCTAssertTrue(rig.controller.state.paused, "the pause is in the state")
+        XCTAssertEqual(rig.output.pauseCalls, 1, "and reached the audio")
+        XCTAssertLessThan(elapsed, 0.5, "the pause did not wait for the download to finish")
+
+        // Review round 1 — the interrupted download is not a failure. The cancellation lands while
+        // the response's HEADERS are still on their way (the server sleeps before sending them), and
+        // that throw is a `URLError(.cancelled)` rather than a `CancellationError` — which the
+        // prefetch's own catch used to read as "this track is dead" and keep in `givenUp` forever.
+        await rig.model.waitForPendingTurns()
+        XCTAssertEqual(rig.controller.nextToPrefetch(), 1, "the interrupted track is still owed")
+        await rig.model.handlePageMessage(["type": "player", "op": "play"])
+        await rig.model.waitForPendingTurns()
+        XCTAssertEqual(rig.output.appends.flatMap { $0.map { $0.lastPathComponent } }, ["b"],
+                       "resuming fetched the interrupted track, not one marked dead")
+    }
+
+    /// P0 — the prefetch keeps a WINDOW, not the whole tail. The owner's own numbers: three tracks are
+    /// fine, sixteen freeze. Sixteen items used to mean fifteen whole-file fetches back to back in the
+    /// chain the page's taps share; the window keeps three ahead and refills as the queue moves.
+    func testASixteenTrackQueueFetchesAWindowNotTheWholeTail() async {
+        let ids = (0..<16).map { "t\($0)" }
+        guard let (server, dir) = makeServer(ids: ids) else { return }
+        defer { server.stop(); try? FileManager.default.removeItem(at: dir) }
+        let rig = makeRig(server)
+
+        await rig.model.handlePageMessage(queueMessage(ids: ids))
+        await rig.model.waitForPendingTurns()
+        print("P0 sixteen-track tail: requests=\(server.requests) appends=\(rig.output.appends.count)")
+
+        XCTAssertEqual(server.requests, 4, "one track fetched to play, three kept ahead — not sixteen")
+        XCTAssertEqual(rig.output.appends.count, 3, "the window, appended in order")
+        let appended = rig.output.appends.flatMap { $0.map { $0.lastPathComponent } }
+        XCTAssertEqual(appended, ["t1", "t2", "t3"], "the three the window holds")
     }
 
     /// A MEASUREMENT PIN, not a red: five seconds of playing must send five reports — one per

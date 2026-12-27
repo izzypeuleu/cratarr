@@ -85,6 +85,16 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
     private let turns = NSLock()
     /// The last page message being handled; the next waits for it (see `handlePageJSON`).
     private var pendingMessage: Task<Void, Never>?
+    /// P0 — the prefetch's own turn in that chain, kept so a page message can cancel it. The prefetch
+    /// used to be one item per turn of the SAME chain a tap queues behind; while one item is a whole
+    /// FLAC read a byte at a time, that made a `pause` wait minutes for a download it has nothing to do
+    /// with (the owner's 16-track freeze, 2026-12-27). Cancelling the turn stops the fetch at its next
+    /// await, and the bytes already written stay on disk as the resume input.
+    private var prefetchTurn: Task<Void, Never>?
+    /// One prefetch step queued or running at a time: a second arm would put two downloads in the chain.
+    private var prefetchQueued = false
+    /// Which arm of the prefetch a turn belongs to, so a finished turn only clears its own handle.
+    private var prefetchGeneration = 0
 
     /// The page's web view, as the shell installed it. nil (or no page yet) means a report is
     /// dropped on the floor — there is nobody to read it; the page asks for the truth again on
@@ -239,6 +249,41 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
         }
     }
 
+    /// P0 — stop the prefetch's download so the turn that is about to queue is felt now. Called from the
+    /// doors where a person is waiting (a page message, a track edge, an interruption) and NOT from every
+    /// `enqueueLater`: the 1 Hz preview advance takes this door too, and a background tick that killed an
+    /// in-flight download every second would leave the window empty (review round 1 on #115).
+    private func preemptPrefetch() {
+        _ = turns.withLock { prefetchTurn?.cancel() }
+    }
+
+    /// P0 — the prefetch's turn: one at a time, in the chain, but the only turn a page message is
+    /// allowed to cancel. A cancelled step stops where it is; it never re-arms itself, because the
+    /// message that cancelled it is the reason to stop.
+    private func enqueuePrefetch() {
+        _ = turns.withLock {
+            guard !prefetchQueued else { return }
+            prefetchQueued = true
+            prefetchGeneration += 1
+            let generation = prefetchGeneration
+            let before = pendingMessage
+            let task = Task { [weak self] in
+                await before?.value
+                guard let self else { return }
+                // Cleared before the step runs, so a step that arms the next one finds the slot free.
+                self.turns.withLock { self.prefetchQueued = false }
+                await self.prefetchStep()
+                // Cleared after it: a finished turn holds nothing to cancel, and the generation keeps a
+                // step that armed its successor from nil-ing the successor's handle (review round 1).
+                self.turns.withLock {
+                    if self.prefetchGeneration == generation { self.prefetchTurn = nil }
+                }
+            }
+            pendingMessage = task
+            prefetchTurn = task
+        }
+    }
+
     /// S0 — an OBSERVER of the turnstile, for tests and the shell: returns when the chain has
     /// drained, i.e. when the head stops changing between checks. It never enqueues anything, so it
     /// can never become a second ordering.
@@ -253,6 +298,9 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
 
     private func enqueue(_ work: @escaping @Sendable () async -> Void) async {
         let mine: Task<Void, Never>? = turns.withLock {
+            // P0 — a tap never waits behind a download: the prefetch's turn is cancelled before the
+            // message queues, so the fetch stops at its next await instead of holding the chain.
+            prefetchTurn?.cancel()
             let before = pendingMessage
             let task = Task {
                 await before?.value
@@ -299,22 +347,30 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
     /// S0 — the tail of the standing queue is fetched one item per TURN, not in one go: each step
     /// is its own turn of the turnstile, so a page `pause`, `stop` or new `queue` that arrives
     /// between two steps is applied between them instead of behind the whole queue.
+    ///
+    /// P0 — and that turn is CANCELLABLE by a page message (`enqueue`/`enqueueLater` cancel it), because
+    /// one step is a whole file: waiting for one is minutes on a FLAC read a byte at a time, which is
+    /// the owner's 16-track freeze. The window that bounds the tail lives in `nextToPrefetch()`.
     private func prefetchTheRest() {
         // A cheap ask stays cheap: a held queue does not fill and a covered tail owes nothing,
         // so neither of them enqueues a turn that would only return. Review round 3 — a
         // standing wind holds the schedule: nothing is appended behind the hold.
         guard controller.state.wind == nil,
               !controller.state.paused, controller.nextToPrefetch() != nil else { return }
-        enqueueLater { [weak self] in await self?.prefetchStep() }
+        enqueuePrefetch()
     }
 
     /// One prefetch step. Cheap when there is nothing to do: a held queue does not fill the phone,
     /// and a queue whose tail is handled stops asking.
     private func prefetchStep() async {
+        // P0 — a cancelled step is a step whose reason is gone (a tap arrived). It does not re-arm:
+        // another download in front of the next tap is the defect this cancels.
+        guard !Task.isCancelled else { return }
         guard controller.state.wind == nil else { return }
         guard !controller.state.paused else { return }
         guard let index = controller.nextToPrefetch() else { return }
         _ = await controller.prefetch(index)
+        guard !Task.isCancelled else { return }
         prefetchTheRest()
     }
 
@@ -364,6 +420,8 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
         // Both captured values are `Sendable` (the model is `@unchecked Sendable`, the event is a value); binding the
         // model to a local keeps the closure's capture list to exactly those two and off the method's own region.
         let model = self
+        // P0 — an interruption is felt like a tap: the prefetch's download is cancelled, not waited for.
+        preemptPrefetch()
         // Queued here, in this call's order — not a task per event, and the decision is taken inside
         // the turn, against the state that the turn before it left (`AudioSessionPolicy` reads it).
         enqueueLater { [model] in await model.apply(event) }
@@ -396,6 +454,9 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
     /// a turn like a page message: the index moves here, the level is decided for the new track inside
     /// the controller's turn, and the tile follows — an index the system cannot extrapolate.
     private func boundary(epoch: UInt64, sliceIndex: Int) {
+        // P0 — the next track is what the prefetch is for: a track edge cancels the download in flight
+        // (its partial file is the resume input) so the index moves and the window refills now.
+        preemptPrefetch()
         enqueueLater { [weak self] in
             await self?.controller.finish(epoch: epoch, sliceIndex: sliceIndex)
             self?.publishNowPlaying()

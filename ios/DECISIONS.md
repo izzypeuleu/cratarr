@@ -97,3 +97,33 @@ that a performance claim without its measured pair is a story.
 a long queue and on a short one, so the measured work is the tick's and not the open's (the UI suite already drives
 the deployed page), or the stand-in (`web/e2e/standin.mjs`) answering a player state so the page can be ticked at
 1 Hz from a browser. Either gives the pair; then S10's three lines follow, and nothing else does.
+
+---
+
+## D3 — 2026-12-27: the prefetch keeps a window of three, and a tap cancels the download it interrupts
+
+**The question.** The owner, twice in one morning: *"i still feel wer have big problems as soon as there is a
+long queue, eerything freezes and stops working well"*, and then *"with 16 tracks in the queue it already
+happens … with 3 in queue works fine so it really must be a queue problem"*. Sixteen is small, so this was a
+threshold, not a length.
+
+**Measured 2026-12-27, in the app's own layer** (`PlaybackWiringTests`, a loopback server that holds its answer
+for 1 500 ms; the fetch path is the real `TrackFetcher`): a `pause` sent while the next track was downloading
+was applied after **1 516 ms** — the whole download — and sixteen queued tracks cost **16 requests and 15
+appends** before the loop stopped. Both are the same mechanism: the prefetch ran one item per turn of the
+turnstile the page's messages queue in (`PlaybackModel.prefetchStep`), each turn fetched a whole file
+(`AudioController.prefetch` → `TrackFetcher.fetch`, which reads the body one byte at a time — its own comment
+says so), and `owedTail()` returned **every** index after the playing one, so the chain was never idle. Three
+tracks fit in the audio already scheduled; sixteen did not, and every tap waited behind a download.
+
+**Decided: a window of three ahead, refilled by the boundary, and a tap cancels the step it interrupts.** The
+window is the owner's own "3 in queue works fine", and nothing is lost by it — `prefetch(_:)` still fetches any
+owed index, so the loop defers work, it does not drop it. Cancellation is safe because the fetcher already
+treats it as a first-class outcome: the partial file stays on disk as the resume input. Measured after:
+**5 ms** for the same pause (19 ms on an earlier run of the same body), and **4 requests / 3 appends** for
+sixteen tracks.
+
+**What this decision does not say.** Nothing about the fetch's throughput. The byte-at-a-time read is the other
+half of the same report and is still open: it makes a window forgiving rather than load-bearing, and it is its
+own change with its own before/after pair. Nothing about the page's queue sheet either — that is D2, and its
+own measurement still stands.

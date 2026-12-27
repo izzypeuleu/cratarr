@@ -85,6 +85,21 @@ public final class TrackFetcher: @unchecked Sendable {
         self.cookies = cookies
     }
 
+    /// P0 — cancellation is a first-class outcome for this fetcher (see the file's own note), and it
+    /// does not always arrive as `CancellationError`: `URLSession.bytes(for:)` answers
+    /// `URLError(.cancelled)` when the task is cancelled while the response's HEADERS are still on
+    /// their way — exactly where a tap that interrupts a download lands. `AudioController.prefetch`
+    /// keys "the track stays offered" off `CancellationError`, so the two are made one here, at the
+    /// source, and both fetches inherit it. (Review round 1 on #115: without this, an interrupted
+    /// prefetch put the track in `givenUp` for the rest of the launch.)
+    private func headers(of request: URLRequest) async throws -> (URLSession.AsyncBytes, URLResponse) {
+        do {
+            return try await session.bytes(for: request)
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
+        }
+    }
+
     /// Downloads `source`/`id` from `<serverBase>/api/file/<source>/<id>` into `storeRoot`,
     /// resuming from whatever is already on disk for that (source, id).
     @discardableResult
@@ -115,7 +130,7 @@ public final class TrackFetcher: @unchecked Sendable {
         // A Range header always goes out — `bytes=0-` on a fresh file, `bytes=<existing>-` on a
         // partial one — so a range-capable server is asked on every call, not only on resumes.
         request.setValue("bytes=\(resumedFrom)-", forHTTPHeaderField: "Range")
-        let (stream, response) = try await session.bytes(for: request)
+        let (stream, response) = try await headers(of: request)
         guard let http = response as? HTTPURLResponse else {
             throw TrackFetchError.badStatus(-1)
         }
@@ -256,7 +271,7 @@ public final class TrackFetcher: @unchecked Sendable {
         if let cookies, let header = await cookies.cookieHeader(for: url) {
             request.setValue(header, forHTTPHeaderField: "Cookie")
         }
-        let (stream, response) = try await session.bytes(for: request)
+        let (stream, response) = try await headers(of: request)
         guard let http = response as? HTTPURLResponse else {
             throw TrackFetchError.badStatus(-1)
         }
