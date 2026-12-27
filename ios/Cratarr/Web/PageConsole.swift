@@ -34,11 +34,13 @@ enum PageConsole {
               var s;
               try {
                 if (v instanceof Error) {
-                  // A browser's `stack` starts with `name: message`; some engines' does not,
-                  // so fall back to name + message unless the stack actually carries it.
-                  var stack = String(v.stack || '');
-                  var nameAndMessage = String(v.name) + ': ' + String(v.message);
+                  // A browser's `stack` usually starts with `name: message` (V8), and then the stack
+                  // alone is the whole line; some engines' does not (`fn@url:line:col`,
+                  // JavaScriptCore/WebKit), and then the sentence is kept and the stack appended so
+                  // the caller is never lost. An empty message never counts as repeated.
                   var msg = String(v.message || '');
+                  var stack = String(v.stack || '');
+                  var nameAndMessage = String(v.name) + ': ' + msg;
                   s = !stack ? nameAndMessage : ((msg && stack.indexOf(msg) >= 0) ? stack : nameAndMessage + '\\n' + stack);
                 }
                 else if (typeof v === 'string') { s = v; }
