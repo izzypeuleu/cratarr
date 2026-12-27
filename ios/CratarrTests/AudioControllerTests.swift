@@ -1971,6 +1971,51 @@ final class AudioControllerTests: XCTestCase {
         }
     }
 
+    /// D5 — the autoplay fill appends only a file the store calls complete. A pick whose file is
+    /// half on the device (a cancelled download) joins neither the schedule nor the queue, and the
+    /// bytes are left in place as the resume input.
+    func testAutoplayDoesNotFillFromAHalfDownloadedFile() async {
+        let source = "testsrc"
+        let ids = ["track-one"]
+        let (bodies, durationMs) = makeBodies(source: source, ids: ids)
+        let keptStore = KeptStore(storeRoot: makeTempDir("kept"))
+        XCTAssertTrue(keptStore.set(kind: "track", source: source, id: "kept-one", name: "kept one",
+                                    on: true, account: nil), "the kept track was kept")
+        guard let rig = makeRig(bodies: bodies, durations: [0: durationMs],
+                                kept: keptStore, nowMs: { 0 }) else { return }
+        defer { rig.cleanup() }
+        guard let keptURL = Store.fileURL(root: rig.root, source: source, id: "kept-one") else {
+            XCTFail("store refused the kept track's path"); return
+        }
+        try? FileManager.default.createDirectory(at: keptURL.deletingLastPathComponent(),
+                                                 withIntermediateDirectories: true)
+        guard writeSweepWav(at: keptURL, sampleRate: 44100.0, frames: 22_050) else {
+            XCTFail("the kept track's wav write failed"); return
+        }
+        let whole = (try? FileManager.default.attributesOfItem(atPath: keptURL.path)[.size] as? Int64) ?? 0
+        // Half the bytes, and no sidecar: the shape a cancelled download leaves.
+        guard let handle = try? FileHandle(forWritingTo: keptURL) else {
+            XCTFail("could not open the seeded file"); return
+        }
+        try? handle.truncate(atOffset: UInt64(whole / 2))
+        try? handle.close()
+        let half = (try? FileManager.default.attributesOfItem(atPath: keptURL.path)[.size] as? Int64) ?? 0
+        print("CONTROLLER d5 autoplay seeded half=\(half) of \(whole)")
+
+        await rig.controller.handle(queueMessage(source: source, ids: ids))
+        await rig.controller.handle(["type": "player", "op": "autoplay", "mode": "similar"])
+        await rig.controller.finish(epoch: 0, sliceIndex: 0)
+
+        XCTAssertEqual(rig.controller.state.queue.map(\.id), ["track-one"],
+                       "a half-downloaded pick must not join the queue")
+        guard FileManager.default.fileExists(atPath: keptURL.path) else {
+            XCTFail("the half file was deleted: its bytes are the resume input"); return
+        }
+        guard Store.isComplete(root: rig.root, source: source, id: "kept-one") == false else {
+            XCTFail("a half file counts as complete"); return
+        }
+    }
+
     // MARK: - review round 2: the duck the page asks for, including zero, and each preview's own
 
     /// Important, review round 2 — `duck: 0` is a real ask: the page wants the music MUTE under

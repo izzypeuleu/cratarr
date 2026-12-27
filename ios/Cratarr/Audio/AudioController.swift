@@ -459,9 +459,9 @@ public final class AudioController {
            PlayerOps.autoplayDueNow(queueCount: state.queue.count, playing: state.index) {
             for track in keptPicks(count: PlayerOps.autoplayBatchSize(), lane: "autoplay") {
                 // The tail keeps its step: a track is queued only when its file was taken onto the
-                // standing schedule too — a pick with no file on the device joins neither.
-                guard let url = Store.fileURL(root: storeRoot, source: track.source, id: track.id),
-                      FileManager.default.fileExists(atPath: url.path),
+                // standing schedule too — a pick with no file on the device, or with a half one,
+                // joins neither (D5: completeness, not existence).
+                guard let url = Store.usableFile(root: storeRoot, source: track.source, id: track.id),
                       output.append(urls: [url]) == nil else { continue }
                 state.queue.append(track)
             }

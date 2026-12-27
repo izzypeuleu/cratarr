@@ -84,23 +84,29 @@ enum Store {
         return size == total
     }
 
-    /// The file's URL only when the pair is complete. When the file exists but the pair disagrees
-    /// (size != recorded total, including any file with no sidecar — one downloaded before D5, or
-    /// a truncated leftover), BOTH are deleted and nil is answered, so the next fetch starts from
-    /// zero. A mismatch is a **cache miss, never a manual cleanup**: an unknown file is refetched
-    /// rather than trusted, which is exactly the hole that let a half download be scheduled as if
-    /// whole (the owner's 67-of-473).
+    /// The file's URL only when the pair is complete. When the file is **longer** than its recorded
+    /// total it cannot be resumed (the server's range would start past the end), so both are
+    /// deleted and nil is answered. A file that is SHORTER is kept and nil is answered: it is the
+    /// resume input the next fetch continues from. A file with NO sidecar — one downloaded before
+    /// D5, or written by a writer that has not learned the fact — is kept too, and it completes
+    /// itself without downloading a byte again: the fetcher asks `bytes=<size>-`, the server
+    /// answers `416` with the real total, and when that total equals the size the fetch succeeds
+    /// and records the sidecar. A mismatch is a **cache miss, never a manual cleanup**.
     static func usableFile(root: URL, source: String, id: String) -> URL? {
         guard let file = fileURL(root: root, source: source, id: id),
               let attrs = try? FileManager.default.attributesOfItem(atPath: file.path),
               let size = attrs[.size] as? Int64 else { return nil }
-        let total = recordedTotal(root: root, source: source, id: id)
-        if total != size {
-            forgetComplete(root: root, source: source, id: id)
-            try? FileManager.default.removeItem(at: file)
+        guard let total = recordedTotal(root: root, source: source, id: id) else {
+            // Unknown: kept, so the fetch's own `416` (or a resume) settles it.
             return nil
         }
-        return file
+        if size == total { return file }
+        if size > total {
+            // Longer than the file the server declared: no range can repair it.
+            forgetComplete(root: root, source: source, id: id)
+            try? FileManager.default.removeItem(at: file)
+        }
+        return nil
     }
 
     /// Deletes the sidecar — used when a `200` rewrites the file from zero, so a crash mid-write

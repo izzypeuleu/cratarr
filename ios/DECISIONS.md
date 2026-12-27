@@ -184,9 +184,12 @@ when its size on disk equals that number. `totals` is a reserved first component
 a `206` and from `Content-Length` for a `200`, compares what landed with it, and throws `truncated` when a
 *well-formed* but short `206` lands (`bytes 0-999/5000` with 1 000 bytes sent used to pass silently); the partial file
 stays as the resume input and gets no sidecar. A `200` clears the old sidecar **before** rewriting the file, so a crash
-mid-write cannot leave a stale total beside a fresh file. A pair that disagrees — including any file with no sidecar,
-i.e. one downloaded before this change — is a **cache miss**: `Store.usableFile` deletes both and answers nil, so an
-unknown file is refetched rather than trusted.
+mid-write cannot leave a stale total beside a fresh file. `Store.usableFile` answers a file only when the pair agrees:
+a **shorter** one — or one with no sidecar, i.e. downloaded before this change — is kept and nil is answered, so the
+next fetch resumes from those bytes and a file that is already whole completes itself on the `416` path without
+downloading a byte again; only a file **longer** than its recorded total is thrown away, because no range can repair
+it. `DownloadManager` records the same fact when its download finishes, so an offline file is complete before it is
+ever played.
 
 **Measured after**, iPhone 17 simulator, the same loopback harness:
 
@@ -198,10 +201,14 @@ FETCH d5refetch second onDisk=25000 totalBytes=25000
 FETCH d5whole onDisk=30000 totalBytes=30000
 CONTROLLER d5 seeded half=24098 of 48196
 CONTROLLER d5 onDiskAfterPlay=48196 full=48196
+DOWNLOAD d5 recorded=Optional(100000) size=100000
+CONTROLLER d5 autoplay seeded half=24098 of 48196
 ```
 
 The last pair is the P0 itself: a half file seeded in the store is not scheduled — the server is asked, the fetch
-finishes the file, and the output is handed 48 196 bytes, never the 24 098 that were there.
+finishes the file, and the output is handed 48 196 bytes, never the 24 098 that were there. The `DOWNLOAD` line is the
+other writer: a finished offline download records its total too, so the same file is playable offline. The autoplay
+line is the fourth reader: a pick whose file is half on the device joins neither the schedule nor the queue.
 
 **What was tried and dropped.** A resume loop inside `fetch` — re-asking for `bytes=<onDisk>-` until the total is
 reached — was considered and dropped: the real `/api/file` server answers the whole remainder in one response, so the

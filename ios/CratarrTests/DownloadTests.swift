@@ -698,6 +698,49 @@ final class DownloadTests: XCTestCase {
                        "a 416 whose total does not match the bytes on disk is a real failure")
     }
 
+    /// D5 — a download the queue finishes is a file the PLAY path may use: the writer records the
+    /// same completeness fact `TrackFetcher` does. Without it an offline download would look
+    /// unknown the first time it is played, and offline it could never be played at all.
+    func testAFinishedDownloadRecordsTheStoresTotal() async {
+        let dir = makeTempDir("d5done")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let full = syntheticData(100_000)
+        let base = URL(string: "http://127.0.0.1:1")!
+        let transport = FakeTransport(plans: [
+            Planned(head: head(206, etag: "etag-d5", contentRange: "bytes 0-99999/100000",
+                               contentLength: 100_000),
+                    body: full),
+        ])
+        let queue = DownloadManager(storeRoot: dir, transport: transport)
+        guard queue.enqueue(source: "dl", id: "k1", serverBase: base) != nil else {
+            XCTFail("enqueue refused a valid source/id"); return
+        }
+        guard Store.isComplete(root: dir, source: "dl", id: "k1") == false else {
+            XCTFail("nothing is complete before the download runs"); return
+        }
+        queue.start()
+        await queue.waitUntilIdle()
+
+        let jobs = queue.snapshot()
+        guard jobs.count == 1, jobs[0].state == .done else {
+            XCTFail("the download did not finish: \(jobs.map(\.state.rawValue))"); return
+        }
+        let recorded = Store.recordedTotal(root: dir, source: "dl", id: "k1")
+        print("DOWNLOAD d5 recorded=\(String(describing: recorded)) size=\(full.count)")
+        guard recorded == Int64(full.count) else {
+            XCTFail("the finished download did not record its total"); return
+        }
+        guard Store.isComplete(root: dir, source: "dl", id: "k1") else {
+            XCTFail("a finished download is not complete in the store"); return
+        }
+        // And removing the download takes the fact with it: a sidecar without a file would
+        // outlive the thing it describes.
+        _ = queue.remove(ids: ["dl/k1"])
+        guard Store.recordedTotal(root: dir, source: "dl", id: "k1") == nil else {
+            XCTFail("the sidecar outlived the download it describes"); return
+        }
+    }
+
     // MARK: - j: pause() then an immediate start() leaves exactly one runner
 
     func testPauseThenImmediateStartKeepsOneRunnerAndOneTransfer() async {

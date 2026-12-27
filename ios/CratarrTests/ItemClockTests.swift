@@ -214,10 +214,6 @@ final class ItemClockTests: XCTestCase {
               FileManager.default.createFile(atPath: file.path, contents: Data("not audio".utf8)) else {
             XCTFail("could not place the item in the store"); return
         }
-        // D5: the seed models a finished download, so it records its own byte total — without it
-        // `isStored` treats the file as unknown and the play would (correctly) ask the fetcher.
-        try? Store.recordComplete(root: root, source: "s", id: "a",
-                                  total: Int64(Data("not audio".utf8).count))
         // D5: the seed models a FINISHED download, so it records its own byte total — a file with
         // no sidecar is an unknown file, and the store refetches those rather than trusting them.
         let seeded = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int64) ?? 0

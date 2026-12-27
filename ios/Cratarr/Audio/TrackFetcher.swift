@@ -155,7 +155,11 @@ public final class TrackFetcher: @unchecked Sendable {
         case 206:
             ranged = true
             if let range = http.value(forHTTPHeaderField: "Content-Range") {
-                declaredTotal = range.split(separator: "/").last.flatMap { Int64($0) }
+                // The token is trimmed, as `DownloadManager.parseContentRange` does: a proxy that
+                // writes `bytes 0-9 / 5000` must not turn the total into nil (an unknown file).
+                declaredTotal = range.split(separator: "/").last.flatMap {
+                    Int64($0.trimmingCharacters(in: .whitespaces))
+                }
             }
         case 200:
             // The whole body over an existing file rewrites it from zero. The old total goes
@@ -173,7 +177,8 @@ public final class TrackFetcher: @unchecked Sendable {
             // D5's sidecar is (re-)recorded, so the idempotent refetch keeps the file usable.
             let size = (try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? Int64) ?? 0
             if let range = http.value(forHTTPHeaderField: "Content-Range"),
-               let declared = range.split(separator: "/").last, let total = Int64(declared),
+               let declared = range.split(separator: "/").last,
+               let total = Int64(declared.trimmingCharacters(in: .whitespaces)),
                size == total {
                 try? Store.recordComplete(root: storeRoot, source: source, id: id, total: total)
                 return TrackFetchResult(

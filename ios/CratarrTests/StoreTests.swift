@@ -164,8 +164,10 @@ final class StoreTests: XCTestCase {
 
     // MARK: - D5: the completeness sidecar
 
-    /// A file with no recorded total is not complete: `usableFile` answers nil and — because an
-    /// unknown file is refetched rather than trusted — deletes the unknown pair on the ask.
+    /// A file with no recorded total is not complete: `usableFile` answers nil. The file itself is
+    /// kept, because it is also the resume input, and the fetcher settles it either way — a
+    /// resume continues those bytes, and a file that is already whole is confirmed by the server's
+    /// own `416` (`bytes */<total>`, with the total equal to the size) without downloading again.
     func testAFileWithNoRecordedTotalIsNotComplete() {
         guard let url = Store.fileURL(root: sandbox, source: "srv", id: "d5-no-total") else {
             fail("a normal source/id was refused"); return
@@ -181,14 +183,15 @@ final class StoreTests: XCTestCase {
         guard Store.usableFile(root: sandbox, source: "srv", id: "d5-no-total") == nil else {
             fail("usableFile handed out a file with no recorded total"); return
         }
-        guard !FileManager.default.fileExists(atPath: url.path) else {
-            fail("the unknown file was left behind: it must be refetched, not trusted"); return
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            fail("the unknown file was deleted: its bytes are the resume input"); return
         }
     }
 
-    /// A file shorter than its recorded total is a mismatch: `usableFile` answers nil and deletes
-    /// BOTH the file and the sidecar — a cache miss is a refetch, never a manual cleanup.
-    func testAFileShorterThanItsRecordedTotalIsDeleted() {
+    /// A file SHORTER than its recorded total is not complete — and it is NOT deleted: it is the
+    /// resume input the next fetch continues from (D3's cancellation leaves exactly this), so
+    /// `usableFile` answers nil and leaves both the file and its sidecar in place.
+    func testAShortFileIsKeptAsTheResumeInput() {
         guard (try? Store.recordComplete(root: sandbox, source: "srv", id: "d5-short", total: 1000)) != nil else {
             fail("recordComplete threw"); return
         }
@@ -206,12 +209,36 @@ final class StoreTests: XCTestCase {
         guard Store.usableFile(root: sandbox, source: "srv", id: "d5-short") == nil else {
             fail("usableFile handed out a short file"); return
         }
-        guard !FileManager.default.fileExists(atPath: url.path) else {
-            fail("the short file was not deleted"); return
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            fail("the short file was deleted: the bytes on disk are the resume input"); return
         }
-        guard let sidecar = Store.totalURL(root: sandbox, source: "srv", id: "d5-short"),
+        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
+        guard size == 500 else { fail("the short file lost bytes: \(size) on disk, want 500"); return }
+    }
+
+    /// A file LONGER than its recorded total cannot be resumed — the server's range would start
+    /// past the end — so the pair is a cache miss that is thrown away and fetched from zero.
+    func testAFileLongerThanItsRecordedTotalIsDeleted() {
+        guard (try? Store.recordComplete(root: sandbox, source: "srv", id: "d5-long", total: 500)) != nil else {
+            fail("recordComplete threw"); return
+        }
+        guard let url = Store.fileURL(root: sandbox, source: "srv", id: "d5-long") else {
+            fail("a normal source/id was refused"); return
+        }
+        guard (try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                        withIntermediateDirectories: true)) != nil,
+              FileManager.default.createFile(atPath: url.path, contents: Data(repeating: 9, count: 1000)) else {
+            fail("could not seed the long file"); return
+        }
+        guard Store.usableFile(root: sandbox, source: "srv", id: "d5-long") == nil else {
+            fail("usableFile handed out a file longer than the server declared"); return
+        }
+        guard !FileManager.default.fileExists(atPath: url.path) else {
+            fail("the over-long file was left behind: no range can repair it"); return
+        }
+        guard let sidecar = Store.totalURL(root: sandbox, source: "srv", id: "d5-long"),
               !FileManager.default.fileExists(atPath: sidecar.path) else {
-            fail("the sidecar was not deleted beside the short file"); return
+            fail("the sidecar was not deleted beside the over-long file"); return
         }
     }
 
