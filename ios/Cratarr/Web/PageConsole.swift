@@ -77,7 +77,7 @@ enum PageConsole {
             }
             window.addEventListener('error', function (event) {
               try {
-                var text = String(event.message) + ' at ' + String(event.filename || '?')
+                var text = String(event.message || '') + ' at ' + String(event.filename || '?')
                     + ':' + String(event.lineno || 0) + ':' + String(event.colno || 0);
                 try {
                   // The thrown Error's own stack is the only field that names the code behind the
@@ -85,10 +85,13 @@ enum PageConsole {
                   // runtime's location, and loses its caller everywhere else (a duplicate key in a
                   // Svelte `{#each}` reports `each_key_duplicate` at the bundled runtime and nowhere
                   // else, measured 2026-12-27). The event carries the Error; without its stack the
-                  // line is a fact with no place in it.
+                  // line is a fact with no place in it. A stack that already repeats the message
+                  // (V8) replaces the sentence, a stack that does not (JavaScriptCore/WebKit) is
+                  // appended, and an empty message never counts as repeated.
+                  var msg = String(event.message || '');
                   var thrown = event.error;
                   var stack = thrown && thrown.stack ? String(thrown.stack) : '';
-                  if (stack) { text = stack.indexOf(String(event.message)) >= 0 ? stack : text + '\\n' + stack; }
+                  if (stack) { text = (msg && stack.indexOf(msg) >= 0) ? stack : text + '\\n' + stack; }
                 } catch (e2) {}
                 send('error', [text]);
               } catch (e) {}

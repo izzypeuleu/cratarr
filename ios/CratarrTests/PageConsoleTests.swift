@@ -241,6 +241,66 @@ final class PageConsoleTests: XCTestCase {
         }
     }
 
+    /// The other stack shape: JavaScriptCore/WebKit stacks are `fn@url:line:col` and omit the
+    /// message, so the stack does not contain `event.message` — the location sentence and the
+    /// stack must both survive into one line (#125 review, Minor).
+    func testAnUncaughtErrorKeepsItsLocationWhenTheStackDoesNotRepeatIt() {
+        guard let context = context(withHandler: true) else {
+            XCTFail("could not build the JSContext"); return
+        }
+        let errors = listeners(context, type: "error")
+        guard errors.count == 1 else {
+            XCTFail("the script did not register exactly one error listener"); return
+        }
+        context.evaluateScript("""
+        __firedEvent = { message: 'Uncaught Error: boom', filename: 'http://app.example/assets/chunk.js',
+                         lineno: 1, colno: 10095,
+                         error: { stack: 'each@http://app.example/assets/chunk.js:5:61\\nMoreMusicSheet@http://app.example/assets/chunk.js:9:12' },
+                         preventDefault: function () {} };
+        """)
+        errors[0].call(withArguments: [context.objectForKeyedSubscript("__firedEvent") as Any])
+        let posts = posted(context)
+        guard posts.count == 1, posts[0].0 == "error" else {
+            XCTFail("the error listener did not post one error — \(posts)"); return
+        }
+        guard posts[0].1.contains("http://app.example/assets/chunk.js:1:10095") else {
+            XCTFail("the posted text dropped the location sentence — \(posts[0].1)"); return
+        }
+        guard posts[0].1.contains("each@") else {
+            XCTFail("the posted text dropped the stack's caller — \(posts[0].1)"); return
+        }
+    }
+
+    /// An empty `event.message` must not make `indexOf('')` claim the stack repeats it: the
+    /// location sentence has to survive alongside the stack (#125 review, Minor; red before
+    /// the guard).
+    func testAnUncaughtErrorWithNoMessageStillNamesItsLocation() {
+        guard let context = context(withHandler: true) else {
+            XCTFail("could not build the JSContext"); return
+        }
+        let errors = listeners(context, type: "error")
+        guard errors.count == 1 else {
+            XCTFail("the script did not register exactly one error listener"); return
+        }
+        context.evaluateScript("""
+        __firedEvent = { message: '', filename: 'http://app.example/page.js',
+                         lineno: 12, colno: 34,
+                         error: { stack: 'each@http://app.example/page.js:5:61' },
+                         preventDefault: function () {} };
+        """)
+        errors[0].call(withArguments: [context.objectForKeyedSubscript("__firedEvent") as Any])
+        let posts = posted(context)
+        guard posts.count == 1, posts[0].0 == "error" else {
+            XCTFail("the error listener did not post one error — \(posts)"); return
+        }
+        guard posts[0].1.contains("http://app.example/page.js:12:34") else {
+            XCTFail("an empty message dropped the location sentence — \(posts[0].1)"); return
+        }
+        guard posts[0].1.contains("each@") else {
+            XCTFail("the posted text dropped the stack's caller — \(posts[0].1)"); return
+        }
+    }
+
     /// The `unhandledrejection` path: a rejected promise nobody awaited, stringified.
     func testTheConsoleScriptForwardsAnUnhandledRejection() {
         guard let context = context(withHandler: true) else {
