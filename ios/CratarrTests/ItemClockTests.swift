@@ -214,6 +214,10 @@ final class ItemClockTests: XCTestCase {
               FileManager.default.createFile(atPath: file.path, contents: Data("not audio".utf8)) else {
             XCTFail("could not place the item in the store"); return
         }
+        // D5: the seed models a FINISHED download, so it records its own byte total — a file with
+        // no sidecar is an unknown file, and the store refetches those rather than trusting them.
+        let seeded = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int64) ?? 0
+        try? Store.recordComplete(root: root, source: "s", id: "a", total: seeded)
         let controller = AudioController(output: SilentOutput(), fetcher: FailingFetcher(),
                                          serverBase: URL(string: "http://example.home:8082")!,
                                          storeRoot: root,

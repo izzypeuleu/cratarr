@@ -260,6 +260,7 @@ public final class DownloadManager: @unchecked Sendable {
                 let id = String(raw[raw.index(after: sep)...])
                 guard let url = Store.fileURL(root: root, source: source, id: id) else { continue }
                 try? FileManager.default.removeItem(at: url)
+                Store.forgetComplete(root: root, source: source, id: id)
                 jobs.removeValue(forKey: raw)
                 removed.append(raw)
             }
@@ -279,6 +280,7 @@ public final class DownloadManager: @unchecked Sendable {
                 if let url = Store.fileURL(root: root, source: job.source, id: job.id) {
                     try? FileManager.default.removeItem(at: url)
                 }
+                Store.forgetComplete(root: root, source: job.source, id: job.id)
                 jobs.removeValue(forKey: jobKey)
                 removed.append(jobKey)
             }
@@ -296,6 +298,7 @@ public final class DownloadManager: @unchecked Sendable {
                 if let url = Store.fileURL(root: root, source: job.source, id: job.id) {
                     try? FileManager.default.removeItem(at: url)
                 }
+                Store.forgetComplete(root: root, source: job.source, id: job.id)
                 removed.append(job.key)
             }
             jobs.removeAll()
@@ -417,6 +420,17 @@ public final class DownloadManager: @unchecked Sendable {
                 // naming stands: a later response without a total (an error, a failed attempt)
                 // does not unlearn what the server said the file's size is.
                 if let total { existing.totalBytes = total }
+                // D5 — a finished download is a fact the store records too, or the play path would
+                // treat an offline file as unknown and ask the network for bytes it already has
+                // (and, offline, fail to play a file that is on the disk). The number is the total
+                // THIS response named, else what this response landed, never an older guess.
+                if state == .done {
+                    let recordTotal = total ?? bytes ?? existing.bytesOnDisk
+                    if recordTotal > 0 {
+                        try? Store.recordComplete(root: self.root, source: existing.source,
+                                                  id: existing.id, total: recordTotal)
+                    }
+                }
                 self.jobs[key] = existing
                 self.persistLocked()
             }
@@ -477,7 +491,9 @@ public final class DownloadManager: @unchecked Sendable {
                     // The If-Range validator did not match (or the server ignores ranges): the
                     // file the server resolves this source/id to has changed, and the body is the
                     // WHOLE new file. Replace from zero — never append — so two recordings cannot
-                    // be spliced together.
+                    // be spliced together. D5's old total goes first: it describes the bytes being
+                    // discarded, and a crash mid-replace must not leave it beside the new file.
+                    Store.forgetComplete(root: self.root, source: job.source, id: job.id)
                     received.replaced = try Self.replaceFile(at: url, with: fileURL)
                 default:
                     break

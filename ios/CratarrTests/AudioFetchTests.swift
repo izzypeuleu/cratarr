@@ -40,6 +40,12 @@ final class AudioFetchTests: XCTestCase {
         /// which is exactly the shape the fetcher's truncated check exists for (URLSession
         /// enforces Content-Length itself, so a short body alone never reaches the fetcher).
         var inflateRangeEnd: Int64 = 0
+        /// D5 — when set, a ranged request `bytes=<start>-` is answered with only THIS many
+        /// bytes: a well-formed but SHORT `206` (`Content-Range: bytes <start>-<end>/<total>`,
+        /// the Content-Length matching the bytes actually sent). Nothing about the answer is
+        /// malformed — only the slice is a prefix of the declared remainder — which is exactly
+        /// the shape the fetcher must refuse: what landed is not the whole file.
+        var capRangeBytes: Int64?
         private(set) var port: UInt16 = 0
 
         init(bodies: [String: Data]) throws {
@@ -140,6 +146,20 @@ final class AudioFetchTests: XCTestCase {
                     return
                 }
                 let servedFrom = forceRangeStart ?? start
+                if let cap = capRangeBytes {
+                    // The capped answer: Content-Range declares the real remainder's bounds and
+                    // total, the Content-Length matches the bytes actually sent — the server is
+                    // internally consistent, only short.
+                    let servedTo = min(total, servedFrom + cap)
+                    let slice = body.subdata(in: Int(servedFrom)..<Int(servedTo))
+                    let head = "HTTP/1.1 206 Partial Content\r\n"
+                        + "Content-Type: application/octet-stream\r\n"
+                        + "Content-Length: \(slice.count)\r\n"
+                        + "Content-Range: bytes \(servedFrom)-\(servedTo - 1)/\(total)\r\n"
+                        + "Connection: close\r\n\r\n"
+                    send(connection, head: Data(head.utf8), body: slice)
+                    return
+                }
                 let slice = body.subdata(in: Int(servedFrom)..<body.count)
                 let contentRange = "Content-Range: bytes \(servedFrom)-\(total - 1 + inflateRangeEnd)/\(total + inflateRangeEnd)\r\n"
                 let head = "HTTP/1.1 206 Partial Content\r\n"
@@ -759,6 +779,167 @@ final class AudioFetchTests: XCTestCase {
         let text = String(describing: error)
         print("FETCH short error=\(text)")
         XCTAssertTrue(text.contains("cut short"), "expected truncated, got: \(text)")
+    }
+
+    // MARK: - D5: completeness is compared against the server's total
+
+    /// A well-formed but SHORT `206` — Content-Range declaring the real total, Content-Length
+    /// matching the bytes actually sent — must not pass as a finished file: the fetch throws
+    /// `truncated` naming the total and what landed, the file on disk stays at the capped half
+    /// (the resume input), and the store does not call it complete.
+    func testAPartialRangeAnswerIsNotAFinishedFile() async {
+        let dir = makeTempDir("d5partial")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let full = syntheticData(20_000)
+        guard let server = try? LoopbackHTTPServer(bodies: ["/api/file/d5/p1": full]) else {
+            XCTFail("loopback server failed to construct"); return
+        }
+        server.capRangeBytes = 10_000
+        guard server.start() else { XCTFail("loopback server failed to start"); server.stop(); return }
+        defer { server.stop() }
+
+        let fetcher = TrackFetcher()
+        var caught: Error?
+        do {
+            _ = try await fetcher.fetch(source: "d5", id: "p1", serverBase: server.baseURL, storeRoot: dir)
+        } catch {
+            caught = error
+        }
+        guard let error = caught else {
+            XCTFail("a capped range answer passed as a finished file"); return
+        }
+        let text = String(describing: error)
+        print("FETCH d5partial error=\(text)")
+        guard case TrackFetchError.truncated(let expected, let got)? = error as? TrackFetchError else {
+            XCTFail("expected .truncated, got: \(text)"); return
+        }
+        guard expected == Int64(full.count) else {
+            XCTFail("truncated expected \(expected), want the declared total \(full.count)"); return
+        }
+        guard got == 10_000 else {
+            XCTFail("truncated got \(got), want the capped half 10000"); return
+        }
+        guard let file = Store.fileURL(root: dir, source: "d5", id: "p1") else {
+            XCTFail("store refused the path"); return
+        }
+        let size = fileSize(file)
+        print("FETCH d5partial onDisk=\(size) cappedAt=10000 total=\(full.count)")
+        guard size == 10_000 else {
+            XCTFail("the file on disk is \(size) bytes, want the capped half"); return
+        }
+        guard Store.isComplete(root: dir, source: "d5", id: "p1") == false else {
+            XCTFail("a half file must not be complete"); return
+        }
+    }
+
+    /// A finished fetch records the server's total beside the file: the store answers the same
+    /// number the body had, and the pair is complete.
+    func testAFinishedFetchRecordsItsTotal() async {
+        let dir = makeTempDir("d5finished")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let full = syntheticData(30_000)
+        guard let server = try? LoopbackHTTPServer(bodies: ["/api/file/d5/f1": full]) else {
+            XCTFail("loopback server failed to construct"); return
+        }
+        guard server.start() else { XCTFail("loopback server failed to start"); server.stop(); return }
+        defer { server.stop() }
+
+        let fetcher = TrackFetcher()
+        guard let result = try? await fetcher.fetch(source: "d5", id: "f1",
+                                                    serverBase: server.baseURL, storeRoot: dir) else {
+            XCTFail("the finished fetch failed"); return
+        }
+        print("FETCH d5finished onDisk=\(result.bytesOnDisk) totalBytes=\(result.totalBytes ?? -1)")
+        guard result.totalBytes == Int64(full.count) else {
+            XCTFail("result totalBytes is \(String(describing: result.totalBytes)), want \(full.count)"); return
+        }
+        guard Store.recordedTotal(root: dir, source: "d5", id: "f1") == Int64(full.count) else {
+            XCTFail("recordedTotal is \(String(describing: Store.recordedTotal(root: dir, source: "d5", id: "f1"))), want \(full.count)"); return
+        }
+        guard Store.isComplete(root: dir, source: "d5", id: "f1") else {
+            XCTFail("a finished fetch is not complete in the store"); return
+        }
+    }
+
+    /// The `416` path — a refetch of a file already whole — records the total too, so the
+    /// idempotent refetch leaves the file exactly as usable as it was.
+    func testARefetchOfACompleteFileKeepsItComplete() async {
+        let dir = makeTempDir("d5refetch")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let full = syntheticData(25_000)
+        guard let server = try? LoopbackHTTPServer(bodies: ["/api/file/d5/r1": full]) else {
+            XCTFail("loopback server failed to construct"); return
+        }
+        server.honoursRanges = true
+        guard server.start() else { XCTFail("loopback server failed to start"); server.stop(); return }
+        defer { server.stop() }
+
+        let fetcher = TrackFetcher()
+        guard let first = try? await fetcher.fetch(source: "d5", id: "r1",
+                                                   serverBase: server.baseURL, storeRoot: dir) else {
+            XCTFail("the first fetch failed"); return
+        }
+        guard first.bytesOnDisk == Int64(full.count) else {
+            XCTFail("the first fetch landed \(first.bytesOnDisk) bytes, want \(full.count)"); return
+        }
+        guard let second = try? await fetcher.fetch(source: "d5", id: "r1",
+                                                    serverBase: server.baseURL, storeRoot: dir) else {
+            XCTFail("the refetch of a complete file failed"); return
+        }
+        print("FETCH d5refetch second onDisk=\(second.bytesOnDisk) totalBytes=\(second.totalBytes ?? -1)")
+        guard second.bytesOnDisk == Int64(full.count) else {
+            XCTFail("the refetch answers \(second.bytesOnDisk) on disk, want \(full.count)"); return
+        }
+        guard Store.recordedTotal(root: dir, source: "d5", id: "r1") == Int64(full.count) else {
+            XCTFail("the refetch lost the recorded total"); return
+        }
+        guard Store.isComplete(root: dir, source: "d5", id: "r1") else {
+            XCTFail("the refetched file is not complete"); return
+        }
+    }
+
+    /// A whole-body `200` over an existing file clears the old total BEFORE the rewrite: the
+    /// fresh file ends complete with the NEW total, and no stale number survives beside it.
+    func testAWholeBodyAnswerClearsTheOldTotal() async {
+        let dir = makeTempDir("d5whole")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let full = syntheticData(30_000)
+        guard let server = try? LoopbackHTTPServer(bodies: ["/api/file/d5/w1": full]) else {
+            XCTFail("loopback server failed to construct"); return
+        }
+        server.honoursRanges = false   // every ask answered `200` with the whole body
+        guard server.start() else { XCTFail("loopback server failed to start"); server.stop(); return }
+        defer { server.stop() }
+
+        // A partial file with a WRONG sidecar beside it — the stale shape a crash or an older
+        // build could leave.
+        guard let file = Store.fileURL(root: dir, source: "d5", id: "w1") else {
+            XCTFail("store refused the path"); return
+        }
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
+                                                 withIntermediateDirectories: true)
+        let half = full.prefix(15_000)
+        let seeded = FileManager.default.createFile(atPath: file.path, contents: Data(half))
+        guard seeded, (try? Store.recordComplete(root: dir, source: "d5", id: "w1", total: 12_345)) != nil else {
+            XCTFail("could not seed the stale pair"); return
+        }
+
+        let fetcher = TrackFetcher()
+        guard let result = try? await fetcher.fetch(source: "d5", id: "w1",
+                                                    serverBase: server.baseURL, storeRoot: dir) else {
+            XCTFail("the whole-body fetch failed"); return
+        }
+        print("FETCH d5whole onDisk=\(result.bytesOnDisk) totalBytes=\(result.totalBytes ?? -1)")
+        guard result.bytesOnDisk == Int64(full.count) else {
+            XCTFail("on disk \(result.bytesOnDisk), want the whole \(full.count)"); return
+        }
+        guard Store.isComplete(root: dir, source: "d5", id: "w1") else {
+            XCTFail("the rewritten file is not complete"); return
+        }
+        guard let total = Store.recordedTotal(root: dir, source: "d5", id: "w1"), total == Int64(full.count) else {
+            XCTFail("the recorded total is \(String(describing: Store.recordedTotal(root: dir, source: "d5", id: "w1"))), "
+                + "want the new \(full.count) — the stale 12345 must not survive"); return
+        }
     }
 
     // MARK: - h: a missing track is badStatus, a separator in source/id is Store's refusal

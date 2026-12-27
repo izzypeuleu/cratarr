@@ -104,6 +104,8 @@ final class NowPlayingTests: XCTestCase {
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
                                                      withIntermediateDirectories: true)
             FileManager.default.createFile(atPath: url.path, contents: Data([0, 0, 0, 0]))
+            // D5: the seed models a finished download, so it records its total (4 bytes).
+            try? Store.recordComplete(root: root, source: "src", id: "a", total: 4)
         }
         let output = FakeOutput()
         let reporter = PlayerReporter(now: { 0 }, sink: { _ in })
@@ -172,6 +174,8 @@ final class NowPlayingTests: XCTestCase {
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
                                                      withIntermediateDirectories: true)
             FileManager.default.createFile(atPath: url.path, contents: Data([0, 0, 0, 0]))
+            // D5: the seed models a finished download, so it records its total (4 bytes).
+            try? Store.recordComplete(root: rig.root, source: "src", id: "b", total: 4)
         }
         rig.output.durations = [0: 214_000.0, 1: 180_000.0]
         let two = ["type": "player", "op": "queue", "play": true, "tracks": [

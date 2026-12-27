@@ -15,6 +15,14 @@ import Foundation
 /// asserted without touching disk, and it is traversal-safe: a source or id arriving from the page
 /// must never be able to write outside the store, so `..`, path separators, null bytes and empty
 /// components are refused.
+///
+/// D5 — a finished download records the server's total byte count in a **sidecar** at
+/// `totals/<source>/<id>` (decimal ASCII). `totals` is a reserved first component: every track
+/// path is `tracks/<source>/<id>`, so no track file can collide with a sidecar, and no sidecar can
+/// be mistaken for a track. Completeness is the pair agreeing — the file's size on disk equals the
+/// recorded total — and a pair that disagrees (including any file with no sidecar, i.e. one
+/// downloaded before this change) is a cache miss, never a manual cleanup: `usableFile` deletes
+/// both and answers nil, so an unknown file is refetched from zero rather than trusted.
 enum Store {
     /// The path below the root for one file of a source, as pure components: `tracks/<source>/<id>`.
     static func pathComponents(source: String, id: String) -> [String]? {
@@ -27,6 +35,85 @@ enum Store {
     static func fileURL(root: URL, source: String, id: String) -> URL? {
         guard let parts = pathComponents(source: source, id: id) else { return nil }
         return parts.reduce(root) { $0.appendingPathComponent($1) }
+    }
+
+    // MARK: - D5: the completeness sidecar
+
+    /// The sidecar's URL — `root/totals/<source>/<id>`, same safe components as the track file.
+    /// `totals` is reserved (see the header), so a sidecar never collides with a track path.
+    static func totalURL(root: URL, source: String, id: String) -> URL? {
+        guard let s = safeComponent(source), let i = safeComponent(id) else { return nil }
+        return ["totals", s, i].reduce(root) { $0.appendingPathComponent($1) }
+    }
+
+    /// Records that the file for `source`/`id` is complete, holding `total` bytes: the number is
+    /// written to a temp path and then moved into place, so a half-written sidecar can never be
+    /// read as a total.
+    static func recordComplete(root: URL, source: String, id: String, total: Int64) throws {
+        guard let url = totalURL(root: root, source: source, id: id) else {
+            throw StoreError.cannotPlaceInStore(source: source, id: id)
+        }
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let temp = url.deletingLastPathComponent()
+            .appendingPathComponent("." + id + ".total." + UUID().uuidString)
+        guard FileManager.default.createFile(atPath: temp.path,
+                                             contents: Data(String(total).utf8)) else {
+            throw StoreError.cannotWriteTotal(temp.path)
+        }
+        // moveItem refuses an existing destination; the old total (if any) is a superseded fact.
+        if FileManager.default.fileExists(atPath: url.path) {
+            try FileManager.default.removeItem(at: url)
+        }
+        try FileManager.default.moveItem(at: temp, to: url)
+    }
+
+    /// The total the sidecar holds, or nil when it is absent or unparseable.
+    static func recordedTotal(root: URL, source: String, id: String) -> Int64? {
+        guard let url = totalURL(root: root, source: source, id: id),
+              let raw = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        return Int64(raw.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// Whether the file exists AND its size on disk equals the recorded total.
+    static func isComplete(root: URL, source: String, id: String) -> Bool {
+        guard let file = fileURL(root: root, source: source, id: id),
+              let attrs = try? FileManager.default.attributesOfItem(atPath: file.path),
+              let size = attrs[.size] as? Int64 else { return false }
+        guard let total = recordedTotal(root: root, source: source, id: id) else { return false }
+        return size == total
+    }
+
+    /// The file's URL only when the pair is complete. When the file is **longer** than its recorded
+    /// total it cannot be resumed (the server's range would start past the end), so both are
+    /// deleted and nil is answered. A file that is SHORTER is kept and nil is answered: it is the
+    /// resume input the next fetch continues from. A file with NO sidecar — one downloaded before
+    /// D5, or written by a writer that has not learned the fact — is kept too, and it completes
+    /// itself without downloading a byte again: the fetcher asks `bytes=<size>-`, the server
+    /// answers `416` with the real total, and when that total equals the size the fetch succeeds
+    /// and records the sidecar. A mismatch is a **cache miss, never a manual cleanup**.
+    static func usableFile(root: URL, source: String, id: String) -> URL? {
+        guard let file = fileURL(root: root, source: source, id: id),
+              let attrs = try? FileManager.default.attributesOfItem(atPath: file.path),
+              let size = attrs[.size] as? Int64 else { return nil }
+        guard let total = recordedTotal(root: root, source: source, id: id) else {
+            // Unknown: kept, so the fetch's own `416` (or a resume) settles it.
+            return nil
+        }
+        if size == total { return file }
+        if size > total {
+            // Longer than the file the server declared: no range can repair it.
+            forgetComplete(root: root, source: source, id: id)
+            try? FileManager.default.removeItem(at: file)
+        }
+        return nil
+    }
+
+    /// Deletes the sidecar — used when a `200` rewrites the file from zero, so a crash mid-write
+    /// cannot leave a stale total beside a fresh file.
+    static func forgetComplete(root: URL, source: String, id: String) {
+        guard let sidecar = totalURL(root: root, source: source, id: id) else { return }
+        try? FileManager.default.removeItem(at: sidecar)
     }
 
     /// The app's root directory: created (idempotently) on demand, and excluded from backup.
@@ -93,6 +180,10 @@ enum Store {
         case cannotReadBackupExclusion(String, Error)
         case cannotExcludeFromBackup(String, Error)
         case backupExclusionNotPersisted(String)
+        /// D5 — the totals sidecar could not be written (D5's own refusal for an escaping
+        /// source/id, or a failed temp-file create).
+        case cannotPlaceInStore(source: String, id: String)
+        case cannotWriteTotal(String)
         var description: String {
             switch self {
             case .cannotLocateApplicationSupport:
@@ -103,6 +194,10 @@ enum Store {
                 return "could not exclude \(path) from backup: \(error)"
             case .backupExclusionNotPersisted(let path):
                 return "the backup-exclusion flag of \(path) did not stick after it was set"
+            case .cannotPlaceInStore(let source, let id):
+                return "source/id \"\(source)\"/\"\(id)\" cannot name a totals path inside the store"
+            case .cannotWriteTotal(let path):
+                return "could not write the totals sidecar at \(path)"
             }
         }
     }

@@ -42,6 +42,8 @@ final class NotStartedTests: XCTestCase {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
                                                     withIntermediateDirectories: true)
             FileManager.default.createFile(atPath: url.path, contents: Data([0, 0, 0, 0]))
+            // D5: a finished fetch records the file's total beside it (4 bytes).
+            try? Store.recordComplete(root: storeRoot, source: source, id: id, total: 4)
             return TrackFetchResult(fileURL: url, bytesOnDisk: 4, bytesWrittenThisCall: 4,
                                     ranged: true, resumed: false)
         }

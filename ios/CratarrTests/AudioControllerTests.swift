@@ -30,6 +30,9 @@ final class AudioControllerTests: XCTestCase {
         private let ready = DispatchSemaphore(value: 0)
         private let bodies: [String: Data]
         private(set) var port: UInt16 = 0
+        /// D5 — every request path served, in order, so a test can prove the server WAS asked
+        /// for a track whose stored file was refused.
+        private(set) var requests: [String] = []
 
         init?(bodies: [String: Data]) {
             self.bodies = bodies
@@ -99,6 +102,7 @@ final class AudioControllerTests: XCTestCase {
                 return
             }
             let path = requestLine[1].split(separator: "?").first.map(String.init) ?? String(requestLine[1])
+            requests.append(path)
             guard let body = bodies[path] else {
                 send(connection, status: "404 Not Found", extra: "", body: Data())
                 return
@@ -383,6 +387,9 @@ final class AudioControllerTests: XCTestCase {
             guard writeSweepWav(at: pickURL, sampleRate: 44100.0, frames: 22_050) else {
                 XCTFail("the pick's wav write failed"); return nil
             }
+            // D5: the seed models a finished download, so it records its own byte total.
+            let pickSize = (try? FileManager.default.attributesOfItem(atPath: pickURL.path)[.size] as? Int64) ?? 0
+            try? Store.recordComplete(root: rig.root, source: source, id: pickId, total: pickSize)
         }
         return rig
     }
@@ -649,6 +656,93 @@ final class AudioControllerTests: XCTestCase {
         XCTAssertEqual(rig.output.appends.first?.first, url1, "the appended file is the second track")
         XCTAssertTrue(FileManager.default.fileExists(atPath: url1.path), "and its bytes are in the store")
         XCTAssertNil(rig.controller.nextToPrefetch(), "the tail is done")
+    }
+
+    /// D5 — a HALF track file in the store (with no sidecar, the shape a cancelled download
+    /// leaves) must not be scheduled as if whole: the server is asked for the track again, and
+    /// the output is given the finished file, never the half one.
+    func testAPartialStoredFileIsNotScheduledAsWhole() async {
+        let source = "testsrc"
+        let ids = ["track-one"]
+        let (bodies, durationMs) = makeBodies(source: source, ids: ids)
+        guard bodies.count == 1, let rig = makeRig(bodies: bodies, durations: [0: durationMs]) else { return }
+        defer { rig.cleanup() }
+        let body = bodies["/api/file/\(source)/\(ids[0])"] ?? Data()
+        guard !body.isEmpty, let url = Store.fileURL(root: rig.root, source: source, id: ids[0]) else {
+            XCTFail("store refused the fixture path"); return
+        }
+        // Seed HALF the body, no sidecar — exactly the partial file D3 keeps as its resume input.
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                 withIntermediateDirectories: true)
+        let half = body.prefix(body.count / 2)
+        guard FileManager.default.createFile(atPath: url.path, contents: Data(half)) else {
+            XCTFail("the half-file seed failed"); return
+        }
+        let halfCount = Int64(half.count)
+        print("CONTROLLER d5 seeded half=\(halfCount) of \(body.count)")
+
+        await rig.controller.handle(queueMessage(source: source, ids: ids))
+
+        guard rig.output.plays.count == 1 else {
+            XCTFail("the output played \(rig.output.plays.count) times, expected 1"); return
+        }
+        guard rig.output.plays[0].first == url else {
+            XCTFail("the output was given \(rig.output.plays[0].first?.lastPathComponent ?? "nothing"), not the store's own path"); return
+        }
+        guard rig.server.requests.contains("/api/file/\(source)/\(ids[0])") else {
+            XCTFail("the server was never asked for the track — the half file was scheduled as if whole "
+                + "(served: \(rig.server.requests))"); return
+        }
+        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
+        print("CONTROLLER d5 onDiskAfterPlay=\(size) full=\(body.count)")
+        guard size == Int64(body.count) else {
+            XCTFail("the file on disk is still \(size) bytes, want the whole \(body.count)"); return
+        }
+        guard Store.isComplete(root: rig.root, source: source, id: ids[0]) else {
+            XCTFail("the refetched file is not recorded complete"); return
+        }
+    }
+
+    /// D5 — the prefetch is where a partial file is born: a tap cancels a download (D3 keeps the
+    /// bytes as the resume input), so the OWED item can be half on disk. It must be resumed, not
+    /// appended as if whole: the server is asked for it again and the appended file is the whole
+    /// body, recorded complete.
+    func testAPartialPrefetchedFileIsResumedNotAppended() async {
+        let source = "src"
+        let (bodies, durationMs) = makeBodies(source: source, ids: ["a", "b"])
+        guard bodies.count == 2, let rig = makeRig(bodies: bodies, durations: [0: durationMs]) else { return }
+        defer { rig.cleanup() }
+        let body = bodies["/api/file/\(source)/b"] ?? Data()
+        guard !body.isEmpty, let url = Store.fileURL(root: rig.root, source: source, id: "b") else {
+            XCTFail("store refused the fixture path"); return
+        }
+        // Half of b's bytes, no sidecar — exactly what a cancelled prefetch leaves behind.
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                 withIntermediateDirectories: true)
+        let half = Data(body.prefix(body.count / 2))
+        guard FileManager.default.createFile(atPath: url.path, contents: half) else {
+            XCTFail("the half-file seed failed"); return
+        }
+        print("CONTROLLER d5 prefetch seeded half=\(half.count) of \(body.count)")
+
+        await rig.controller.handle(queueMessage(source: source, ids: ["a", "b"]))
+        let failure = await rig.controller.prefetch(1)
+        XCTAssertNil(failure, "the owed item appended")
+
+        guard rig.server.requests.contains("/api/file/\(source)/b") else {
+            XCTFail("the server was never asked for b — the half file was appended as if whole "
+                + "(served: \(rig.server.requests))"); return
+        }
+        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
+        print("CONTROLLER d5 prefetch onDiskAfter=\(size) full=\(body.count)")
+        guard size == Int64(body.count) else {
+            XCTFail("the file on disk is \(size) bytes, want the whole \(body.count)"); return
+        }
+        guard Store.isComplete(root: rig.root, source: source, id: "b") else {
+            XCTFail("the resumed file is not recorded complete"); return
+        }
+        XCTAssertEqual(rig.output.appends.flatMap { $0 }.last, url,
+                       "the appended file is not the store's own path")
     }
 
     func testDurationComesFromTheFileNotTheTest() async {
@@ -1212,6 +1306,8 @@ final class AudioControllerTests: XCTestCase {
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
                                                      withIntermediateDirectories: true)
             FileManager.default.createFile(atPath: url.path, contents: Data([0, 0, 0, 0]))
+            // D5: the seed models a FINISHED download, so it records its total (4 bytes).
+            try? Store.recordComplete(root: root, source: "src", id: "a", total: 4)
         }
         let fetcher = ScriptedFetcher()
         fetcher.answers["src/b"] = .failure(CancellationError())
@@ -1424,6 +1520,9 @@ final class AudioControllerTests: XCTestCase {
         guard writeSweepWav(at: keptURL, sampleRate: 44100.0, frames: 22_050) else {
             XCTFail("the kept track's wav write failed"); return
         }
+        // D5: the seed models a finished download, so it records its own byte total.
+        let keptSize = (try? FileManager.default.attributesOfItem(atPath: keptURL.path)[.size] as? Int64) ?? 0
+        try? Store.recordComplete(root: rig.root, source: source, id: "kept-one", total: keptSize)
 
         await rig.controller.handle(queueMessage(source: source, ids: ids))
         await rig.controller.handle(["type": "player", "op": "autoplay", "mode": "similar"])
@@ -1869,6 +1968,51 @@ final class AudioControllerTests: XCTestCase {
         for (_, block) in box.steps.prefix(3) { block() }
         guard player.clipNodeVolume == 1 else {
             XCTFail("the second play's steps were not cancelled at its start; the node sits at \(player.clipNodeVolume)"); return
+        }
+    }
+
+    /// D5 — the autoplay fill appends only a file the store calls complete. A pick whose file is
+    /// half on the device (a cancelled download) joins neither the schedule nor the queue, and the
+    /// bytes are left in place as the resume input.
+    func testAutoplayDoesNotFillFromAHalfDownloadedFile() async {
+        let source = "testsrc"
+        let ids = ["track-one"]
+        let (bodies, durationMs) = makeBodies(source: source, ids: ids)
+        let keptStore = KeptStore(storeRoot: makeTempDir("kept"))
+        XCTAssertTrue(keptStore.set(kind: "track", source: source, id: "kept-one", name: "kept one",
+                                    on: true, account: nil), "the kept track was kept")
+        guard let rig = makeRig(bodies: bodies, durations: [0: durationMs],
+                                kept: keptStore, nowMs: { 0 }) else { return }
+        defer { rig.cleanup() }
+        guard let keptURL = Store.fileURL(root: rig.root, source: source, id: "kept-one") else {
+            XCTFail("store refused the kept track's path"); return
+        }
+        try? FileManager.default.createDirectory(at: keptURL.deletingLastPathComponent(),
+                                                 withIntermediateDirectories: true)
+        guard writeSweepWav(at: keptURL, sampleRate: 44100.0, frames: 22_050) else {
+            XCTFail("the kept track's wav write failed"); return
+        }
+        let whole = (try? FileManager.default.attributesOfItem(atPath: keptURL.path)[.size] as? Int64) ?? 0
+        // Half the bytes, and no sidecar: the shape a cancelled download leaves.
+        guard let handle = try? FileHandle(forWritingTo: keptURL) else {
+            XCTFail("could not open the seeded file"); return
+        }
+        try? handle.truncate(atOffset: UInt64(whole / 2))
+        try? handle.close()
+        let half = (try? FileManager.default.attributesOfItem(atPath: keptURL.path)[.size] as? Int64) ?? 0
+        print("CONTROLLER d5 autoplay seeded half=\(half) of \(whole)")
+
+        await rig.controller.handle(queueMessage(source: source, ids: ids))
+        await rig.controller.handle(["type": "player", "op": "autoplay", "mode": "similar"])
+        await rig.controller.finish(epoch: 0, sliceIndex: 0)
+
+        XCTAssertEqual(rig.controller.state.queue.map(\.id), ["track-one"],
+                       "a half-downloaded pick must not join the queue")
+        guard FileManager.default.fileExists(atPath: keptURL.path) else {
+            XCTFail("the half file was deleted: its bytes are the resume input"); return
+        }
+        guard Store.isComplete(root: rig.root, source: source, id: "kept-one") == false else {
+            XCTFail("a half file counts as complete"); return
         }
     }
 

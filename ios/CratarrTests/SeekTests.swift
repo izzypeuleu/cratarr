@@ -279,6 +279,8 @@ final class SeekTests: XCTestCase {
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
                                                      withIntermediateDirectories: true)
             FileManager.default.createFile(atPath: url.path, contents: Data([0, 0, 0, 0]))
+            // D5: the seed models a finished download, so it records its total (4 bytes).
+            try? Store.recordComplete(root: root, source: "src", id: "a", total: 4)
         }
         let fetcher = RefusingFetcher()
         let reports = ReportBox()
