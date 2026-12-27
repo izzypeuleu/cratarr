@@ -30,6 +30,9 @@ final class AudioControllerTests: XCTestCase {
         private let ready = DispatchSemaphore(value: 0)
         private let bodies: [String: Data]
         private(set) var port: UInt16 = 0
+        /// D5 — every request path served, in order, so a test can prove the server WAS asked
+        /// for a track whose stored file was refused.
+        private(set) var requests: [String] = []
 
         init?(bodies: [String: Data]) {
             self.bodies = bodies
@@ -99,6 +102,7 @@ final class AudioControllerTests: XCTestCase {
                 return
             }
             let path = requestLine[1].split(separator: "?").first.map(String.init) ?? String(requestLine[1])
+            requests.append(path)
             guard let body = bodies[path] else {
                 send(connection, status: "404 Not Found", extra: "", body: Data())
                 return
@@ -649,6 +653,51 @@ final class AudioControllerTests: XCTestCase {
         XCTAssertEqual(rig.output.appends.first?.first, url1, "the appended file is the second track")
         XCTAssertTrue(FileManager.default.fileExists(atPath: url1.path), "and its bytes are in the store")
         XCTAssertNil(rig.controller.nextToPrefetch(), "the tail is done")
+    }
+
+    /// D5 — a HALF track file in the store (with no sidecar, the shape a cancelled download
+    /// leaves) must not be scheduled as if whole: the server is asked for the track again, and
+    /// the output is given the finished file, never the half one.
+    func testAPartialStoredFileIsNotScheduledAsWhole() async {
+        let source = "testsrc"
+        let ids = ["track-one"]
+        let (bodies, durationMs) = makeBodies(source: source, ids: ids)
+        guard bodies.count == 1, let rig = makeRig(bodies: bodies, durations: [0: durationMs]) else { return }
+        defer { rig.cleanup() }
+        let body = bodies["/api/file/\(source)/\(ids[0])"] ?? Data()
+        guard !body.isEmpty, let url = Store.fileURL(root: rig.root, source: source, id: ids[0]) else {
+            XCTFail("store refused the fixture path"); return
+        }
+        // Seed HALF the body, no sidecar — exactly the partial file D3 keeps as its resume input.
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                 withIntermediateDirectories: true)
+        let half = body.prefix(body.count / 2)
+        guard FileManager.default.createFile(atPath: url.path, contents: Data(half)) else {
+            XCTFail("the half-file seed failed"); return
+        }
+        let halfCount = Int64(half.count)
+        print("CONTROLLER d5 seeded half=\(halfCount) of \(body.count)")
+
+        await rig.controller.handle(queueMessage(source: source, ids: ids))
+
+        guard rig.output.plays.count == 1 else {
+            XCTFail("the output played \(rig.output.plays.count) times, expected 1"); return
+        }
+        guard rig.output.plays[0].first == url else {
+            XCTFail("the output was given \(rig.output.plays[0].first?.lastPathComponent ?? "nothing"), not the store's own path"); return
+        }
+        guard rig.server.requests.contains("/api/file/\(source)/\(ids[0])") else {
+            XCTFail("the server was never asked for the track — the half file was scheduled as if whole "
+                + "(served: \(rig.server.requests))"); return
+        }
+        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
+        print("CONTROLLER d5 onDiskAfterPlay=\(size) full=\(body.count)")
+        guard size == Int64(body.count) else {
+            XCTFail("the file on disk is still \(size) bytes, want the whole \(body.count)"); return
+        }
+        guard Store.isComplete(root: rig.root, source: source, id: ids[0]) else {
+            XCTFail("the refetched file is not recorded complete"); return
+        }
     }
 
     func testDurationComesFromTheFileNotTheTest() async {
