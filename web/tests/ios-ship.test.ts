@@ -1,0 +1,101 @@
+// Ship gate: the three facts that "it ships" means, in one file so none of them can drift alone.
+//
+// Three `Done:` rows landed green once while the app had no icon at all, no single command that ran
+// the whole check, and a plan that still advertised a sprint that had already landed. Each of those
+// is a claim about the tree, and none of them had a check — so each is asserted here:
+//   1. the icon is a real 1024×1024 opaque RGB PNG (iOS rejects an alpha icon);
+//   2. the asset catalog points at it, and the build setting names it;
+//   3. `ios/check.sh` exists, is executable, and the README tells a person it is there;
+//   4. `ios/PLAN.md` is a plan, not a log: a landed sprint is deleted, not left advertising itself.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const repo = join(here, '..', '..');
+const read = (path) => readFileSync(join(repo, path), 'utf8');
+
+test('the app icon is a real 1024x1024 opaque RGB PNG', () => {
+	const path = 'ios/Cratarr/Assets.xcassets/AppIcon.appiconset/AppIcon.png';
+	assert.ok(existsSync(join(repo, path)), `${path} does not exist — the app ships with no icon`);
+	const png = readFileSync(join(repo, path));
+	// The 8-byte PNG signature, then the IHDR chunk: width, height, bit depth, colour type.
+	assert.deepEqual(
+		[...png.subarray(0, 8)],
+		[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+		`${path} is not a PNG (no 8-byte signature)`,
+	);
+	assert.equal(png.toString('latin1', 12, 16), 'IHDR', `${path}'s first chunk is not IHDR`);
+	const width = png.readUInt32BE(16);
+	const height = png.readUInt32BE(20);
+	const bitDepth = png[24];
+	const colourType = png[25];
+	assert.equal(width, 1024, `the icon is ${width}px wide, not the 1024 the catalog entry declares`);
+	assert.equal(height, 1024, `the icon is ${height}px tall, not the 1024 the catalog entry declares`);
+	assert.equal(bitDepth, 8, `the icon's bit depth is ${bitDepth}, not 8`);
+	// Colour type 2 = truecolour RGB. 6 (RGBA) carries alpha and iOS rejects an alpha icon.
+	assert.equal(
+		colourType,
+		2,
+		`the icon's colour type is ${colourType}, not 2 (RGB) — an icon with alpha is rejected by iOS`,
+	);
+});
+
+test('the appiconset points at the icon with one universal ios entry', () => {
+	const path = 'ios/Cratarr/Assets.xcassets/AppIcon.appiconset/Contents.json';
+	assert.ok(existsSync(join(repo, path)), `${path} does not exist`);
+	const catalog = JSON.parse(read(path));
+	const entry = (catalog.images ?? []).find(
+		(image) =>
+			image.filename === 'AppIcon.png' &&
+			image.idiom === 'universal' &&
+			image.platform === 'ios' &&
+			image.size === '1024x1024',
+	);
+	assert.ok(
+		entry,
+		`${path} has no entry with filename AppIcon.png, idiom universal, platform ios, size 1024x1024; `
+			+ `its images are: ${JSON.stringify(catalog.images ?? null)}`,
+	);
+});
+
+test('the asset catalog itself parses, and the build setting names the icon', () => {
+	const root = 'ios/Cratarr/Assets.xcassets/Contents.json';
+	assert.ok(existsSync(join(repo, root)), `${root} does not exist — the directory is not a catalog`);
+	JSON.parse(read(root));
+
+	const project = read('ios/project.yml');
+	assert.ok(
+		/^\s*ASSETCATALOG_COMPILER_APPICON_NAME:\s*AppIcon\s*$/m.test(project),
+		'ios/project.yml does not set ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon — '
+			+ 'the catalog ships but the build never compiles the icon into the app',
+	);
+});
+
+test('ios/check.sh exists, is executable, and the README names it', () => {
+	const path = join(repo, 'ios', 'check.sh');
+	assert.ok(existsSync(path), 'ios/check.sh does not exist — there is no one command for the whole check');
+	const mode = statSync(path).mode & 0o111;
+	assert.ok(mode === 0o111, `ios/check.sh is not executable (mode ${mode.toString(8)}) — bash ios/check.sh works, ./ios/check.sh does not`);
+	const readme = read('ios/README.md');
+	assert.ok(
+		readme.includes('ios/check.sh'),
+		'ios/README.md never names ios/check.sh — a person reading the README cannot find the one command',
+	);
+});
+
+test('ios/PLAN.md no longer advertises the landed ship sprint', () => {
+	const plan = read('ios/PLAN.md');
+	assert.ok(
+		!/^### S9 —/m.test(plan),
+		'ios/PLAN.md still has a `### S9 —` section: the file is a plan, not a log — a landed sprint is deleted',
+	);
+	const row = plan.split('\n').filter((line) => /^\|\s*\*\*S9\*\*/.test(line));
+	assert.deepEqual(
+		row,
+		[],
+		`ios/PLAN.md's Order table still has an S9 row: ${row.join(' | ')}`,
+	);
+});
