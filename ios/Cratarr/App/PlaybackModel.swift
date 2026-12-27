@@ -125,6 +125,8 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
         // Review round 1 — the clip player is a second node on the SAME engine the queue plays
         // through: that is how two sounds coexist on one output.
         let clipPlayer = AVAudioClipPlayer(engine: output.sharedEngine)
+        // S11 — the wind clip is a third node on that engine, over a file that grows.
+        let windPlayer = AVWindClipPlayer(engine: output.sharedEngine)
         let box = WeakBox<PlaybackModel>()
         // Two sinks, one report. The model's `deliverToPage` is the real delivery — the same
         // `__cratarrDeliver` call the `hello` reply uses, through `CratarrBridge`'s literal
@@ -135,16 +137,20 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
             sink(json)
             box.value?.deliverToPage(json)
         })
+        let fetcher = TrackFetcher(cookies: cookies)
         let controller = AudioController(
             output: output,
-            fetcher: TrackFetcher(cookies: cookies),
+            fetcher: fetcher,
             serverBase: serverBase,
             storeRoot: storeRoot,
             reporter: reporter,
             // P3.5: the app is the one place levelling is switched on — every level comes from
             // Cratarr's own answer, and a test that passes no source keeps it off.
             gains: HTTPGainSource(cookies: cookies),
-            clipPlayer: clipPlayer)
+            clipPlayer: clipPlayer,
+            // S11 — the wind sounds over the same fetcher (its cookie seam) on its own node.
+            windPlayer: windPlayer,
+            windFetcher: fetcher)
         // S4 — the controller's non-report messages (the wind's `ramp`, the clip's `at_ms`) ride
         // the same road the reports do: the tap, then the model's `deliverToPage` (same-type
         // access; unset, the emissions die in the controller's guard).
@@ -280,7 +286,7 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
         // they are given, and a pause that reports 0 ms is the page drawing 0:00 over a track held at
         // 0:12. `previous` needs it too: its three-second rule decides restart-versus-back from it.
         switch message["op"] as? String {
-        case "pause", "toggle", "previous": controller.rememberPosition(playedMs())
+        case "pause", "toggle", "previous", "wind": controller.rememberPosition(playedMs())
         default: break
         }
         await controller.handle(message)
@@ -295,14 +301,17 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
     /// between two steps is applied between them instead of behind the whole queue.
     private func prefetchTheRest() {
         // A cheap ask stays cheap: a held queue does not fill and a covered tail owes nothing,
-        // so neither of them enqueues a turn that would only return.
-        guard !controller.state.paused, controller.nextToPrefetch() != nil else { return }
+        // so neither of them enqueues a turn that would only return. Review round 3 — a
+        // standing wind holds the schedule: nothing is appended behind the hold.
+        guard controller.state.wind == nil,
+              !controller.state.paused, controller.nextToPrefetch() != nil else { return }
         enqueueLater { [weak self] in await self?.prefetchStep() }
     }
 
     /// One prefetch step. Cheap when there is nothing to do: a held queue does not fill the phone,
     /// and a queue whose tail is handled stops asking.
     private func prefetchStep() async {
+        guard controller.state.wind == nil else { return }
         guard !controller.state.paused else { return }
         guard let index = controller.nextToPrefetch() else { return }
         _ = await controller.prefetch(index)
@@ -402,8 +411,11 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
                                 paused: controller.state.paused,
                                 durationMs: durationMs())
         guard let nowPlaying else { return }
+        // S11 — the tile reads the same rule the tick reports by: the held frame is not the
+        // truth while a wind stands, the state's own position is.
+        let windStands = controller.state.wind != nil
         nowPlaying.show(NowPlaying.item(for: controller.state,
-                                        playedMs: playedMs(),
+                                        playedMs: windStands ? nil : playedMs(),
                                         durationMs: durationMs()))
     }
 
@@ -460,7 +472,11 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
                 self.controller.advancePreview(byMs: 1000)
             }
         }
-        reporter.tick(state: Self.tickState(controller.state, playedMs: played),
+        // S11 — while a wind stands the audio clock is the HOLD's clock (the queue player is
+        // paused under it), so the tick must not hand the reporter the held frame: the state's
+        // own position, which `rememberPosition` set at the wind's speed, is the truth to report.
+        let windStands = controller.state.wind != nil
+        reporter.tick(state: Self.tickState(controller.state, playedMs: windStands ? nil : played),
                       durationMs: durationMs())
         publishNowPlayingIfChanged()
     }

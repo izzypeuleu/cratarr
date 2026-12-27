@@ -235,4 +235,67 @@ public final class TrackFetcher: @unchecked Sendable {
             ranged: ranged,
             resumed: resumed)
     }
+
+    /// S11 — a wind stream: a FULL URL fetched to a file over the SAME cookie seam the track
+    /// fetch uses, written as the bytes arrive. A hold's wind has no declared end (the server
+    /// keeps the stream open until the finger lifts), so there is no length to hold the stream
+    /// to and no resume: the caller cancels the task around it. Review round 3 — the file is
+    /// created only AFTER the ask's cancellation check and the 2xx guard (a create-then-fail
+    /// used to leave an empty orphan), the flush buffer is 32 KB (~0.18 s of 44.1 kHz stereo
+    /// 16-bit PCM, not ~1.45 s the 256 KB held in RAM before a byte reached the wind player),
+    /// and a non-2xx answer or a cancellation removes the destination, so no orphan remains —
+    /// the wind's teardown deletes its own temp file anyway.
+    @discardableResult
+    public func fetchWind(url: URL, destination: URL) async throws -> URL {
+        try Task.checkCancellation()
+        try FileManager.default.createDirectory(
+            at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        var request = URLRequest(url: url)
+        // P2.3: the page's sign-in, exactly as the track fetch carries it — the wind stream is
+        // the server's answer to a signed-in ask, never an anonymous one.
+        if let cookies, let header = await cookies.cookieHeader(for: url) {
+            request.setValue(header, forHTTPHeaderField: "Cookie")
+        }
+        let (stream, response) = try await session.bytes(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw TrackFetchError.badStatus(-1)
+        }
+        guard (200...299).contains(http.statusCode) else {
+            throw TrackFetchError.badStatus(http.statusCode)
+        }
+        try Task.checkCancellation()
+        if !FileManager.default.createFile(atPath: destination.path, contents: nil) {
+            throw TrackFetchError.badStatus(-1)
+        }
+        let handle = try FileHandle(forWritingTo: destination)
+        var pending = Data()
+        let flushAt = 32 * 1024
+        func flush() throws {
+            guard !pending.isEmpty else { return }
+            try handle.write(contentsOf: pending)
+            pending.removeAll(keepingCapacity: true)
+        }
+        do {
+            for try await byte in stream {
+                pending.append(byte)
+                if pending.count >= flushAt { try flush() }
+            }
+            try flush()
+        } catch is CancellationError {
+            try? flush()
+            try? handle.close()
+            try? FileManager.default.removeItem(at: destination)
+            throw CancellationError()
+        } catch let error as URLError where error.code == .cancelled {
+            try? flush()
+            try? handle.close()
+            try? FileManager.default.removeItem(at: destination)
+            throw CancellationError()
+        } catch {
+            try? handle.close()
+            throw error
+        }
+        try handle.close()
+        return destination
+    }
 }
