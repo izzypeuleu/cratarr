@@ -27,19 +27,24 @@ final class ConnectivityTests: XCTestCase {
     }
 
     /// A prober with canned answers, keyed by the address it was asked about. The calls are
-    /// the test's evidence that both known addresses were probed.
+    /// the test's evidence that both known addresses were probed — and the kind asks them **in
+    /// parallel** (`NetworkTest.swift:78`), so the record is written from two tasks at once. It is
+    /// kept under a lock for exactly that reason: a plain array lost one of every pair now and then
+    /// (`ThreadSanitizer: Swift access race … FakeProber.probe`, and the whole suite red at random with
+    /// "the prober was not asked about both known addresses", measured 2026-12-27).
     private final class FakeProber: AddressProbing, @unchecked Sendable {
         let answers: [String: ProbeOutcome]
-        private nonisolated(unsafe) var asked: [String] = []
+        private let lock = NSLock()
+        private var asked: [String] = []
 
         init(answers: [String: ProbeOutcome]) { self.answers = answers }
 
         func probe(_ address: String) async -> ProbeOutcome {
-            asked.append(address)
+            lock.withLock { asked.append(address) }
             return answers[address] ?? .unreachable
         }
 
-        var calls: [String] { asked }
+        var calls: [String] { lock.withLock { asked } }
     }
 
     /// A share presenter that records what it was handed.
@@ -185,6 +190,28 @@ final class ConnectivityTests: XCTestCase {
         guard prober.calls.contains("http://nas.example:8080"),
               prober.calls.contains("https://cratarr.example") else {
             XCTFail("the prober was not asked about both known addresses: \(prober.calls)"); return
+        }
+    }
+
+    /// The kind probes its two known addresses **in parallel** (`NetworkTest.swift:78`), so the recorder is asked
+    /// from two tasks at once — and its record is the evidence a test reads. A record that can lose one of a pair is
+    /// a suite that goes red at random: measured 2026-12-27 on `5a172718`, the whole unit suite read 434 passed / 1
+    /// failed with "the prober was not asked about both known addresses", while this class alone passed — and that
+    /// reply's own shape (`local` true, `public` false, `signedOut` true) proved both probes *had* run.
+    ///
+    /// Repeated, because one racy pair can pass by luck: 1000 rounds is the number this test uses to make the old
+    /// record fail nearly every run without hammering the heap the way 256 at once did (measured: that version
+    /// killed the test process instead of failing an assertion).
+    func testTheProberRecordsBothAsksOnEveryOneOfManyParallelPairs() async {
+        let pairs = 1000
+        for round in 0..<pairs {
+            let prober = FakeProber(answers: [:])
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { _ = await prober.probe("http://probe.example/a") }
+                group.addTask { _ = await prober.probe("http://probe.example/b") }
+            }
+            XCTAssertEqual(prober.calls.sorted(), ["http://probe.example/a", "http://probe.example/b"],
+                           "round \(round): both asks must be recorded, or the suite goes red at random")
         }
     }
 
