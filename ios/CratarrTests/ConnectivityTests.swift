@@ -210,8 +210,13 @@ final class ConnectivityTests: XCTestCase {
                 group.addTask { _ = await prober.probe("http://probe.example/a") }
                 group.addTask { _ = await prober.probe("http://probe.example/b") }
             }
-            XCTAssertEqual(prober.calls.sorted(), ["http://probe.example/a", "http://probe.example/b"],
-                           "round \(round): both asks must be recorded, or the suite goes red at random")
+            // The file's house style (above): a `guard` and an `XCTFail`, never a thrown or unwrapped
+            // failure — and here it also stops at the first lost pair instead of reporting a thousand.
+            let recorded = prober.calls.sorted()
+            guard recorded == ["http://probe.example/a", "http://probe.example/b"] else {
+                XCTFail("round \(round): both asks must be recorded, or the suite goes red at random: \(recorded)")
+                return
+            }
         }
     }
 
