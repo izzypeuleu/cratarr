@@ -62,18 +62,20 @@ owner can answer. **A sprint is one wave (≤ 4 lanes) + one review + one merge 
 
 - **Closes:** nothing in `SPEC.md` — a performance defect is not a message kind, so the ledger does not move and
   the acceptance is a **number**, quoted twice.
-- **The suspicion, from the code (not yet measured, so not yet a diagnosis):** `web/src/lib/QueueSheet.svelte`
-  keeps a `listed`/`listedKey` pair precisely because "`np` and `listed` are new objects on every player update",
-  and `loadFavorites` is already memoised on that key — so the sheet is not as naive as it looks. What remains
-  per tick is `count` (a `map` + `every` + `reduce` over the upcoming tracks **and** a
-  `new Date(...).toLocaleTimeString(...)` to update one clock string) and a fresh `lines` array
-  (`withRequests(np.upcoming, …)`), while every row is rendered (`{#each lines …}`, no window).
-  Whether that is what the owner feels is **the question this sprint answers**, not something to assume: the
-  owner's "slower the more tracks are queued" is the report, and a 199-row sheet at 1 Hz may well be innocent.
-- **Gate:** a measuring test FIRST — the sheet on a long queue and on a short one, timing "open" and "press a row"
-  (`XCTClockMetric` in a UI test, or a page-side long-task probe read back through the bridge), both numbers in the
-  PR. Then, only if the long queue is measurably worse: compute the sums on list change, update only the clock text
-  per tick, and render a window of rows.
+- **Measured 2026-12-27** (`ios/DECISIONS.md` D2, with the method and the raw runs): opening the sheet grows with the
+  queue — **18 / 28 / 53 ms** from the press to the last row laid out at **5 / 25 / 51** rows, about 0.75 ms a row,
+  so a 199-row sheet is ~160 ms of row work on this machine — while pressing a coming row does not grow with it
+  (**83 / 94 / 95 ms**, and what moves there is the track it starts). The sheet's own entry paint is **114–143 ms**
+  at every size, larger than the row work it holds at 51.
+- **What is still open is the tick**, and it is the half that answers the owner's report: `count` and `lines` are
+  rebuilt on every player report (`QueueSheet.svelte:75`, `:258`) and the app reports once a second, but a browser
+  cannot show it — the page's own player stops at its first track in headless WebKit, and the app's report cannot be
+  driven from the page.
+- **Gate:** the tick measured at 1 Hz on a long queue against a short one — one `XCTClockMetric` UI body on the
+  deployed page with a seeded queue, or the stand-in (`web/e2e/standin.mjs`) answering a player state — and then,
+  only if the long queue is measurably worse, the three lines below. The open numbers are not a licence to window
+  on their own: a window changes what a person sees.
+- **Then:** compute the sums on list change, update only the clock text per tick, and render a window of rows.
 - **Never:** change what a row does or how it looks, and if the measured pair does not move, revert rather than
   keep a cleverer shape. A performance claim without its before/after pair is a story.
 
