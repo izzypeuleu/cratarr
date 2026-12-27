@@ -5,8 +5,8 @@ touching the same file. `ios/SPEC.md` holds what the app does now, kind by kind;
 left, and it is not a log: a sprint that lands is deleted from here and its rows in `SPEC.md` lose their
 `Planned:` mark. Nothing in this file says what is done.
 
-**393 tests** (counted on this branch at its HEAD = `fa9ce8b7`) and **20** UI bodies (`CratarrUITests`,
-counted on this branch at its HEAD = `fa9ce8b7`), **1** open PR (this one, #98). The contract: **32** page → app kinds
+**393 tests** (counted on `main` at `692aead5`) and **20** UI bodies (`CratarrUITests`,
+counted on `main` at `692aead5`), **0** open PRs. The contract: **32** page → app kinds
 and **23** app → page kinds live, **2 + 2** answered, **23 of 23** `player` ops, **27** kinds with a live
 handler in `Bridge/Kinds/`. `ios/SPEC.md`'s tally is the number that counts.
 
@@ -27,8 +27,7 @@ at once, and a log cannot be read by a machine.
 | | what | size | why it is here and not elsewhere |
 |---|---|---|---|
 | **S8** | every visible row has a UI test, the count is provable, and the walk is done | M | after the todo set reaches zero, or it proves nothing |
-| **S9** | it ships: icon, README, one command, the matrix signed | M | last by definition |
-| **S10** | the queue sheet's per-tick work is measured, then cut | S | after S9: it needs a real queue to judge, and it must never block shipping |
+| **S10** | the queue sheet's per-tick work is measured, then cut | S | after the ship: it needs a real queue to judge, and it must never block shipping |
 
 
 
@@ -59,11 +58,6 @@ owner can answer. **A sprint is one wave (≤ 4 lanes) + one review + one merge 
 
 - **Closes:** the 13 `Planned: S8` rows remaining in `SPEC.md` — every kind a person can see, proven by a named body in `ios/CratarrUITests`. Measured 2026-12-26 against `web/src`: eight of the rows then planned could never carry a UI test, and five of them now carry their mark instead — `PB-9` (`play`), `PB-10` (`pause`), `PB-12` (`stop`), `PB-18` (`upcoming`) and `DEV-3` (`page-prefs`) sit in `SPEC.md`'s "invisible rows of a visible kind" list with their one-line reasons beside it, and their unit proofs (`testPlayResumes`; `testPauseHoldsWhereItIs`, `testPauseHoldsTheOutputInsteadOfStoppingIt`; `testStopClearsTheQueueAndEndsThePlay`; `testUpcomingReplacesEverythingAfterThePlayingTrackByTheCrateSplit`, `testTheCrateAnswersWhereTheUpcomingTracksStart`; `testPagePrefsPersistsTheDevicePrefsTheOwnPrefsAndTheirOwner`, `testTheRestoreScriptWritesTheStoredPrefsIntoLocalStorageBeforeThePageRuns`) are back on their rows. The remaining three — `PB-21` (`mode`), `PB-22` (`preview`), `PB-23` (`preview-end`) — are never sent from a control either (`mode`, `preview` and `preview-end` are not among the page's `hand(...)` ops; the page sends `snippet` and the app maps it onto `preview` itself), and they wait on the owner's decision: do they follow the five into the invisible list, or does a future screen make them provable? Measured 2026-12-27 in the simulator, with a probe that opened the player and read every element in the web view: `PB-19` and `PB-20` are not provable here at all — the app cannot wind (`canWind` is `false` at `PlayerOps.swift:96` and is set nowhere in `ios/Cratarr`, so `directionOp` answers `.directionRefused` for L at `:612`, and `windOp` stores the hold while `AudioController.swift:628` sounds nothing) — and `S11` closed `PB-20` on 2026-12-27 (a wind stream in the audio layer and one UI body), so it is `Done:` again, while `PB-19` still waits on the tape deck's two preferences; and `PB-17`'s control is reachable (the `More music` toggle, label exactly `More music`) but its sheet's rows never enter the accessibility tree: 218 elements before the tap and 218 after, no `Ignore favourites` label in any kind, and a swipe on the open sheet scrolls the page beneath it instead. So `PB-17` waits on the sheet exposing its rows, and seven remain provable today: `ACC-3`, `ACC-4` (both 2) and `DCK-1`..`DCK-5` (5). `PB-19` (`direction`) is visible but its knob is drawn only while the tape deck shows and Tape winding is on — two preferences no test flips today (measured 2026-12-27: the open player's buttons carry no `Play backwards`), so the row waits on a test that turns the deck on first. `ACC-3`/`ACC-4` are provable *only* where the simulator can be signed back in — a sign-out ends the session every other area test needs, and no agent holds credentials. `DEV-8` is provable only where a software keyboard appears, and this simulator shows none — `app.keyboards` sits at minY 918 on an 874-point window and the typed field did not move (measured 2026-12-26), so the row waits for a simulator or device that has one. Area tests, not fifty per-kind files: each opens one screen once and checks every control on it, and several rows may name the same body. Copy `PlaybackUITests.swift`: controls by the page's own `aria-label`, no stubs, no injected DOM, no test-only app code; one app launch per area; build once (`build-for-testing`) and re-run with `test-without-building`. **A control is not always a button**: `More music` is element type 40 with its `aria-pressed` as the value, so a `web.buttons` query finds nothing — match on the label across any kind and read the value (the tape knob and every `Switch` are the same shape). A test that needs a signed-in page calls `XCTSkip` when the page shows its sign-in form, and a skip is reported as **no proof**, never as a pass. A row moves back to `Done:` as `Done: the unit bodies it had` + `UI: its new body` — the unit names the row lost when it became `Planned: S8` are in this sprint's branch history and go back in the same commit as its UI body.
 - **Gate:** the spec check green with every visible row `Done:` and carrying a `UI:` body, plus the owner's walk (`ios/QA.md` signed).
-
-### S9 — ship
-
-- Icon and asset catalog (there is none today: the app has no `Assets.xcassets`), `ios/README.md` from a clean
-  checkout, one command for the whole check, and the matrix signed or parked.
 
 ### S10 — the queue sheet's per-tick work is measured, then cut
 

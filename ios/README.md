@@ -15,7 +15,7 @@ This file is only the mechanical part: how to build, run, test, and the traps th
 |---|---|
 | works, merged | contract conformance (TypeScript, Swift, Kotlin), `CratarrApp` bridge with an origin gate, both addresses + first-run entry, Application Support store, ranged resumable fetch, gapless queue player, player ops state machine, reporter, durable ETag-guarded downloads, `AudioController`, **and the wiring that makes them an app that plays**: the page's `player` messages reach the audio one turn at a time with the session activated once (S1), the phone's session events and the lock-screen tile (S2), an MP3 seek that lands where asked and Cratarr's own level at each track's start, a refused play reported as `NotStarted` (S3), the track boundary and a tile published on change only (P3.2), levelling through the shared rules crate (P6.1), the page's sign-in carried on the app's own three requests (P2.3), **and the clock the page is shown**: the position, the length and a pause's held frame belong to the item that plays, not to the queue (#64) |
 | plays in the simulator | the wiring is merged: a queue the page sends is fetched with the page's sign-in and played gaplessly through `AVAudioEngine`. Whether it *sounds* right is the ear test in **`QA.md`** — its rows are the owner's and stay unsigned until someone listens |
-| not started | modes and shuffle, shipping (S9), the disk guard |
+| not started | modes and shuffle, the disk guard |
 | device-only | background survival, lock screen, car display, the local-network permission prompt, background download handoff |
 
 ## Prerequisites
@@ -72,6 +72,15 @@ xcodebuild test -project Cratarr.xcodeproj -scheme CratarrTests \
 Put a wall-clock bound on anything that can run long — a hung `xcodebuild test` never returns on its own,
 and none of these commands has a timeout of its own. Whatever you use (`timeout`, a wrapper, CI's job
 limit), decide it before you start rather than watching a terminal.
+
+## One command
+
+`bash ios/check.sh` does the whole check: it generates the project, builds and runs both suites
+(`CratarrTests`, and `CratarrUITests` one body at a time — four clones starve the audio-timing
+bodies, so they are opt-in with `CRATARR_UI_WORKERS=4`) and runs the contract guard
+(`ios/SPEC.md`, `ios/PLAN.md`, `ios/QA.md`, this file), prints each suite's counts from its own
+`.xcresult`, and exits non-zero on any failure. `bash ios/check.sh unit` runs the unit suite alone.
+It needs `xcodegen` and node 24 (`/opt/homebrew/opt/node@24/bin`) and says which one is missing.
 
 ## The trap that costs the most time
 
@@ -153,8 +162,9 @@ The bridge's two sides are `Cratarr/Bridge/CratarrBridge.swift` and, on the serv
 `web/src/lib/app.svelte.ts` and `web/src/lib/views/*`. A message the app sends is a key in `app.json`; a
 message the page sends arrives as a `[String: Any]` the controller hands to `PlayerOps`.
 
-**P8.4 stays open until slice S9.** This file is written now because it is what the next person needs
-first; it is finished when S8 and S9 have landed and its status table can say the app plays music.
+**P8.4's file stays open past S9.** This file is written now because it is what the next person needs
+first; S9 has landed — the app has its icon and `ios/check.sh` is the one command for the whole check —
+so what is still open is the owner's own walk (S8) and the device-only checks in `ios/QA.md`.
 
 ## House rules for anyone working here
 

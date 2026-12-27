@@ -112,6 +112,10 @@ Let one track end into the next without touching anything.
 | the device's own scrobble sign-ins, the report the page draws, and what waits | `ScrobblerTests` (a fake transport; the Keychain is an in-memory one) |
 | the place the page asks for, and what this device played here | `LocationKindsTests`, `DevicePlaysTests` |
 
+**Parked, 2026-12-27.** No lane can sign a row: a row is the owner's. Rows 1-6 need an ear at the Mac,
+rows 7-9 a device, rows 10-11 the owner's own keys — so the matrix ships parked and stays parked until
+the owner's walk.
+
 ## Rows
 
 | # | check | what was heard / seen | who | when |
