@@ -100,9 +100,9 @@ final class PlayerBarUITests: XCTestCase {
             .matching(NSPredicate(format: "label BEGINSWITH[c] 'Play ' AND label !=[c] %@", firstLabel))
             .firstMatch
         XCTAssertTrue(other.waitForExistence(timeout: 10), "no second record to play. \(everything(web))")
-        other.tap()
-        Thread.sleep(forTimeInterval: 4)
-        let otherPlaying = barLabel(in: web)
+        let otherLabel = other.label
+        let otherPlaying = pressPlay(otherLabel, in: web, until: { $0 != firstPlaying },
+                                     what: "the play never left \(firstPlaying)")
         XCTAssertNotEqual(otherPlaying, firstPlaying,
                           "the second record did not take the play: the bar still says \(otherPlaying)")
         openThePlayer(in: web)
@@ -111,12 +111,8 @@ final class PlayerBarUITests: XCTestCase {
         closeThePlayer(in: web)
 
         // The first record again, from its own overlay.
-        let again = web.buttons.matching(NSPredicate(format: "label ==[c] %@", firstLabel)).firstMatch
-        XCTAssertTrue(again.waitForExistence(timeout: 10),
-                      "the first card is not playable again (\(firstLabel)). \(everything(web))")
-        again.tap()
-        Thread.sleep(forTimeInterval: 4)
-        let againPlaying = barLabel(in: web)
+        let againPlaying = pressPlay(firstLabel, in: web, until: { $0 == firstPlaying },
+                                     what: "the play never returned to \(firstPlaying)")
         XCTAssertEqual(againPlaying, firstPlaying,
                        "the first record did not take the play back: the bar says \(againPlaying), not \(firstPlaying)")
         openThePlayer(in: web)
@@ -125,6 +121,40 @@ final class PlayerBarUITests: XCTestCase {
         shot(app, "5-same-record-again", tag: "player-bar")
         XCTAssertEqual(againRows, itsRows,
                        "playing the same record again left \(againRows) rows where its first play left \(itsRows)")
+    }
+
+    /// Press the card whose overlay reads `label`, and require the bar to take the play where `until` says.
+    ///
+    /// A press can be swallowed. The page re-renders its shelves when a record starts, and an element resolved
+    /// against the stale snapshot then taps nothing — measured 2026-12-28 on the whole suite (`ios/check.sh`,
+    /// `PlayerBarUITests` red at 42 s): the third press left the bar on the *second* record and the queue at that
+    /// record's 5 rows, which reads exactly like "re-opening a record appends its rows" and is not. So the press
+    /// is delivered again (each attempt printed) and only the *outcome* is required: three swallowed presses fail,
+    /// naming the record that should have played. `isHittable` is read first so an attempt resolves against a fresh
+    /// snapshot — the same lesson `SystemSheetsUITests` records for a reference held across a re-render.
+    @discardableResult
+    private func pressPlay(_ label: String, in web: XCUIElement, until: (String) -> Bool,
+                           what: String, file: StaticString = #filePath, line: UInt = #line) -> String {
+        for attempt in 1...3 {
+            let card = web.buttons.matching(NSPredicate(format: "label ==[c] %@", label)).firstMatch
+            guard card.waitForExistence(timeout: 10) else {
+                XCTFail("the card \(label) is not on the page. \(everything(web))", file: file, line: line)
+                return barLabel(in: web)
+            }
+            _ = card.isHittable
+            card.tap()
+            let deadline = Date().addingTimeInterval(8)
+            while Date() < deadline {
+                let now = barLabel(in: web)
+                if until(now) { return now }
+                Thread.sleep(forTimeInterval: 0.5)
+            }
+            print("PLAYERBAR attempt \(attempt) of \(label) did not take the play: the bar says \(barLabel(in: web))")
+        }
+        let now = barLabel(in: web)
+        XCTFail("the press on \(label) was delivered three times and \(what); the bar still says \(now)",
+                file: file, line: line)
+        return now
     }
 
     private func queueSize(in web: XCUIElement) -> Int {
