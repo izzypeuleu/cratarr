@@ -47,7 +47,19 @@ extension XCTestCase {
     /// What the bar says plays now: its own name, "Open the player: <track>" (`MiniPlayer.svelte:194`). A record taking
     /// the play changes this string; nothing else does.
     func barLabel(in web: XCUIElement) -> String {
-        web.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'Open the player'")).firstMatch.label
+        barLabel(in: web, matching: "label BEGINSWITH[c] 'Open the player'")
+    }
+
+    /// The same read, with the caller's own predicate: the bar's label, or `absent` when nothing matches.
+    ///
+    /// The contract: when no button on the page carries the name, the answer is `absent` ("(no player bar)") — a read
+    /// of a page that has no bar must come back as a string, never as a raised "Failed to get matching snapshot".
+    /// What it does not do: `exists` and `.label` are two separate queries, so a re-render that empties the tree
+    /// between them can still raise. The guard turns the common case — the tree already empty when the poll lands —
+    /// into an answer; it narrows the window, it does not close it.
+    func barLabel(in web: XCUIElement, matching format: String, absent: String = "(no player bar)") -> String {
+        let bar = web.buttons.matching(NSPredicate(format: format)).firstMatch
+        return bar.exists ? bar.label : absent
     }
 
     /// The bar the page opens when something plays (`MiniPlayer.svelte:194`).
