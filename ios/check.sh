@@ -153,6 +153,12 @@ run_suite() {
     -destination "$SCHEME_DEST" -derivedDataPath "build/check-$scheme" \
     -resultBundlePath "$bundle" CODE_SIGNING_ALLOWED=NO "$@" >"build/check-$scheme.run.log" 2>&1 &
   pid=$!
+  # The app's own log window: the app's NSLog stream ([Cratarr page], [Cratarr audio],
+  # [Cratarr bridge]) goes to the simulator's unified log, not to xcodebuild's output, and
+  # 56 launch TypeErrors sat under green suites because nothing read it. In the simulator's own
+  # clock, not UTC: `log show --start` parses local time, and a UTC string reads an hour off on
+  # this Mac (measured 2026-12-28 — it still scans clean, about the wrong window).
+  t0=$(date '+%Y-%m-%d %H:%M:%S')
   while kill -0 "$pid" 2>/dev/null; do
     sleep 15
     kill -0 "$pid" 2>/dev/null || break
@@ -162,6 +168,26 @@ run_suite() {
     printf '   running (%s, %s bodies finished)\n' "$(date +%H:%M:%S)" "$count"
   done
   wait "$pid" || fail=1
+  t1=$(date '+%Y-%m-%d %H:%M:%S')
+
+  # The app's own log for this suite's own window. The destination name falls back to `booted`
+  # when SCHEME_DEST carries no `name=`; a failed capture is a failed check, never a clean scan.
+  applog_dest=$(printf '%s' "$SCHEME_DEST" | sed -n 's/.*name=\([^,]*\).*/\1/p')
+  [ -n "$applog_dest" ] || applog_dest=booted
+  echo "== app log ($scheme, $t0 .. $t1)"
+  if ! python3 applog.py capture --dest "$applog_dest" --start "$t0" --end "$t1" \
+      --out build/check-$scheme.app.log; then
+    echo "check: $scheme's own app log could not be captured — see the applog line above" >&2
+    fail=1
+  elif python3 signal_scan.py build/check-$scheme.app.log; then
+    : # a clean log: its log-scan line above is what a run quotes
+  elif python3 signal-to-row.py --check --log build/check-$scheme.app.log; then
+    : # a signal that is read and filed (or noise) is green; the ledger decided
+  else
+    echo "check: a signal in $scheme's own app log needs a row (file it, then fix it) — see signal-to-row above" >&2
+    fail=1
+  fi
+
   summary="build/check-$scheme.summary.json"
   rm -f "$summary"
   xcrun xcresulttool get test-results summary --path "$bundle" >"$summary" 2>/dev/null || true
