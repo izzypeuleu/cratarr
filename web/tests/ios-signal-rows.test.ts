@@ -84,6 +84,39 @@ test('the loop notice is measured noise and a different page error beside it sti
 	const red = run(['--check', '--logs', both.dir, '--spec', both.specPath]);
 	assert.equal(red.status, 1, `a second page error must still be red, got ${red.status}: ${red.stdout}`);
 	assert.ok(red.stdout.includes('page-error'), `the second page error is not named: ${red.stdout}`);
+	assert.equal(scan.status, 0, `the scanner must exit 0 on the measured notice alone: ${scan.stderr}`);
+	assert.ok(scan.stdout.includes('1 noise line(s)'), `the scanner does not count the notice as noise: ${scan.stdout}`);
+});
+
+test('a noise row for a class signature is refused', () => {
+	// `page-error` carries `"class": true`: the ledger keys rows by label, so a `noise — …` row for
+	// the class would silence every page error for good. The verdict must refuse the mark and stay
+	// red, naming the label and the refusal.
+	const c = caseDir(
+		"[Cratarr page] error: TypeError: cannot read properties of null (reading 'id') at http://x.example/#/home:0:0\n",
+	);
+	run(['--file', '--logs', c.dir, '--spec', c.specPath]);
+	const spec = readFileSync(c.specPath, 'utf8').replace(
+		/`uitest-1234\.log` \| \d{4}-\d{2}-\d{2} \| `open` \|/,
+		'`uitest-1234.log` | 2026-12-27 | `noise — measured, not really` |',
+	);
+	assert.notEqual(spec, readFileSync(c.specPath, 'utf8'), 'the row carried no open mark to rewrite');
+	writeFileSync(c.specPath, spec);
+	const r = run(['--check', '--logs', c.dir, '--spec', c.specPath]);
+	assert.equal(r.status, 1, `a noise row on a class signature must be refused, got ${r.status}: ${r.stdout}`);
+	assert.ok(r.stdout.includes('page-error'), `the refused label is not named: ${r.stdout}`);
+	assert.ok(r.stdout.includes('class'), `the report does not say the label is a class signature: ${r.stdout}`);
+});
+
+test('a loop notice with any other source location is a signal, not noise', () => {
+	// The noise regex is anchored to the measured location (`:0:0` at end of line). A notice whose
+	// tail carries another location must not be swallowed: it stays a `page-error` signal.
+	const c = caseDir(
+		'[Cratarr page] error: ResizeObserver loop completed with undelivered notifications. at http://x.example/#/home:1:5\n',
+	);
+	const r = run(['--check', '--logs', c.dir, '--spec', c.specPath]);
+	assert.equal(r.status, 1, `a notice at another location must be red, got ${r.status}: ${r.stdout}`);
+	assert.ok(r.stdout.includes('page-error'), `the notice is not named as page-error: ${r.stdout}`);
 });
 
 test('filing writes exactly one row and does not silence the signal', () => {

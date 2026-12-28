@@ -19,7 +19,10 @@ carries that has no row yet. Filing does NOT silence: a filed-but-unfixed signal
   `open`              RED — it is still happening.
   `fixed in <sha>`    RED only when a log NEWER than the one the row names still carries it. The log
                       that found a fixed defect is history; a later one is a recurrence.
-  `noise — <reason>`  GREEN — it was measured and explained.
+  `noise — <reason>`  GREEN — it was measured and explained. A signal whose entry carries
+                      `"class": true` in signal_classes.json refuses the mark and stays RED: the
+                      ledger keys rows by label, so a noise mark on the class would silence every
+                      match of the broad signature for good.
   anything else       RED, and the report says the mark is unrecognised: a typo may never read green.
   no row at all       RED, and `--file` is what closes that.
 
@@ -36,6 +39,7 @@ With neither --logs nor --log, nothing is scanned and the tool exits 0; it never
 import argparse
 import collections
 import glob
+import json
 import os
 import re
 import sys
@@ -45,6 +49,20 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from signal_scan import scan  # noqa: E402
 
 SECTION = "## Logged signals"
+CLASSES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "signal_classes.json")
+
+
+def class_labels(path=CLASSES_PATH):
+    """The labels whose entries carry `"class": true` — broad signatures a `noise` row may never close.
+
+    Reading lazily (not at import) lets main report a missing or broken file as a spec error
+    instead of a traceback.
+    """
+    with open(path, "r", encoding="utf-8") as f:
+        classes = json.load(f)
+    return {s["label"] for s in classes["signals"] if s.get("class")}
+
+
 ROW_RE = re.compile(
     r"^\| (NM-\d+) \| `([^`]*)` \| `([^`]*)` \| `([^`]*)` \| (\d{4}-\d{2}-\d{2}) \| `([^`]*)` \|\s*$",
     re.MULTILINE,
@@ -118,11 +136,13 @@ def mark_shape(mark):
     return "bad"
 
 
-def verdict(rows, present, newest):
+def verdict(rows, present, newest, classes=frozenset()):
     """RED/GREEN over the present signatures. Returns (unfiled, red, tracked) label lists.
 
     `newest` maps a label to the newest log epoch that carries it, so a `fixed in <sha>` row can tell
-    history from a recurrence without trusting a clock.
+    history from a recurrence without trusting a clock. A label in `classes` carries `"class": true`
+    in signal_classes.json: its `noise — …` mark is refused — the ledger keys rows by label, so a
+    noise mark on the class would silence every match of the broad signature for good.
     """
     unfiled, red, tracked = [], [], []
     for label in present:
@@ -133,6 +153,9 @@ def verdict(rows, present, newest):
             continue
         tracked.append(label)
         shape = mark_shape(row["mark"])
+        if shape == "noise" and label in classes:
+            red.append(label)
+            continue
         if shape == "noise":
             continue
         if shape == "fixed":
@@ -145,7 +168,7 @@ def verdict(rows, present, newest):
     return unfiled, red, tracked
 
 
-def report(rows, first_by_label, unfiled, red, tracked, nlogs):
+def report(rows, first_by_label, unfiled, red, tracked, nlogs, classes=frozenset()):
     """The detail lines and the one quotable summary line."""
     redset = set(red)
     for label in unfiled:
@@ -154,8 +177,14 @@ def report(rows, first_by_label, unfiled, red, tracked, nlogs):
     for label in tracked:
         if label in redset:
             row = rows[label]
-            if mark_shape(row["mark"]) == "bad":
+            shape = mark_shape(row["mark"])
+            if shape == "bad":
                 print(f"signal-to-row: {label} carries an unrecognised mark ({row['id']}: {row['mark']})")
+            elif shape == "noise" and label in classes:
+                print(
+                    f"signal-to-row: {label} is a class signature, so its `noise` mark is refused "
+                    f"({row['id']}: {row['mark']}) — a noise row would silence every page error"
+                )
             else:
                 print(f"signal-to-row: {label} is still happening ({row['id']}: {row['mark']}, log {row['log']})")
     parts = [
@@ -200,6 +229,11 @@ def main(argv=None):
     if section_of(text) is None:
         print(f"signal-to-row: {args.spec} has no '{SECTION}' section", file=sys.stderr)
         return 2
+    try:
+        classes = class_labels()
+    except (OSError, ValueError, KeyError) as e:
+        print(f"signal-to-row: cannot read the signal classes at {CLASSES_PATH}: {e}", file=sys.stderr)
+        return 2
     rows, dups = parse_rows(text)
     if dups:
         for label in sorted(set(dups)):
@@ -224,7 +258,7 @@ def main(argv=None):
             newest[label] = max(newest.get(label, epoch), epoch)
 
     rows = parse_rows(text)[0]
-    unfiled, red, tracked = verdict(rows, list(hits), newest)
+    unfiled, red, tracked = verdict(rows, list(hits), newest, classes)
 
     if args.file and unfiled:
         nid = next_nm_id(text)
@@ -246,9 +280,9 @@ def main(argv=None):
         with open(args.spec, "w", encoding="utf-8") as f:
             f.write(text)
         rows, _ = parse_rows(text)
-        unfiled, red, tracked = verdict(rows, list(hits), newest)
+        unfiled, red, tracked = verdict(rows, list(hits), newest, classes)
 
-    report(rows, first_by_label, unfiled, red, tracked, nlogs)
+    report(rows, first_by_label, unfiled, red, tracked, nlogs, classes)
     # Filing succeeded; the gate that fails afterwards is --check, which uitest.sh runs per suite.
     if args.file:
         return 0
