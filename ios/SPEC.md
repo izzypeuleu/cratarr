@@ -310,7 +310,7 @@ moved from the scan note so the repo holds the one copy; `ios/signal-to-row.py` 
 moment a UI log carries it. `uitest.sh` runs the tool's `--check` after every suite, and a signal whose row says
 `open` fails the check — a row closed `fixed in <sha>` is green for the log that found it and red again the moment a
 later log carries the same signature — so filing is not silencing. A row is closed by naming the commit that
-fixed it, or by naming, with the measurement, why it is noise. The app's own unified-log stream is read
+fixed it, or by naming, with the measurement, why it is noise. A signature that is a *class* — `page-error` matches every `[Cratarr page] error:` line — cannot be closed by a row: rows are keyed by signature, so one `noise` mark would silence every page error for good. A page message measured to be noise is therefore excluded where its own sentence can be named, in `ios/signal_classes.json`'s noise list, and its `why` carries the measurement; anything else the page reports is unfiled and red. The app's own unified-log stream is read
 too: `check.sh` captures `process == "Cratarr"` for each suite's own window and a signal there needs a row
 exactly as a uitest log does.
 
