@@ -51,17 +51,39 @@ test('an unfiled signal fails the check, naming the log and the signature', () =
 	assert.ok(r.stdout.includes('TypeError-js'), `stdout does not name the signature: ${r.stdout}`);
 });
 
-test('a page error the console forwarder reports is a signal, not only TypeError', () => {
+test('a page error is a signal, not only TypeError', () => {
 	// PageConsole.swift writes every page error as `[Cratarr page] error: <text>`, so any page
-	// error must match a signature — measured 2026-12-28, 37 such lines rode through a UI suite
-	// invisible because only the one TypeError message was a signature.
+	// error must match a signature — measured 2026-12-28, a UI suite whose log carried 36 such
+	// lines scanned clean because only the one TypeError message was a signature.
 	const c = caseDir(
-		'[Cratarr page] error: ResizeObserver loop completed with undelivered notifications at http://x.example/#/home:0:0\n',
+		"[Cratarr page] error: TypeError: cannot read properties of null (reading 'id') at http://x.example/#/home:0:0\n",
 	);
 	const r = run(['--check', '--logs', c.dir, '--spec', c.specPath]);
 	assert.equal(r.status, 1, `expected exit 1, got ${r.status}: ${r.stderr}`);
 	assert.ok(r.stdout.includes('uitest-1234.log'), `stdout does not name the log: ${r.stdout}`);
 	assert.ok(r.stdout.includes('page-error'), `stdout does not name the signature: ${r.stdout}`);
+});
+
+test('the loop notice is measured noise and a different page error beside it still fails', () => {
+	// The one page message measured to be the engine's own (one per page load, 1.19–1.93 s after
+	// it, 21 of 21 launches) is excluded by its exact sentence in `signal_classes.json`'s noise
+	// list. The exclusion is per message, never per label: rows are keyed by label, so a `noise`
+	// mark on `page-error` would silence every page error for good. A second, different page
+	// error in the same log must therefore still be unfiled and red.
+	const notice =
+		'2026-12-28 02:23:42.311 Df Cratarr[1:2] (Foundation) [Cratarr page] error: ResizeObserver loop completed with undelivered notifications. at http://x.example/#/home:0:0\n';
+	const only = caseDir(notice, 'uitest-1234.log');
+	const green = run(['--check', '--logs', only.dir, '--spec', only.specPath]);
+	assert.equal(green.status, 0, `the measured notice alone must be green, got ${green.status}: ${green.stdout}`);
+	const scan = spawnSync('python3', [join(repo, 'ios', 'signal_scan.py'), only.logPath], { encoding: 'utf8' });
+	assert.ok(scan.stdout.includes('0 signal(s)'), `the notice is not noise to the scanner: ${scan.stdout}`);
+	const both = caseDir(
+		`${notice}[Cratarr page] error: ReferenceError: shown is not defined at http://x.example/#/home:0:0\n`,
+		'uitest-1235.log',
+	);
+	const red = run(['--check', '--logs', both.dir, '--spec', both.specPath]);
+	assert.equal(red.status, 1, `a second page error must still be red, got ${red.status}: ${red.stdout}`);
+	assert.ok(red.stdout.includes('page-error'), `the second page error is not named: ${red.stdout}`);
 });
 
 test('filing writes exactly one row and does not silence the signal', () => {

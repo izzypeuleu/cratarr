@@ -58,6 +58,10 @@
   ],
   "noise": [
     {
+      "regex": "\\[Cratarr page\\] error: ResizeObserver loop completed with undelivered notifications\\.? at ",
+      "why": "the engine's own notice for one extra layout pass at a page's mount, measured 2026-12-28 on the deployed page in the app: 21 of 21 app launches carried it 1.19-1.93 s after the page finished loading, plus one per view change (4 on a record view), none during an interaction, and the 20 UI bodies that read layout values afterwards had the right ones; the same page in Chromium and WebKit outside the app reports none. Excluded by this exact sentence and never by the `page-error` label: the ledger keys rows by label, so a `noise` row for the class would silence every page error"
+    },
+    {
       "regex": "\\[com\\.apple\\.WebKit:MemoryPressure\\].*Memory pressure relief",
       "why": "WebKit notices it trimmed its caches under pressure: the relief is the recovery, not the wall (measured 2026-12-28, 8 in one 30-minute suite window — all 8 carried the [com.apple.WebKit:MemoryPressure] subsystem, so the anchor is that subsystem, and a bare 'Memory pressure' line still signals)"
     },
