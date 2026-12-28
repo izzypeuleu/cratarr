@@ -10,7 +10,7 @@
 #
 #   web/tests/  web/e2e/  android/app/src/test/  server/tests/  server/crates/*/tests/  server/rules/tests/
 #   desktop/*.test.js  protocol/app.json  protocol/fixtures/  .github/workflows/  scripts/gate.sh  scripts/gate/
-#   complexity.txt
+#   ios/CratarrTests/  ios/CratarrUITests/  complexity.txt
 #
 # The guard mechanism protects itself the same way: the private-material checker, its allow list and its probe are on
 # the list below, because a lane that can exempt a path or weaken the probe has the key to its own check.
@@ -42,6 +42,7 @@ fi
 is_protected() {
 	case "$1" in
 	web/tests/* | web/e2e/* | android/app/src/test/* | server/tests/* | server/crates/*/tests/* | server/rules/tests/* | \
+		ios/CratarrTests/* | ios/CratarrUITests/* | \
 		desktop/*.test.js | protocol/app.json | protocol/fixtures/* | .github/workflows/* | scripts/gate.sh | \
 		scripts/gate/* | complexity.txt | \
 		scripts/deny-test-edits.sh | scripts/hooks/* | scripts/install-hooks.sh | scripts/guard-allow-commits.txt | \
@@ -56,7 +57,8 @@ is_protected() {
 # not tests, and counting `assert` in them says nothing.
 is_test() {
 	case "$1" in
-	web/tests/* | web/e2e/* | android/app/src/test/* | server/tests/* | server/crates/*/tests/* | server/rules/tests/* | desktop/*.test.js)
+	web/tests/* | web/e2e/* | android/app/src/test/* | server/tests/* | server/crates/*/tests/* | server/rules/tests/* | \
+		ios/CratarrTests/* | ios/CratarrUITests/* | desktop/*.test.js)
 		return 0
 		;;
 	*) return 1 ;;
@@ -64,8 +66,10 @@ is_test() {
 }
 
 # How many assertions a version of a file carries. A file that did not exist counts none; a deleted one counts none.
+# `assert` alone misses XCTest's capital-A `XCTAssert`, and `test(` misses Swift's `func testX()` — both are on the iOS
+# suites, so the pattern names them too or the guard counts their edits as zero assertions.
 assertions() {
-	git show "$1" 2>/dev/null | grep -cE '@Test|assert|test\(' || true
+	git show "$1" 2>/dev/null | grep -cE '@Test|assert|XCTAssert|func test|test\(' || true
 }
 
 # A file, not a string: `touched="$touched $f"` splits on spaces, and a path with one would then be checked as two
@@ -85,8 +89,10 @@ if [ ! -s "$touched" ]; then
 	exit 0
 fi
 
-echo "guard: this change touches what the tests are made of:"
-sed 's/^/  /' "$touched"
+# The touched list goes to stderr: a refusal that names only its commits and not the files makes the lane guess which
+# path tripped it, and a caller capturing stderr loses the evidence.
+echo "guard: this change touches what the tests are made of:" >&2
+sed 's/^/  /' "$touched" >&2
 
 # The evidence, whether or not this is allowed: assertions added and removed per test file.
 removed=0
