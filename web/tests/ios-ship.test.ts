@@ -9,7 +9,16 @@
 //   4. `ios/PLAN.md` is a plan, not a log: a landed sprint is deleted, not left advertising itself.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import {
+	copyFileSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -106,8 +115,9 @@ test('ios/PLAN.md no longer advertises the landed ship sprint', () => {
 // The iOS suites are the proof of the whole iOS effort (445 unit bodies, 22 UI bodies), and the
 // guard that stops an agent weakening the tests it is judged by did not list them. These cases run
 // the real scripts inside a throwaway repository, so they prove the logic that ships, not a copy.
-function guardRepo() {
+function guardRepo(t) {
 	const dir = mkdtempSync(join(tmpdir(), 'ios-suite-guard-'));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	const git = (...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' });
 	git('init', '-q');
 	git('config', 'user.name', 'probe');
@@ -128,8 +138,8 @@ function put(dir, path, body) {
 	writeFileSync(join(dir, path), body);
 }
 
-test('the test-edit guard refuses an unauthorised change to an iOS UI test', () => {
-	const { dir, git } = guardRepo();
+test('the test-edit guard refuses an unauthorised change to an iOS UI test', (t) => {
+	const { dir, git } = guardRepo(t);
 	const base = git('rev-parse', 'HEAD').trim();
 	put(dir, 'ios/CratarrUITests/PlayerBarUITests.swift', 'func testAPlayFromThePageLeavesTheAppRunning() { XCTAssertTrue(true) }\n');
 	git('add', '-A');
@@ -139,8 +149,8 @@ test('the test-edit guard refuses an unauthorised change to an iOS UI test', () 
 	assert.match(run.stderr, /ios\/CratarrUITests\/PlayerBarUITests\.swift/, 'the guard refused, but did not name the iOS file');
 });
 
-test('the test-edit guard accepts an iOS UI test change that carries the trailer', () => {
-	const { dir, git } = guardRepo();
+test('the test-edit guard accepts an iOS UI test change that carries the trailer', (t) => {
+	const { dir, git } = guardRepo(t);
 	const base = git('rev-parse', 'HEAD').trim();
 	put(dir, 'ios/CratarrUITests/PlayerBarUITests.swift', 'func testAPlayFromThePageLeavesTheAppRunning() { XCTAssertTrue(true) }\n');
 	git('add', '-A');
@@ -149,8 +159,8 @@ test('the test-edit guard accepts an iOS UI test change that carries the trailer
 	assert.equal(run.status, 0, `the guard refused an authored edit (exit ${run.status}):\n${run.stdout}${run.stderr}`);
 });
 
-test('the commit-msg hook refuses an unauthorised change to an iOS unit test', () => {
-	const { dir, git } = guardRepo();
+test('the commit-msg hook refuses an unauthorised change to an iOS unit test', (t) => {
+	const { dir, git } = guardRepo(t);
 	put(dir, 'ios/CratarrTests/GaplessQueuePlayerTests.swift', 'func testTheLengthIsHeld() { XCTAssertEqual(1, 1) }\n');
 	git('add', '-A');
 	const message = join(dir, 'message.txt');
@@ -160,4 +170,25 @@ test('the commit-msg hook refuses an unauthorised change to an iOS unit test', (
 	writeFileSync(message, "a lane edits the unit suite\n\nTest-Authored: the probe's own edit, to prove the hook allows an authored one\n");
 	const allowed = spawnSync('sh', ['scripts/hooks/commit-msg', message], { cwd: dir, encoding: 'utf8' });
 	assert.equal(allowed.status, 0, `the hook refused an authored edit (exit ${allowed.status}):\n${allowed.stdout}${allowed.stderr}`);
+});
+
+test('the guard counts a Swift failure-path check, so removing one is not neutral', (t) => {
+	const { dir, git } = guardRepo(t);
+	// The iOS suites state a failure as `guard ... else { XCTFail(...); return }`, so a counter that reads only
+	// `XCTAssert` calls the removal of a failure-path check a no-op. This is the counter the guard's evidence line
+	// is read from, so it is pinned here rather than trusted.
+	put(dir, 'ios/CratarrTests/HeldTests.swift', 'func testTheLengthIsHeld() {\n	guard let length = player.length else { XCTFail("no length"); return }\n	XCTAssertEqual(length, 3)\n}\n');
+	git('add', '-A');
+	git('commit', '-qm', 'the suite as it stands', '-m', "Test-Authored: the probe's own edit");
+	const base = git('rev-parse', 'HEAD').trim();
+	put(dir, 'ios/CratarrTests/HeldTests.swift', 'func testTheLengthIsHeld() {\n	let length = player.length ?? 0\n	XCTAssertEqual(length, 3)\n}\n');
+	git('add', '-A');
+	git('commit', '-qm', 'the failure-path check goes', '-m', "Test-Authored: the probe's own weakening edit, to read the guard's count");
+	const run = spawnSync('sh', ['scripts/deny-test-edits.sh', base], { cwd: dir, encoding: 'utf8' });
+	assert.equal(run.status, 0, `an authored edit is allowed (exit ${run.status}):\n${run.stdout}${run.stderr}`);
+	assert.match(
+		run.stdout,
+		/ios\/CratarrTests\/HeldTests\.swift: 3 -> 2 assertions/,
+		`the guard's evidence line does not count the removed XCTFail:\n${run.stdout}${run.stderr}`,
+	);
 });
