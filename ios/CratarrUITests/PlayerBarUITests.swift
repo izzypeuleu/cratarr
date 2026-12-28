@@ -100,9 +100,9 @@ final class PlayerBarUITests: XCTestCase {
             .matching(NSPredicate(format: "label BEGINSWITH[c] 'Play ' AND label !=[c] %@", firstLabel))
             .firstMatch
         XCTAssertTrue(other.waitForExistence(timeout: 10), "no second record to play. \(everything(web))")
-        other.tap()
-        Thread.sleep(forTimeInterval: 4)
-        let otherPlaying = barLabel(in: web)
+        let otherLabel = other.label
+        let otherPlaying = try pressPlay(otherLabel, in: web, until: { $0 != firstPlaying },
+                                     what: "the play never left \(firstPlaying)")
         XCTAssertNotEqual(otherPlaying, firstPlaying,
                           "the second record did not take the play: the bar still says \(otherPlaying)")
         openThePlayer(in: web)
@@ -111,12 +111,8 @@ final class PlayerBarUITests: XCTestCase {
         closeThePlayer(in: web)
 
         // The first record again, from its own overlay.
-        let again = web.buttons.matching(NSPredicate(format: "label ==[c] %@", firstLabel)).firstMatch
-        XCTAssertTrue(again.waitForExistence(timeout: 10),
-                      "the first card is not playable again (\(firstLabel)). \(everything(web))")
-        again.tap()
-        Thread.sleep(forTimeInterval: 4)
-        let againPlaying = barLabel(in: web)
+        let againPlaying = try pressPlay(firstLabel, in: web, until: { $0 == firstPlaying },
+                                     what: "the play never returned to \(firstPlaying)")
         XCTAssertEqual(againPlaying, firstPlaying,
                        "the first record did not take the play back: the bar says \(againPlaying), not \(firstPlaying)")
         openThePlayer(in: web)
@@ -125,6 +121,80 @@ final class PlayerBarUITests: XCTestCase {
         shot(app, "5-same-record-again", tag: "player-bar")
         XCTAssertEqual(againRows, itsRows,
                        "playing the same record again left \(againRows) rows where its first play left \(itsRows)")
+    }
+
+    /// The press that did not take the play, thrown so the body stops instead of walking on into the queue
+    /// assertion with the wrong record playing — the shape `SystemSheetsUITests` uses for the same reason.
+    private struct PressError: Error { let said: String }
+
+    /// Press the card whose overlay reads `label`, and require the bar to take the play where `until` says.
+    ///
+    /// A card the home screen draws is often **not on the screen**: measured 2026-12-28, the second record's
+    /// overlay sat at y=1495 in a web view 778 high, so it was in the tree and nowhere near the viewport. A bare
+    /// `.tap()` scrolls it into view itself, and that scroll racing the page's own re-render is what swallowed a
+    /// press: the full suite (`ios/check.sh`, this body red at 42 s) left the bar on the *second* record and the
+    /// queue at that record's 5 rows, which reads exactly like "re-opening a record appends its rows" and is not.
+    ///
+    /// So a press is never trusted on its own, and `SystemSheetsUITests.pressEntry` is the shape followed here:
+    /// the card is scrolled to deliberately (a reading of its own frame decides which way), re-resolved for every
+    /// attempt, pressed only when it is hittable and its centre is inside the web view (a shelf scrolls sideways,
+    /// and a clipped card's centre lands on its neighbour), and then waited on for the page's own *witness* — the
+    /// bar naming another record, a consequence no tap can fake. Every attempt is printed.
+    ///
+    /// It throws rather than returning, so a press the page never took cannot fall through into the queue count and
+    /// accuse the app of appending rows.
+    private func pressPlay(_ label: String, in web: XCUIElement, until: (String) -> Bool,
+                           what: String) throws -> String {
+        var presses = 0
+        for attempt in 1...3 {
+            let card = web.buttons.matching(NSPredicate(format: "label ==[c] %@", label)).firstMatch
+            let exists = card.waitForExistence(timeout: 10)
+            if exists { scrollToTheCard(card, in: web) }
+            let hittable = exists && card.isHittable
+            guard hittable, centreIsOnThePage(card, of: web) else {
+                print("PLAYERBAR attempt \(attempt): \(label) not pressed — exists \(exists), hittable \(hittable),"
+                      + " frame \(exists ? card.frame : .zero) in web \(web.frame)")
+                Thread.sleep(forTimeInterval: 0.5)
+                continue
+            }
+            presses += 1
+            card.tap()
+            let deadline = Date().addingTimeInterval(8)
+            while Date() < deadline {
+                let now = barLabel(in: web)
+                if until(now) { return now }
+                Thread.sleep(forTimeInterval: 0.5)
+            }
+            print("PLAYERBAR press \(presses) of \(label) did not take the play: the bar says \(barLabel(in: web))")
+        }
+        throw PressError(said: "the press on \(label) was delivered \(presses) time(s) and \(what);"
+                         + " the bar says \(barLabel(in: web)). \(everything(web))")
+    }
+
+    /// Scroll the page until the card is inside the viewport. Bounded, and it gives up as soon as a swipe moves
+    /// nothing — a page that will not move is a card that cannot be reached, and the caller fails with its frame.
+    private func scrollToTheCard(_ card: XCUIElement, in web: XCUIElement) {
+        for _ in 1...12 {
+            guard card.exists, !(card.isHittable && centreIsOnThePage(card, of: web)) else { return }
+            let before = card.frame
+            if card.frame.midY < web.frame.minY + 8 {
+                web.swipeDown(velocity: .slow)
+            } else {
+                web.swipeUp(velocity: .slow)
+            }
+            Thread.sleep(forTimeInterval: 0.6)
+            if card.exists, card.frame == before { return }
+        }
+    }
+
+    /// The card's own centre has to sit inside the web view: a shelf scrolls sideways, and a clipped card is
+    /// hittable while its centre is over its neighbour (the trap `SystemSheetsUITests.tapPointIsInView` records
+    /// for a sheet row, here for a shelf).
+    private func centreIsOnThePage(_ card: XCUIElement, of web: XCUIElement) -> Bool {
+        let frame = card.frame
+        let bounds = web.frame
+        return frame.midX > bounds.minX + 8 && frame.midX < bounds.maxX - 8
+            && frame.midY > bounds.minY + 8 && frame.midY < bounds.maxY - 8
     }
 
     private func queueSize(in web: XCUIElement) -> Int {
