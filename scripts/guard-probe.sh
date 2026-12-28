@@ -184,6 +184,18 @@ git -C "$hook_repo" commit -qm "another test edit" --no-verify
 expect 1 "deny-test-edits refuses an unauthorised web/e2e edit" \
 	sh -c "cd '$hook_repo' && sh scripts/deny-test-edits.sh '$base'"
 
+note "the iOS suites are protected like the page's"
+stage "$hook_repo" "ios/CratarrUITests/PlayerBarUITests.swift" "func testX() { XCTAssertTrue(true) }"
+expect 1 "commit-msg refuses an unauthorised ios/CratarrUITests edit" git -C "$hook_repo" commit -qm "edit an iOS UI test"
+expect 0 "commit-msg accepts it with a Test-Authored trailer" \
+	git -C "$hook_repo" commit -qm "edit an iOS UI test" -m "Test-Authored: the probe's own edit, to prove the hook fires"
+
+stage "$hook_repo" "ios/CratarrTests/GaplessQueuePlayerTests.swift" "func testY() { XCTAssertEqual(1, 1) }"
+git -C "$hook_repo" commit -qm "another iOS test edit" --no-verify
+base=$(git -C "$hook_repo" rev-parse HEAD~1)
+expect 1 "deny-test-edits refuses an unauthorised ios/CratarrTests edit" \
+	sh -c "cd '$hook_repo' && sh scripts/deny-test-edits.sh '$base'"
+
 note ""
 if [ "$bad" = 0 ]; then
 	note "guard-probe: $ok cases, all as expected"

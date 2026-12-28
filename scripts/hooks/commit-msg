@@ -30,6 +30,7 @@ while IFS= read -r f; do
 	# the guard scripts themselves and web/e2e entirely), and scripts/guard-probe.sh now proves both catch the same
 	# paths.
 	web/tests/* | web/e2e/* | android/app/src/test/* | server/tests/* | server/crates/*/tests/* | server/rules/tests/* | \
+		ios/CratarrTests/* | ios/CratarrUITests/* | \
 		desktop/*.test.js | protocol/app.json | protocol/fixtures/* | .github/workflows/* | scripts/gate.sh | \
 		scripts/gate/* | complexity.txt | scripts/deny-test-edits.sh | scripts/hooks/* | scripts/install-hooks.sh | \
 		scripts/guard-allow-commits.txt | scripts/deny-private-material.sh | scripts/private-material-allow.txt | \
