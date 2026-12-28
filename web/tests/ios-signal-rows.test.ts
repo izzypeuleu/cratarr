@@ -24,6 +24,18 @@ const realSpec = readFileSync(join(repo, 'ios', 'SPEC.md'), 'utf8');
 const run = (args) =>
 	spawnSync('python3', [tool, ...args], { encoding: 'utf8', cwd: repo });
 
+// The predicate under test: which `## Logged signals` rows carry `noise — …` on a class signature
+// (`"class": true` in signal_classes.json)? The class rule must hold with no log at all, so this
+// reads only the spec text and the classes table.
+const classNoiseOffences = (specText, classes) => {
+	const section = specText.match(/## Logged signals\n([\s\S]*?)(?:\n## |\n$|$)/)?.[1] ?? '';
+	const rows = [
+		...section.matchAll(/^\| (NM-\d+) \| `([^`]*)` \| `([^`]*)` \| `([^`]*)` \| (\S+) \| `([^`]*)` \|/gm),
+	].map((m) => ({ id: m[1], label: m[2], mark: m[6] }));
+	const classLabels = new Set(classes.signals.filter((s) => s.class).map((s) => s.label));
+	return rows.filter((r) => r.mark.startsWith('noise — ') && classLabels.has(r.label));
+};
+
 // A temp case: one `uitest-*.log` plus a copy of the real SPEC.md with an empty Logged signals table.
 // The real table is removed from the copy first: two sections with the same heading would make the
 // tool file into whichever comes first, and a filed row in the real table would then be invisible to
@@ -276,6 +288,34 @@ test('the real Logged signals table is well formed', () => {
 		].filter((p) => p.test(r.mark));
 		assert.equal(marks.length, 1, `${r.id} carries ${marks.length} recognisable marks: ${r.mark}`);
 	}
+});
+
+test('no row for a class signature may be marked noise, even with no log', () => {
+	// The class rule must hold without any log at all: the predicate reads only the spec text and
+	// signal_classes.json, so it is exactly what a guard over the real table needs. The real table
+	// must be clean today, and the predicate must notice a violating row if one ever appears —
+	// otherwise the guard would pass while the class went silently noise-marked.
+	const classes = JSON.parse(readFileSync(classesPath, 'utf8'));
+	assert.deepEqual(classNoiseOffences(realSpec, classes), [], 'the real Logged signals table marks a class signature noise');
+	assert.ok(
+		classes.signals.some((s) => s.class),
+		'the fixture assumes at least one class signature in signal_classes.json',
+	);
+	const dir = mkdtempSync(join(tmpdir(), 'signal-rows-guard-'));
+	const specPath = join(dir, 'SPEC.md');
+	writeFileSync(
+		specPath,
+		realSpec.replace(
+			/(## Logged signals\n[\s\S]*?\n\|---\|---\|---\|---\|---\|---\|\n)/,
+			`$1| NM-9 | \`page-error\` | \`x\` | \`uitest-1.log\` | 2026-12-28 | \`noise — measured\` |\n`,
+		),
+	);
+	const offences = classNoiseOffences(readFileSync(specPath, 'utf8'), classes);
+	assert.deepEqual(
+		offences,
+		[{ id: 'NM-9', label: 'page-error', mark: 'noise — measured' }],
+		'the predicate did not notice the offending NM-9 row',
+	);
 });
 
 test('every signature regex compiles and every label is unique', () => {
