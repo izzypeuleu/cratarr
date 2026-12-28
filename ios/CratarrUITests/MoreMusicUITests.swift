@@ -6,7 +6,7 @@
 // listed a library twice when it lived both in the settings and under the own-music folder, and a keyed `{#each}`
 // on the library id threw. `#127` is deployed (`cratarr:06946058`, measured 2026-12-28), and the sheet now opens:
 // with Radio on, `Ignore favourites` is a `Switch` in the tree at a reachable frame, and turning it flips its own
-// `aria-pressed`. This body is that proof — a finger presses the switch, the page's own value moves, and it is
+// `aria-checked`. This body is that proof — a finger presses the switch, the page's own value moves, and it is
 // pressed back so the next run starts where this one did.
 //
 // It needs a signed-in session in the simulator's copy of the app (`ios/QA.md`). Without one the page shows its
@@ -46,7 +46,7 @@ final class MoreMusicUITests: XCTestCase {
     }
 
     /// `Ignore favourites`, waited for: the switch only shows while Radio or Autoplay is on, so a caller turns one
-    /// on first. Returns the switch with its current `aria-pressed` value ("0"/"1").
+    /// on first. Returns the switch with its current `aria-checked` value ("0"/"1").
     ///
     /// Matched by the page's own name as a PREFIX, not an exact label: the row's accessible name grows once it is
     /// pressed — measured 2026-12-28, `Ignore favourites` becomes `Ignore favourites Radio and Autoplay leave out
@@ -71,22 +71,45 @@ final class MoreMusicUITests: XCTestCase {
         return all.map { "\($0.label)=\($0.value as? String ?? "?")" }.joined(separator: " | ")
     }
 
-    /// Toggle `Ignore favourites` and read its value back, waited for: the flip is a value the *page's own*
-    /// `aria-pressed` changes, and the app echoes the op back (`skip_favourites`), so it must still read the new
-    /// value after a moment of settling rather than snapping to the optimistic one and back. The switch is re-read
-    /// by query on every turn — pressing it re-renders the node, so a reference held from before the press is a
-    /// reference to a node that has gone, and reading it throws "no matches found". The press also scrolls the sheet
-    /// back to its top, which is why a turn with no switch swipes the body up before the next read.
+    /// Toggle `Ignore favourites` and read its value back, waited for: the flip is a value the page's own
+    /// `aria-checked` changes, and the app echoes the op back (`skip_favourites`), so it must still read the new
+    /// value after a moment of settling rather than snapping to the optimistic one and back. The page sets
+    /// `local.skipFavourites` before it sends the message, so the optimistic flip is instant — the point of the hold
+    /// below is the *app's* 1 Hz report keeping it, which is what `DirectionAreaUITests` holds the knob for too.
+    /// The switch is re-read by query on every turn — pressing it re-renders the node, so a reference held from
+    /// before the press is a reference to a node that has gone. The press also scrolls the sheet back to its top,
+    /// which is why a turn with no switch swipes the body up before the next read.
     private func toggleAndConfirm(in web: XCUIElement, to want: String) -> String {
         guard let sw = ignoreSwitch(in: web) else { return "" }
         print("MOREMUSIC tapping at frame \(sw.frame)")
         sw.tap()
-        let deadline = Date().addingTimeInterval(18)
+        let deadline = Date().addingTimeInterval(30)
+        let hold = 4.0
         var value = ""
+        var wantSince: Date?
+        var wantReads = 0
         var scrolls = 0
         while Date() < deadline {
             value = ignoreValue(in: web)
-            if value == want { return value }
+            if value == want {
+                wantReads += 1
+                if wantSince == nil {
+                    wantSince = Date()
+                    print("MOREMUSIC read \(want); holding \(Int(hold)) s for the app's report")
+                }
+                // A hold is several of the app's own 1 Hz reports, and six sightings: a
+                // `skip_favourites` the app ignored is put back by one of them, and this is where
+                // that shows. Time with the switch out of the tree does not count — the sheet
+                // scrolls itself back, and a reading we could not take is not evidence it held.
+                if wantReads >= 6, let since = wantSince, Date().timeIntervalSince(since) >= hold {
+                    print("MOREMUSIC \(want) held for \(Int(hold)) s in \(wantReads) readings (the app's report kept it)")
+                    return value
+                }
+            } else if !value.isEmpty {
+                if wantSince != nil { print("MOREMUSIC the page put it back to \(value) after the press") }
+                wantSince = nil
+                wantReads = 0
+            }
             if value.isEmpty {
                 if scrolls == 0 { print("MOREMUSIC switches after the press: \(switchInventory(web))") }
                 if scrolls < 8 {
@@ -154,7 +177,7 @@ final class MoreMusicUITests: XCTestCase {
         let flipped = toggleAndConfirm(in: web, to: want)
         shot(app, "1-ignore-flipped", tag: "moremusic")
         print("MOREMUSIC ignore after flip: \(flipped)")
-        XCTAssertEqual(flipped, want, "pressing Ignore favourites did not move its own aria-pressed from \(before)")
+        XCTAssertEqual(flipped, want, "pressing Ignore favourites did not move its own aria-checked from \(before)")
 
         // Pressed back: a stored setting given back, so the next run on this simulator starts here.
         let restored = toggleAndConfirm(in: web, to: before)
