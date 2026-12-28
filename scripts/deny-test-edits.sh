@@ -68,8 +68,9 @@ is_test() {
 # How many assertions a version of a file carries. A file that did not exist counts none; a deleted one counts none.
 # `assert` alone misses XCTest's capital-A `XCTAssert`, and `test(` misses Swift's `func testX()` — both are on the iOS
 # suites, so the pattern names them too or the guard counts their edits as zero assertions.
+# `XCTFail` is the iOS house style for a failure path (`guard ... else { XCTFail(); return }`), so it is counted too.
 assertions() {
-	git show "$1" 2>/dev/null | grep -cE '@Test|assert|XCTAssert|func test|test\(' || true
+	git show "$1" 2>/dev/null | grep -cE '@Test|assert|XCTAssert|XCTFail|func test|test\(' || true
 }
 
 # A file, not a string: `touched="$touched $f"` splits on spaces, and a path with one would then be checked as two
