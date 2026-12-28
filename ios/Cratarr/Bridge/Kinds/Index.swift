@@ -60,6 +60,10 @@ final class IndexSurface {
     private weak var webView: WKWebView?
     /// What to do with a built report. Production delivers into `webView`; a test records.
     private let deliver: @MainActor ([String: Any]) async -> Void
+    /// The app→page queue, handed in by the shell at `start`: the report the FIRST look makes
+    /// may exist before the page's shim does, and the queue holds it until the page can take it.
+    /// Weak like the view: a dead shell takes its queue with it.
+    private weak var deliveries: PageDeliveries?
     /// The report in flight. Kept so two emissions cannot interleave out of order — the next
     /// waits for the previous to have been handed over.
     private var lastEmit: Task<Void, Never>?
@@ -88,11 +92,11 @@ final class IndexSurface {
             mobile: { IndexSurface.mobile(fromPrefs: Prefs.pagePrefs) },
             open: { path in await IndexSurface.fetch(path, base: base, cookies: cookies) })
         return IndexSurface(index: index) { report in
-            guard let webView = IndexSurface.shared.webView else { return }
             guard let data = try? JSONSerialization.data(withJSONObject: report),
                   let json = String(data: data, encoding: .utf8) else { return }
-            _ = try? await webView.evaluateJavaScript(
-                "window.__cratarrDeliver(\(CratarrBridge.jsStringLiteral(fromJSON: json)));")
+            // Through the queue: the first look's report is exactly the kind of report the
+            // launch defect lost — made on the app's own clock, before the shim may exist.
+            IndexSurface.shared.deliveries?.deliver(json)
         }
     }()
 
@@ -133,8 +137,9 @@ final class IndexSurface {
     /// scheduled after the rule's first-seconds wait (iOS has no WorkManager; this task is
     /// cancelled if the shell starts again). The view is held weakly — it outlives us, not
     /// the other way round.
-    func start(_ view: WKWebView?) {
+    func start(_ view: WKWebView?, deliveries: PageDeliveries?) {
         self.webView = view
+        self.deliveries = deliveries
         index.startAnew()
         firstLook?.cancel()
         lastEmit = Task { await self.emit() }

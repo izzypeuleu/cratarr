@@ -32,14 +32,20 @@ enum KeyboardHeight {
 
 /// The observer half: `UIKeyboardWillChangeFrameNotification` in the shell, the end frame
 /// converted into the window's coordinates, the height delivered when the number changes.
-/// Started with the page by the shell, stopped at dismantle.
+/// Started with the page by the shell, stopped at dismantle. Main actor, like every touch of
+/// the web view and the queue; the notification's `.main` queue already runs there.
+@MainActor
 final class KeyboardObserver {
     private weak var webView: WKWebView?
     private var token: NSObjectProtocol?
     private var lastDelivered: Int?
+    /// The app→page queue (the shell hands it in at `start`): a report made before the page's
+    /// shim exists is held there, not thrown away.
+    private var deliveries: PageDeliveries?
 
-    func start(webView: WKWebView) {
+    func start(webView: WKWebView, deliveries: PageDeliveries?) {
         self.webView = webView
+        self.deliveries = deliveries
         token = NotificationCenter.default.addObserver(
             forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main
         ) { [weak self] note in
@@ -48,10 +54,11 @@ final class KeyboardObserver {
             else { return }
             let height = KeyboardHeight.height(keyboardFrameOnScreen: frame,
                                                windowFrame: window.frame)
-            guard height != self.lastDelivered, let webView = self.webView else { return }
+            guard height != self.lastDelivered, self.webView != nil else { return }
             self.lastDelivered = height
-            webView.evaluateJavaScript(
-                "window.__cratarrDeliver(\(CratarrBridge.jsStringLiteral(from: ["type": "keyboard", "height": height])));")
+            guard let data = try? JSONSerialization.data(withJSONObject: ["type": "keyboard", "height": height]),
+                  let json = String(data: data, encoding: .utf8) else { return }
+            self.deliveries?.deliver(json)
         }
     }
 
@@ -59,5 +66,6 @@ final class KeyboardObserver {
         if let token { NotificationCenter.default.removeObserver(token) }
         token = nil
         webView = nil
+        deliveries = nil
     }
 }

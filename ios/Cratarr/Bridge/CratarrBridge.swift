@@ -35,8 +35,14 @@ final class CratarrBridge: NSObject, WKScriptMessageHandler {
     /// kind's — `PlayerKind` only hands its message here.
     private var playerDispatch: PlayerDispatch?
 
-    init(server: URL) {
+    /// `deliveries` is the app→page queue: a report made before the page's shim exists is held
+    /// by it, and a page message arriving here proves the shim exists, so the queue can flush.
+    /// nil (the default, the tests' shape) keeps the old pass-through behaviour.
+    private let deliveries: PageDeliveries?
+
+    init(server: URL, deliveries: PageDeliveries? = nil) {
         self.server = server
+        self.deliveries = deliveries
     }
 
     // MARK: - The shim
@@ -172,6 +178,9 @@ final class CratarrBridge: NSObject, WKScriptMessageHandler {
                   message.frameInfo.securityOrigin.port)
             return
         }
+        // A message that passed both gates can only come from a page with the shim installed:
+        // that is the proof the queue was waiting for, and what it held flushes now.
+        deliveries?.pageProved()
         guard let body = message.body as? String,
               let data = body.data(using: .utf8),
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {

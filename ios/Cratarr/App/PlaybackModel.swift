@@ -100,6 +100,9 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
     /// dropped on the floor — there is nobody to read it; the page asks for the truth again on
     /// return and the visibility sync answers then.
     private weak var page: WKWebView?
+    /// The app→page queue, handed in by the shell at `pageDidAppear`: the clock's first report
+    /// can exist before the page's shim does, and the queue holds it until the page can take it.
+    private weak var pageDeliveries: PageDeliveries?
 
     init(controller: AudioController,
          reporter: PlayerReporter,
@@ -376,14 +379,16 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
 
     /// The shell's view appeared (the page loaded). Reporting switches on, and the page gets the
     /// current truth immediately — the reporter's visibility sync, not a tick a second later.
-    func pageDidAppear(in webView: WKWebView) {
+    func pageDidAppear(in webView: WKWebView, deliveries: PageDeliveries?) {
         page = webView
+        pageDeliveries = deliveries
         reporter.isVisible = true
     }
 
     /// The page went away. Reporting stops; the model keeps playing.
     func pageDidDisappear() {
         page = nil
+        pageDeliveries = nil
         reporter.isVisible = false
     }
 
@@ -480,9 +485,10 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
                                         durationMs: durationMs()))
     }
 
-    /// A report goes to the page through the same deliver call the `hello` reply uses. The web
-    /// view and the bridge are main-actor territory, so the script is built and run there,
-    /// wherever the audio's task happens to be.
+    /// A report goes to the page through the delivery queue — the same road every app→page
+    /// report takes now, so one made before the page's shim exists is held, not thrown away.
+    /// The web view and the queue are main-actor territory, so the script is built and run
+    /// there, wherever the audio's task happens to be.
     private func deliverToPage(_ json: String) {
         guard let webView = page else { return }
         DispatchQueue.main.async { [weak self, weak webView] in
@@ -490,8 +496,7 @@ final class PlaybackModel: ObservableObject, @unchecked Sendable {
                 // The page may have gone between queueing this and running it: a report for a view
                 // that is no longer the model's page is dropped, not delivered to a dismantled one.
                 guard let self, let webView, self.page === webView else { return }
-                webView.evaluateJavaScript(
-                    "window.__cratarrDeliver(\(CratarrBridge.jsStringLiteral(fromJSON: json)));")
+                self.pageDeliveries?.deliver(json)
             }
         }
     }
