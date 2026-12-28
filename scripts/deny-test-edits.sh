@@ -18,8 +18,11 @@
 # Touching one is allowed only when a person says so, and the person says so from *outside* the lane:
 #
 #   * `Test-Authored: <what and why>` in a commit message of the range, or
-#   * the pull request label `test-authored` -- a child agent can add a commit but cannot label a pull request, so the
-#     authorisation comes from the parent.
+#   * the pull request label `test-authored`, which authorises the whole range at once. The label is not a boundary any
+#     script can police: `gh pr edit --add-label` works for the identity a lane already uses, so a lane can set it
+#     itself (measured 2026-12-28, a glm child did on PR #160). It is a convenience for a person reviewing a range, and
+#     it is only as trustworthy as whoever set it; the per-commit trailer is the path below that this script verifies
+#     by itself.
 #
 # Usage: sh scripts/deny-test-edits.sh [base-sha]
 #   No argument, an all-zero `before`, or a base that does not resolve all mean the same thing: use the merge-base with
@@ -157,7 +160,7 @@ EOF
 done
 
 if [ -z "$offending" ]; then
-	echo "guard: allowed -- every commit that touches these paths carries a Test-Authored trailer, or the label says so"
+	echo "guard: allowed -- every commit that touches these paths carries a Test-Authored trailer"
 	exit 0
 fi
 
@@ -172,8 +175,8 @@ fi
 echo "  A lane may create tests (P1.4, P1.5, P3.6, P6.3 and the like) -- with one of:" >&2
 echo "    Test-Authored: <what this adds, and why>" >&2
 echo "  as a trailer of EACH commit that touches these paths -- one line, or continuation lines indented; a trailer" >&2
-echo "  wrapped at column zero is prose and authorises nothing -- or the pull request label 'test-authored', which a" >&2
-echo "  child agent cannot set." >&2
+echo "  wrapped at column zero is prose and authorises nothing -- or the pull request label 'test-authored', which" >&2
+echo "  authorises the whole range at once and is only as trustworthy as whoever set it." >&2
 echo "" >&2
 echo "  Nothing else in a lane needs to touch these paths. If it does, say so in the brief first." >&2
 exit 1
