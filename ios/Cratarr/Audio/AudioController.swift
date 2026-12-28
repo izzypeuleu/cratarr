@@ -111,6 +111,15 @@ extension TrackFetcher: WindFetching {}
 public final class GaplessAudioOutput: AudioOutput {
     private let player = GaplessQueuePlayer()
 
+    /// Two threads reach this class at once in the running app: the cooperative queue's
+    /// `scheduleFromCurrentAndReport` reschedules and asks `currentDurationMs`, while the audio
+    /// thread's boundary → report clock asks it a second later again. Both hit `urls`, `lengths`
+    /// and `currentIndex` — and two threads inserting into one Dictionary is undefined behaviour:
+    /// the app crashed on 2026-12-28 (EXC_BAD_ACCESS inside `Dictionary.subscript.setter`, from
+    /// `currentDurationMs`, on the cooperative queue). Every access to that state holds this lock;
+    /// nothing that calls into `player` or opens a file may hold it.
+    private let lock = NSLock()
+
     /// Review round 1 — the engine the clip player hangs its node on (see GaplessQueuePlayer).
     var sharedEngine: AVAudioEngine { player.sharedEngine }
     private var urls: [URL] = []
@@ -122,16 +131,20 @@ public final class GaplessAudioOutput: AudioOutput {
     public init() {}
 
     public func play(urls: [URL]) -> String? {
+        lock.lock()
         self.urls = urls
         lengths.removeAll()
         currentIndex = 0
+        lock.unlock()
         return player.play(urls: urls)
     }
 
     public func stop() {
+        lock.lock()
         urls.removeAll()
         lengths.removeAll()
         currentIndex = 0
+        lock.unlock()
         player.stop()
     }
 
@@ -140,9 +153,16 @@ public final class GaplessAudioOutput: AudioOutput {
     /// indices at the end, so what the current item answers does not move.
     @discardableResult public func append(urls: [URL]) -> String? {
         guard !urls.isEmpty else { return nil }
-        guard !self.urls.isEmpty else { return "no schedule to append to" }
+        lock.lock()
+        let hasSchedule = !self.urls.isEmpty
+        lock.unlock()
+        guard hasSchedule else { return "no schedule to append to" }
+        // Never under the lock: `player.append` hops to the main queue, and holding the lock
+        // across that would deadlock.
         if let failure = player.append(urls: urls) { return failure }
+        lock.lock()
         self.urls.append(contentsOf: urls)
+        lock.unlock()
         return nil
     }
 
@@ -177,28 +197,53 @@ public final class GaplessAudioOutput: AudioOutput {
         // The schedule's own index moves with the state, so the length this class answers is the
         // playing item's — not the first item's for the rest of the queue (the durations the report
         // and the tile carry, and the end-of-queue hold, all read this).
-        guard urls.indices.contains(index) else { return }
+        lock.lock()
+        guard urls.indices.contains(index) else {
+            lock.unlock()
+            return
+        }
         currentIndex = index
+        lock.unlock()
         player.movedToItem(index)
     }
 
     public func currentDurationMs() -> Double? {
-        guard urls.indices.contains(currentIndex) else { return nil }
-        let url = urls[currentIndex]
-        if let known = lengths[currentIndex] {
+        lock.lock()
+        guard urls.indices.contains(currentIndex) else {
+            lock.unlock()
+            return nil
+        }
+        let index = currentIndex
+        let url = urls[index]
+        if let known = lengths[index] {
+            lock.unlock()
             return Double(known.frames) / known.sampleRate * 1000
         }
+        lock.unlock()
+        // File I/O stays outside the lock: opening is not free and the audio thread asks here
+        // every tick.
         guard let file = try? AVAudioFile(forReading: url) else { return nil }
         let frames = file.length
         let rate = file.processingFormat.sampleRate
-        lengths[currentIndex] = (frames, rate)
+        lock.lock()
+        // Only cache what is still current: a `play` in between replaced the schedule, and
+        // caching then would answer one file's length for another's.
+        if urls.indices.contains(index) && urls[index] == url {
+            lengths[index] = (frames, rate)
+        }
+        lock.unlock()
         return Double(frames) / rate * 1000
     }
 
     /// S0 — the schedule's own list: what `play` was handed plus everything `append` has since
     /// added. This is what the controller's prefetch arithmetic is derived from, so it can never
     /// disagree with the schedule it describes.
-    public func scheduledURLs() -> [URL] { urls }
+    public func scheduledURLs() -> [URL] {
+        lock.lock()
+        let schedule = urls
+        lock.unlock()
+        return schedule
+    }
 
     /// Read-only accessor for the wiring layer (S1): the played milliseconds of the current item,
     /// from the player's own clock. nil when nothing is playing. The model's 1 Hz tick reads this.

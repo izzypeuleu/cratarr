@@ -556,6 +556,55 @@ final class AudioControllerTests: XCTestCase {
         XCTAssertEqual(output.currentDurationMs() ?? 0, 2_000, accuracy: 1.0, "the second is two")
     }
 
+    /// The app asks the real adapter for its length from TWO threads at once: the cooperative queue's
+    /// reschedule (`scheduleFromCurrentAndReport`) and the audio thread's boundary clock both call
+    /// `currentDurationMs`, which writes into `lengths` while it fills the cache. Two threads
+    /// inserting into one Dictionary is undefined behaviour — it crashed the app on 2026-12-28
+    /// (EXC_BAD_ACCESS inside `Dictionary.subscript.setter` from that very line).
+    func testTheRealAdapterAnswersItsLengthUnderTwoThreadsAtOnce() {
+        let dir = makeTempDir("adapter-race")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var files: [URL] = []
+        var framesPerFile: [Int] = []
+        for i in 0..<6 {
+            let frames = 8_000 * (i + 1)
+            let url = dir.appendingPathComponent("t\(i).wav")
+            guard writeSweepWav(at: url, sampleRate: 8_000, frames: Int64(frames)) else {
+                XCTFail("could not write sweep file \(i)"); return
+            }
+            files.append(url)
+            framesPerFile.append(frames)
+        }
+        let output = GaplessAudioOutput()
+        defer { output.stop() }
+        guard output.play(urls: files) == nil else { XCTFail("the real output refused six files"); return }
+
+        // Both sides at once, which is the app's own shape: one thread reschedules the way the
+        // cooperative queue does (move the index, and now and then replace the whole schedule),
+        // the other asks for the length the way the audio thread's clock does. Every `play` empties
+        // the cache, so the reader's fill lands on a dictionary the other thread is clearing.
+        DispatchQueue.concurrentPerform(iterations: 2) { side in
+            if side == 0 {
+                for round in 0..<60 {
+                    output.movedToItem(round % files.count)
+                    if round % 5 == 0 { _ = output.play(urls: files) }
+                }
+            } else {
+                for _ in 0..<3_000 { _ = output.currentDurationMs() }
+            }
+        }
+
+        XCTAssertEqual(output.scheduledURLs(), files, "the schedule survived the race")
+        for (i, frames) in framesPerFile.enumerated() {
+            output.movedToItem(i)
+            let expected = Double(frames) / 8_000.0 * 1000
+            guard let answered = output.currentDurationMs() else {
+                XCTFail("no duration for item \(i)"); return
+            }
+            XCTAssertEqual(answered, expected, accuracy: 1.0, "item \(i) answers its own length")
+        }
+    }
+
     /// The real player's own generation, which is what the guard above is fed: a seek, a pause and a
     /// stop all cancel the segments that were scheduled, so all three have to invalidate the
     /// completions still owed to them.
