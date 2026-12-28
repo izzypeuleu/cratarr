@@ -579,17 +579,18 @@ final class AudioControllerTests: XCTestCase {
         defer { output.stop() }
         guard output.play(urls: files) == nil else { XCTFail("the real output refused six files"); return }
 
-        for round in 0..<20 {
-            if round == 10 {
-                // Mid-way, replace the schedule the way a reschedule does, so the array
-                // replacement races the readers too.
-                guard output.play(urls: files) == nil else { XCTFail("the re-play refused"); return }
-            }
-            for i in 0..<6 {
-                output.movedToItem(i)
-                DispatchQueue.concurrentPerform(iterations: 8) { _ in
-                    _ = output.currentDurationMs()
+        // Both sides at once, which is the app's own shape: one thread reschedules the way the
+        // cooperative queue does (move the index, and now and then replace the whole schedule),
+        // the other asks for the length the way the audio thread's clock does. Every `play` empties
+        // the cache, so the reader's fill lands on a dictionary the other thread is clearing.
+        DispatchQueue.concurrentPerform(iterations: 2) { side in
+            if side == 0 {
+                for round in 0..<60 {
+                    output.movedToItem(round % files.count)
+                    if round % 5 == 0 { _ = output.play(urls: files) }
                 }
+            } else {
+                for _ in 0..<3_000 { _ = output.currentDurationMs() }
             }
         }
 
