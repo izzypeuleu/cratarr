@@ -6,6 +6,11 @@
       "why": "the page's shim did not install: messages never leave the page (B1, 2026-12-26)"
     },
     {
+      "label": "page-error",
+      "regex": "\\[Cratarr page\\] error:",
+      "why": "the page's console forwarder's own prefix (PageConsole.swift:129): any error the page reports, not only the one message that burned us (B1, 2026-12-26). Measured 2026-12-28: 37 lines in one UI suite were all invisible before this."
+    },
+    {
       "label": "js-eval-failed",
       "regex": "runJavaScriptInFrameInScriptWorld.*failed",
       "why": "a page↔app call failed outright"

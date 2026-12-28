@@ -51,6 +51,19 @@ test('an unfiled signal fails the check, naming the log and the signature', () =
 	assert.ok(r.stdout.includes('TypeError-js'), `stdout does not name the signature: ${r.stdout}`);
 });
 
+test('a page error the console forwarder reports is a signal, not only TypeError', () => {
+	// PageConsole.swift writes every page error as `[Cratarr page] error: <text>`, so any page
+	// error must match a signature — measured 2026-12-28, 37 such lines rode through a UI suite
+	// invisible because only the one TypeError message was a signature.
+	const c = caseDir(
+		'[Cratarr page] error: ResizeObserver loop completed with undelivered notifications at http://x.example/#/home:0:0\n',
+	);
+	const r = run(['--check', '--logs', c.dir, '--spec', c.specPath]);
+	assert.equal(r.status, 1, `expected exit 1, got ${r.status}: ${r.stderr}`);
+	assert.ok(r.stdout.includes('uitest-1234.log'), `stdout does not name the log: ${r.stdout}`);
+	assert.ok(r.stdout.includes('page-error'), `stdout does not name the signature: ${r.stdout}`);
+});
+
 test('filing writes exactly one row and does not silence the signal', () => {
 	const c = caseDir('TypeError: undefined is not a function\n');
 	const before = readFileSync(c.specPath, 'utf8');
