@@ -68,8 +68,14 @@ final class SystemSheetsUITests: XCTestCase {
 
         try openARecordMenu(in: web)
         // `AlbumMenu.svelte:320` says `Download…` — the character is an ellipsis, so the match is by
-        // beginning, never by a literal typed by hand.
-        try pressEntry(in: web, beginning: "Download")
+        // beginning, never by a literal typed by hand. Its witness is not the menu closing: `Download…`
+        // mounts its step, and the step's own two halves (`DownloadStep.svelte:41-55`) are what says it did.
+        try pressEntry(in: web, beginning: "Download", witnessing: { page in
+            let halves = ["For offline listening", "Export as files"]
+            return halves.contains { name in
+                page.switches.matching(NSPredicate(format: "label ==[c] %@", name)).firstMatch.exists
+            }
+        })
 
         // `Download…` opens `DownloadStep`, whose first row asks *where* (`DownloadStep.svelte:41-55`):
         // "For offline listening" (the page's own download, `DownloadEntry` — a row that starts
@@ -162,14 +168,49 @@ final class SystemSheetsUITests: XCTestCase {
     /// drag-to-close and the list does not move (measured 2026-12-26, four variants); a slow **swipe**
     /// of the web view is a scroll of the page's list, which is what a finger does.
     private func pressEntry(in web: XCUIElement, beginning: String) throws {
-        let deadline = Date().addingTimeInterval(30)
+        try pressEntry(in: web, beginning: beginning, witnessing: { !self.showsEntry(in: $0, beginning: beginning) })
+    }
+
+    // MARK: - Pressing an entry, and knowing the press landed
+
+    /// Press a menu entry and prove the page acted on it.
+    ///
+    /// Two traps, both measured on 2026-12-28 with the same symptom — the sheet never stands, the menu sits
+    /// exactly as it was, and the same body passes alone and in a pair:
+    ///
+    /// * `isHittable` is true while the list is still settling. The swipe that finds the entry also scrolls
+    ///   it, and a tap taken mid-scroll is read as nothing at all (`Share` sat at y=786 of a web view that
+    ///   ends at 840; the tap did nothing, and the same press after the settle closed the menu).
+    /// * a reference resolved before the page re-renders taps nothing (the trap `DeviceAreaUITests` records).
+    ///
+    /// So a press is never trusted on its own: the entry is re-resolved for every attempt, pressed only when
+    /// its centre is inside the web view (a clipped row's centre is below the sheet's edge, where the tap
+    /// lands on something else), and then waited on for the page's own *witness* — a consequence no tap can
+    /// fake (`AlbumMenu.shareIt` closes the menu before it asks for the sheet; `Download…` mounts its step).
+    /// A press with no witness is pressed again, at most three times, and which press landed is printed. A
+    /// press that closes the menu but stands no sheet is not retried into silence: the caller's assertion
+    /// still fails, so "the page took the press and the app did nothing" stays visible.
+    private func pressEntry(in web: XCUIElement, beginning: String,
+                            witnessing witness: @escaping (XCUIElement) -> Bool) throws {
+        let deadline = Date().addingTimeInterval(60)
         var swipes = 0
+        var presses = 0
         while Date() < deadline {
-            let button = web.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] %@", beginning)).firstMatch
-            if button.exists, button.isHittable { button.tap(); return }
-            let text = web.staticTexts.matching(NSPredicate(format: "label BEGINSWITH[c] %@", beginning)).firstMatch
-            if text.exists, text.isHittable { text.tap(); return }
-            if swipes < 6 {
+            if let entry = entryElement(in: web, beginning: beginning),
+               entry.isHittable, tapPointIsInView(entry, of: web) {
+                presses += 1
+                entry.tap()
+                let settled = Date().addingTimeInterval(6)
+                while Date() < settled {
+                    if witness(web) {
+                        print("PRESS \(beginning): landed on press \(presses)")
+                        return
+                    }
+                    Thread.sleep(forTimeInterval: 0.25)
+                }
+                print("PRESS \(beginning): press \(presses) left the page unchanged")
+                if presses >= 3 { break }
+            } else if swipes < 8 {
                 web.swipeUp(velocity: .slow)
                 swipes += 1
                 Thread.sleep(forTimeInterval: 0.6)
@@ -177,7 +218,32 @@ final class SystemSheetsUITests: XCTestCase {
                 Thread.sleep(forTimeInterval: 0.5)
             }
         }
-        throw SheetWalkError(said: "the menu shows no entry beginning \(beginning), as button or text. \(everything(web))")
+        throw SheetWalkError(said: "the menu's entry beginning \(beginning) could not be pressed so the page acted on it (presses: \(presses), swipes: \(swipes)). \(everything(web))")
+    }
+
+    /// The element the entry's name resolves to, re-resolved on every call — the page re-renders the sheet
+    /// after each press and a held reference taps nothing.
+    private func entryElement(in web: XCUIElement, beginning: String) -> XCUIElement? {
+        let button = web.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] %@", beginning)).firstMatch
+        if button.exists { return button }
+        let text = web.staticTexts.matching(NSPredicate(format: "label BEGINSWITH[c] %@", beginning)).firstMatch
+        return text.exists ? text : nil
+    }
+
+    /// Whether the menu still shows an entry beginning with those words — the witness that a press did *not*
+    /// land, for the entries whose handler closes the menu.
+    private func showsEntry(in web: XCUIElement, beginning: String) -> Bool {
+        entryElement(in: web, beginning: beginning) != nil
+    }
+
+    /// Whether the entry's own centre is inside the web view. A row clipped by the sheet's fold still reports
+    /// `isHittable`, but its centre sits below the sheet's edge, where the tap lands on something else.
+    private func tapPointIsInView(_ entry: XCUIElement, of web: XCUIElement) -> Bool {
+        let frame = entry.frame
+        let bounds = web.frame
+        let centre = CGPoint(x: frame.midX, y: frame.midY)
+        return centre.x > bounds.minX + 8 && centre.x < bounds.maxX - 8
+            && centre.y > bounds.minY + 8 && centre.y < bounds.maxY - 8
     }
 
     /// The export step's action row, waited on until it is not only there but hittable — it is disabled
