@@ -126,3 +126,83 @@ test('the suites are held to that verdict, not to a grep of their counts', () =>
 		'run_suite still greps its summary instead of deciding on it',
 	);
 });
+
+/** Write one node test log and ask `check.sh` for its counts. */
+function counts(name: string, body: string) {
+	const path = join(dir, `${name}.log`);
+	writeFileSync(path, body);
+	try {
+		const out = execFileSync('sh', ['ios/check.sh', 'counts', path], {
+			cwd: repo,
+			encoding: 'utf8',
+			stdio: ['ignore', 'pipe', 'pipe'],
+		});
+		return { status: 0, said: out };
+	} catch (e) {
+		const err = e as { status?: number; stdout?: string; stderr?: string };
+		return { status: err.status ?? -1, said: `${err.stdout ?? ''}${err.stderr ?? ''}` };
+	}
+}
+
+// Node 24's default reporter writes `ℹ`; the TAP reporter writes `#`. `check.sh` read only the `#` shape, so the
+// contract guard's counts were invisible while the guard was green (measured 2026-12-28: 0 matching lines).
+test('the counts are read from node default reporter output', () => {
+	const run = counts('spec-reporter', 'ℹ tests 60\nℹ suites 0\nℹ pass 60\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\n');
+	assert.equal(run.status, 0, `counts refused a clean node log: ${run.said}`);
+	assert.match(run.said, /counts: 60 tests, 60 pass, 0 fail, 0 skipped/, `the counts line does not read the numbers: ${run.said}`);
+});
+
+test('the counts are read from TAP reporter output', () => {
+	const run = counts('tap-reporter', '# tests 60\n# suites 0\n# pass 60\n# fail 0\n');
+	assert.equal(run.status, 0, `counts refused a clean TAP log: ${run.said}`);
+	assert.match(run.said, /counts: 60 tests, 60 pass, 0 fail/, `the counts line does not read the numbers: ${run.said}`);
+});
+
+test('a log with a failing body is not counted as green', () => {
+	const run = counts('failing', 'ℹ tests 60\nℹ pass 58\nℹ fail 2\nℹ skipped 0\n');
+	assert.equal(run.status, 1, `counts called a failing log green: ${run.said}`);
+	assert.match(run.said, /58 pass, 2 fail/, `the counts line hides the failures: ${run.said}`);
+});
+
+test('a log with no counts cannot read as green', () => {
+	const run = counts('no-counts', 'something ran here\nnothing was counted\n');
+	assert.equal(run.status, 1, `counts called an uncountable log green: ${run.said}`);
+	assert.match(run.said, /no-counts\.log/, `the refusal does not name the log it could not count: ${run.said}`);
+});
+
+// An empty run has a summary block but no bodies: `tests 0` answered green before this, so a guard
+// that never ran read as proof.
+test('a run that executed no body is not counted as green', () => {
+	const run = counts('no-bodies', 'ℹ tests 0\nℹ pass 0\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\n');
+	assert.equal(run.status, 1, `counts called an empty run green: ${run.said}`);
+});
+
+// `cancelled` was parsed and dropped: a run interrupted mid-body still printed green.
+test('a cancelled body is not counted as green', () => {
+	const run = counts('cancelled', 'ℹ tests 4\nℹ pass 3\nℹ fail 0\nℹ cancelled 1\nℹ skipped 0\n');
+	assert.equal(run.status, 1, `counts called a run with a cancelled body green: ${run.said}`);
+	assert.match(run.said, /1 cancelled/, `the counts line hides the cancelled body: ${run.said}`);
+});
+
+// The sibling `verdict()` treats a skip as no proof (`a skip is no proof`); `counts` read it and ignored it.
+test('a skipped body is not counted as green', () => {
+	const run = counts('skipped', 'ℹ tests 4\nℹ pass 4\nℹ fail 0\nℹ cancelled 0\nℹ skipped 1\n');
+	assert.equal(run.status, 1, `counts called a run with a skipped body green: ${run.said}`);
+	assert.match(run.said, /1 skipped/, `the counts line hides the skipped body: ${run.said}`);
+});
+
+// Node writes its summary at the END of the log, and a test's own output can quote a count line.
+// First match won, so the decoy overrode the real summary; the last block is the reporter's.
+test('the last summary in the log wins, not an earlier line that looks like one', () => {
+	const run = counts('decoy', 'ℹ tests 1\nℹ pass 1\nℹ fail 0\n… the real summary follows …\nℹ tests 60\nℹ pass 60\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\n');
+	assert.equal(run.status, 0, `counts refused a clean log that quotes a count line earlier: ${run.said}`);
+	assert.match(run.said, /counts: 60 tests, 60 pass, 0 fail/, `counts read the decoy line instead of the summary: ${run.said}`);
+});
+
+// Pin the `all` section to the parser: a regression to the `#`-only grep would re-create the
+// invisible-counts bug under the default reporter.
+test("the all section reads the contract guard's counts, not a grep of its log", () => {
+	const script = readFileSync(join(repo, 'ios', 'check.sh'), 'utf8');
+	assert.match(script, /counts \.\.\/ios\/build\/check-guard\.log/, 'ios/check.sh no longer calls counts for the contract guard log');
+	assert.doesNotMatch(script, /grep -E '\^# \(pass\|fail\|tests\)'/, 'ios/check.sh regressed to the TAP-only grep');
+});
