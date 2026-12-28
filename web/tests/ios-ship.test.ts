@@ -213,3 +213,70 @@ test('the guard counts a Swift unwrap, so removing one is not neutral', (t) => {
 		`the guard's evidence line does not count the removed XCTUnwrap:\n${run.stdout}${run.stderr}`,
 	);
 });
+
+// Measured 2026-12-28: with no label set (GUARD_ALLOW empty), the guard walked the trailer path and still printed
+// a green line crediting "the label says so" -- a path it never took and cannot see. The label branch prints its own
+// line and exits earlier, so a green run that did not use the label must not mention it.
+test('the guard green line names the trailer path when no label was set', (t) => {
+	const { dir, git } = guardRepo(t);
+	const base = git('rev-parse', 'HEAD').trim();
+	put(dir, 'ios/CratarrUITests/PlayerBarUITests.swift', 'func testAPlayFromThePageLeavesTheAppRunning() { XCTAssertTrue(true) }\n');
+	git('add', '-A');
+	git('commit', '-qm', "the probe's own edit, to read the guard's green line", '-m', "Test-Authored: the probe's own edit, to read the guard's green line");
+	const run = spawnSync('sh', ['scripts/deny-test-edits.sh', base], {
+		cwd: dir,
+		encoding: 'utf8',
+		env: { ...process.env, GUARD_ALLOW: '' },
+	});
+	assert.equal(run.status, 0, `an authored edit is allowed (exit ${run.status}):\n${run.stdout}${run.stderr}`);
+	assert.doesNotMatch(
+		run.stdout,
+		/label/i,
+		`the label path prints its own line and exits earlier, so a green run that did not use the label `
+			+ `must not mention it:\n${run.stdout}${run.stderr}`,
+	);
+});
+
+// Measured 2026-12-28 on PR #160: `gh pr edit --add-label test-authored` succeeded for a glm child agent -- the same
+// `gh` identity a lane already uses, so no script can tell a child from a parent. The script's header must not claim
+// a boundary nothing enforces, and it must state the honest property: the label authorises the whole range at once.
+test('the guard does not claim a lane cannot set the label', () => {
+	const src = read('scripts/deny-test-edits.sh');
+	assert.doesNotMatch(
+		src,
+		/a child agent cannot set/i,
+		'the script still claims a child agent cannot set the label, but `gh pr edit --add-label` works for the '
+			+ 'same identity a lane already uses (a glm child did it on PR #160)',
+	);
+	assert.doesNotMatch(
+		src,
+		/cannot label a pull request/i,
+		'the script still claims a lane cannot label a pull request, but `gh pr edit --add-label` works for the '
+			+ 'same identity a lane already uses (a glm child did it on PR #160)',
+	);
+	assert.match(
+		src,
+		/whole range/,
+		'the script never states what the label really authorises -- the whole range at once',
+	);
+});
+
+// The refusal is the text a lane reads when it has done nothing wrong, so it must describe the label truthfully:
+// it authorises the whole range at once and is only as trustworthy as whoever set it -- not a control the lane
+// cannot exercise (it can; see PR #160).
+test('the refusal says what the label really authorises', (t) => {
+	const { dir, git } = guardRepo(t);
+	const base = git('rev-parse', 'HEAD').trim();
+	put(dir, 'ios/CratarrUITests/PlayerBarUITests.swift', 'func testAPlayFromThePageLeavesTheAppRunning() { XCTAssertTrue(true) }\n');
+	git('add', '-A');
+	git('commit', '-qm', 'a lane edits the UI suite');
+	const run = spawnSync('sh', ['scripts/deny-test-edits.sh', base], { cwd: dir, encoding: 'utf8' });
+	assert.equal(run.status, 1, `an unauthorised edit is refused (exit ${run.status}):\n${run.stdout}${run.stderr}`);
+	assert.match(run.stderr, /whole range/, `the refusal does not say what the label authorises:\n${run.stderr}`);
+	assert.doesNotMatch(
+		run.stderr,
+		/cannot set/i,
+		`the refusal still claims the label cannot be set by a lane, but \`gh pr edit --add-label\` works for `
+			+ `the same identity a lane already uses (a glm child did it on PR #160):\n${run.stderr}`,
+	);
+});
