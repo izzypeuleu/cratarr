@@ -36,6 +36,23 @@ public final class GaplessQueuePlayer {
     /// Kept alive for as long as the queue plays: `scheduleFile` does not retain its file.
     private var openFiles: [AVAudioFile] = []
     private var connected = false
+    /// Every field above and below is reached from two threads in the running app: the tick
+    /// (`PlaybackModel.tick()` on RunLoop.main) reads the queue, the index and the segment's
+    /// frames, while AudioController's turns on the cooperative pool (play, stop, seek, pause,
+    /// movedToItem, append) write them — and a tick reading a torn array/index is the same class
+    /// of crash #147 fixed one layer up. Every access to that state holds this lock; nothing
+    /// that calls into `player` or the engine, and nothing that opens an `AVAudioFile`, may hold
+    /// it: each such call is split into a decision taken under the lock, the node call outside
+    /// it, and a re-acquire that only records the result if the schedule it was read for still
+    /// stands.
+    ///
+    /// The mutating entry points (`play`, `stop`, `seek`, `pause`, `resume`, `append`,
+    /// `movedToItem`) are serialized by AudioController's turnstile: the node calls of one turn
+    /// cannot interleave with another's. This lock therefore protects the READER — the
+    /// main-thread tick taking one consistent snapshot — not two writers against each other;
+    /// `scheduleSegment` and `player.stop()` cannot be made atomic with a state lock that is
+    /// released before the node is called, and do not need to be.
+    private let lock = NSLock()
     /// The open files as a queue, with the index of the item the schedule is at — seek, pause and
     /// resume all re-schedule from here.
     private var queue: [AVAudioFile] = []
@@ -57,10 +74,10 @@ public final class GaplessQueuePlayer {
     /// The frame pause() remembered; resume() schedules from it. nil when not paused.
     private var pausedFrame: AVAudioFramePosition?
     /// The seam the tests read for pause: the frame a pause is holding. nil when not paused.
-    public private(set) var heldFrame: AVAudioFramePosition?
+    private var _heldFrame: AVAudioFramePosition?
     /// The seam: the frame every scheduling of the current item started from, in order. Tests read
     /// this instead of sleeping on the node's clock.
-    public private(set) var scheduledOffsets: [AVAudioFramePosition] = []
+    private var _scheduledOffsets: [AVAudioFramePosition] = []
     /// The generation the schedule that stands belongs to. Every replaced schedule (a play, a seek, a
     /// resume, a stop and the next play) bumps it: a completion callback that arrives for an older one
     /// is not news any more. `AVAudioPlayerNode` fires a handler for segments a seek or a stop
@@ -68,15 +85,26 @@ public final class GaplessQueuePlayer {
     /// the schedule that replaced it.
     private var epoch: UInt64 = 0
     /// The seam tests read (and fire): the generation the standing schedule belongs to.
-    public private(set) var scheduleEpoch: UInt64 = 0
+    private var _scheduleEpoch: UInt64 = 0
     /// The boundary, told once per item that was heard to its END — carrying the generation it
     /// belongs to and the index of the item that FINISHED, not of the one that follows it. This file
     /// does not decide what happens next: the caller owns the queue's state, so it owns the move.
     ///
-    /// It is called from the node's render thread, so it must not touch state here. `segmentFinished`
-    /// only hands the pair over; the hop into the caller's own turn is the caller's (`AudioController`
+    /// It is written ONCE by the caller, before playback starts, and read on the node's render
+    /// thread — so it is deliberately NOT guarded by `lock`, and taking the lock on the render
+    /// thread here would be wrong. `segmentFinished` only hands the pair over; the hop into the
+    /// caller's own turn is the caller's (`AudioController`
     /// runs these in the same turnstile a page message takes, which is where the state lives).
     public var onItemFinished: ((UInt64, Int) -> Void)?
+
+    /// The frame a pause is holding, read as one consistent snapshot.
+    public var heldFrame: AVAudioFramePosition? { lock.withLock { _heldFrame } }
+
+    /// The frame every scheduling of the current item started from, read as one consistent snapshot.
+    public var scheduledOffsets: [AVAudioFramePosition] { lock.withLock { _scheduledOffsets } }
+
+    /// The generation the standing schedule belongs to, read as one consistent snapshot.
+    public var scheduleEpoch: UInt64 { lock.withLock { _scheduleEpoch } }
 
     /// Read-only accessor for the wiring layer (S1): the played milliseconds of the CURRENT item,
     /// read off the node's own clock. The same `playerTime(forNodeTime:)` arithmetic `pause()`
@@ -85,11 +113,20 @@ public final class GaplessQueuePlayer {
     /// scheduled from, capped at the file's length, over the sample rate. nil when nothing is
     /// playing (empty queue or a held node): a tick must not invent a position.
     public var currentPositionMs: Double? {
-        guard queue.indices.contains(currentIndex), player.isPlaying else { return nil }
+        // One snapshot of the schedule state, then the node's clock outside the lock: the tick
+        // must never hold the lock while the node answers, and must never read a torn
+        // index/segment pair either.
+        let snap = lock.withLock { () -> (file: AVAudioFile, segmentStart: AVAudioFramePosition,
+                                           itemStart: AVAudioFramePosition)? in
+            guard queue.indices.contains(currentIndex) else { return nil }
+            return (queue[currentIndex], segmentStartFrame, itemStartFrame)
+        }
+        guard let snap = snap else { return nil }
+        guard player.isPlaying else { return nil }
         guard let nodeFrames else { return nil }
-        let frame = min(segmentStartFrame + playedSinceItemStart(nodeFrames: nodeFrames),
-                        queue[currentIndex].length)
-        return Double(frame) / queue[currentIndex].processingFormat.sampleRate * 1000.0
+        let frame = min(snap.segmentStart + playedSinceItemStart(nodeFrames: nodeFrames, itemStart: snap.itemStart),
+                        snap.file.length)
+        return Double(frame) / snap.file.processingFormat.sampleRate * 1000.0
     }
 
     /// What the node's clock says now, in frames since the node last started. nil when it is not rendering.
@@ -101,8 +138,10 @@ public final class GaplessQueuePlayer {
 
     /// The frames rendered since the item that stands began. A node just started answers a played time
     /// one buffer negative (its timebase lags the render clock); below zero is an artefact, not a rewind.
-    private func playedSinceItemStart(nodeFrames: AVAudioFramePosition) -> AVAudioFramePosition {
-        max(0, nodeFrames - itemStartFrame)
+    /// `itemStart` comes from the caller's snapshot, so the subtraction pairs two frames of one moment.
+    private func playedSinceItemStart(nodeFrames: AVAudioFramePosition,
+                                      itemStart: AVAudioFramePosition) -> AVAudioFramePosition {
+        max(0, nodeFrames - itemStart)
     }
 
     /// Whether the segment that stands was really heard to its end.
@@ -116,8 +155,9 @@ public final class GaplessQueuePlayer {
         // A clock that cannot be asked is not a refusal: a node that has stopped rendering is also what the
         // very end of a schedule looks like, so the boundary is believed rather than lost.
         guard let node = nodeFrames else { return true }
-        return GaplessQueuePlayer.boundaryIsHeard(played: playedSinceItemStart(nodeFrames: node),
-                                                 of: segmentFrameCount)
+        let snap = lock.withLock { (segmentFrameCount, itemStartFrame) }
+        return GaplessQueuePlayer.boundaryIsHeard(played: playedSinceItemStart(nodeFrames: node, itemStart: snap.1),
+                                                 of: snap.0)
     }
 
     /// Whether a completion belongs to a segment that was really heard: the frames played since it was
@@ -154,17 +194,19 @@ public final class GaplessQueuePlayer {
         stop()
         do {
             engine.connect(player, to: engine.mainMixerNode, format: files[0].processingFormat)
-            connected = true
             try engine.start()
         } catch {
             return "\(error)"
         }
-        openFiles = files
-        queue = files
-        currentIndex = 0
-        pausedFrame = nil
-        heldFrame = nil
-        scheduledOffsets.removeAll(keepingCapacity: true)
+        lock.withLock {
+            connected = true
+            openFiles = files
+            queue = files
+            currentIndex = 0
+            pausedFrame = nil
+            _heldFrame = nil
+            _scheduledOffsets.removeAll(keepingCapacity: true)
+        }
         scheduleFrom(0, startingAt: 0)
         player.play()
         return nil
@@ -178,7 +220,8 @@ public final class GaplessQueuePlayer {
     @discardableResult
     public func append(urls: [URL]) -> String? {
         guard !urls.isEmpty else { return nil }
-        guard !queue.isEmpty else { return "no schedule to append to" }
+        // Open every file BEFORE any state moves: a missing file anywhere must leave nothing behind,
+        // the same rule `play` keeps.
         var files: [AVAudioFile] = []
         for url in urls {
             guard let file = try? AVAudioFile(forReading: url) else {
@@ -186,14 +229,30 @@ public final class GaplessQueuePlayer {
             }
             files.append(file)
         }
-        let base = queue.count
-        openFiles.append(contentsOf: files)
-        queue.append(contentsOf: files)
-        for (offset, file) in files.enumerated() {
-            schedule(file, from: 0, count: AVAudioFrameCount(file.length), epoch: epoch,
-                     index: base + offset)
+        // The decision (is there a schedule, where does it end, which generation stands) under the
+        // lock; the scheduling of the node and the recording of the files outside it.
+        let decision = lock.withLock { () -> (base: Int, mine: UInt64)? in
+            guard !queue.isEmpty else { return nil }
+            return (queue.count, epoch)
         }
-        return nil
+        guard let decision = decision else { return "no schedule to append to" }
+        // Re-check the generation still stands before scheduling anything onto the node: if it
+        // moved between the decision and here, these files belong to a replaced schedule and
+        // must not be handed to the node at all.
+        guard acceptsBoundary(epoch: decision.mine) else { return "schedule changed during append" }
+        for (offset, file) in files.enumerated() {
+            schedule(file, from: 0, count: AVAudioFrameCount(file.length),
+                     epoch: decision.mine, index: decision.base + offset)
+        }
+        // Only record the append if the schedule it was decided for still stands: a `play` in
+        // between replaced the whole queue, and these files belong to the replaced generation —
+        // reporting failure keeps the caller's own list from diverging from ours.
+        return lock.withLock {
+            guard epoch == decision.mine else { return "schedule changed during append" }
+            openFiles.append(contentsOf: files)
+            queue.append(contentsOf: files)
+            return nil as String?
+        }
     }
 
     /// P3.5 — the level the node's sound is multiplied by, as `AVAudioPlayerNode.volume` (0…1): the
@@ -208,26 +267,42 @@ public final class GaplessQueuePlayer {
     ///
     /// The start is clamped INSIDE the item (P3.6): at the item's length nothing of it would be
     /// scheduled while the rest of the queue still was — the track passed over, silently.
-    private func scheduleFrom(_ index: Int, startingAt frame: AVAudioFramePosition) {
-        guard queue.indices.contains(index) else { return }
-        let file = queue[index]
-        let start = max(0, min(frame, max(0, file.length - 1)))
-        segmentStartFrame = start
-        segmentFrameCount = AVAudioFrameCount(max(0, file.length - start))
-        scheduledOffsets.append(start)
-        // A new schedule from here on: everything scheduled below is its own generation, and a
-        // completion still owed to the schedule this one replaced is stale from this line on.
-        epoch &+= 1
-        scheduleEpoch = epoch
-        let mine = epoch
-        if start < file.length {
-            schedule(file, from: start, count: AVAudioFrameCount(file.length - start),
-                     epoch: mine, index: index)
+    ///
+    /// Returns the generation it scheduled (nil when it scheduled nothing), so a caller that
+    /// records state after the node call can check that generation still stands.
+    @discardableResult
+    private func scheduleFrom(_ index: Int, startingAt frame: AVAudioFramePosition) -> UInt64? {
+        // Phase 1 — decide everything under the lock: which file, from which frame, which
+        // generation. Nothing here calls into the node.
+        let plan = lock.withLock { () -> (file: AVAudioFile, start: AVAudioFramePosition,
+                                          count: AVAudioFrameCount, mine: UInt64,
+                                          index: Int, rest: [AVAudioFile])? in
+            guard queue.indices.contains(index) else { return nil }
+            let file = queue[index]
+            let start = max(0, min(frame, max(0, file.length - 1)))
+            segmentStartFrame = start
+            segmentFrameCount = AVAudioFrameCount(max(0, file.length - start))
+            _scheduledOffsets.append(start)
+            // A new schedule from here on: everything scheduled below is its own generation, and a
+            // completion still owed to the schedule this one replaced is stale from this line on.
+            epoch &+= 1
+            _scheduleEpoch = epoch
+            return (file, start, AVAudioFrameCount(max(0, file.length - start)), epoch,
+                    index, Array(queue[(index + 1)...]))
         }
-        for (offset, next) in queue[(index + 1)...].enumerated() {
+        guard let plan = plan else { return nil }
+        // Phase 2 — call the node outside the lock. The state was already recorded as one
+        // consistent snapshot with the epoch that names it, so a completion for an older
+        // generation stays stale exactly as before.
+        if plan.start < plan.file.length {
+            schedule(plan.file, from: plan.start, count: plan.count,
+                     epoch: plan.mine, index: plan.index)
+        }
+        for (offset, next) in plan.rest.enumerated() {
             schedule(next, from: 0, count: AVAudioFrameCount(next.length),
-                     epoch: mine, index: index + 1 + offset)
+                     epoch: plan.mine, index: plan.index + 1 + offset)
         }
+        return plan.mine
     }
 
     /// One segment with Apple's own boundary signal: `.dataPlayedBack` fires when the frames have
@@ -251,7 +326,7 @@ public final class GaplessQueuePlayer {
 
     /// Whether a boundary still belongs to the schedule that stands — asked by the caller inside its
     /// turn, where reading the epoch cannot race a seek.
-    public func acceptsBoundary(epoch: UInt64) -> Bool { epoch == self.epoch }
+    public func acceptsBoundary(epoch: UInt64) -> Bool { lock.withLock { epoch == self.epoch } }
 
     /// The boundary moved the queue on: the player's own index follows, so its clock answers the new
     /// item's position and duration. The schedule itself is untouched — everything after the finished
@@ -259,25 +334,35 @@ public final class GaplessQueuePlayer {
     /// A schedule that is about to be cancelled loses its right to report — bumped BEFORE the node is
     /// stopped, because a handler delivered in between would otherwise still look like news.
     private func cancelSchedule() {
-        epoch &+= 1
-        scheduleEpoch = epoch
+        // The generation closes under the lock; the node is stopped outside it.
+        lock.withLock {
+            epoch &+= 1
+            _scheduleEpoch = epoch
+            // `player.stop()` takes the node's clock back to 0 with the schedule it just cleared, so the
+            // item's own baseline goes with it. One choke point (`play`, `pause`, `seek`, `resume` and
+            // `stop` all come through here) rather than five places that each have to remember: a
+            // baseline left over from the queue before clamped the position back to 0 for the first
+            // seconds of the next item (`testASecondQueueAfterABoundaryCountsFromItsOwnStart`).
+            itemStartFrame = 0
+        }
         player.stop()
-        // `player.stop()` takes the node's clock back to 0 with the schedule it just cleared, so the
-        // item's own baseline goes with it. One choke point (`play`, `pause`, `seek`, `resume` and
-        // `stop` all come through here) rather than five places that each have to remember: a
-        // baseline left over from the queue before clamped the position back to 0 for the first
-        // seconds of the next item (`testASecondQueueAfterABoundaryCountsFromItsOwnStart`).
-        itemStartFrame = 0
     }
 
     public func movedToItem(_ index: Int) {
-        guard queue.indices.contains(index) else { return }
-        currentIndex = index
-        segmentStartFrame = 0
-        segmentFrameCount = AVAudioFrameCount(queue[index].length)
-        // The node did not restart: its clock has been counting since the queue began, so this item's
-        // own position starts where that clock stands at the boundary.
-        itemStartFrame = nodeFrames ?? 0
+        // Decide under the lock, ask the node outside it, record only if the item the decision was
+        // read for still stands at that index.
+        let file = lock.withLock { queue.indices.contains(index) ? queue[index] : nil }
+        guard let file = file else { return }
+        let nodeNow = nodeFrames ?? 0
+        lock.withLock {
+            guard queue.indices.contains(index), queue[index] === file else { return }
+            currentIndex = index
+            segmentStartFrame = 0
+            segmentFrameCount = AVAudioFrameCount(file.length)
+            // The node did not restart: its clock has been counting since the queue began, so this item's
+            // own position starts where that clock stands at the boundary.
+            itemStartFrame = nodeNow
+        }
     }
 
     /// Seeks the current item to `toMs`: the scheduled stream is discarded and the item is
@@ -288,21 +373,31 @@ public final class GaplessQueuePlayer {
         // NaN and ±Infinity trap the Double → AVAudioFramePosition conversion; a negative goes
         // nowhere, so it clamps to the item's start. Refused, not converted.
         guard toMs.isFinite else { return false }
-        guard queue.indices.contains(currentIndex) else { return false }
-        let file = queue[currentIndex]
-        let rate = file.processingFormat.sampleRate
+        // Decide under the lock (which item, was anything held), ask the node outside it.
+        let snap = lock.withLock { () -> (file: AVAudioFile, index: Int, paused: AVAudioFramePosition?)? in
+            guard queue.indices.contains(currentIndex) else { return nil }
+            return (queue[currentIndex], currentIndex, pausedFrame)
+        }
+        guard let snap = snap else { return false }
         // P3.6: never below the place asked (a floor puts the sound before it, with the clock ahead
         // of the sound — the iPhone's negative-offset refusal, ffe3f9d7), and never at the end (a
         // segment of no length, which passes the track over to the next one).
-        let frame = SeekPlacement.frame(forMs: toMs, length: file.length, rate: rate)
-        let wasPlaying = pausedFrame == nil && player.isPlaying
+        let rate = snap.file.processingFormat.sampleRate
+        let frame = SeekPlacement.frame(forMs: toMs, length: snap.file.length, rate: rate)
+        let wasPlaying = snap.paused == nil && player.isPlaying
         cancelSchedule()
-        scheduleFrom(currentIndex, startingAt: frame)
+        let scheduled = scheduleFrom(snap.index, startingAt: frame)
         if wasPlaying {
             player.play()
         } else {
-            pausedFrame = segmentStartFrame
-            heldFrame = pausedFrame
+            lock.withLock {
+                // Only hold the frame the schedule that stands was started from: if a play or a
+                // movedToItem replaced the schedule in between, this pause's frame belongs to a
+                // generation that no longer exists.
+                guard scheduled != nil, epoch == scheduled else { return }
+                pausedFrame = segmentStartFrame
+                _heldFrame = pausedFrame
+            }
         }
         return true
     }
@@ -311,15 +406,24 @@ public final class GaplessQueuePlayer {
     /// node has rendered over its own clock — and stops the node. False when nothing plays.
     @discardableResult
     public func pause() -> Bool {
-        guard queue.indices.contains(currentIndex), player.isPlaying else { return false }
-        let played = nodeFrames.map(playedSinceItemStart(nodeFrames:)) ?? 0
+        // Snapshot the schedule state under the lock, ask the node outside it.
+        let snap = lock.withLock { () -> (segmentStart: AVAudioFramePosition, itemStart: AVAudioFramePosition,
+                                          length: AVAudioFramePosition)? in
+            guard queue.indices.contains(currentIndex) else { return nil }
+            return (segmentStartFrame, itemStartFrame, queue[currentIndex].length)
+        }
+        guard let snap = snap, player.isPlaying else { return false }
+        let played = nodeFrames.map { playedSinceItemStart(nodeFrames: $0, itemStart: snap.itemStart) } ?? 0
         // A node just started answers a played time one buffer negative (its timebase lags the
         // render clock); a played time below 0 is an artefact, not a rewind — clamp at the frame
         // the segment started from.
         let held = max(0, played)
-        pausedFrame = min(segmentStartFrame + AVAudioFramePosition(held), queue[currentIndex].length)
-        heldFrame = pausedFrame
+        let frame = min(snap.segmentStart + AVAudioFramePosition(held), snap.length)
         cancelSchedule()
+        lock.withLock {
+            pausedFrame = frame
+            _heldFrame = frame
+        }
         return true
     }
 
@@ -327,10 +431,16 @@ public final class GaplessQueuePlayer {
     /// fall back to scheduling the queue afresh.
     @discardableResult
     public func resume() -> Bool {
-        guard let frame = pausedFrame, queue.indices.contains(currentIndex) else { return false }
-        pausedFrame = nil
-        heldFrame = nil
-        scheduleFrom(currentIndex, startingAt: frame)
+        // Decide under the lock, then record the release before the node is called: a resume whose
+        // schedule was replaced in between must not clear a pause that is not its own.
+        let snap = lock.withLock { () -> (frame: AVAudioFramePosition, index: Int)? in
+            guard let frame = pausedFrame, queue.indices.contains(currentIndex) else { return nil }
+            pausedFrame = nil
+            _heldFrame = nil
+            return (frame, currentIndex)
+        }
+        guard let snap = snap else { return false }
+        scheduleFrom(snap.index, startingAt: snap.frame)
         player.play()
         return true
     }
@@ -338,17 +448,19 @@ public final class GaplessQueuePlayer {
     public func stop() {
         cancelSchedule()
         engine.stop()
-        openFiles.removeAll(keepingCapacity: true)
-        queue.removeAll(keepingCapacity: true)
-        currentIndex = 0
-        segmentStartFrame = 0
-        segmentFrameCount = 0
-        pausedFrame = nil
-        heldFrame = nil
-        scheduledOffsets.removeAll(keepingCapacity: true)
-        // Reset: the next play must reconnect the player with the new queue's format, not
-        // silently reuse whatever format the previous queue was connected with.
-        connected = false
+        lock.withLock {
+            openFiles.removeAll(keepingCapacity: true)
+            queue.removeAll(keepingCapacity: true)
+            currentIndex = 0
+            segmentStartFrame = 0
+            segmentFrameCount = 0
+            pausedFrame = nil
+            _heldFrame = nil
+            _scheduledOffsets.removeAll(keepingCapacity: true)
+            // Reset: the next play must reconnect the player with the new queue's format, not
+            // silently reuse whatever format the previous queue was connected with.
+            connected = false
+        }
     }
 
     /// The offline seam: render exactly `maxFrames` of the queue into memory and return the first
