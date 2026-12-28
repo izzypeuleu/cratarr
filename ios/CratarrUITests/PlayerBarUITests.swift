@@ -123,6 +123,28 @@ final class PlayerBarUITests: XCTestCase {
                        "playing the same record again left \(againRows) rows where its first play left \(itsRows)")
     }
 
+    /// Every body in this area polls the bar helper while the page re-renders, and a poll that lands in the gap —
+    /// a re-render has emptied the tree and not yet painted it back — raises a snapshot failure that reads as an app
+    /// fault and is not: a raised "Failed to get matching snapshot: No matches found" mid-poll is a false red. This
+    /// body pins the helper's contract — a read of a page with no bar answers "(no player bar)" instead of raising.
+    /// It reads the real bar first, so the sentinel cannot be what the helper always says, then reads a name no
+    /// control in the page carries.
+    func testAMissingBarReadsAsAbsentInsteadOfRaising() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let web = try signedInPage(in: app)
+
+        playFirstCard(in: web)
+        XCTAssertTrue(waitForBar(in: web), "no player bar appeared after pressing play. \(everything(web))")
+        let real = barLabel(in: web)
+        XCTAssertTrue(real.hasPrefix("Open the player"),
+                      "the bar does not read as the bar: \(real) — the sentinel below proves nothing")
+
+        let absent = barLabel(in: web, matching: "label ==[c] 'no control in this page carries this name'")
+        XCTAssertEqual(absent, "(no player bar)",
+                       "reading a name nothing carries raised or answered \(absent) instead of \"(no player bar)\"")
+    }
+
     /// The press that did not take the play, thrown so the body stops instead of walking on into the queue
     /// assertion with the wrong record playing — the shape `SystemSheetsUITests` uses for the same reason.
     private struct PressError: Error { let said: String }
