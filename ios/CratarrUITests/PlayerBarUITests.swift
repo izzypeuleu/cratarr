@@ -150,10 +150,12 @@ final class PlayerBarUITests: XCTestCase {
             let card = web.buttons.matching(NSPredicate(format: "label ==[c] %@", label)).firstMatch
             let exists = card.waitForExistence(timeout: 10)
             if exists { scrollToTheCard(card, in: web) }
+            let frame = exists ? card.frame : .zero
+            let bounds = web.frame
             let hittable = exists && card.isHittable
-            guard hittable, centreIsOnThePage(card, of: web) else {
+            guard hittable, centreIsOnThePage(frame, of: bounds) else {
                 print("PLAYERBAR attempt \(attempt): \(label) not pressed — exists \(exists), hittable \(hittable),"
-                      + " frame \(exists ? card.frame : .zero) in web \(web.frame)")
+                      + " frame \(frame) in web \(bounds)")
                 Thread.sleep(forTimeInterval: 0.5)
                 continue
             }
@@ -171,29 +173,53 @@ final class PlayerBarUITests: XCTestCase {
                          + " the bar says \(barLabel(in: web)). \(everything(web))")
     }
 
-    /// Scroll the page until the card is inside the viewport. Bounded, and it gives up as soon as a swipe moves
-    /// nothing — a page that will not move is a card that cannot be reached, and the caller fails with its frame.
+    /// Scroll the card into the viewport, along the axis that is out of it. Bounded, and it gives up as soon as a
+    /// gesture moves nothing — a page that will not move is a card that cannot be reached, and the caller fails
+    /// with its frame printed.
+    ///
+    /// The home screen is a vertical list *of* sideways shelves, so the axes are not interchangeable: the vertical
+    /// one is settled first, and only then a sideways-clipped card is turned into view. A drag at a clamped height
+    /// would otherwise turn whatever shelf happens to be at that height instead of this card's row (raised by
+    /// #152's review; the horizontal case has not been reproduced — no card in these runs was clipped sideways).
+    ///
+    /// One snapshot per iteration: `before` and `bounds` are read once and used for the decision, the gesture and
+    /// the "did it move" test, so a re-render cannot make the comparison disagree with the condition.
     private func scrollToTheCard(_ card: XCUIElement, in web: XCUIElement) {
         for _ in 1...12 {
-            guard card.exists, !(card.isHittable && centreIsOnThePage(card, of: web)) else { return }
+            guard card.exists else { return }
             let before = card.frame
-            if card.frame.midY < web.frame.minY + 8 {
+            let bounds = web.frame
+            if card.isHittable, centreIsOnThePage(before, of: bounds) { return }
+            if before.midY < bounds.minY + 8 {
                 web.swipeDown(velocity: .slow)
-            } else {
+            } else if before.midY > bounds.maxY - 8 {
                 web.swipeUp(velocity: .slow)
+            } else if before.midX > bounds.maxX - 8 || before.midX < bounds.minX + 8 {
+                turnTheShelf(before, in: web, bounds: bounds)
+            } else {
+                return // inside the viewport on both axes: nothing to scroll, and the caller's guard says why
             }
             Thread.sleep(forTimeInterval: 0.6)
             if card.exists, card.frame == before { return }
         }
     }
 
-    /// The card's own centre has to sit inside the web view: a shelf scrolls sideways, and a clipped card is
+    /// Turn the shelf the card is in: a drag at the card's own height, rightward cards pulled left. The height is
+    /// clamped because a coordinate outside the web view would not be delivered at all.
+    private func turnTheShelf(_ frame: CGRect, in web: XCUIElement, bounds: CGRect) {
+        guard bounds.height > 0 else { return }
+        let y = min(max((frame.midY - bounds.minY) / bounds.height, 0.1), 0.9)
+        let leftward = frame.midX > bounds.maxX - 8
+        let from = web.coordinate(withNormalizedOffset: CGVector(dx: leftward ? 0.85 : 0.15, dy: y))
+        let to = web.coordinate(withNormalizedOffset: CGVector(dx: leftward ? 0.15 : 0.85, dy: y))
+        from.press(forDuration: 0.05, thenDragTo: to)
+    }
+
+    /// A card's own centre has to sit inside the web view: a shelf scrolls sideways, and a clipped card is
     /// hittable while its centre is over its neighbour (the trap `SystemSheetsUITests.tapPointIsInView` records
     /// for a sheet row, here for a shelf).
-    private func centreIsOnThePage(_ card: XCUIElement, of web: XCUIElement) -> Bool {
-        let frame = card.frame
-        let bounds = web.frame
-        return frame.midX > bounds.minX + 8 && frame.midX < bounds.maxX - 8
+    private func centreIsOnThePage(_ frame: CGRect, of bounds: CGRect) -> Bool {
+        frame.midX > bounds.minX + 8 && frame.midX < bounds.maxX - 8
             && frame.midY > bounds.minY + 8 && frame.midY < bounds.maxY - 8
     }
 
