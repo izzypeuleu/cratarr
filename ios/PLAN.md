@@ -5,7 +5,7 @@ touching the same file. `ios/SPEC.md` holds what the app does now, kind by kind;
 left, and it is not a log: a sprint that lands is deleted from here and its rows in `SPEC.md` lose their
 `Planned:` mark. Nothing in this file says what is done.
 
-**445 tests** and **22** UI bodies (`CratarrUITests`, on `main` at `ab834a01`), **0** open PRs. The contract: **32** page → app kinds
+**445 tests** and **22** UI bodies (`CratarrUITests`, on `main` at `ae180c26`), **0** open PRs. The contract: **32** page → app kinds
 and **23** app → page kinds live, **2 + 2** answered, **23** `player` ops (**23** done), **27** kinds with a live
 handler in `Bridge/Kinds/`. `ios/SPEC.md`'s tally is the number that counts.
 
@@ -59,8 +59,8 @@ owner can answer. **A sprint is one wave (≤ 4 lanes) + one review + one merge 
   consecutive green runs of that body, so **0** visible rows now lack a `UI:` body. It had been blocked by a real
   crash, not by the sheet: `GaplessAudioOutput`'s `urls`/`lengths`/`currentIndex` were unlocked and a reschedule
   filled the cache from two threads (`EXC_BAD_ACCESS` in `Dictionary.subscript.setter`, 2026-12-28 05:08), fixed and
-  TSan-proved in `#147`; that PR's review found the same shape one class down, `NM-7`, which is the remaining work
-  here besides the owner's walk. — every kind a person can see, proven by a named body in `ios/CratarrUITests`.
+  TSan-proved in `#147`; that PR's review found the same shape one class down, `NM-7`, which landed the same day
+  in `#149` (`ae180c26`) with its own TSan-proved body — the remaining work here is the owner's walk only. — every kind a person can see, proven by a named body in `ios/CratarrUITests`.
   (History: on 2026-12-27 `DCK-1`, `DCK-2` and `DCK-5` left for `SPEC.md`'s invisible-row list, each with the
   measurement that says no element carries it.) **The rest of this paragraph is the history of how that was found,
   kept because the measurements below are the reason the body is written the way it is: its present tense — "waits
