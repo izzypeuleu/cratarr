@@ -54,9 +54,9 @@ extension XCTestCase {
     ///
     /// The contract: when no button on the page carries the name, the answer is `absent` ("(no player bar)") — a read
     /// of a page that has no bar must come back as a string, never as a raised "Failed to get matching snapshot".
-    /// Honest note: this commit ships it *without* that guard — it still touches `.label` on an empty `firstMatch`
-    /// and raises — so that `testAMissingBarReadsAsAbsentInsteadOfRaising` below can go red first and prove the
-    /// guard's next commit is what turns it green.
+    /// What it does not do: `exists` and `.label` are two separate queries, so a re-render that empties the tree
+    /// between them can still raise. The guard turns the common case — the tree already empty when the poll lands —
+    /// into an answer; it narrows the window, it does not close it.
     func barLabel(in web: XCUIElement, matching format: String, absent: String = "(no player bar)") -> String {
         let bar = web.buttons.matching(NSPredicate(format: format)).firstMatch
         return bar.exists ? bar.label : absent
