@@ -605,6 +605,54 @@ final class AudioControllerTests: XCTestCase {
         }
     }
 
+    /// The app's own tick reads the real player's position on the main thread
+    /// (`PlaybackModel.tick()` on RunLoop.main) while AudioController's turns on the cooperative
+    /// pool mutate the very fields it reads — `queue`, `currentIndex`, `segmentStartFrame` —
+    /// through `play`, `stop`, `seek`, `pause` and `movedToItem`. This body reproduces that
+    /// shape against `GaplessQueuePlayer` directly: one thread turns the schedule the way the
+    /// cooperative pool does, the other ticks the way the main run loop does.
+    func testTheRealPlayerAnswersItsPositionWhileTheScheduleMovesUnderIt() {
+        let dir = makeTempDir("player-race")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var files: [URL] = []
+        for i in 0..<6 {
+            let url = dir.appendingPathComponent("t\(i).wav")
+            guard writeSweepWav(at: url, sampleRate: 8_000, frames: Int64(8_000 * (i + 1))) else {
+                XCTFail("could not write sweep file \(i)"); return
+            }
+            files.append(url)
+        }
+        let player = GaplessQueuePlayer()
+        defer { player.stop() }
+        guard player.play(urls: files) == nil else { XCTFail("the real player refused six files"); return }
+
+        // Both sides at once, which is the app's own shape: one thread mutates the schedule the
+        // way AudioController's cooperative turns do (move the item, seek, append, replace the
+        // whole queue), the other ticks the way RunLoop.main does, asking the position and the
+        // end-of-segment verdict thousands of times.
+        DispatchQueue.concurrentPerform(iterations: 2) { side in
+            if side == 0 {
+                for round in 0..<80 {
+                    switch round % 4 {
+                    case 0: player.movedToItem(round % files.count)
+                    case 1: _ = player.seek(toMs: Double(round % 3) * 250.0)
+                    case 2: _ = player.append(urls: [files[round % files.count]])
+                    default: _ = player.play(urls: files)
+                    }
+                }
+            } else {
+                for _ in 0..<3_000 {
+                    _ = player.currentPositionMs
+                    _ = player.heardToItsEnd
+                }
+            }
+        }
+
+        // The player still answers for the schedule that stands after the race.
+        XCTAssertTrue(player.seek(toMs: 0), "the player still schedules after the race")
+        XCTAssertFalse(player.scheduledOffsets.isEmpty, "the seek left a standing schedule")
+    }
+
     /// The real player's own generation, which is what the guard above is fed: a seek, a pause and a
     /// stop all cancel the segments that were scheduled, so all three have to invalidate the
     /// completions still owed to them.
