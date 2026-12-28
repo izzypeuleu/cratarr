@@ -7,12 +7,15 @@
 // that names what was chosen, and the player's corner button that turns `Sleep timer` into
 // `Sleep timer, <left>` and back.
 //
-// `PB-17` (skip favourites) is NOT proven here, and the row keeps its `Planned:` mark. Measured 2026-12-26:
-// its switch (`Ignore favourites`, under Radio's card in the More music sheet) sits below the fold on a
-// phone, and this web view never draws it into the accessibility tree — five drags inside the sheet and a
-// plain swipe (which scrolled the page behind the sheet) all left the tree ending at Radio's count slider:
+// `PB-17` (skip favourites) is NOT proven here — it has its own body in `MoreMusicUITests`, and the row is
+// `Done:` as of 2026-12-28. Measured 2026-12-26, when this file was written: its switch (`Ignore favourites`,
+// under Radio's card in the More music sheet) sat below the fold on a phone, and this web view never drew it
+// into the accessibility tree — five drags inside the sheet and a plain swipe (which scrolled the page behind
+// the sheet) all left the tree ending at Radio's count slider:
 // `Text: More music | Radio, same artist · ∞ Random | Radio | after each of your tracks | Autoplay | when the
-// queue ends | After each track | 5`. A test cannot press what the tree does not hold.
+// queue ends | After each track | 5`. A test cannot press what the tree does not hold. That row's own body
+// swipes the switch into view before it presses, and catches the two things this note did not know: the sheet
+// scrolls back to its top after the press, and the row's accessible name grows while it is on.
 //
 // Measured 2026-12-26 on iPhone 17: an element's *kind* in this web view is the page's own ARIA, not its tag.
 // A `<button aria-pressed>` (the MenuSheet chips) is exposed as a *switch*, and the player's corner
