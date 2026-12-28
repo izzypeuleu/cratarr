@@ -13,7 +13,7 @@
 #        bash ios/check.sh counts <log>             (one node test log's counts, either reporter)
 #
 # Exit status is the answer: 0 = every suite green, 1 = at least one failed, 2 = a prerequisite is
-# missing or the argument is not one of the four above. The counts it prints come from the
+# missing or the argument is not one of the five above. The counts it prints come from the
 # `.xcresult` bundles, not from the log — parallel UI clones interleave their lines and a grep
 # undercounts them.
 set -eu
@@ -89,9 +89,9 @@ PY
 #
 # Node 24's default reporter writes `ℹ tests 60 / ℹ pass 60 / …` while the TAP reporter writes
 # `# tests 60 / # pass 60 / …`. The contract guard's counts were read with a `#`-only grep, so
-# under the default reporter the guard's evidence line printed nothing (measured 2026-12-28:
-# 0 matching lines) while the guard was green. One regex accepts both shapes; first match per key
-# wins, because a reporter can write its summary twice (TAP preamble and summary block).
+# One regex accepts both shapes. Every matching line overwrites its key: node writes its summary at
+# the END of the log, and a test's own output can quote a count line earlier, so the reporter's last
+# block must win over any earlier line that merely looks like one.
 counts() {
   python3 - "$1" <<'PY'
 import re
@@ -108,7 +108,7 @@ except OSError as e:
 found = {}
 for line in log.splitlines():
     m = re.match(r"^(?:#|ℹ)\s+(tests|pass|fail|cancelled|skipped)\s+(\d+)\s*$", line)
-    if m and m.group(1) not in found:
+    if m:
         found[m.group(1)] = int(m.group(2))
 
 missing = [key for key in ("tests", "pass", "fail") if key not in found]
@@ -116,9 +116,24 @@ if missing:
     print(f"counts: not counted — {path} carries no {'/'.join(missing)} line; a summary nobody can count cannot read as green")
     sys.exit(1)
 
-skipped = f", {found['skipped']} skipped" if "skipped" in found else ""
-print(f"counts: {found['tests']} tests, {found['pass']} pass, {found['fail']} fail{skipped}")
-sys.exit(1 if found["fail"] > 0 else 0)
+tests = found["tests"]
+passed = found["pass"]
+failed = found["fail"]
+skipped = found.get("skipped", 0)
+cancelled = found.get("cancelled", 0)
+print(f"counts: {tests} tests, {passed} pass, {failed} fail, {skipped} skipped, {cancelled} cancelled")
+
+if tests == 0:
+    print("counts: not green — the run executed no body at all, and a summary of nothing is not a summary")
+    sys.exit(1)
+not_green = [f"{failed} failed"] if failed else []
+if skipped:
+    not_green.append(f"{skipped} skipped")
+if cancelled:
+    not_green.append(f"{cancelled} cancelled")
+if not_green:
+    print(f"counts: not green — {', '.join(not_green)}")
+    sys.exit(1)
 PY
 }
 
@@ -280,13 +295,12 @@ if [ "$WHAT" = all ]; then
     fail=1
   fi
   # The counts come from the log that carries them, in either reporter shape (see `counts` above).
-  # A log the parser cannot count — or one whose bodies failed — is a failed check, and the line
-  # says which; `fail=1` records it either way, so a summary nobody can count cannot read as green.
-  if counted=$(counts ../ios/build/check-guard.log); then
-    printf '%s\n' "$counted" | sed -n 's/^/    /p'
-  else
-    printf '%s\n' "$counted" | sed -n 's/^/    /p'
-    echo "check: the contract guard's counts could not be read, or a body failed — see build/check-guard.log" >&2
+  # The indenting happens once and the failure is explicit: `counted=$(…) || counts_ok=0` keeps
+  # `set -eu` from aborting, so an uncountable or not-green log is a failed check that still says why.
+  counted=$(counts ../ios/build/check-guard.log) || counts_ok=0
+  printf '%s\n' "$counted" | sed -n 's/^/    /p'
+  if [ "${counts_ok:-1}" = 0 ]; then
+    echo "check: the contract guard's counts are not green — see build/check-guard.log" >&2
     fail=1
   fi
 fi
