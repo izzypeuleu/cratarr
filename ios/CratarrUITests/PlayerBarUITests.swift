@@ -171,13 +171,22 @@ final class PlayerBarUITests: XCTestCase {
                          + " the bar says \(barLabel(in: web)). \(everything(web))")
     }
 
-    /// Scroll the page until the card is inside the viewport. Bounded, and it gives up as soon as a swipe moves
-    /// nothing — a page that will not move is a card that cannot be reached, and the caller fails with its frame.
+    /// Scroll the card into the viewport, along the axis that is out of it. Bounded, and it gives up as soon as a
+    /// gesture moves nothing — a page that will not move is a card that cannot be reached, and the caller fails
+    /// with its frame printed.
+    ///
+    /// The axis is read from the card's own frame, because the home screen is a vertical list *of* sideways
+    /// shelves: a card can be vertically inside the viewport and clipped at the shelf's right edge, and a
+    /// vertical swipe then scrolls it away instead of reaching it (measured 2026-12-28, the review of #152).
+    /// A horizontal gesture is a drag at the card's own row, so it turns that shelf and not the page.
     private func scrollToTheCard(_ card: XCUIElement, in web: XCUIElement) {
         for _ in 1...12 {
             guard card.exists, !(card.isHittable && centreIsOnThePage(card, of: web)) else { return }
             let before = card.frame
-            if card.frame.midY < web.frame.minY + 8 {
+            let bounds = web.frame
+            if card.frame.midX > bounds.maxX - 8 || card.frame.midX < bounds.minX + 8 {
+                turnTheShelf(card, in: web)
+            } else if card.frame.midY < bounds.minY + 8 {
                 web.swipeDown(velocity: .slow)
             } else {
                 web.swipeUp(velocity: .slow)
@@ -185,6 +194,17 @@ final class PlayerBarUITests: XCTestCase {
             Thread.sleep(forTimeInterval: 0.6)
             if card.exists, card.frame == before { return }
         }
+    }
+
+    /// Turn the shelf the card is in: a drag at the card's own height, rightward cards pulled left.
+    private func turnTheShelf(_ card: XCUIElement, in web: XCUIElement) {
+        let bounds = web.frame
+        guard bounds.height > 0 else { return }
+        let y = min(max((card.frame.midY - bounds.minY) / bounds.height, 0.1), 0.9)
+        let leftward = card.frame.midX > bounds.maxX - 8
+        let from = web.coordinate(withNormalizedOffset: CGVector(dx: leftward ? 0.85 : 0.15, dy: y))
+        let to = web.coordinate(withNormalizedOffset: CGVector(dx: leftward ? 0.15 : 0.85, dy: y))
+        from.press(forDuration: 0.05, thenDragTo: to)
     }
 
     /// The card's own centre has to sit inside the web view: a shelf scrolls sideways, and a clipped card is
