@@ -120,7 +120,9 @@ final class MoreMusicUITests: XCTestCase {
             Thread.sleep(forTimeInterval: 0.5)
         }
         print("MOREMUSIC gave up: switches \(switchInventory(web)); screen \(everything(web))")
-        return value
+        // Fail closed: the last reading before the deadline was transient, and a transient
+        // reading must never be returned as if it were proof.
+        return ""
     }
 
     func testTheMoreMusicSheetTogglesIgnoreFavourites() throws {

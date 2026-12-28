@@ -112,8 +112,9 @@ public final class GaplessAudioOutput: AudioOutput {
     private let player = GaplessQueuePlayer()
 
     /// Two threads reach this class at once in the running app: the cooperative queue's
-    /// `scheduleFromCurrentAndReport` reschedules and asks `currentDurationMs`, while the audio
-    /// thread's boundary → report clock asks it a second later again. Both hit `urls`, `lengths`
+    /// `scheduleFromCurrentAndReport` reschedules and asks `currentDurationMs`, while the MAIN
+    /// thread (`PlaybackModel.tick()` on RunLoop.main) asks it a second later again. Both hit
+    /// `urls`, `lengths`
     /// and `currentIndex` — and two threads inserting into one Dictionary is undefined behaviour:
     /// the app crashed on 2026-12-28 (EXC_BAD_ACCESS inside `Dictionary.subscript.setter`, from
     /// `currentDurationMs`, on the cooperative queue). Every access to that state holds this lock;
@@ -157,8 +158,8 @@ public final class GaplessAudioOutput: AudioOutput {
         let hasSchedule = !self.urls.isEmpty
         lock.unlock()
         guard hasSchedule else { return "no schedule to append to" }
-        // Never under the lock: `player.append` hops to the main queue, and holding the lock
-        // across that would deadlock.
+        // Never under the lock: `player.append` calls into the player and schedules its files
+        // synchronously on the calling thread, and no call into the node may hold the lock.
         if let failure = player.append(urls: urls) { return failure }
         lock.lock()
         self.urls.append(contentsOf: urls)
