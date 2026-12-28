@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """signal_scan.py — the scanner behind log-scan.py and signal-to-row.py.
 
-The signatures (SIGNALS) and the noise list (NOISE) moved verbatim into `signal_classes.json`
+The signatures (SIGNALS), the noise list (NOISE) and the class labels (SIGNAL_CLASSES) live verbatim in `signal_classes.json`
 beside this file, so the repo holds the one copy and every tool reads the same table. A noise
 line is counted as noise and is never also a signal — the same precedence log-scan.py has always
 had — so a tool can swap this module in without changing a verdict.
@@ -30,6 +30,9 @@ with open(os.path.join(_HERE, "signal_classes.json"), "r", encoding="utf-8") as 
 
 # (label, regex, why it matters). Only lines that mean the PRODUCT did something wrong belong here.
 SIGNALS = [(s["label"], s["regex"], s["why"]) for s in _CLASSES["signals"]]
+
+# Labels whose signature is a class (`"class": true`): the one source of truth signal-to-row.py reads.
+SIGNAL_CLASSES = {s["label"] for s in _CLASSES["signals"] if s.get("class")}
 
 # Lines that are loud and mean nothing about the product. Counted, never reported.
 NOISE = [(n["regex"], n["why"]) for n in _CLASSES["noise"]]
