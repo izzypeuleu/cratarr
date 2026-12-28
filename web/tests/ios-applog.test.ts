@@ -60,6 +60,25 @@ test('two booted devices are refused, not guessed', () => {
 	assert.ok(said.includes('iPhone 17e'), `the message does not name the second device: ${said}`);
 });
 
+test('a name that matches two booted devices is refused, not guessed', () => {
+	const path = devicesJson([
+		booted('iPhone 17', '11111111-2222-3333-4444-555555555555'),
+		booted('iPhone 17', 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'),
+	]);
+	const r = run(['resolve', '--dest', 'iPhone 17', '--devices-json', path]);
+	assert.equal(r.status, 3, `a named dest matching two booted devices must exit 3, got ${r.status}: ${r.stdout}`);
+	const said = r.stdout + r.stderr;
+	assert.ok(said.includes('2'), `the message does not name the count: ${said}`);
+	assert.ok(
+		said.includes('11111111-2222-3333-4444-555555555555'),
+		`the message does not name the first UDID: ${said}`,
+	);
+	assert.ok(
+		said.includes('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'),
+		`the message does not name the second UDID: ${said}`,
+	);
+});
+
 test('a device that is not booted is refused', () => {
 	const path = devicesJson([
 		shutdown('iPhone 17 mini', '99999999-8888-7777-6666-555555555555'),
