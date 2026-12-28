@@ -58,7 +58,8 @@ extension XCTestCase {
     /// and raises — so that `testAMissingBarReadsAsAbsentInsteadOfRaising` below can go red first and prove the
     /// guard's next commit is what turns it green.
     func barLabel(in web: XCUIElement, matching format: String, absent: String = "(no player bar)") -> String {
-        web.buttons.matching(NSPredicate(format: format)).firstMatch.label
+        let bar = web.buttons.matching(NSPredicate(format: format)).firstMatch
+        return bar.exists ? bar.label : absent
     }
 
     /// The bar the page opens when something plays (`MiniPlayer.svelte:194`).
