@@ -13,6 +13,9 @@ config.local.*
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
+# Python bytecode: a run of the iOS signal tools leaves a __pycache__ behind; *.pyc is not source
+__pycache__/
+*.pyc
 # OS / editor
 .DS_Store
 Thumbs.db
