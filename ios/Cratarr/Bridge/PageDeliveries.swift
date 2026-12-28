@@ -16,12 +16,19 @@ import WebKit
 
 @MainActor
 final class PageDeliveries {
+    /// The one origin whose page carries the shim. A navigation that finishes somewhere else —
+    /// a captive portal, a redirect, an error page — must not be taken as proof of readiness.
+    private let server: URL
     private weak var webView: WKWebView?
     /// The reports waiting for a page that can take them. The mirror of the shim's own
     /// `pending`: one entry per kind, the newest of each wins (a report is a current fact,
     /// not an event), oldest dropped past 32 so a page that never loads cannot grow the queue.
     private var pending: [(type: String, json: String)] = []
     private(set) var isReady = false
+
+    init(server: URL) {
+        self.server = server
+    }
 
     func attach(_ view: WKWebView) {
         webView = view
@@ -37,17 +44,21 @@ final class PageDeliveries {
         run(json, in: webView)
     }
 
-    /// A page message arrived (the bridge's controller, or `didFinish`) — the shim exists.
-    /// Flush what was held, in order, and take reports live from here on.
-    func pageReady() {
-        isReady = true
-        // Nothing to deliver into yet: the reports stay held rather than being flushed away.
-        guard let webView else { return }
-        let flush = pending
-        pending = []
-        for entry in flush {
-            run(entry.json, in: webView)
-        }
+    /// A page message reached the bridge from the trusted origin — the shim provably exists, so
+    /// what was held flushes and later reports go live.
+    func pageProved() {
+        goLive()
+    }
+
+    /// A navigation finished. Only a page on the server's own origin carries the shim; a
+    /// redirect or an error page on another origin is not a page that can take a report, and
+    /// flushing into it would throw exactly the TypeError this queue exists to prevent.
+    /// `url` is the web view's own after the load, which is nil on some failures — no proof.
+    func pageLoaded(_ url: URL?) {
+        guard let url, let scheme = url.scheme, let host = url.host,
+              CratarrBridge.isTrusted(scheme: scheme, host: host, port: url.port ?? 0, server: server)
+        else { return }
+        goLive()
     }
 
     /// A new navigation started: the shim of the page that proved ready is going away, so
@@ -55,6 +66,17 @@ final class PageDeliveries {
     /// and the page that loads next is the one that needs them.
     func pageWillLoad() {
         isReady = false
+    }
+
+    /// Ready, and what was held goes now — unless there is no view yet, in which case it stays.
+    private func goLive() {
+        isReady = true
+        guard let webView else { return }
+        let held = pending
+        pending = []
+        for entry in held {
+            run(entry.json, in: webView)
+        }
     }
 
     private func hold(_ json: String) {

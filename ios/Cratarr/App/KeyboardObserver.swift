@@ -54,11 +54,11 @@ final class KeyboardObserver {
             else { return }
             let height = KeyboardHeight.height(keyboardFrameOnScreen: frame,
                                                windowFrame: window.frame)
-            guard height != self.lastDelivered, let webView = self.webView else { return }
+            guard height != self.lastDelivered, self.webView != nil else { return }
             self.lastDelivered = height
             guard let data = try? JSONSerialization.data(withJSONObject: ["type": "keyboard", "height": height]),
                   let json = String(data: data, encoding: .utf8) else { return }
-            Task { @MainActor in self.deliveries?.deliver(json) }
+            self.deliveries?.deliver(json)
         }
     }
 
@@ -66,5 +66,6 @@ final class KeyboardObserver {
         if let token { NotificationCenter.default.removeObserver(token) }
         token = nil
         webView = nil
+        deliveries = nil
     }
 }

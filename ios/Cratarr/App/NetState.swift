@@ -87,6 +87,7 @@ final class NetStateMonitor: Sendable {
     func stop() {
         monitor.cancel()
         webView = nil
+        deliveries = nil
     }
 
     private func deliverIfChanged(_ description: NetPathDescription) {

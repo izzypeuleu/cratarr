@@ -180,7 +180,7 @@ final class CratarrBridge: NSObject, WKScriptMessageHandler {
         }
         // A message that passed both gates can only come from a page with the shim installed:
         // that is the proof the queue was waiting for, and what it held flushes now.
-        deliveries?.pageReady()
+        deliveries?.pageProved()
         guard let body = message.body as? String,
               let data = body.data(using: .utf8),
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {

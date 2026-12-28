@@ -34,7 +34,7 @@ struct WebShell: UIViewRepresentable {
         // P2.4 + P2.5: the `window.CratarrApp` port and the origin trust gate. The user content
         // controller holds its message handlers *weakly*, so the bridge must outlive the web view —
         // it lives on the coordinator, which is the representable's own strong reference holder.
-        let deliveries = PageDeliveries()
+        let deliveries = PageDeliveries(server: server)
         let bridge = CratarrBridge(server: server, deliveries: deliveries)
         // S1: the page's player messages go to the model's audio. Weak on purpose — the model
         // outlives this web view, not the other way round.
@@ -136,8 +136,9 @@ struct WebShell: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             NSLog("[Cratarr spike] loaded %@", webView.url?.absoluteString ?? "?")
-            // A finished load is a page whose shim is in: what the surfaces held for it flushes now.
-            deliveries?.pageReady()
+            // A finished load is proof only on the server's own origin: a redirect or an error
+            // page elsewhere carries no shim, and the queue refuses it (`pageLoaded` re-checks).
+            deliveries?.pageLoaded(webView.url)
             reportUserAgent(webView)
         }
 
@@ -149,11 +150,16 @@ struct WebShell: UIViewRepresentable {
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
             NSLog("[Cratarr spike] failed %@: %@",
                   webView.url?.absoluteString ?? "?", error.localizedDescription)
+            // The attempted load failed: whatever page is showing now is the one that decides.
+            deliveries?.pageLoaded(webView.url)
         }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
             NSLog("[Cratarr spike] could not start %@: %@",
                   Self.attempted(webView.url), error.localizedDescription)
+            // A provisional navigation that fails leaves the old page in place: if that page is
+            // the server's own, its shim is still in and reports need not stay held.
+            deliveries?.pageLoaded(webView.url)
         }
 
         /// The provisional failure carries no URL on the web view, only what was attempted.

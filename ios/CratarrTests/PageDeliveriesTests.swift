@@ -56,7 +56,7 @@ final class PageDeliveriesTests: XCTestCase {
             configuration.userContentController.addUserScript(CratarrBridge.userScript(server: pageURL))
             webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 320, height: 480),
                                 configuration: configuration)
-            deliveries = PageDeliveries()
+            deliveries = PageDeliveries(server: pageURL)
             deliveries.attach(webView)
         }
 
@@ -127,6 +127,7 @@ final class PageDeliveriesTests: XCTestCase {
 
     func testADeliveryBeforeThePageIsReadyIsHeldAndArrivesInOrderWhenItIs() {
         guard let rig = Rig() else { XCTFail("the loopback rig did not come up"); return }
+        defer { rig.stop() }
         rig.deliveries.deliver(#"{"type":"network","kind":"wifi"}"#)
         rig.deliveries.deliver(#"{"type":"keyboard","height":120}"#)
         rig.loadPage()
@@ -136,7 +137,7 @@ final class PageDeliveriesTests: XCTestCase {
             XCTFail("a report made before the page was ready ran at once, not held: \(rig.got())")
             return
         }
-        rig.deliveries.pageReady()
+        rig.deliveries.pageLoaded(rig.pageURL)
         let got = rig.waitForGot(atLeast: 2)
         XCTAssertEqual(got, [#"{"type":"network","kind":"wifi"}"#, #"{"type":"keyboard","height":120}"#],
                        "the held reports must arrive in order, not replaced or dropped")
@@ -144,34 +145,35 @@ final class PageDeliveriesTests: XCTestCase {
 
     func testTwoReportsOfOneKindBeforeThePageIsReadyArriveAsTheNewest() {
         guard let rig = Rig() else { XCTFail("the loopback rig did not come up"); return }
+        defer { rig.stop() }
         rig.deliveries.deliver(#"{"type":"network","kind":"wifi"}"#)
         rig.deliveries.deliver(#"{"type":"network","kind":"cellular"}"#)
         rig.loadPage()
         guard rig.waitLoaded() else { XCTFail("the page never loaded"); return }
-        rig.deliveries.pageReady()
+        rig.deliveries.pageLoaded(rig.pageURL)
         let got = rig.waitForGot(atLeast: 1)
         XCTAssertEqual(got, [#"{"type":"network","kind":"cellular"}"#],
                        "two reports of one kind collapse into the newest, which is the current fact")
-        rig.stop()
     }
 
     func testADeliveryAfterThePageIsReadyRunsAtOnce() {
         guard let rig = Rig() else { XCTFail("the loopback rig did not come up"); return }
+        defer { rig.stop() }
         rig.loadPage()
         guard rig.waitLoaded() else { XCTFail("the page never loaded"); return }
-        rig.deliveries.pageReady()
+        rig.deliveries.pageLoaded(rig.pageURL)
         rig.deliveries.deliver(#"{"type":"keyboard","height":80}"#)
         let got = rig.waitForGot(atLeast: 1)
         XCTAssertEqual(got, [#"{"type":"keyboard","height":80}"#],
                        "a report made after the page is ready must not queue behind anything")
-        rig.stop()
     }
 
     func testANewNavigationHoldsDeliveriesAgain() {
         guard let rig = Rig() else { XCTFail("the loopback rig did not come up"); return }
+        defer { rig.stop() }
         rig.loadPage()
         guard rig.waitLoaded() else { XCTFail("the page never loaded"); return }
-        rig.deliveries.pageReady()
+        rig.deliveries.pageLoaded(rig.pageURL)
         rig.deliveries.pageWillLoad()
         rig.deliveries.deliver(#"{"type":"keyboard","height":40}"#)
         // The old page is still there, so an unqueued delivery would run at once and be lost
@@ -180,11 +182,10 @@ final class PageDeliveriesTests: XCTestCase {
             XCTFail("a report made after pageWillLoad ran into the old page instead of being held")
             return
         }
-        rig.deliveries.pageReady()
+        rig.deliveries.pageLoaded(rig.pageURL)
         let got = rig.waitForGot(atLeast: 1)
         XCTAssertEqual(got, [#"{"type":"keyboard","height":40}"#],
                        "the report held across the navigation arrives once the page is ready again")
-        rig.stop()
     }
 
     func testAHeldReportReallyReachesThePage() {
@@ -192,13 +193,63 @@ final class PageDeliveriesTests: XCTestCase {
         // while the web view is still on `about:blank`, and the payload read back out of the
         // loaded page — the same shape the launch defect lost.
         guard let rig = Rig() else { XCTFail("the loopback rig did not come up"); return }
+        defer { rig.stop() }
         rig.deliveries.deliver(#"{"type":"network","kind":"wifi"}"#)
         rig.loadPage()
         guard rig.waitLoaded() else { XCTFail("the page never loaded"); return }
-        rig.deliveries.pageReady()
+        rig.deliveries.pageLoaded(rig.pageURL)
         let got = rig.waitForGot(atLeast: 1)
         XCTAssertEqual(got, [#"{"type":"network","kind":"wifi"}"#],
                        "the report held before the shim existed must land in the page's onmessage")
-        rig.stop()
+    }
+
+    // MARK: - the origin gate and the cap
+
+    func testANavigationThatFinishesOnAnotherOriginDoesNotMakeTheQueueLive() {
+        // A captive portal, a redirect or an error page finishes a navigation on an origin whose
+        // page carries no shim. That is not proof, and flushing into it is the very TypeError
+        // this queue exists to prevent.
+        guard let rig = Rig() else { XCTFail("the loopback rig did not come up"); return }
+        defer { rig.stop() }
+        rig.deliveries.deliver(#"{"type":"network","kind":"wifi"}"#)
+        rig.loadPage()
+        guard rig.waitLoaded() else { XCTFail("the page never loaded"); return }
+        guard let elsewhere = URL(string: "http://somewhere.else.example/") else {
+            XCTFail("the foreign URL did not parse"); return
+        }
+        rig.deliveries.pageLoaded(elsewhere)
+        guard rig.deliveries.isReady == false else {
+            XCTFail("a navigation that finished on another origin was taken as proof")
+            return
+        }
+        guard rig.gotNothingYet() else {
+            XCTFail("the held report was flushed into a page on another origin: \(rig.got())")
+            return
+        }
+        rig.deliveries.pageLoaded(rig.pageURL)
+        let got = rig.waitForGot(atLeast: 1)
+        XCTAssertEqual(got, [#"{"type":"network","kind":"wifi"}"#],
+                       "the report the foreign page could not take arrives once the real page is ready")
+    }
+
+    func testTheHeldQueueKeepsAtMostThirtyTwoReportsAndDropsTheOldest() {
+        // A page that never loads must not grow the queue without bound. Forty reports of forty
+        // different kinds are held; the cap drops the oldest eight, so the page sees k8 … k39 —
+        // read back out of the page itself, not counted in the queue.
+        guard let rig = Rig() else { XCTFail("the loopback rig did not come up"); return }
+        defer { rig.stop() }
+        for i in 0..<40 {
+            rig.deliveries.deliver("{\"type\":\"k\(i)\"}")
+        }
+        rig.loadPage()
+        guard rig.waitLoaded() else { XCTFail("the page never loaded"); return }
+        rig.deliveries.pageLoaded(rig.pageURL)
+        let got = rig.waitForGot(atLeast: 32)
+        guard got.count == 32 else {
+            XCTFail("the cap must leave 32 reports, the page got \(got.count)")
+            return
+        }
+        XCTAssertEqual(got.first, "{\"type\":\"k8\"}", "the oldest eight are the ones dropped")
+        XCTAssertEqual(got.last, "{\"type\":\"k39\"}", "the newest report is kept")
     }
 }
