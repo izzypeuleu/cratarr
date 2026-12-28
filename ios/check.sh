@@ -228,7 +228,7 @@ if [ "$WHAT" = all ]; then
   # real run produces, so the one command that says "finished" also checks the way it says it.
   if ! (cd ../web && PATH="$NODE_DIR:$PATH" node --experimental-strip-types \
       --experimental-test-isolation=none --import ./tests/ts-resolve.mjs \
-      --test tests/ios-spec.test.ts tests/ios-docs.test.ts tests/ios-ship.test.ts tests/ios-check-verdict.test.ts tests/ios-signal-rows.test.ts >../ios/build/check-guard.log 2>&1); then
+      --test tests/ios-applog.test.ts tests/ios-spec.test.ts tests/ios-docs.test.ts tests/ios-ship.test.ts tests/ios-check-verdict.test.ts tests/ios-signal-rows.test.ts >../ios/build/check-guard.log 2>&1); then
     fail=1
   fi
   grep -E '^# (pass|fail|tests)' ../ios/build/check-guard.log | sed -n 's/^/    /p' || true

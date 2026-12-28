@@ -82,9 +82,16 @@ def resolve(dest, devices):
             + (" — name one with --dest" if devices else " — boot a simulator first"),
             3,
         )
-    for name, udid in devices:
-        if name == dest:
-            return name, udid
+    matches = [(n, u) for n, u in devices if n == dest]
+    if len(matches) > 1:
+        udids = ", ".join(sorted(u for _, u in matches))
+        die(
+            f"applog: {len(matches)} booted devices are named '{dest}' ({udids})"
+            " — the capture must not guess between them",
+            3,
+        )
+    if matches:
+        return matches[0]
     names = ", ".join(sorted(n for n, _ in devices)) or "none"
     die(f"applog: no booted device named '{dest}' — booted: {names}", 3)
 

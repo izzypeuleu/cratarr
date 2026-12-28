@@ -53,8 +53,8 @@
   ],
   "noise": [
     {
-      "regex": "Memory pressure relief",
-      "why": "WebKit notices it trimmed its caches under pressure: the relief is the recovery, not the wall (measured 2026-12-28, 8 in one 30-minute suite window, every one [com.apple.WebKit:MemoryPressure] WebContent ... relief)"
+      "regex": "\\[com\\.apple\\.WebKit:MemoryPressure\\].*Memory pressure relief",
+      "why": "WebKit notices it trimmed its caches under pressure: the relief is the recovery, not the wall (measured 2026-12-28, 8 in one 30-minute suite window — all 8 carried the [com.apple.WebKit:MemoryPressure] subsystem, so the anchor is that subsystem, and a bare 'Memory pressure' line still signals)"
     },
     {
       "regex": "Message send exceeds rate-limit",
