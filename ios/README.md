@@ -81,6 +81,7 @@ bodies, so they are opt-in with `CRATARR_UI_WORKERS=4`) and runs the contract gu
 (`ios/SPEC.md`, `ios/PLAN.md`, `ios/QA.md`, this file), prints each suite's counts from its own
 `.xcresult`, and exits non-zero on any failure. `bash ios/check.sh unit` runs the unit suite alone.
 It needs `xcodegen` and node 24 (`/opt/homebrew/opt/node@24/bin`) and says which one is missing.
+It also reads the app's own unified log for each suite's window (`ios/applog.py`, `process == "Cratarr"`).
 
 **A parallel-clone failure in an audio-timing body is not a defect: re-run it serially before
 believing it.** Measured 2026-12-27 on `26d9b43c`: the 21 bodies serial are `21 tests, 0 failures` in
