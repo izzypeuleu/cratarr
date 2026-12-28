@@ -192,3 +192,24 @@ test('the guard counts a Swift failure-path check, so removing one is not neutra
 		`the guard's evidence line does not count the removed XCTFail:\n${run.stdout}${run.stderr}`,
 	);
 });
+
+test('the guard counts a Swift unwrap, so removing one is not neutral', (t) => {
+	const { dir, git } = guardRepo(t);
+	// The iOS suites unwrap optionals as `let n = try XCTUnwrap(...)`, and `try XCTUnwrap` matches none of the
+	// counted patterns, so deleting one reads as `N -> N`. This is the counter the guard's evidence line is read
+	// from, so it is pinned here rather than trusted.
+	put(dir, 'ios/CratarrTests/UnwrapTests.swift', 'func testTheLengthIsHeld() throws {\n	let n = try XCTUnwrap(player.length)\n	XCTAssertEqual(n, 3)\n}\n');
+	git('add', '-A');
+	git('commit', '-qm', 'the suite as it stands', '-m', "Test-Authored: the probe's own edit");
+	const base = git('rev-parse', 'HEAD').trim();
+	put(dir, 'ios/CratarrTests/UnwrapTests.swift', 'func testTheLengthIsHeld() throws {\n	let n = player.length ?? 3\n	XCTAssertEqual(n, 3)\n}\n');
+	git('add', '-A');
+	git('commit', '-qm', 'the unwrap goes', '-m', "Test-Authored: the probe's own weakening edit, to read the guard's count");
+	const run = spawnSync('sh', ['scripts/deny-test-edits.sh', base], { cwd: dir, encoding: 'utf8' });
+	assert.equal(run.status, 0, `an authored edit is allowed (exit ${run.status}):\n${run.stdout}${run.stderr}`);
+	assert.match(
+		run.stdout,
+		/ios\/CratarrTests\/UnwrapTests\.swift: 3 -> 2 assertions/,
+		`the guard's evidence line does not count the removed XCTUnwrap:\n${run.stdout}${run.stderr}`,
+	);
+});
