@@ -9,7 +9,9 @@
 //   4. `ios/PLAN.md` is a plan, not a log: a landed sprint is deleted, not left advertising itself.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
@@ -98,4 +100,64 @@ test('ios/PLAN.md no longer advertises the landed ship sprint', () => {
 		[],
 		`ios/PLAN.md's Order table still has an S9 row: ${row.join(' | ')}`,
 	);
+});
+
+// --- the test-edit guard covers the iOS suites -----------------------------------------------
+// The iOS suites are the proof of the whole iOS effort (445 unit bodies, 22 UI bodies), and the
+// guard that stops an agent weakening the tests it is judged by did not list them. These cases run
+// the real scripts inside a throwaway repository, so they prove the logic that ships, not a copy.
+function guardRepo() {
+	const dir = mkdtempSync(join(tmpdir(), 'ios-suite-guard-'));
+	const git = (...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' });
+	git('init', '-q');
+	git('config', 'user.name', 'probe');
+	git('config', 'user.email', 'probe@example.invalid');
+	git('config', 'commit.gpgsign', 'false');
+	mkdirSync(join(dir, 'scripts', 'hooks'), { recursive: true });
+	copyFileSync(join(repo, 'scripts', 'deny-test-edits.sh'), join(dir, 'scripts', 'deny-test-edits.sh'));
+	copyFileSync(join(repo, 'scripts', 'hooks', 'commit-msg'), join(dir, 'scripts', 'hooks', 'commit-msg'));
+	writeFileSync(join(dir, 'README.md'), 'nothing to see\n');
+	git('add', '-A');
+	git('commit', '-qm', 'base');
+	git('switch', '-q', '-c', 'lane');
+	return { dir, git };
+}
+
+function put(dir, path, body) {
+	mkdirSync(dirname(join(dir, path)), { recursive: true });
+	writeFileSync(join(dir, path), body);
+}
+
+test('the test-edit guard refuses an unauthorised change to an iOS UI test', () => {
+	const { dir, git } = guardRepo();
+	const base = git('rev-parse', 'HEAD').trim();
+	put(dir, 'ios/CratarrUITests/PlayerBarUITests.swift', 'func testAPlayFromThePageLeavesTheAppRunning() { XCTAssertTrue(true) }\n');
+	git('add', '-A');
+	git('commit', '-qm', 'a lane edits the UI suite');
+	const run = spawnSync('sh', ['scripts/deny-test-edits.sh', base], { cwd: dir, encoding: 'utf8' });
+	assert.equal(run.status, 1, `the guard let an iOS UI test edit through (exit ${run.status}):\n${run.stdout}${run.stderr}`);
+	assert.match(run.stderr, /ios\/CratarrUITests\/PlayerBarUITests\.swift/, 'the guard refused, but did not name the iOS file');
+});
+
+test('the test-edit guard accepts an iOS UI test change that carries the trailer', () => {
+	const { dir, git } = guardRepo();
+	const base = git('rev-parse', 'HEAD').trim();
+	put(dir, 'ios/CratarrUITests/PlayerBarUITests.swift', 'func testAPlayFromThePageLeavesTheAppRunning() { XCTAssertTrue(true) }\n');
+	git('add', '-A');
+	git('commit', '-qm', 'a lane edits the UI suite', '-m', "Test-Authored: the probe's own edit, to prove the guard allows an authored one");
+	const run = spawnSync('sh', ['scripts/deny-test-edits.sh', base], { cwd: dir, encoding: 'utf8' });
+	assert.equal(run.status, 0, `the guard refused an authored edit (exit ${run.status}):\n${run.stdout}${run.stderr}`);
+});
+
+test('the commit-msg hook refuses an unauthorised change to an iOS unit test', () => {
+	const { dir, git } = guardRepo();
+	put(dir, 'ios/CratarrTests/GaplessQueuePlayerTests.swift', 'func testTheLengthIsHeld() { XCTAssertEqual(1, 1) }\n');
+	git('add', '-A');
+	const message = join(dir, 'message.txt');
+	writeFileSync(message, 'a lane edits the unit suite\n');
+	const run = spawnSync('sh', ['scripts/hooks/commit-msg', message], { cwd: dir, encoding: 'utf8' });
+	assert.equal(run.status, 1, `the hook let an iOS unit-test edit through (exit ${run.status}):\n${run.stdout}${run.stderr}`);
+	writeFileSync(message, "a lane edits the unit suite\n\nTest-Authored: the probe's own edit, to prove the hook allows an authored one\n");
+	const allowed = spawnSync('sh', ['scripts/hooks/commit-msg', message], { cwd: dir, encoding: 'utf8' });
+	assert.equal(allowed.status, 0, `the hook refused an authored edit (exit ${allowed.status}):\n${allowed.stdout}${allowed.stderr}`);
 });
