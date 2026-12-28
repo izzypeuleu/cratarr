@@ -80,9 +80,8 @@ that exist in `web/src`, and evidence is a test body in `ios/CratarrTests`, plus
 ## PB — playback
 
 The page's player calls (`{type:'player', op:…}`, camelCase) are the app's own player's commands; what the player
-does goes back as a `player` report. Twenty-two of the twenty-three ops are answered — `PB-17` (`skip_favourites`)
-is the one that is not, and its `Planned:` mark is the only place that count is allowed to be less; the reports are
-the page's whole clock, so a report that stops or lies breaks the page's UI, not just its play button.
+does goes back as a `player` report. All twenty-three ops are answered, and each one's proof stands in its row;
+the reports are the page's whole clock, so a report that stops or lies breaks the page's UI, not just its play button.
 
 | id | dir | op / kind | what the app must do | proof |
 |---|---|---|---|---|
@@ -102,7 +101,7 @@ the page's whole clock, so a report that stops or lies breaks the page's UI, not
 | PB-14 | → | `radio` | Radio on, with its count and `radioBy` | `Done: testRadioStoresOnByAndCountAndTurningOffDropsItsInsertsAhead, testTheCrateAnswersWhereRadiosInsertsGo` `UI: testTheQueueMenuCyclesRepeatAndMoreMusicSaysWhatItChose` |
 | PB-15 | → | `autoplay` | What plays after the queue ends | `Done: testAutoplayStoresItsSettingAndStopClearsItAndRepeatAllTurnsItOff, testTheCrateAnswersWhenAutoplayAsksAndHowMuch` `UI: testTheQueueMenuCyclesRepeatAndMoreMusicSaysWhatItChose` |
 | PB-16 | → | `sleep` | The sleep timer: stop after this long | `Done: testSleepSetsTheTimerAndClearsItAndFiresByTheInjectedClock` `UI: testTheSleepTimerIsSetAndTheMoonSaysHowLong` |
-| PB-17 | → | `skip_favourites` | Skip what the owner marked, as the crate says | `Planned: S8` |
+| PB-17 | → | `skip_favourites` | Skip what the owner marked, as the crate says | `Done: testSkipFavouritesSetsTheFlagAndDropsBothLanesAhead` `UI: testTheMoreMusicSheetTogglesIgnoreFavourites` |
 | PB-18 | → | `upcoming` | The next tracks the page asks for | `Done: testUpcomingReplacesEverythingAfterThePlayingTrackByTheCrateSplit, testTheCrateAnswersWhereTheUpcomingTracksStart` |
 | PB-19 | → | `direction` | The tape's direction | `Done: testDirectionStoresTheKnobAndRefusesWhereNothingCanBeWound, testCanWindFollowsAWindablePlayingItem` `UI: testTheKnobTurnsBackwardsAndTheAppKeepsItThere` |
 | PB-20 | → | `wind` | Wind the tape: `dir`, `ms`, `full` | `Done: testWindModelsTheHoldAndPhaseStopEndsIt, testAWindWithAnUnknownDirectionIsIgnoredNotCoerced, testAWindAdvancesThePositionFasterThanWallTime` `UI: testAHoldOnNextTravelsFurtherThanTheWallTimeAndPreviousTravelsBackwards` |
@@ -298,6 +297,7 @@ names the mark it carries and where it is measured. A row may not stay silent.
 | NM-4 | The bundled page, so a cold start with no network still opens an app (decision 0085, "not built"). | `CratarrApp.swift:23` hands `WebShell` the server's address and `WebShell` loads the server's own page: no network means no app. | `parked` |
 | NM-5 | The UA the page's Diagnostics names: `CratarrApp/<version>`. | Set on the web view (`WebShell.swift:23`, `:32`) and read back into the app's log (`:109`), but no test proves it arrives, and the page's Diagnostics is a signed-in screen. | `parked` |
 | NM-6 | The loopback server that serves the kept index to the page (`/__device/*`). | Decided (`ios/DECISIONS.md` D1) and not built: off the Order's critical path, built after it from D1's own shape. | `parked` |
+| NM-7 | The adapter's own cache is locked (`#147`, 2026-12-28), but the class under it is not: `GaplessQueuePlayer.currentPositionMs` (`GaplessQueuePlayer.swift:83-89`) reads `queue`, `currentIndex` and `segmentStartFrame` on the main thread — `PlaybackModel.tick()` on `RunLoop.main` — while `AudioController`'s turns mutate all three on the cooperative pool (`play`, `stop`, `seek`, `pause`, `movedToItem`). Same class of state, one layer down; found by `#147`'s review. | Not fixed with `#147`: a second class wants its own lock and its own TSan body, and one PR carries one class of state. Until then a tick can read a torn queue — the shape that crashed the app at `#147`'s own line. | `Planned: S8` |
 
 ---
 
@@ -324,7 +324,7 @@ exactly as a uitest log does.
 ```
 page → app   36 declared, 32 live:   done 27 · planned 0 · parked 2 · na 3
 app → page   24 declared, 23 live:   done 16 · planned 0 · parked 4 · na 3
-player ops   23:                     done 22 · planned 1
+player ops   23:                     done 23 · planned 0
 ```
 
 Counted from this file's own rows: 32 = 27 done + 0 planned + 2 parked + 3 na, and 23 = 16 + 0 + 4 + 3. The check holds them to
