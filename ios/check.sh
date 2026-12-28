@@ -88,10 +88,11 @@ PY
 # `counts <log>` — the counts a node test log carries, whatever shape its reporter wrote them in.
 #
 # Node 24's default reporter writes `ℹ tests 60 / ℹ pass 60 / …` while the TAP reporter writes
-# `# tests 60 / # pass 60 / …`. The contract guard's counts were read with a `#`-only grep, so
-# One regex accepts both shapes. Every matching line overwrites its key: node writes its summary at
-# the END of the log, and a test's own output can quote a count line earlier, so the reporter's last
-# block must win over any earlier line that merely looks like one.
+# `# tests 60 / # pass 60 / …`. The contract guard's counts were read with a `#`-only grep, so under
+# the default reporter the evidence line printed nothing (measured 2026-12-28: 0 matching lines)
+# while the guard was green. One regex accepts both shapes. Every matching line overwrites its key:
+# node writes its summary at the END of the log, and a test's own output can quote a count line
+# earlier, so the reporter's last block must win over any earlier line that merely looks like one.
 counts() {
   python3 - "$1" <<'PY'
 import re
