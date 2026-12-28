@@ -69,8 +69,10 @@ is_test() {
 # `assert` alone misses XCTest's capital-A `XCTAssert`, and `test(` misses Swift's `func testX()` — both are on the iOS
 # suites, so the pattern names them too or the guard counts their edits as zero assertions.
 # `XCTFail` is the iOS house style for a failure path (`guard ... else { XCTFail(); return }`), so it is counted too.
+# `XCTUnwrap` is the iOS house style for unwrapping in a throwing test (`let n = try XCTUnwrap(...)`), so it is
+# counted too: it matches none of the other patterns, and removing one would otherwise read as a no-op.
 assertions() {
-	git show "$1" 2>/dev/null | grep -cE '@Test|assert|XCTAssert|XCTFail|func test|test\(' || true
+	git show "$1" 2>/dev/null | grep -cE '@Test|assert|XCTAssert|XCTFail|XCTUnwrap|func test|test\(' || true
 }
 
 # A file, not a string: `touched="$touched $f"` splits on spaces, and a path with one would then be checked as two
